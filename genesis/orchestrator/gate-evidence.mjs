@@ -35,6 +35,7 @@ import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } fr
 import { buildNotesRef, expectedRefusal, heldNotes, noteEpoch, readBuildNote, unverifiableNotes } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr } from './device-epr.mjs';
+import { recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
 
 /** The attestation step name a gate PROJECT writes under: one closure per project, not per manifest step. */
 export function attestationStep(project) {
@@ -572,17 +573,33 @@ export function ageOf(iso, now = Date.now()) {
 // bytes that change the gate, its crossing substrate, admission, or measure vocabulary.
 export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   ...COMPILER_GATE_INPUTS,
+  'genesis/orchestrator/run-local-gate.sh',
+  'genesis/orchestrator/rust-style.sh',
+  'genesis/orchestrator/rust-style/**',
   'genesis/orchestrator/gate-evidence.mjs',
   'genesis/orchestrator/gate-runner.mjs',
   'genesis/orchestrator/gate-*.mjs',
+  'genesis/orchestrator/ci-ignore.mjs',
+  'genesis/orchestrator/cargo-affected.mjs',
+  'genesis/orchestrator/crate-keys.mjs',
+  'genesis/orchestrator/device-epr.mjs',
+  'genesis/orchestrator/graph-walker.mjs',
+  'genesis/orchestrator/manifest-utils.mjs',
+  'genesis/orchestrator/pipeline-registry.mjs',
+  'genesis/orchestrator/scripts/brit-attest.mjs',
+  'genesis/orchestrator/fleet-roll-guard.mjs',
+  'genesis/orchestrator/doc-cut-guard.mjs',
+  'genesis/orchestrator/c-baseline.mjs',
   'genesis/orchestrator/suite-run.mjs',
   'genesis/orchestrator/suite-reads.json',
   'genesis/orchestrator/suite-inventory.mjs',
   'genesis/orchestrator/suite-skips.mjs',
+  'genesis/agentic/bin/held-tool-watch',
   'genesis/agentic/pool-policy.json',
   'elohim/eprfs/eprfs-peer/**',
   'elohim/eprfs/epr-cli/src/peer.rs',
   '.claude/epr-meta/measures.yaml',
+  '.ci-ignore',
 ]);
 
 export function isSiblingGovernancePath(path) {
@@ -597,16 +614,50 @@ export function isSiblingGovernancePath(path) {
 }
 
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
-export function siblingGovernanceChange({ root, spawn = spawnSync }) {
+export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync }) {
   let base = gitRead(root, ['merge-base', 'HEAD', 'origin/dev'], spawn)?.trim();
   if (!base) base = gitRead(root, ['merge-base', 'HEAD', 'dev'], spawn)?.trim();
   if (!base) return { changed: true, why: 'integration merge base unavailable' };
   const names = gitRead(root, ['diff', '--name-only', base, 'HEAD'], spawn);
   if (names === null) return { changed: true, why: 'governance diff unavailable' };
-  const paths = names.split('\n').filter(Boolean).filter(isSiblingGovernancePath);
-  return paths.length > 0
-    ? { changed: true, why: `governance-class change: ${paths[0]}`, paths }
-    : { changed: false, paths: [] };
+  const changedNames = names.split('\n').filter(Boolean);
+  const paths = changedNames.filter(isSiblingGovernancePath);
+  if (paths.length > 0) {
+    return { changed: true, why: `governance-class change: ${paths[0]}`, paths };
+  }
+  if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
+
+  const beforeNames = recipeNamesAt(root, base, { env, spawn });
+  if (beforeNames.why) {
+    return { changed: true, why: `justfile recipes unavailable at ${base.slice(0, 9)}: ${beforeNames.why}`, paths: [] };
+  }
+  const afterNames = recipeNamesAt(root, 'HEAD', { env, spawn });
+  if (afterNames.why) {
+    return { changed: true, why: `justfile recipes unavailable at HEAD: ${afterNames.why}`, paths: [] };
+  }
+  const before = new Set(beforeNames.names);
+  const after = new Set(afterNames.names);
+  const gateRecipes = [...new Set([...before, ...after])]
+    .filter(name => name === 'gate' || name.startsWith('_gate-'))
+    .sort();
+  for (const recipe of gateRecipes) {
+    const named = `justfile recipe ${recipe}`;
+    if (!before.has(recipe) || !after.has(recipe)) {
+      return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+    }
+    const oldClosure = recipeClosureAt(root, base, recipe, { env, spawn });
+    if (oldClosure.why) {
+      return { changed: true, why: `${named} closure unavailable at ${base.slice(0, 9)}: ${oldClosure.why}`, paths: [] };
+    }
+    const newClosure = recipeClosureAt(root, 'HEAD', recipe, { env, spawn });
+    if (newClosure.why) {
+      return { changed: true, why: `${named} closure unavailable at HEAD: ${newClosure.why}`, paths: [] };
+    }
+    if (oldClosure.digest !== newClosure.digest) {
+      return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+    }
+  }
+  return { changed: false, paths: [] };
 }
 
 /**
