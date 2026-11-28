@@ -15,8 +15,18 @@
 //
 // Nothing is derived from the model: every expected value is stated in the file, once.
 // `write(expand(file))` is the file, byte for byte; the test requires that, so there is one
-// short form and a hand edit that leaves it is caught. To add or change a life, write it
-// plainly or with references, then run the test once with WRITE_FEEDBACK_STORE_LIVES=1.
+// short form and a hand edit that leaves it is caught.
+//
+// The short file is not meant to be read by eye. Two commands, run from the repository root:
+//   node genesis/orchestrator/feedback-store-lives-form.mjs show <life name>
+//     prints that life written out in full, as the test reads it (no name: lists the lives);
+//   node genesis/orchestrator/feedback-store-lives-form.mjs write
+//     rewrites the file in its short form, after a life was added or changed by hand (written
+//     plainly or with references). It is a separate act and never part of a test run, so no
+//     setting can turn the test that checks the form into one that repairs it.
+//
+// One thing a hand-written life must not do: an object whose only key is `@address`,
+// `@compacted`, `@retired` or `$` is read as this form's own marker, never as data.
 export const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 const KINDS = [['compacted:address:', '@compacted'], ['retired:address:', '@retired'], ['address:', '@address']];
@@ -96,14 +106,17 @@ export function compress(lives) {
   return { form: 'Each repeated subtree is stored once in `defs` and referred to as {"$": id}; an address is stored as what it is the address of, and the loader builds the string.', defs, lives: livesOut };
 }
 export function expand(file) {
-  const done = new Map();
+  const done = new Map(), open = [];
   const resolve = v => {
     if (Array.isArray(v)) return v.map(resolve);
     if (v && typeof v === 'object') {
       if (Object.keys(v).length === 1 && typeof v.$ === 'string') {
         if (!done.has(v.$)) {
           if (!(v.$ in file.defs)) throw new Error(`lives.json: no definition ${v.$}`);
+          if (open.includes(v.$)) throw new Error(`lives.json: definition ${v.$} refers to itself through ${open.slice(open.indexOf(v.$)).join(' -> ')}`);
+          open.push(v.$);
           done.set(v.$, resolve(file.defs[v.$]));
+          open.pop();
         }
         return structuredClone(done.get(v.$));
       }
@@ -114,3 +127,24 @@ export function expand(file) {
   return decode(file.lives.map(resolve));
 }
 export const write = lives => JSON.stringify(compress(lives), null, 1) + '\n';
+
+// The two commands. Nothing above this line reads a file or imports anything.
+if (process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const path = new URL('../docs/superpowers/sprints/2026-11-27-feedback-contract/fc11/lives.json', import.meta.url);
+  const lives = expand(JSON.parse(readFileSync(path, 'utf8')));
+  const [command, name] = process.argv.slice(2);
+  if (command === 'write') {
+    writeFileSync(path, write(lives));
+    console.log(`wrote ${lives.length} lives in the short form`);
+  } else if (command === 'show' && name) {
+    const life = lives.find(l => l.name === name);
+    if (!life) { console.error(`no life named ${name}`); process.exit(1); }
+    console.log(JSON.stringify(life, null, 2));
+  } else if (command === 'show') {
+    for (const l of lives) console.log(`${l.name}  (${l.steps.length} steps)  ${l.about}`);
+  } else {
+    console.error('usage: node genesis/orchestrator/feedback-store-lives-form.mjs show [<life name>] | write');
+    process.exit(2);
+  }
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { expand, write } from './feedback-store-lives-form.mjs';
@@ -7,6 +7,9 @@ import { expand, write } from './feedback-store-lives-form.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const directory = 'genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11';
 const load = name => JSON.parse(readFileSync(resolve(root, directory, name), 'utf8'));
+// lives.json is kept in a short form that is not meant to be read by eye. To read one life written
+// out in full:  node genesis/orchestrator/feedback-store-lives-form.mjs show <life name>
+// After adding or changing a life:  node genesis/orchestrator/feedback-store-lives-form.mjs write
 const lives = expand(load('lives.json')), undecided = load('undecided.json'), cases = load('cases.json');
 const copy = structuredClone;
 // Injective symbolic addresses stand for atom_cid, not its binary codec. Bytes are fixture
@@ -435,7 +438,6 @@ test('designer step count', t => {
 
 test('lives.json is in its one short form', () => {
   const path = resolve(root, directory, 'lives.json');
-  if (process.env.WRITE_FEEDBACK_STORE_LIVES === '1') writeFileSync(path, write(lives));
   assert.equal(readFileSync(path, 'utf8'), write(lives),
-    'lives.json is not in its short form: run this test once with WRITE_FEEDBACK_STORE_LIVES=1');
+    'lives.json is not in its short form: run `node genesis/orchestrator/feedback-store-lives-form.mjs write`');
 });
