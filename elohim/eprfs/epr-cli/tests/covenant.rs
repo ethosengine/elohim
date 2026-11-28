@@ -1,4 +1,5 @@
-//! `epr covenant`, end to end through the built `epr` binary against a STUB `brit-build-ref`.
+//! `epr covenant`, end to end through the built `epr` binary. Most cases use a contract stub;
+//! signer authority has an explicit real-Brit integration case.
 //!
 //! The stub is a small script written into a tempdir that stores clauses as JSON files and
 //! implements `covenant put|list|show` per the brit contract; `BRIT_BUILD_REF_BIN` selects it on the
@@ -11,7 +12,9 @@ use std::process::{Command, Output};
 
 use chrono::{TimeDelta, Utc};
 use elohim_epr_cli::device_key::{DeviceKey, DEVICE_KEY_ENV};
-use elohim_epr_rea::{CommitmentState, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
+use elohim_epr_rea::{
+    decode_flow_records, CommitmentState, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore,
+};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -23,11 +26,15 @@ const MANIFEST: &str = "area/.epr-meta";
 const FLOOR: &str = "one considered fresh read";
 
 const STUB: &str = r#"#!/usr/bin/env python3
-import datetime, hashlib, json, os, sys
+import base64, datetime, hashlib, json, os, sys
 
 args = sys.argv[1:]
 if args and args[0] == "--repo":
     args = args[2:]
+agent_id = os.environ.get("COVENANT_STUB_AGENT_ID", "11" * 32)
+if args == ["signer", "--json"]:
+    print(json.dumps({"agentId": agent_id}))
+    sys.exit(0)
 assert args[0] == "covenant", args
 verb, rest = args[1], args[2:]
 opts, k = {}, 0
@@ -57,9 +64,10 @@ if verb == "put":
         "kind": opts["kind"], "session": opts["session"], "party": opts["party"],
         "quote": opts["quote"], "payload": json.loads(opts.get("payload-json", "{}")),
         "validFrom": now, "validUntil": opts.get("valid-until"), "supersedes": None,
-        "agentId": "00", "signature": "00",
+        "agentId": agent_id, "signature": "00",
     }
-    cid = "bafy" + hashlib.sha256((json.dumps(clause, sort_keys=True) + str(len(rows))).encode()).hexdigest()[:40]
+    digest = hashlib.sha256((json.dumps(clause, sort_keys=True) + str(len(rows))).encode()).digest()
+    cid = "b" + base64.b32encode(bytes([1, 0x55, 0x12, 0x20]) + digest).decode().lower().rstrip("=")
     rows.append({"cid": cid, "clause": clause})
     json.dump(rows, open(path(opts["session"]), "w"))
     print(json.dumps({"cid": cid, "clause": clause}) if opts.get("output-json") else cid)
@@ -146,6 +154,43 @@ fn write(root: &Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+fn real_brit(found: PathBuf) -> PathBuf {
+    if std::fs::canonicalize(&found)
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name == "bin-launch"))
+        != Some(true)
+    {
+        return found;
+    }
+    let Some(store) = found
+        .read_link()
+        .ok()
+        .and_then(|alias| alias.parent()?.parent().map(PathBuf::from))
+    else {
+        return found;
+    };
+    let candidate = store.join("brit/current/brit-build-ref");
+    if candidate.is_file() {
+        candidate
+    } else {
+        found
+    }
+}
+
+fn brit_build_ref() -> Option<PathBuf> {
+    std::env::var_os("BRIT_BUILD_REF_BIN")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|dir| dir.join("brit-build-ref"))
+                    .find(|candidate| candidate.is_file())
+            })
+        })
+        .map(real_brit)
+}
+
 struct Fixture {
     repo: TempDir,
     tools: TempDir,
@@ -198,12 +243,17 @@ impl Fixture {
     }
 
     fn stand(&self, human: &str) {
+        self.stand_session(SESSION, human);
+    }
+
+    fn stand_session(&self, session: &str, human: &str) {
         let out = Command::new(env!("CARGO_BIN_EXE_epr"))
-            .args(["actor", "claim", "--as", human, "--session", SESSION])
+            .args(["actor", "claim", "--as", human, "--session", session])
             .arg("--root")
             .arg(self.root())
             .env_remove(DEVICE_KEY_ENV)
             .env("XDG_CONFIG_HOME", self.tools.path().join("config"))
+            .env("XDG_CACHE_HOME", self.tools.path().join("cache-home"))
             .env("EPR_STORE", self.root().join(".eprfs"))
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CLAUDE_SESSION_ID")
@@ -218,13 +268,52 @@ impl Fixture {
         );
     }
 
+    fn bind_envelope(&self, session: &str, steward: &str) {
+        let sessions = self.tools.path().join("config/elohim/device/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let envelope = json!({
+            "generation": 1,
+            "predecessor": null,
+            "identity": {
+                "runtime": "claude-code",
+                "session": session,
+                "ownerPid": null,
+                "ownerStartTime": null,
+                "source": "runtimeAncestor"
+            },
+            "ownerPidNamespace": null,
+            "ownerBootId": null,
+            "device": self.did,
+            "steward": steward,
+            "model": "fixture",
+            "repository": self.root(),
+            "berthStore": null,
+            "openedAt": Utc::now().to_rfc3339(),
+            "closedAt": null,
+            "covenantSeal": null,
+            "witness": null,
+            "ownerHolder": null,
+            "releaseReceipt": null,
+            "retirement": null
+        });
+        std::fs::write(
+            sessions.join(format!("{session}.json")),
+            serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+    }
+
     fn cmd(&self, verb: &str, extra: &[&str]) -> Command {
+        self.cmd_session(SESSION, verb, extra)
+    }
+
+    fn cmd_session(&self, session: &str, verb: &str, extra: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
         command
             .arg("covenant")
             .arg(verb)
             .args(["--repo", self.root().to_str().unwrap()])
-            .args(["--session", SESSION])
+            .args(["--session", session])
             .args(extra)
             .arg("--json")
             .env(
@@ -235,6 +324,7 @@ impl Fixture {
             .env_remove(DEVICE_KEY_ENV)
             .env("BERTH_BIN", self.tools.path().join("berth"))
             .env("XDG_CONFIG_HOME", self.tools.path().join("config"))
+            .env("XDG_CACHE_HOME", self.tools.path().join("cache-home"))
             .env("EPR_STORE", self.root().join(".eprfs"))
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CLAUDE_SESSION_ID")
@@ -247,7 +337,12 @@ impl Fixture {
     }
 
     fn flow(&self, extra: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_epr"))
+        self.flow_cmd(extra).output().expect("epr flow runs")
+    }
+
+    fn flow_cmd(&self, extra: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
+        command
             .arg("flow")
             .args(extra)
             .env(
@@ -258,22 +353,44 @@ impl Fixture {
             .env_remove(DEVICE_KEY_ENV)
             .env("BERTH_BIN", self.tools.path().join("berth"))
             .env("XDG_CONFIG_HOME", self.tools.path().join("config"))
+            .env("XDG_CACHE_HOME", self.tools.path().join("cache-home"))
             .env("EPR_STORE", self.root().join(".eprfs"))
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CLAUDE_SESSION_ID")
-            .env_remove("ELOHIM_SESSION_ID")
-            .output()
-            .expect("epr flow runs")
+            .env_remove("ELOHIM_SESSION_ID");
+        command
     }
 
     fn json(&self, verb: &str, extra: &[&str]) -> Value {
-        let out = self.run(verb, extra);
+        self.json_session(SESSION, verb, extra)
+    }
+
+    fn json_session(&self, session: &str, verb: &str, extra: &[&str]) -> Value {
+        let out = self
+            .cmd_session(session, verb, extra)
+            .output()
+            .expect("epr runs");
         assert!(
             out.status.success(),
             "epr covenant {verb} {extra:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         serde_json::from_slice(&out.stdout).expect("one JSON object")
+    }
+
+    fn real_json(&self, brit: &Path, session: &str, verb: &str, extra: &[&str]) -> Value {
+        let out = self
+            .cmd_session(session, verb, extra)
+            .env("BRIT_BUILD_REF_BIN", brit)
+            .output()
+            .expect("epr with real Brit runs");
+        assert!(
+            out.status.success(),
+            "real Brit epr covenant {verb}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("real Brit command prints JSON")
     }
 
     fn refusal(&self, verb: &str, extra: &[&str]) -> String {
@@ -930,6 +1047,481 @@ fn grants_carry_orphan_is_reported_and_repaired_once() {
         &["--kind", "grantsCarry", "--commitment-for", clause],
     );
     assert!(why.contains("already has Commitment"), "{why}");
+}
+
+#[test]
+fn grants_carry_rechecks_signed_content_at_record_repair_and_verify() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    for (branch, reason) in [
+        ("refs/heads/*", "refs must omit the refs/ prefix"),
+        ("de?", "refs may use only '*'"),
+    ] {
+        let why = f.refusal(
+            "record",
+            &[
+                "--kind",
+                "grantsCarry",
+                "--party",
+                MATTHEW,
+                "--quote",
+                &format!("content rule {branch}"),
+                "--valid-until",
+                &until,
+                "--project",
+                "eprfs",
+                "--ref",
+                branch,
+            ],
+        );
+        assert!(why.contains(reason), "{branch}: {why}");
+    }
+
+    let recorded = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "repair must recheck signed content",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = recorded["cid"].as_str().unwrap();
+    std::fs::remove_file(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let store = f.tools.path().join("store").join(format!("{SESSION}.json"));
+    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    rows.last_mut().unwrap()["clause"]["payload"]["unexpected"] = json!(true);
+    std::fs::write(&store, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let why = f.refusal(
+        "record",
+        &["--kind", "grantsCarry", "--commitment-for", clause],
+    );
+    assert!(why.contains("unknown field"), "{why}");
+
+    rows.last_mut().unwrap()["clause"]["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("unexpected");
+    rows.last_mut().unwrap()["clause"]["payload"]["refs"] = json!(["dev"]);
+    std::fs::write(&store, serde_json::to_vec(&rows).unwrap()).unwrap();
+
+    let why = f.refusal(
+        "record",
+        &["--kind", "grantsCarry", "--commitment-for", clause],
+    );
+    assert!(why.contains("shared branch"), "{why}");
+    let verified = f.flow(&[
+        "carry",
+        "verify-grant",
+        "--clause",
+        clause,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(!verified.status.success());
+    let report: Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(report["status"], "failed");
+    assert_eq!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["check"] == "clause refs exclude dev and main")
+            .unwrap()["passed"],
+        false
+    );
+}
+
+#[test]
+fn grants_carry_can_be_revoked_from_a_later_session() {
+    const SESSION_B: &str = "later-covenant-session";
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "grant recorded in session A",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = grant["cid"].as_str().unwrap();
+
+    f.stand_session(SESSION_B, MATTHEW);
+    f.json_session(
+        SESSION_B,
+        "record",
+        &[
+            "--kind",
+            "affirmsStewardOfRecord",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "yes, I still stand",
+        ],
+    );
+    f.json_session(
+        SESSION_B,
+        "record",
+        &[
+            "--kind",
+            "revokesClause",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "withdraw the earlier grant",
+            "--revokes",
+            clause,
+        ],
+    );
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        "--clause",
+        clause,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let revocation = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "no revokesClause names the grant clause")
+        .unwrap();
+    assert_eq!(revocation["passed"], false);
+}
+
+#[test]
+fn verify_grant_clause_checks_every_naming_commitment() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "one bad Commitment cannot mask the good one",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = grant["cid"].as_str().unwrap();
+    let records = decode_flow_records(
+        &std::fs::read_to_string(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+    )
+    .unwrap();
+    let valid = records
+        .iter()
+        .find_map(|(_, record)| match record {
+            FlowRecord::Commitment(commitment) => Some(commitment.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let mut planted = valid.clone();
+    planted.provider.0 = ADAM.into();
+    std::fs::remove_file(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let mut store = SidecarFlowStore::open(f.root())
+        .unwrap()
+        .transaction()
+        .unwrap();
+    store.append(FlowRecord::Commitment(planted)).unwrap();
+    store.append(FlowRecord::Commitment(valid)).unwrap();
+    drop(store);
+
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        "--clause",
+        clause,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        !out.status.success(),
+        "the standalone fixture has no session envelope"
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let candidates = report["commitments"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["status"], "failed");
+    let provider = |candidate: &Value| {
+        candidate["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["check"] == "provider matches clause party")
+            .unwrap()["passed"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!provider(&candidates[0]));
+    assert!(provider(&candidates[1]));
+}
+
+#[test]
+fn verify_grant_refuses_non_cid_clause_addresses_before_brit() {
+    let f = Fixture::new();
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        "--clause",
+        "not-a-cid",
+        "--root",
+        f.root().to_str().unwrap(),
+    ]);
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("not a content identifier"), "{error}");
+
+    let why = f.refusal(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--commitment-for",
+            "also-not-a-cid",
+        ],
+    );
+    assert!(why.contains("not a content identifier"), "{why}");
+}
+
+#[test]
+fn verify_grant_refuses_a_non_cid_words_slot_before_brit() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "words must be an address",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    let mut commitment = records
+        .into_iter()
+        .find_map(|(_, record)| match record {
+            FlowRecord::Commitment(commitment) => Some(commitment),
+            _ => None,
+        })
+        .unwrap();
+    commitment
+        .resource_spec
+        .classified_as
+        .retain(|slot| !slot.starts_with("words:"));
+    commitment
+        .resource_spec
+        .classified_as
+        .push("words:not-a-cid".into());
+    std::fs::remove_file(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let planted = FlowRecord::Commitment(commitment);
+    let cid = planted.cid().unwrap().to_string();
+    let mut store = SidecarFlowStore::open(f.root())
+        .unwrap()
+        .transaction()
+        .unwrap();
+    store.append(planted).unwrap();
+    drop(store);
+
+    let out = f
+        .flow_cmd(&[
+            "carry",
+            "verify-grant",
+            &cid,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ])
+        .env(
+            "BRIT_BUILD_REF_BIN",
+            f.tools.path().join("brit-must-not-be-called"),
+        )
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let clause = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "clause exists")
+        .unwrap();
+    assert!(
+        clause["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not a content identifier"),
+        "{report}"
+    );
+}
+
+#[test]
+fn real_brit_grant_requires_this_repositories_signing_key() {
+    let Some(brit) = brit_build_ref() else {
+        eprintln!("SKIP: no real brit-build-ref on BRIT_BUILD_REF_BIN or PATH");
+        return;
+    };
+    // grantsCarry needs brit 0.3.13's cross-session `covenant list --kind`. A device whose installed
+    // brit predates it cannot record a grant at all; say so instead of failing on brit's usage error.
+    let help = std::process::Command::new(&brit)
+        .args(["covenant", "list", "--help"])
+        .output()
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr)
+        })
+        .unwrap_or_default();
+    if !help.contains("--kind") {
+        eprintln!(
+            "SKIP: {} predates brit 0.3.13 (no `covenant list --kind`), so this test did not run; \
+             set BRIT_BUILD_REF_BIN to a build of the pinned elohim/brit, or let this device follow its brit pin",
+            brit.display()
+        );
+        return;
+    }
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.real_json(
+        &brit,
+        SESSION,
+        "record",
+        &[
+            "--kind",
+            "affirmsStewardOfRecord",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "real Brit standing",
+        ],
+    );
+    let until = grant_until(TimeDelta::hours(1));
+    let local = f.real_json(
+        &brit,
+        SESSION,
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "local repository signer",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let key = f.root().join(".git/brit/agent-key");
+    let local_seed = std::fs::read(&key).unwrap();
+    std::fs::write(&key, [93u8; 32]).unwrap();
+    let foreign = f.real_json(
+        &brit,
+        SESSION,
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "foreign repository signer",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    std::fs::write(&key, local_seed).unwrap();
+    // This test isolates Brit's real signer boundary; a minimal device-local envelope supplies
+    // the independent carrier audit facts that are otherwise outside the covenant fixture.
+    f.bind_envelope(SESSION, MATTHEW);
+
+    let verify = |clause: &str| {
+        f.flow_cmd(&[
+            "carry",
+            "verify-grant",
+            "--clause",
+            clause,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ])
+        .env("BRIT_BUILD_REF_BIN", &brit)
+        .output()
+        .unwrap()
+    };
+    let local_out = verify(local["cid"].as_str().unwrap());
+    assert!(
+        local_out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&local_out.stdout),
+        String::from_utf8_lossy(&local_out.stderr)
+    );
+    let foreign_out = verify(foreign["cid"].as_str().unwrap());
+    assert!(!foreign_out.status.success());
+    let report: Value = serde_json::from_slice(&foreign_out.stdout).unwrap();
+    let signer = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "clause is signed by this device's brit key")
+        .unwrap();
+    assert_eq!(signer["passed"], false);
+    assert!(signer["detail"]
+        .as_str()
+        .unwrap()
+        .contains("repositorySigner="));
 }
 
 // ── check ───────────────────────────────────────────────────────────────────────────────────────

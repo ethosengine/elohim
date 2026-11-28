@@ -1,6 +1,7 @@
-use chrono::TimeDelta;
+use chrono::{TimeDelta, Utc};
 
 use super::*;
+use crate::covenant::grant::{GrantRule, GrantValidation};
 
 struct Case {
     commitment: Option<Commitment>,
@@ -10,7 +11,6 @@ struct Case {
     runtime: Result<Option<String>, String>,
     current_device: Result<String, String>,
     revoked: Result<bool, String>,
-    now: DateTime<Utc>,
 }
 
 impl Case {
@@ -26,6 +26,12 @@ impl Case {
             refs: vec!["self/*".into()],
             valid_from,
             valid_until,
+            agent_id: "11".repeat(32),
+            payload: serde_json::json!({
+                "runner": "did:key:zRunner",
+                "projects": ["eprfs", "orchestrator"],
+                "refs": ["self/*"]
+            }),
         };
         let commitment = Commitment {
             action: ReaVerb::Use,
@@ -52,18 +58,20 @@ impl Case {
         Self {
             commitment: Some(commitment),
             words: Some(clause.cid.clone()),
-            clause_status: GrantClauseStatus::Verified(clause),
+            clause_status: GrantClauseStatus::Verified {
+                clause,
+                validation: valid_validation(),
+            },
             envelope: Ok(true),
             runtime: Ok(Some("claude-code".into())),
             current_device: Ok("did:key:zRunner".into()),
             revoked: Ok(false),
-            now: Utc::now(),
         }
     }
 
     fn clause_mut(&mut self) -> &mut GrantClause {
         match &mut self.clause_status {
-            GrantClauseStatus::Verified(clause) => clause,
+            GrantClauseStatus::Verified { clause, .. } => clause,
             _ => panic!("test case must have a verified grant clause"),
         }
     }
@@ -82,8 +90,32 @@ impl Case {
             runtime: self.runtime.clone(),
             current_device: self.current_device.clone(),
             revoked: self.revoked.clone(),
-            now: self.now,
         })
+    }
+
+    fn validation_mut(&mut self) -> &mut GrantValidation {
+        match &mut self.clause_status {
+            GrantClauseStatus::Verified { validation, .. } => validation,
+            _ => panic!("test case must have a verified grant validation"),
+        }
+    }
+}
+
+fn passing(detail: &str) -> GrantRule {
+    GrantRule {
+        passed: true,
+        detail: detail.into(),
+    }
+}
+
+fn valid_validation() -> GrantValidation {
+    GrantValidation {
+        signer: passing("fixture signer matches"),
+        payload: passing("fixture payload matches"),
+        shared_refs: passing("fixture refs are private"),
+        standing: passing("fixture party stands"),
+        validity: passing("fixture validity is bounded"),
+        unexpired: passing("fixture grant is live"),
     }
 }
 
@@ -106,7 +138,62 @@ fn assert_first_failure(case: &Case, expected: &str) {
 
 #[test]
 fn verify_grant_accepts_a_fully_consistent_grant() {
-    assert_verified(&Case::verified());
+    let case = Case::verified();
+    assert_verified(&case);
+    assert_eq!(
+        case.audit()
+            .checks
+            .iter()
+            .map(|check| check.check)
+            .collect::<Vec<_>>(),
+        [
+            "commitment exists",
+            "commitment is carry-grant@1",
+            "words clause is named",
+            "clause exists",
+            "clause verifies",
+            "clause is grantsCarry",
+            "provider matches clause party",
+            "clause session has an envelope on this device",
+            "clause session was moored here as claude-code",
+            "clause runner matches commitment runner",
+            "clause runner is this device",
+            "projects match as sets",
+            "refs match as sets",
+            "validUntil matches",
+            "validity is at most 24 hours after validFrom",
+            "grant has not expired",
+            "no revokesClause names the grant clause",
+            "clause is signed by this device's brit key",
+            "clause payload has Brit grantsCarry shape",
+            "clause refs exclude dev and main",
+            "clause party has standing on this device",
+        ]
+    );
+}
+
+#[test]
+fn verify_grant_accepts_a_generation_two_clause_scope() {
+    let mut case = Case::verified();
+    case.clause_mut().session = "grant-session/generations/2".into();
+    assert_verified(&case);
+}
+
+#[test]
+fn clause_selection_uses_any_verified_commitment_and_reports_every_candidate() {
+    let mut bad = Case::verified();
+    bad.commitment_mut().provider = AgentRef("human:planted".into());
+    let mut bad = bad.audit();
+    bad.commitment = Some("bad-commitment".into());
+    let mut good = Case::verified().audit();
+    good.commitment = Some("good-commitment".into());
+
+    let selected = select_clause_result("clause-cid", vec![bad, good]);
+    assert_eq!(selected.status, "verified");
+    assert_eq!(selected.commitment.as_deref(), Some("good-commitment"));
+    assert_eq!(selected.commitments.len(), 2);
+    assert_eq!(selected.commitments[0].status, "failed");
+    assert_eq!(selected.commitments[1].status, "verified");
 }
 
 #[test]
@@ -228,6 +315,10 @@ fn verify_grant_checks_twenty_four_hour_window() {
     let changed = case.clause_mut().valid_from + TimeDelta::hours(25);
     case.clause_mut().valid_until = changed;
     case.commitment_mut().valid_until = Some(changed.to_rfc3339());
+    case.validation_mut().validity = GrantRule {
+        passed: false,
+        detail: "fixture validity exceeds 24 hours".into(),
+    };
     assert_first_failure(&case, "validity is at most 24 hours after validFrom");
 }
 
@@ -239,6 +330,10 @@ fn verify_grant_checks_expiry() {
     case.clause_mut().valid_until = changed;
     case.commitment_mut().valid_from = Some((changed - TimeDelta::hours(1)).to_rfc3339());
     case.commitment_mut().valid_until = Some(changed.to_rfc3339());
+    case.validation_mut().unexpired = GrantRule {
+        passed: false,
+        detail: "fixture grant expired".into(),
+    };
     assert_first_failure(&case, "grant has not expired");
 }
 
@@ -247,4 +342,44 @@ fn verify_grant_checks_revocation() {
     let mut case = Case::verified();
     case.revoked = Ok(true);
     assert_first_failure(&case, "no revokesClause names the grant clause");
+}
+
+#[test]
+fn verify_grant_checks_repository_signer() {
+    let mut case = Case::verified();
+    case.validation_mut().signer = GrantRule {
+        passed: false,
+        detail: "fixture clause was signed by a foreign key".into(),
+    };
+    assert_first_failure(&case, "clause is signed by this device's brit key");
+}
+
+#[test]
+fn verify_grant_checks_brit_payload_shape() {
+    let mut case = Case::verified();
+    case.validation_mut().payload = GrantRule {
+        passed: false,
+        detail: "fixture ref uses ?".into(),
+    };
+    assert_first_failure(&case, "clause payload has Brit grantsCarry shape");
+}
+
+#[test]
+fn verify_grant_checks_shared_branches() {
+    let mut case = Case::verified();
+    case.validation_mut().shared_refs = GrantRule {
+        passed: false,
+        detail: "fixture ref matches dev".into(),
+    };
+    assert_first_failure(&case, "clause refs exclude dev and main");
+}
+
+#[test]
+fn verify_grant_checks_party_standing() {
+    let mut case = Case::verified();
+    case.validation_mut().standing = GrantRule {
+        passed: false,
+        detail: "fixture party has no standing".into(),
+    };
+    assert_first_failure(&case, "clause party has standing on this device");
 }

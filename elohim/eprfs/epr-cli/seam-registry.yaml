@@ -2674,16 +2674,16 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/tests/support/artifact_requires.rs, testName: requires_refuses_conflicting_documents_as_a_merge_error, kind: integration }
 - name: carry_grant_audit
   kind: pure-decision-predicate
-  sourceLocation: { file: src/flow/carry/grant.rs, modulePath: elohim_epr_cli::flow::carry::grant::audit }
-  summary: "Slice 1a's read-only carrier-grant decision: the named REA Commitment, Brit-verified grantsCarry clause, recording-session envelope and its durable claude-code runtime, current device, coverage sets, validity and absence of revocation must agree. It returns every named check and the first failure; slice 1b may consume this result but does not replace these checks."
+  sourceLocation: { file: src/flow/carry/grant/audit.rs, modulePath: elohim_epr_cli::flow::carry::grant::audit }
+  summary: "Slice 1a's read-only carrier-grant decision: every REA Commitment naming the Brit-verified grantsCarry clause is considered; one must agree with the recording-session envelope and its durable claude-code runtime, current device, repository Brit signer, signed payload rules, coverage sets, standing, validity and absence of revocation. It reports every candidate and every named check; slice 1b may consume this result but does not replace these checks."
   concernIds:
   - { id: C0, status: answered, justification: "Reads the existing local flow log, signed covenant notes and durable session envelope; it creates no second authority record or head." }
-  - { id: C1, status: answered, justification: "Authority is admitted only when one carry-grant@1 Commitment (its state is not read in 1a) and its words clause agree on provider, runner, projects, refs and validity." }
-  - { id: C2, status: answered, justification: "The Commitment names exactly one clause CID; projects and refs compare as sets, so append and declaration order do not elect a winner." }
+  - { id: C1, status: answered, justification: "Authority is admitted only when at least one carry-grant@1 Commitment (its state is not read in 1a) and its words clause agree on provider, runner, projects, refs and validity; a planted earlier candidate cannot mask a later valid one." }
+  - { id: C2, status: answered, justification: "Each Commitment names exactly one parsed clause CID; every Commitment naming the selected clause is audited, and projects and refs compare as sets, so append and declaration order do not elect a winner." }
   - { id: C3, status: answered, justification: "The pure audit is a fixed pass over one Commitment and clause; source acquisition is device-local and bounded by those finite stores." }
   - { id: C4, status: answered, justification: "Absent, unverifiable and unavailable clauses remain distinct inputs; every check has a result and the text form names the first failure." }
-  - { id: C5, status: answered, justification: "Brit verifies the signed clause; the audit independently re-derives every duplicated Commitment field and the current device identity." }
-  - { id: C6a, status: answered, justification: "Seventeen fixed checks plus linear set construction over the one grant's project and ref slots." }
+  - { id: C5, status: answered, justification: "Brit verifies the signed clause; the audit also requires its agentId to equal this repository's Brit signer and independently re-derives every duplicated Commitment field, signed payload rule, standing and current device identity." }
+  - { id: C6a, status: answered, justification: "Twenty-one fixed checks per candidate plus linear set construction over each grant's project and ref slots; candidates are bounded by the finite local flow log." }
   - { id: C6b, status: answered, justification: "The audit is pure and verify-grant decodes the flow log bytes directly; it opens no writer, advances no cache, voids nothing and emits no measure or feedback." }
   - { id: C7, status: n-a, justification: "No route, service advertisement or availability claim." }
   - { id: C8, status: answered, justification: "JSON reports every named check with passed and detail; plain output is verified, orphan, or the first failing check." }
@@ -2700,4 +2700,6 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_claude_code_mooring, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_twenty_four_hour_window, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_revocation, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: clause_selection_uses_any_verified_commitment_and_reports_every_candidate, kind: unit }
   - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: grants_carry_orphan_is_reported_and_repaired_once, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: real_brit_grant_requires_this_repositories_signing_key, kind: integration }
