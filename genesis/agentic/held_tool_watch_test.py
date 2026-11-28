@@ -471,6 +471,8 @@ class CarryFixture(Fixture, NoStateDir):
         self.cargo_holder = None
         self.fetch = 0
         self.computed = self.closure
+        self.governance = {"changed": False, "paths": []}
+        self.governance_reply = None
         self.gate_code = 0
         self.gate_timeout = False
         self.gate_stop = None
@@ -551,6 +553,10 @@ class CarryFixture(Fixture, NoStateDir):
         if "status" in argv and argv[0] == "git":
             return 0, "", ""
         if argv[:3] == ["node", "--input-type=module", "--eval"]:
+            if "siblingGovernanceChange" in argv[3]:
+                if self.governance_reply is not None:
+                    return self.governance_reply
+                return 0, json.dumps(self.governance), ""
             return 0, json.dumps({"key": self.computed, "line": "miss"}), ""
         if argv[:3] == [str(self.head), "flow", "intend"]:
             if "--release-carry" in argv and self.release_failures:
@@ -740,7 +746,9 @@ class CarryTest(CarryFixture):
     def test_closure_recomputation_imports_only_the_runners_orchestrator(self):
         code, _ = self.run_carry()
         self.assertEqual(code, 0)
-        [call] = [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]]
+        [call] = [c for c in self.calls
+                  if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                  and "HELD_TOOL_CARRY_COMMIT" in c["env"]]
         candidate = call["env"]["HELD_TOOL_CARRY_CANDIDATE_ROOT"]
         trusted = call["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"]
         self.assertEqual(trusted, W["REPO_ROOT"])
@@ -753,6 +761,43 @@ class CarryTest(CarryFixture):
         self.assertTrue(Path(call["env"]["HELD_TOOL_CARRY_EXECUTION_ROOT"]).name.startswith("held-tool-closure-"))
         self.assertFalse(str(call["env"]["HELD_TOOL_CARRY_EXECUTION_ROOT"]).startswith(candidate + os.sep))
         self.assertNotEqual(call["env"]["HELD_TOOL_CARRY_CARGO_HOME"], candidate)
+
+    def test_governance_change_is_declined_before_claim_or_gate_by_trusted_code(self):
+        self.governance = {
+            "changed": True,
+            "why": "governance-class change: genesis/orchestrator/gate-runner.mjs",
+            "paths": ["genesis/orchestrator/gate-runner.mjs"],
+        }
+        with mock.patch.dict(os.environ, {"GATE_EVIDENCE": "reuse"}):
+            code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.claims(), [])
+        self.assertEqual(self.gates(), [])
+        self.assertIn("governance change: genesis/orchestrator/gate-runner.mjs", lines[-1])
+        [call] = [c for c in self.calls
+                  if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                  and "siblingGovernanceChange" in c["argv"][3]]
+        self.assertEqual(call["cwd"], W["REPO_ROOT"])
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], W["REPO_ROOT"])
+        self.assertNotEqual(call["env"]["HELD_TOOL_CARRY_CANDIDATE_ROOT"], W["REPO_ROOT"])
+        self.assertNotIn("GATE_EVIDENCE", call["env"])
+        self.assertEqual(call["env"]["GIT_LFS_SKIP_SMUDGE"], "1")
+        self.assertEqual(call["env"]["GIT_ATTR_NOSYSTEM"], "1")
+
+    def test_unreadable_governance_answer_is_declined_before_claim_or_gate(self):
+        self.governance_reply = (0, "not json", "")
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.claims(), [])
+        self.assertEqual(self.gates(), [])
+        self.assertIn("governance read failed: invalid JSON", lines[-1])
+
+    def test_unchanged_governance_proceeds_to_the_next_step_and_gate(self):
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.claims()), 1)
+        self.assertEqual(len(self.gates()), 1)
+        self.assertIn("gate green", lines[-1])
 
     def test_candidate_checkout_disables_hooks_lfs_and_attributes_filters(self):
         code, _ = self.run_carry()
