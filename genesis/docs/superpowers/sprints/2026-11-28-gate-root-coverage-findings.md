@@ -181,6 +181,77 @@ them. That narrowing is a choice for the slice.
 | `.gate-owner` in the cargo slot | the shared slot (`run-local-gate.sh:60-61`) | keep: slot ownership needs it |
 | enrich-sample child | runs the main checkout's code (`gate-runner.mjs:921`) | off on a carried run |
 
+## The integrator's reader on this page (2026-11-28), and what it changes
+
+The reader opened every line reference against dev 469bdb8eb. It found the page accurate on its
+central claims, and corrected five wordings:
+
+- **(a) The verdict's `agentId`.** It comes from the put's stdout via `buildPutIdentity`
+  (`gate-evidence.mjs:1122-1135`). The signer read is `signerIdentity` (`:396-417`).
+- **(b) run-local-gate.sh's sources.** It sources `pool-lib.sh` and `gate-tap.mjs` from `$repo_root`,
+  which is its argument. Its own directory is only a fallback when `gate-tap.mjs` is absent
+  (`run-local-gate.sh:46`).
+- **(c) The changed-file list.** It is built (`justfile:27-35`) only for `target=changed`. The
+  carrier passes a project name, so this does not reach a carried run.
+- **(d) Inherited `GIT_*`.** `gateChildEnv` is also the environment of the rust-style child
+  (`gate-runner.mjs:1506`). The carrier's own environment carries no `GIT_*`, so this bites runs
+  started under pre-push, not carried runs. It is not part of the carried slice.
+- **(e) Re-placing an attestation.** Placing it against another commit is mechanically possible, but
+  the signed body carries `inputs_hash`, which is the closure key. So a re-placed note matches only a
+  commit with the same closure, which is what reuse permits anyway. The lander still matches the
+  commit and `attestationId` against the carrier record; 2b need not do more.
+
+**suiteDecision, traced by the author: it cannot turn a red into a green.** For a suite's named half,
+`suiteDecision` (`suite-inventory.mjs:442-463`) reads the result file the attempt wrote. The status
+comes from the process alone: 0 only when `exit === 0` and there is no signal. A missing or
+mismatched result verdict turns a passing exit red (`:445-447`). Every other check decides only
+whether the pass or red is recorded (`:449-462`): expected against written fields, HEAD moved,
+declared paths changed. The candidate's `suite-reads.json` and `suite-skips.mjs` feed only
+`expected`, so they too affect only recording.
+
+So the written result adds no power beyond the exit status, which the recipe under test controls by
+definition. On this axis a trusted runner is enough. Changing the tests themselves is not a carrier
+hole: it changes the commit, and the key with it.
+
+**Gaps the reader found:**
+
+- **(1)** The suiteDecision point above, now traced.
+- **(2)** The carrier never calls `siblingGovernanceChange`, so `held-tool-watch` does not decline a
+  candidate whose diff touches gate machinery.
+- **(3)** The toolchain pin `RUSTUP_TOOLCHAIN` comes from the candidate's `pool-policy.json` `"*"`
+  entry through `gateChildEnv`.
+- **Two more files for the governance list:** `genesis/agentic/bin/held-tool-watch` and `.ci-ignore`.
+
+**Not gaps (closed).**
+
+- The carrier's `worktree add` runs with `core.hooksPath=/dev/null`, and attributes and LFS disabled
+  (`held-tool-watch:1393-1400`).
+- It runs no `pnpm` and no `just dev prep`.
+- The justfile has `dotenv-load` false, no imports and no top-level backticks.
+- gate-runner imports only node builtins and relative modules.
+
+**Size, corrected.** Not "about a dozen sites in five files", but about ten files and two dozen
+sites, plus the suite inputs. The files are `gate-runner`, `gate-task`, `run-local-gate.sh`, the
+`justfile`, `gate-evidence`, `cargo-affected`, `gate-preflight`, `ci-ignore`, `fleet-roll-guard` and
+`gate-live`. Parameterising the justfile's root collapses its 59 references into one.
+
+**Order (the reader's, adopted by the integrator):**
+
+1. **The carrier-written record.** Trusted carry-watch writes it after the recipe exits. Its fields
+   are the observed exit status, grant, closure, commit, `attestationId`, exec-root commit, and
+   `machinery`, which says `candidate` today. The record's shape is agreed byte for byte with the
+   reader that 2b's `admit-verdict` builds.
+2. **Extend `SIBLING_REUSE_GOVERNANCE_PATHS`, and have the carrier decline a candidate whose diff
+   touches it.** This closes the machinery-edit route now. It is its own commit, and it needs a
+   second-device run before it counts as met. The `justfile` entry takes the narrower form chosen by
+   the integrator: the gate recipes compared as `gate-recipe-key.mjs` reads them from `just --dump`,
+   not the whole file.
+3. **Policy from the trusted root:** `pool-policy.json` including the toolchain pin, `measures.yaml`,
+   and the suite expectations. The cheaper refusal form comes first: the carrier refuses a candidate
+   whose policy differs from the trusted root's.
+
+The runner work of the earlier sections comes after these three.
+
 ## Not checked
 
 - Whether ark's Task child sees the same `GIT_*` scrub as the direct child.
