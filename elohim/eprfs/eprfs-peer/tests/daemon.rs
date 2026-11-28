@@ -2411,22 +2411,34 @@ fn hex(node: iroh::NodeId) -> String {
     node.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The QUIC application code a connection was closed with, once it closes.
-async fn closed_with(connection: &iroh::endpoint::Connection) -> Option<u64> {
+/// Whether a connection the daemon refuses ended as a refusal, and how.
+///
+/// The daemon closes it with `NOT_ADMITTED`. The client can still see a stateless reset in its
+/// place: the daemon forgets a closed connection after three probe timeouts (about 80 ms on
+/// loopback) and answers any later packet for it with a reset, and `closed()` reports the last
+/// terminal error it was given, so a reset that follows the close replaces it. Both mean the
+/// daemon ended the connection; nothing in the product reads the code, and the refusal is proved
+/// on the daemon's side by its count. Any other application code, a timeout of the connection or
+/// of this wait is not a refusal. A reset prints whether a close frame arrived first, which tells
+/// the two orders apart when it is next seen.
+async fn refused(connection: &iroh::endpoint::Connection) -> Result<&'static str, String> {
     match tokio::time::timeout(WITHIN, connection.closed()).await {
-        Ok(iroh::endpoint::ConnectionError::ApplicationClosed(close)) => {
-            Some(close.error_code.into_inner())
+        Ok(iroh::endpoint::ConnectionError::ApplicationClosed(close))
+            if close.error_code.into_inner() == u64::from(eprfs_peer::NOT_ADMITTED) =>
+        {
+            Ok("not admitted")
         }
-        Ok(other) => {
+        Ok(iroh::endpoint::ConnectionError::Reset) => {
+            let stats = connection.stats();
             eprintln!(
-                "closed_with: the connection closed with {other:?}, not an ApplicationClosed"
+                "refused: the connection ended with a reset; close frames received {}, datagrams \
+                 received {}",
+                stats.frame_rx.connection_close, stats.udp_rx.datagrams
             );
-            None
+            Ok("reset")
         }
-        Err(_) => {
-            eprintln!("closed_with: timed out after {WITHIN:?}");
-            None
-        }
+        Ok(other) => Err(format!("the connection closed with {other:?}")),
+        Err(_) => Err(format!("still open after {WITHIN:?}")),
     }
 }
 
@@ -2489,10 +2501,10 @@ async fn a_contested_device_is_disconnected_refused_like_a_stranger_and_counted(
         .expect("roster")
         .append(contest(&a, &bound))
         .expect("contest");
-    assert_eq!(
-        closed_with(&open).await,
-        Some(u64::from(eprfs_peer::NOT_ADMITTED)),
-        "the contested device's open connection is closed as not admitted"
+    let ended = refused(&open).await;
+    assert!(
+        ended.is_ok(),
+        "the contested device's open connection is ended by the daemon: {ended:?}"
     );
 
     // New connections from C are refused exactly as a stranger's (D's): the gossip ALPN closes
@@ -2502,10 +2514,10 @@ async fn a_contested_device_is_disconnected_refused_like_a_stranger_and_counted(
             .connect(addr_a.clone(), iroh_gossip::ALPN)
             .await
             .expect("the handshake completes");
-        assert_eq!(
-            closed_with(&gossip).await,
-            Some(u64::from(eprfs_peer::NOT_ADMITTED)),
-            "{who}'s gossip connection is refused"
+        let ended = refused(&gossip).await;
+        assert!(
+            ended.is_ok(),
+            "{who}'s gossip connection is refused: {ended:?}"
         );
     }
     let ask = |endpoint: iroh::Endpoint| {
