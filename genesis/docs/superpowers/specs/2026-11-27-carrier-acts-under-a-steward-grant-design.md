@@ -431,6 +431,61 @@ Found while planning slice 2b (the integrator, 2026-11-28), and binding on slice
   refuses and the gate runs. The Rust must be the head epr on every lander device before the JS lands, or every
   sibling green is refused there.
 
+## The carrier record: what the trusted carrier writes after the recipe exits
+
+Found while planning slice 2b and settled with the integrator on 2026-11-28; the integrator's derivation, not
+the steward's ruling. The findings behind it are on two pages in `genesis/docs/superpowers/sprints/`
+(2026-11-28 carried-verdict producer seam; 2026-11-28 GATE_ROOT coverage).
+
+**Why the verdict alone admits nothing.** A carried run today executes the candidate's own gate runner in the
+candidate's worktree, and that runner writes the `gate-verdict@1` note and puts the brit attestation, with the
+device user's rights (the brit agent key is a 0600 file that user can read). So a `grant=` slot on a verdict
+is a claim the candidate could have written itself. The lander (2b) therefore admits a granted verdict only
+against a **carrier record**, written by the trusted carrier, and matched field for field.
+
+**The record.** A `dev-landing@1` Cite of kind `carried`, whose resource is the carry claim's Commitment, built
+by the landing module's one event builder (as the carry claim and the grant Cite are), and crossing (`carried`
+is added to `KINDS` and to `berth.channel.crosses`). Its slots, exactly one of each, spelled as the lander's
+`CarrierRecord` parses them (that struct is the one definition; the writer and the lander share it):
+`grant` (absent when the run was under no grant; the lander then refuses), `project`, `closure`, `commit`,
+`attestationId` (absent when no attestation was found; the lander then refuses), `machinery` (`exec-root` or
+`candidate`), `execRootCommit` (required when `exec-root`), `exitStatus`, `exitedAt`.
+
+**How each slot is filled, and from where.** Every value comes from the trusted side:
+
+- `exitStatus` is the exit the carrier observed from its own child process, never one read from a file.
+- `exitedAt` is the carrier's own clock at that exit (RFC3339 UTC). The lander judges the grant as of
+  `exitedAt` and refuses a verdict whose stated `observedAt` is later, so a recorder cannot back-date.
+- `closure` is the key the carrier recomputed with trusted code before the run (held-tool-watch's
+  `recompute_closure`), never the key the candidate's runner printed or put.
+- `attestationId` is read after the exit with this device's brit from the trusted root
+  (`brit-build-ref build get --step <project> --commit <commit>`), never from the candidate's printed line.
+  The attestation is still PUT by the candidate's recorder, so the cid is what the candidate placed; what makes
+  it usable is only that the carrier binds it to the exit it observed and the closure it recomputed.
+- `machinery` says `candidate` until the runner work of the GATE_ROOT page makes a carried run execute the
+  exec root's gate machinery; until then every record is refused, honestly, and nothing is admitted on a promise.
+
+**When it is written.** For every carried run, pass or fail: the lander decides that a run was carried from
+trusted records (a carry claim or a carried record from that device naming the commit and closure force the
+granted path), so a recorder that leaves `env:grant` off a verdict does not escape it. Exactly one record per
+run: any record for the same (grant, project, closure, commit) that says `candidate` or a non-zero exit refuses,
+whatever another says. Later, carry-watch writes no record at all when the grant is expired or revoked at exit.
+
+**A forged recorder.** A verdict claiming success beside a carrier record with a non-zero exit is evidence that
+the recorder lied. The carrier, which saw the exit, writes that as a breach record; the read-only lander only
+refuses. Designed here, not in the first commit.
+
+**What the record is not.** It is a statement by the trusted carrier, written to the same flow log that the
+recipe's user can also append to. It is not a boundary against code running with the device user's rights:
+the recipe could append a forged record of its own while it runs, and the duplicate rule above makes such a
+forgery refuse only when it disagrees with the carrier's own record. The boundary against that code is the
+recipe's execution envelope (an ark Task with real isolation), which does not exist today (`ark task run` gives
+`Isolation::None`); until it does, this record narrows what is admitted and is accountability, not containment.
+
+**Revocation on a sibling.** The lander reads an optional `revoked_at` slot on a crossing grant Cite and refuses
+at or after it. Writing that Cite when the steward revokes, and adding the clause's party to the grant Cite, are
+producer work in the same stack as the record's writer (follow-ups to slice 1b).
+
 ## The live agent that answers for it
 
 His "in communication with a live agent", made checkable (today proved twice that a moored session with a
