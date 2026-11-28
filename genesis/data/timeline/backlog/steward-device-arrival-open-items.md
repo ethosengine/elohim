@@ -3434,7 +3434,7 @@ The stage calls `scripts/ci/storage-quality-gate.sh`, which asks the shared Buil
 The quality-gate helper now reads `CARGO_BUILD_JOBS` from the `elohim-storage` gate project's `run.cargo.env` in `elohim/holochain/build-manifest.json` and passes it as a BuildKit build argument. The storage Dockerfile applies that argument only to its check branch, including the dependency warm and library test compile, leaving release-image cargo behaviour and the doorway gate unchanged. The existing hermetic helper test now checks that the value passed to BuildKit agrees with the manifest.
 
 The next Edge build's storage quality gate has not yet verified that the stage passes with this cap.
-## Row 135 — a binary the store has just staged can be refused as "Text file busy" when another thread forks (OPEN; the number 134 is held by the Edge storage cap's row, on `self/ethosengine-edge-storage-cap` and not yet landed)
+## Row 135 — a binary the store has just staged can be refused as "Text file busy" when another thread forks (cure landed with row 134's cap in one fleet roll; see the delta below)
 
 Seen 2026-11-28 on shem, once in six runs of `epr-cli`'s `device_arrival` tests in one day: `explicit_epr_bin_inside_store_reads_peer_daemon_current` (`tests/device_arrival.rs:607`) panicked at its `store.ingest(...)` with `Refusal { kind: "identity-failed", detail: "…/store/epr/.staging.<pid>.0/epr: Text file busy (os error 26)" }`. The change under test at the time touched none of it.
 
