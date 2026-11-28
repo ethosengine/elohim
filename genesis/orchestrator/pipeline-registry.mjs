@@ -210,6 +210,15 @@ export function pipelineDependencyMap(registry) {
  * @returns {Map<string, {name: string, dir: string, pipeline: string,
  *   steps: string[], inputs: object|null, run: object, manifestPath: string}>}
  */
+/**
+ * The steps a gate project triggers on: those it names, none when it declares only `inputs`, and
+ * every step of its manifest when it declares neither. The one rule the registry, the graph walker
+ * and the governance check share, so they cannot drift.
+ */
+export function gateTriggerSteps(config, content) {
+  return config.steps || (config.inputs ? [] : Object.keys(content.steps));
+}
+
 export function loadGateRegistry(rootDir) {
   const manifests = loadManifests(rootDir);
   const registry = new Map();
@@ -229,7 +238,7 @@ export function loadGateRegistry(rootDir) {
         throw new Error(`Gate project '${name}' escapes the repository: ${config.dir}`);
       }
 
-      const steps = config.steps || (config.inputs ? [] : Object.keys(content.steps));
+      const steps = gateTriggerSteps(config, content);
       for (const step of steps) {
         if (!Object.hasOwn(content.steps, step)) {
           throw new Error(`Gate project '${name}' references unknown step '${step}' in ${path}`);

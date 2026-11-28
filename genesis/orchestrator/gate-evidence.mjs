@@ -36,6 +36,8 @@ import { buildNotesRef, expectedRefusal, heldNotes, noteEpoch, readBuildNote, un
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr } from './device-epr.mjs';
 import { recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
+import { gateTriggerSteps } from './pipeline-registry.mjs';
+import { resolveStep } from './manifest-utils.mjs';
 
 /** The attestation step name a gate PROJECT writes under: one closure per project, not per manifest step. */
 export function attestationStep(project) {
@@ -614,58 +616,87 @@ export function isSiblingGovernancePath(path) {
 }
 
 const MANIFEST_NAME = 'build-manifest.json';
+const isManifestPath = path => path === MANIFEST_NAME || path.endsWith(`/${MANIFEST_NAME}`);
 
-/**
- * What of one manifest decides gate governance at `rev`: its `gate.projects` and the top-level step
- * definitions those projects name (`steps`). `{ manifest: null }` when the file is absent at `rev`,
- * `{ why }` when it cannot be read or parsed.
- */
-function manifestGateView(root, rev, path, spawn) {
-  const blob = gitRead(root, ['rev-parse', '--verify', '--quiet', `${rev}:${path}`], spawn)?.trim();
-  if (!blob) return { manifest: null };
-  const text = gitRead(root, ['cat-file', 'blob', blob], spawn);
-  if (text === null) return { why: `${path} unreadable at ${String(rev).slice(0, 9)}` };
-  try {
-    return { manifest: JSON.parse(text) };
-  } catch {
-    return { why: `${path} is not JSON at ${String(rev).slice(0, 9)}` };
-  }
-}
-
-function gateProjectsOf(manifest) {
-  const projects = manifest?.gate?.projects;
-  return projects && typeof projects === 'object' ? projects : null;
-}
-
-/**
- * Whether a changed manifest changes what its gate projects run or key on: an entry of
- * `gate.projects`, added, removed or edited, or a top-level step definition such an entry names.
- * The rest of the manifest (pipeline, deployment, description) is not governance, so a change to
- * it alone does not refuse reuse. Unreadable or unparsable fails closed.
- */
-function manifestGovernanceChange(root, base, path, spawn) {
-  const before = manifestGateView(root, base, path, spawn);
-  if (before.why) return { changed: true, why: `build-manifest ${before.why}`, paths: [] };
-  const after = manifestGateView(root, 'HEAD', path, spawn);
-  if (after.why) return { changed: true, why: `build-manifest ${after.why}`, paths: [] };
-  if (before.manifest === null && after.manifest === null) {
-    return { changed: true, why: `build-manifest ${path} unreadable at both ends`, paths: [] };
-  }
-  const projectsBefore = gateProjectsOf(before.manifest);
-  const projectsAfter = gateProjectsOf(after.manifest);
-  const stepNames = new Set();
-  for (const projects of [projectsBefore, projectsAfter]) {
-    for (const entry of Object.values(projects || {})) {
-      for (const step of Array.isArray(entry?.steps) ? entry.steps : []) stepNames.add(String(step));
+/** Every build manifest in `rev`'s tree, parsed: `{ manifests }`, or `{ why }` (fail closed). */
+function manifestsAt(root, rev, spawn) {
+  const at = String(rev).slice(0, 9);
+  const names = gitRead(root, ['ls-tree', '-r', '--name-only', rev], spawn);
+  if (names === null) return { why: `manifest list unreadable at ${at}` };
+  const manifests = [];
+  for (const path of names.split('\n').filter(isManifestPath)) {
+    const text = gitRead(root, ['cat-file', 'blob', `${rev}:${path}`], spawn);
+    if (text === null) return { why: `${path} unreadable at ${at}` };
+    try {
+      manifests.push({ path, content: JSON.parse(text) });
+    } catch {
+      return { why: `${path} is not JSON at ${at}` };
     }
   }
-  const view = (manifest, projects) => JSON.stringify(sortedObject({
-    projects,
-    steps: Object.fromEntries([...stepNames].sort().map(name => [name, manifest?.steps?.[name] ?? null])),
-  }));
-  if (view(before.manifest, projectsBefore) === view(after.manifest, projectsAfter)) return { changed: false };
-  const named = `build-manifest gate.projects ${path}`;
-  return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+  return { manifests };
+}
+
+/**
+ * What of the manifests decides which gates run and on what, for one revision: every gate project
+ * entry (by manifest), and every step definition a gate project triggers on (gateTriggerSteps, the
+ * registry's own rule) together with the steps those name in `depends`, one hop, as the graph walker
+ * propagates staleness. A step a gated step depends on but that no manifest defines is recorded as
+ * null, so renaming or removing it (or its pipeline) changes the view.
+ */
+function gateGovernanceView(manifests) {
+  const stepIndex = new Map();
+  for (const { path, content } of manifests) {
+    for (const [name, def] of Object.entries(content?.steps || {})) {
+      stepIndex.set(resolveStep(name, content.pipeline), { manifest: path, def });
+    }
+  }
+  const projects = {};
+  const steps = {};
+  const want = key => { if (!Object.hasOwn(steps, key)) steps[key] = stepIndex.get(key) ?? null; };
+  for (const { path, content } of manifests) {
+    const gate = content?.gate?.projects;
+    if (!gate || typeof gate !== 'object') continue;
+    projects[path] = { pipeline: content.pipeline ?? null, projects: gate };
+    for (const config of Object.values(gate)) {
+      if (!config || typeof config !== 'object') continue;
+      const trigger = content.steps ? gateTriggerSteps(config, content) : (config.steps || []);
+      for (const name of Array.isArray(trigger) ? trigger : []) {
+        const key = resolveStep(String(name), content.pipeline);
+        want(key);
+        const depends = stepIndex.get(key)?.def?.depends;
+        for (const dep of Array.isArray(depends) ? depends : []) want(resolveStep(String(dep), content.pipeline));
+      }
+    }
+  }
+  return { projects, steps };
+}
+
+/**
+ * Whether the manifests change what any gate runs or is selected by, base against HEAD: a gate
+ * project entry added, removed or edited, or a step a gate project triggers on or depends on (one
+ * hop) edited, narrowed, renamed or removed. The rest of a manifest is not governance. Fail closed.
+ */
+function manifestsGovernanceChange(root, base, spawn) {
+  const before = manifestsAt(root, base, spawn);
+  if (before.why) return { changed: true, why: `build-manifest ${before.why}`, paths: [] };
+  const after = manifestsAt(root, 'HEAD', spawn);
+  if (after.why) return { changed: true, why: `build-manifest ${after.why}`, paths: [] };
+  const a = gateGovernanceView(before.manifests);
+  const b = gateGovernanceView(after.manifests);
+  const same = (x, y) => JSON.stringify(sortedObject(x ?? null)) === JSON.stringify(sortedObject(y ?? null));
+  for (const path of [...new Set([...Object.keys(a.projects), ...Object.keys(b.projects)])].sort()) {
+    if (!same(a.projects[path], b.projects[path])) {
+      const named = `build-manifest gate.projects ${path}`;
+      return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+    }
+  }
+  for (const key of [...new Set([...Object.keys(a.steps), ...Object.keys(b.steps)])].sort()) {
+    if (!same(a.steps[key], b.steps[key])) {
+      const named = `build-manifest step ${key}`;
+      return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+    }
+  }
+  return { changed: false };
 }
 
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
@@ -680,9 +711,9 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
   if (paths.length > 0) {
     return { changed: true, why: `governance-class change: ${paths[0]}`, paths };
   }
-  for (const path of changedNames.filter(name => name === MANIFEST_NAME || name.endsWith(`/${MANIFEST_NAME}`))) {
-    const manifest = manifestGovernanceChange(root, base, path, spawn);
-    if (manifest.changed) return manifest;
+  if (changedNames.some(isManifestPath)) {
+    const manifests = manifestsGovernanceChange(root, base, spawn);
+    if (manifests.changed) return manifests;
   }
   if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
 
