@@ -42,7 +42,8 @@ or removed. A tick is a claim that a line is met, and still awaits verification.
 - A **producer** is anything that can report that something went wrong or right: a tool, a hook, a gate, a pipeline, a test suite, a running peer, an app.
 - A **term** is a declared name for one kind of observation, from a closed list the producer ships. brit's `claims.json` calls it a claim id.
 - The **recorder** is the device's private feedback store and the three `epr feedback` verbs that write to it: `capture`, `ingest-genesis` and `record`.
-- The **judge** is the read-only code that gives each term on a device one **reading** (open, cure available, on watch, retired and so on).
+- The **judge** is the read-only code that gives each term on a device one **reading**. There are nine, in the order the judge tries them: `reopened`, `stale-emitter`, `cure-available`, `on-watch`, `retired`, `superseded`, `review-due`, `unrecorded`, `open` (lifecycle spec section 6; `fc4/reading-to-state.json` in the sprint directory).
+- To **drain** a term is to replace its stored records with a count once a release has cured it; the replacing is **compaction**, done by the **retire** command. To **reclaim** is the store deleting a group of records its retention policy lets it delete. None of the four is built.
 - **brit** is this repository's command-line tool for version control. Its feedback work is on brit branch `run-ci/feedback-f1` and has not landed on brit main.
 - The steward's three devices are shem, ethosengine and thinkpad.
 
@@ -118,7 +119,7 @@ Verify: twenty captures of one term in one session leave one record per producer
 
 - [ ] **FB-2 — the device reads the declarations of the producers it runs and gives each term one reading** (serves private-feedback-loop)
 
-State: not built; the shapes are FC-2 and FC-4. On 2026-11-28 the steward, choosing among offered options for what this work's session takes up next, picked "Plan slice FB-2": a plan for this station under the designs' working postures, and no code until he has seen it. The plan is not written yet.
+State: not built; the shapes are FC-2 and FC-4. On 2026-11-28 the steward, choosing among offered options for what this work's session takes up next, picked "Plan slice FB-2": a plan for this station under the designs' working postures, and no code until he has seen it. The plan is not written yet; this work's session (shem session 3d494616) writes it. Until he has seen it the station is not claimable for code.
 
 Verify: an occurrence from a release behind the device's head reads `stale-emitter`; once the store holds a later observation from the head release it reads `cure-available`, if the head's declaration lists the claim in `cures`.
 
@@ -142,13 +143,13 @@ Verify: the scenarios of the story that name "adam" pass in a fixture household.
 
 - [ ] **FB-5 — a release that cites a term lets the device drain that term's records to a citation and a sentence** (serves private-feedback-loop)
 
-State: not built; waits on the steward's ruling on a second version of the retention policy (lifecycle spec section 16, decision 1).
+State: not built; waits on the steward's ruling on a second version of the retention policy (lifecycle spec section 16, decision 1), and does not start before station FC-11 (the store's contract) is met.
 
 Verify: after the curing release lands and a session retires the term, its records are one aggregate, one interpretation and one link, and the dropped count matches.
 
 - [ ] **FB-6 — a term proven gone leaves one note that names the release that fixed it, and a recurrence reopens it** (serves private-feedback-loop)
 
-State: not built; depends on FB-5.
+State: not built; depends on FB-5, and so on station FC-11.
 
 Verify: the note survives a reclaim; a recurrence from the curing release reads `reopened` and names that release.
 
@@ -178,9 +179,9 @@ Verify: a gate red on two pushes and green after a landing reads `cure-available
 
 - [ ] **FC-11 — what the store does for the judge is one executable model with scripted lives, written before its prose: what compaction writes and how it is read back, what the retire command does when an address is already held, and what a note drained twice becomes** (serves private-feedback-loop)
 
-State: ruled, not started. The lifecycle spec says what a unit reads and not all of how a unit is stored: its section 6 closes with that list, and node 10 of its section 7a names the retire command's contract with the store as missing. A reader of the founding slice added one case on 2026-11-28, which nobody has yet run: a capture-gap note drained again after its record was reclaimed is recorded a second time, because the store answers "already held" only while it holds the address. On 2026-11-28 the steward, asked whether the store's contract gets its own design station before any drain is built, picked "Own station, lives first" among offered options: a store-shaped model and scripted lives before any prose, as the judge was designed. This station is that. FB-5 and FB-6 do not start before it is met.
+State: ruled, not started. The lifecycle spec says what a unit reads and not all of how a unit is stored: its section 6 closes with that list, and node 10 of its section 7a names the retire command's contract with the store as missing. A reviewer of the first code of station FB-1 added one case on 2026-11-28, which nobody has yet run: a note that brit leaves when it cannot reach the recorder is turned into a record by `epr feedback drain-spool`; if that note is read again after the store has reclaimed its record, it is recorded a second time, because the store answers "already held" only while it holds the address. On 2026-11-28 the steward, asked whether the store's contract gets its own design station before any drain is built, picked "Own station, lives first" among offered options: a store-shaped model and scripted lives before any prose, as the judge was designed. This station is that. FB-5 and FB-6 do not start before it is met.
 
-Verify: a model of the store beside the judge's, in the orchestrator's suite, with scripted lives that state what the store holds after each act; each case in the spec's closing list of section 6 and node 10 of section 7a is either a life or is named as still undecided; the judge's lives still pass unchanged; and the spec's sections 7 and 7a are rewritten from the lives, not the other way round.
+Verify: a model of the store beside the judge's, in the orchestrator's suite, with scripted lives that state what the store holds after each act; each case in the spec's closing list of section 6 and node 10 of section 7a is either a life or is named as still undecided; the judge's lives still pass unchanged; and every statement in the spec's sections 7 and 7a about what the store holds names the life that shows it.
 
 ## Carried elsewhere
 
