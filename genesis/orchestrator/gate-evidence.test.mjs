@@ -1419,7 +1419,9 @@ test('the sibling governance class is data-driven and fails closed', function si
     'elohim/eprfs/epr-cli/src/peer.rs',
     '.claude/epr-meta/measures.yaml',
   ]) {
+    clearSiblingGovernanceCache();
     const { spawn } = fakeSpawn([
+      [(bin, args) => bin === 'git' && args[0] === 'rev-parse', { status: 0, stdout: 'head\n' }],
       [(bin, args) => bin === 'git' && args[0] === 'merge-base', { status: 0, stdout: 'base\n' }],
       [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: `${path}\n` }],
     ]);
@@ -1428,7 +1430,31 @@ test('the sibling governance class is data-driven and fails closed', function si
     });
   }
   const absent = siblingGovernanceChange({ root: '/repo', env: {}, spawn: () => ({ status: 1, stdout: '' }) });
-  assert.deepEqual(absent, { changed: true, why: 'integration merge base unavailable' });
+  assert.deepEqual(absent, { changed: true, why: 'HEAD unresolvable' });
+  const noBase = siblingGovernanceChange({ root: '/repo', env: {}, spawn: (bin, args) => (args[0] === 'rev-parse'
+    ? { status: 0, stdout: 'head\n' } : { status: 1, stdout: '' }) });
+  assert.deepEqual(noBase, { changed: true, why: 'integration merge base unavailable' });
+});
+
+test('HEAD moving inside one process is read at its new commit, not from a cache of the old one', t => {
+  clearSiblingGovernanceCache();
+  // Commit A edits only a non-gate recipe; commit B, on top, edits a gate recipe. One process asks
+  // after each: the second answer must see B.
+  const root = justfileGovernanceRepo(t,
+    `${JUST_GATE}\n_gate-a:\n    @echo before\nhelper:\n    @echo before\n`,
+    `${JUST_GATE}\n_gate-a:\n    @echo before\nhelper:\n    @echo after\n`);
+  assert.deepEqual(siblingGovernanceChange({ root }), { changed: false, paths: [] });
+  writeFileSync(join(root, 'justfile'), `${JUST_GATE}\n_gate-a:\n    @echo after\nhelper:\n    @echo after\n`);
+  for (const args of [['add', 'justfile'], ['commit', '-q', '-m', 'B']]) {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  assert.deepEqual(siblingGovernanceChange({ root }), {
+    changed: true,
+    why: 'governance-class change: justfile recipe _gate-a',
+    paths: ['justfile recipe _gate-a'],
+  });
+  clearSiblingGovernanceCache();
 });
 
 test('a repeated governance question for the same HEAD and base reads git twice, not again in full', () => {
@@ -1445,7 +1471,7 @@ test('a repeated governance question for the same HEAD and base reads git twice,
   const firstCalls = calls.length;
   const second = siblingGovernanceChange({ root: '/memo-repo', spawn });
   assert.deepEqual(second, first);
-  assert.deepEqual(calls.slice(firstCalls), ['merge-base', 'rev-parse'], 'only HEAD and the base are re-read');
+  assert.deepEqual(calls.slice(firstCalls), ['rev-parse', 'merge-base'], 'only HEAD and the base are re-read');
   // A fail-closed answer is not kept: a later ask may read what this one could not.
   clearSiblingGovernanceCache();
   const failing = (bin, args) => (args[0] === 'merge-base' ? { status: 0, stdout: 'base\n' }

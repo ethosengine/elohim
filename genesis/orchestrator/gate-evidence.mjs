@@ -676,10 +676,10 @@ function gateGovernanceView(manifests) {
  * project entry added, removed or edited, or a step a gate project triggers on or depends on (one
  * hop) edited, narrowed, renamed or removed. The rest of a manifest is not governance. Fail closed.
  */
-function manifestsGovernanceChange(root, base, spawn) {
+function manifestsGovernanceChange(root, base, head, spawn) {
   const before = manifestsAt(root, base, spawn);
   if (before.why) return { changed: true, why: `build-manifest ${before.why}`, paths: [] };
-  const after = manifestsAt(root, 'HEAD', spawn);
+  const after = manifestsAt(root, head, spawn);
   if (after.why) return { changed: true, why: `build-manifest ${after.why}`, paths: [] };
   const a = gateGovernanceView(before.manifests);
   const b = gateGovernanceView(after.manifests);
@@ -712,21 +712,23 @@ export function clearSiblingGovernanceCache() {
 
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
 export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync }) {
-  let base = gitRead(root, ['merge-base', 'HEAD', 'origin/dev'], spawn)?.trim();
-  if (!base) base = gitRead(root, ['merge-base', 'HEAD', 'dev'], spawn)?.trim();
-  if (!base) return { changed: true, why: 'integration merge base unavailable' };
-  // The memo only saves work: when HEAD cannot be named, the question is answered uncached.
+  // HEAD is named once, as a commit, and that commit is what every read below uses. The symbolic
+  // name would let a per-process cache (gate-recipe-key's memoRead keys its reads on the literal
+  // revision) answer for a HEAD that has since moved.
   const head = gitRead(root, ['rev-parse', '--verify', 'HEAD^{commit}'], spawn)?.trim();
-  if (!head) return governanceChangeAt({ root, base, env, spawn });
+  if (!head) return { changed: true, why: 'HEAD unresolvable' };
+  let base = gitRead(root, ['merge-base', head, 'origin/dev'], spawn)?.trim();
+  if (!base) base = gitRead(root, ['merge-base', head, 'dev'], spawn)?.trim();
+  if (!base) return { changed: true, why: 'integration merge base unavailable' };
   const key = `${resolve(root)}\0${head}\0${base}`;
   if (governanceAnswers.has(key)) return governanceAnswers.get(key);
-  const answer = governanceChangeAt({ root, base, env, spawn });
+  const answer = governanceChangeAt({ root, base, head, env, spawn });
   if (!answer.changed || answer.paths?.length) governanceAnswers.set(key, answer);
   return answer;
 }
 
-function governanceChangeAt({ root, base, env, spawn }) {
-  const names = gitRead(root, ['diff', '--name-only', base, 'HEAD'], spawn);
+function governanceChangeAt({ root, base, head, env, spawn }) {
+  const names = gitRead(root, ['diff', '--name-only', base, head], spawn);
   if (names === null) return { changed: true, why: 'governance diff unavailable' };
   const changedNames = names.split('\n').filter(Boolean);
   const paths = changedNames.filter(isSiblingGovernancePath);
@@ -734,7 +736,7 @@ function governanceChangeAt({ root, base, env, spawn }) {
     return { changed: true, why: `governance-class change: ${paths[0]}`, paths };
   }
   if (changedNames.some(isManifestPath)) {
-    const manifests = manifestsGovernanceChange(root, base, spawn);
+    const manifests = manifestsGovernanceChange(root, base, head, spawn);
     if (manifests.changed) return manifests;
   }
   if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
@@ -743,7 +745,7 @@ function governanceChangeAt({ root, base, env, spawn }) {
   if (beforeNames.why) {
     return { changed: true, why: `justfile recipes unavailable at ${base.slice(0, 9)}: ${beforeNames.why}`, paths: [] };
   }
-  const afterNames = recipeNamesAt(root, 'HEAD', { env, spawn });
+  const afterNames = recipeNamesAt(root, head, { env, spawn });
   if (afterNames.why) {
     return { changed: true, why: `justfile recipes unavailable at HEAD: ${afterNames.why}`, paths: [] };
   }
@@ -761,7 +763,7 @@ function governanceChangeAt({ root, base, env, spawn }) {
     if (oldClosure.why) {
       return { changed: true, why: `${named} closure unavailable at ${base.slice(0, 9)}: ${oldClosure.why}`, paths: [] };
     }
-    const newClosure = recipeClosureAt(root, 'HEAD', recipe, { env, spawn });
+    const newClosure = recipeClosureAt(root, head, recipe, { env, spawn });
     if (newClosure.why) {
       return { changed: true, why: `${named} closure unavailable at HEAD: ${newClosure.why}`, paths: [] };
     }
