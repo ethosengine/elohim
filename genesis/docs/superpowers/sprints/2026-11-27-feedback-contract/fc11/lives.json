@@ -3462,6 +3462,95 @@
    "kind": "occurrence",
    "source": {
     "producer": "brit",
+    "run": "tied-beside",
+    "item": "claim failed brit:1"
+   },
+   "observed_at": 1,
+   "participant": "alice",
+   "subject": "claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "brit:1"
+   }
+  },
+  "d351": {
+   "records": [
+    {
+     "$": "d50"
+    },
+    {
+     "$": "d59"
+    },
+    {
+     "policy": "fixture@1",
+     "record": {
+      "$": "d350"
+     },
+     "automatic": true,
+     "protected": false,
+     "bytes": 10,
+     "address": {
+      "$": "d354"
+     }
+    }
+   ],
+   "links": {
+    "$": "d63"
+   },
+   "receipts": [],
+   "spool": {},
+   "clock": 0,
+   "aggregates": [],
+   "interpretations": [],
+   "releaseLinks": [],
+   "notes": [],
+   "addresses": [
+    {
+     "$": "d51"
+    },
+    {
+     "$": "d60"
+    },
+    {
+     "$": "d354"
+    }
+   ],
+   "count": 3
+  },
+  "d354": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "brit:1"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 1,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "claim failed brit:1",
+      "producer": "brit",
+      "run": "tied-beside"
+     },
+     "subject": "claim"
+    },
+    true,
+    null
+   ]
+  },
+  "d358": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
     "run": "session-b",
     "item": "claim failed brit:1"
    },
@@ -3477,7 +3566,7 @@
     "emitter": "brit:1"
    }
   },
-  "d351": {
+  "d359": {
    "@address": [
     "fixture@1",
     {
@@ -3503,7 +3592,7 @@
     null
    ]
   },
-  "d354": [
+  "d362": [
    {
     "$": "d283"
    },
@@ -3512,7 +3601,7 @@
      "producer": "brit",
      "run": "compacted",
      "item": {
-      "$": "d357"
+      "$": "d365"
      }
     },
     "subject": "claim",
@@ -3531,7 +3620,7 @@
     "protected": false
    }
   ],
-  "d357": {
+  "d365": {
    "@compacted": [
     "claim",
     "failed",
@@ -3541,13 +3630,13 @@
     {
      "@address": [
       {
-       "$": "d351"
+       "$": "d359"
       }
      ]
     }
    ]
   },
-  "d361": {
+  "d369": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -3566,24 +3655,24 @@
     "emitter": "brit:1"
    }
   },
-  "d362": [
+  "d370": [
    {
-    "$": "d363"
+    "$": "d371"
    }
   ],
-  "d363": {
+  "d371": {
    "policy": "fixture@1",
    "record": {
-    "$": "d361"
+    "$": "d369"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d364"
+    "$": "d372"
    }
   },
-  "d364": {
+  "d372": {
    "@address": [
     "fixture@1",
     {
@@ -3609,12 +3698,12 @@
     null
    ]
   },
-  "d367": [
+  "d375": [
    {
-    "$": "d364"
+    "$": "d372"
    }
   ],
-  "d368": {
+  "d376": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -3633,19 +3722,19 @@
     "emitter": "brit:1"
    }
   },
-  "d369": {
+  "d377": {
    "policy": "fixture@1",
    "record": {
-    "$": "d368"
+    "$": "d376"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d370"
+    "$": "d378"
    }
   },
-  "d370": {
+  "d378": {
    "@address": [
     "fixture@1",
     {
@@ -3671,7 +3760,7 @@
     null
    ]
   },
-  "d373": {
+  "d381": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -3690,27 +3779,27 @@
     "emitter": "brit:1"
    }
   },
-  "d374": [
+  "d382": [
    {
-    "$": "d363"
+    "$": "d371"
    },
    {
-    "$": "d369"
+    "$": "d377"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d373"
+     "$": "d381"
     },
     "automatic": true,
     "protected": false,
     "bytes": 10,
     "address": {
-     "$": "d376"
+     "$": "d384"
     }
    }
   ],
-  "d376": {
+  "d384": {
    "@address": [
     "fixture@1",
     {
@@ -3736,18 +3825,18 @@
     null
    ]
   },
-  "d379": [
+  "d387": [
    {
-    "$": "d364"
+    "$": "d372"
    },
    {
-    "$": "d370"
+    "$": "d378"
    },
    {
-    "$": "d376"
+    "$": "d384"
    }
   ],
-  "d380": [
+  "d388": [
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
    },
@@ -3794,12 +3883,12 @@
    "quote": "- **From cured to archival.** When the judge reads `retired`, the retire command writes, for each aggregate, the store's existing recovery link to the earliest `passed` occurrence of the claim by that aggregate's participant in a session after the retire that made the unit's current cure current, dated at that occurrence's time. Then it appends the note. The aggregates, the interpretation and the links are not kept on purpose: until a recovery link exists retention cannot select them, and once it does they are a resolved group past its 30 days, which ordinary retention reclaims. That holds only while no record of the group names an address the store does not hold (section 5.2). What address the release link's `evidence` carries is not designed, and neither is who the interpretation and the link name as author and observer or what time they carry: the store's model registers both as `compaction-evidence-identity`. The cure's sentence and citation are not copied into the note, because the release's own `cures` list keeps them and the note names the release. An aggregate whose participant has not seen the claim pass keeps the claim on watch; a person may rule on it.",
    "section": "7"
   },
-  "d381": [
+  "d389": [
    {
-    "$": "d382"
+    "$": "d390"
    }
   ],
-  "d382": {
+  "d390": {
    "source": {
     "$": "d255"
    },
@@ -3819,9 +3908,9 @@
    },
    "protected": true
   },
-  "d384": {
+  "d392": {
    "records": {
-    "$": "d362"
+    "$": "d370"
    },
    "links": [],
    "receipts": [],
@@ -3838,16 +3927,16 @@
    },
    "notes": [],
    "addresses": {
-    "$": "d367"
+    "$": "d375"
    },
    "count": 1
   },
-  "d385": [
+  "d393": [
    {
     "$": "generation.rs:406"
    }
   ],
-  "d386": {
+  "d394": {
    "kind": "occurrence",
    "source": {
     "producer": "human",
@@ -3866,21 +3955,21 @@
     "emitter": "brit:1"
    }
   },
-  "d387": [
+  "d395": [
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d386"
+     "$": "d394"
     },
     "automatic": true,
     "protected": false,
     "bytes": 10,
     "address": {
-     "$": "d389"
+     "$": "d397"
     }
    }
   ],
-  "d389": {
+  "d397": {
    "@address": [
     "fixture@1",
     {
@@ -3906,12 +3995,12 @@
     null
    ]
   },
-  "d392": [
+  "d400": [
    {
-    "$": "d389"
+    "$": "d397"
    }
   ],
-  "d393": {
+  "d401": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -3930,21 +4019,21 @@
     "emitter": "brit:1"
    }
   },
-  "d394": [
+  "d402": [
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d393"
+     "$": "d401"
     },
     "automatic": true,
     "protected": false,
     "bytes": 10,
     "address": {
-     "$": "d396"
+     "$": "d404"
     }
    }
   ],
-  "d396": {
+  "d404": {
    "@address": [
     "fixture@1",
     {
@@ -3970,12 +4059,12 @@
     null
    ]
   },
-  "d399": [
+  "d407": [
    {
-    "$": "d396"
+    "$": "d404"
    }
   ],
-  "d400": {
+  "d408": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d90"
@@ -3988,7 +4077,7 @@
    "outcome": "passed",
    "at": 2
   },
-  "d401": {
+  "d409": {
    "records": [
     {
      "$": "d89"
@@ -3997,11 +4086,11 @@
      "$": "d98"
     },
     {
-     "$": "d403"
+     "$": "d411"
     }
    ],
    "links": {
-    "$": "d404"
+    "$": "d412"
    },
    "receipts": [],
    "spool": {},
@@ -4015,10 +4104,10 @@
    },
    "count": 3
   },
-  "d403": {
+  "d411": {
    "policy": "fixture@1",
    "record": {
-    "$": "d400"
+    "$": "d408"
    },
    "automatic": false,
    "protected": false,
@@ -4030,12 +4119,12 @@
     "$": "d108"
    }
   },
-  "d404": [
+  "d412": [
    {
-    "$": "d405"
+    "$": "d413"
    }
   ],
-  "d405": {
+  "d413": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d90"
@@ -4051,7 +4140,7 @@
     "$": "d108"
    }
   },
-  "d406": {
+  "d414": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4070,7 +4159,7 @@
     "emitter": "brit:1"
    }
   },
-  "d407": [
+  "d415": [
    {
     "$": "d89"
    },
@@ -4078,12 +4167,12 @@
     "$": "d98"
    },
    {
-    "$": "d403"
+    "$": "d411"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d406"
+     "$": "d414"
     },
     "automatic": true,
     "protected": false,
@@ -4092,11 +4181,11 @@
      "$": "d93"
     },
     "address": {
-     "$": "d409"
+     "$": "d417"
     }
    }
   ],
-  "d409": {
+  "d417": {
    "@address": [
     "fixture@1",
     {
@@ -4122,7 +4211,7 @@
     null
    ]
   },
-  "d412": [
+  "d420": [
    {
     "$": "d90"
    },
@@ -4133,10 +4222,10 @@
     "$": "d108"
    },
    {
-    "$": "d409"
+    "$": "d417"
    }
   ],
-  "d413": {
+  "d421": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4155,75 +4244,11 @@
     "emitter": "brit:1"
    }
   },
-  "d414": [
-   {
-    "policy": "fixture@1",
-    "record": {
-     "$": "d413"
-    },
-    "automatic": true,
-    "protected": false,
-    "bytes": 10,
-    "address": {
-     "$": "d416"
-    }
-   }
-  ],
-  "d416": {
-   "@address": [
-    "fixture@1",
-    {
-     "count": 1,
-     "detail": {
-      "emitter": "brit:1"
-     },
-     "duration_ms": null,
-     "impact": null,
-     "kind": "occurrence",
-     "message": null,
-     "observed_at": 0,
-     "outcome": "passed",
-     "participant": "alice",
-     "source": {
-      "item": "claim passed brit:1",
-      "producer": "brit",
-      "run": "flow-reference-holds"
-     },
-     "subject": "claim"
-    },
-    true,
-    null
-   ]
-  },
-  "d419": [
-   {
-    "$": "d416"
-   }
-  ],
-  "d420": {
-   "kind": "occurrence",
-   "source": {
-    "producer": "brit",
-    "run": "incoming-reference-holds",
-    "item": "claim passed brit:1"
-   },
-   "observed_at": 0,
-   "participant": "alice",
-   "subject": "claim",
-   "outcome": "passed",
-   "count": 1,
-   "duration_ms": null,
-   "impact": null,
-   "message": null,
-   "detail": {
-    "emitter": "brit:1"
-   }
-  },
   "d422": [
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d420"
+     "$": "d421"
     },
     "automatic": true,
     "protected": false,
@@ -4251,6 +4276,70 @@
      "source": {
       "item": "claim passed brit:1",
       "producer": "brit",
+      "run": "flow-reference-holds"
+     },
+     "subject": "claim"
+    },
+    true,
+    null
+   ]
+  },
+  "d427": [
+   {
+    "$": "d424"
+   }
+  ],
+  "d428": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "incoming-reference-holds",
+    "item": "claim passed brit:1"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "claim",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "brit:1"
+   }
+  },
+  "d430": [
+   {
+    "policy": "fixture@1",
+    "record": {
+     "$": "d428"
+    },
+    "automatic": true,
+    "protected": false,
+    "bytes": 10,
+    "address": {
+     "$": "d432"
+    }
+   }
+  ],
+  "d432": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "brit:1"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "claim passed brit:1",
+      "producer": "brit",
       "run": "incoming-reference-holds"
      },
      "subject": "claim"
@@ -4259,12 +4348,12 @@
     null
    ]
   },
-  "d428": [
+  "d436": [
    {
-    "$": "d424"
+    "$": "d432"
    }
   ],
-  "d429": [
+  "d437": [
    {
     "$": "d90"
    },
@@ -4273,7 +4362,7 @@
    },
    "address:not-held"
   ],
-  "d430": [
+  "d438": [
    {
     "$": "d89"
    },
@@ -4283,20 +4372,20 @@
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d400"
+     "$": "d408"
     },
     "automatic": false,
     "protected": false,
     "bytes": 10,
     "refs": {
-     "$": "d429"
+     "$": "d437"
     },
     "address": {
      "$": "d108"
     }
    }
   ],
-  "d432": {
+  "d440": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4315,10 +4404,10 @@
     "emitter": "brit:1"
    }
   },
-  "d433": {
+  "d441": {
    "records": [
     {
-     "$": "d435"
+     "$": "d443"
     }
    ],
    "links": [],
@@ -4330,23 +4419,23 @@
    "releaseLinks": [],
    "notes": [],
    "addresses": {
-    "$": "d439"
+    "$": "d447"
    },
    "count": 1
   },
-  "d435": {
+  "d443": {
    "policy": "fixture@1",
    "record": {
-    "$": "d432"
+    "$": "d440"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d436"
+    "$": "d444"
    }
   },
-  "d436": {
+  "d444": {
    "@address": [
     "fixture@1",
     {
@@ -4372,63 +4461,63 @@
     null
    ]
   },
-  "d439": [
+  "d447": [
    {
-    "$": "d436"
+    "$": "d444"
    }
   ],
-  "d440": {
+  "d448": {
    "kind": "evidence-link",
    "occurrence": {
-    "$": "d436"
+    "$": "d444"
    },
    "evidence": {
-    "$": "d436"
+    "$": "d444"
    },
    "relation": "routine-success",
    "observer": "alice",
    "outcome": "passed",
    "at": 100
   },
-  "d441": [
+  "d449": [
    {
     "path": "elohim/epr-rea/src/feedback_store.rs",
     "line": 223,
     "quote": "if *relation == Relation::RoutineSuccess"
    }
   ],
-  "d442": [
+  "d450": [
    {
-    "$": "d435"
+    "$": "d443"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d440"
+     "$": "d448"
     },
     "automatic": false,
     "protected": false,
     "bytes": 10,
     "refs": {
-     "$": "d439"
+     "$": "d447"
     },
     "address": {
-     "$": "d444"
+     "$": "d452"
     }
    }
   ],
-  "d444": {
+  "d452": {
    "@address": [
     "fixture@1",
     {
      "at": 100,
      "evidence": {
-      "$": "d436"
+      "$": "d444"
      },
      "kind": "evidence-link",
      "observer": "alice",
      "occurrence": {
-      "$": "d436"
+      "$": "d444"
      },
      "outcome": "passed",
      "relation": "routine-success"
@@ -4437,30 +4526,30 @@
     null
    ]
   },
-  "d447": [
+  "d455": [
    {
     "kind": "evidence-link",
     "occurrence": {
-     "$": "d436"
+     "$": "d444"
     },
     "evidence": {
-     "$": "d436"
+     "$": "d444"
     },
     "relation": "routine-success",
     "observer": "alice",
     "outcome": "passed",
     "at": 100,
     "address": {
-     "$": "d444"
+     "$": "d452"
     }
    }
   ],
-  "d449": [
-   {
-    "$": "d436"
-   },
+  "d457": [
    {
     "$": "d444"
+   },
+   {
+    "$": "d452"
    }
   ],
   "retention.rs:147": {
@@ -4468,7 +4557,7 @@
    "line": 147,
    "quote": "relation: Relation::RoutineSuccess,\n                    at,\n                    ..\n                } => {\n                    protected |= time(at, now).is_none();"
   },
-  "d450": {
+  "d458": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4487,19 +4576,19 @@
     "emitter": "brit:1"
    }
   },
-  "d451": {
+  "d459": {
    "policy": "fixture@1",
    "record": {
-    "$": "d450"
+    "$": "d458"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d452"
+    "$": "d460"
    }
   },
-  "d452": {
+  "d460": {
    "@address": [
     "fixture@1",
     {
@@ -4525,7 +4614,7 @@
     null
    ]
   },
-  "d455": {
+  "d463": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4544,19 +4633,19 @@
     "emitter": "brit:1"
    }
   },
-  "d456": {
+  "d464": {
    "policy": "fixture@1",
    "record": {
-    "$": "d455"
+    "$": "d463"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d457"
+    "$": "d465"
    }
   },
-  "d457": {
+  "d465": {
    "@address": [
     "fixture@1",
     {
@@ -4582,33 +4671,33 @@
     null
    ]
   },
-  "d460": [
+  "d468": [
    {
-    "$": "d452"
+    "$": "d460"
    },
    {
-    "$": "d457"
+    "$": "d465"
    }
   ],
-  "d461": [
+  "d469": [
    {
-    "$": "d457"
+    "$": "d465"
    }
   ],
-  "d462": {
+  "d470": {
    "kind": "commitment-link",
    "occurrence": {
     "$": "d90"
    },
    "commitment": "commitment:external"
   },
-  "d463": [
+  "d471": [
    {
     "$": "d90"
    },
    "commitment:external"
   ],
-  "d464": [
+  "d472": [
    {
     "$": "d89"
    },
@@ -4616,25 +4705,25 @@
     "$": "d98"
    },
    {
-    "$": "d403"
+    "$": "d411"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d462"
+     "$": "d470"
     },
     "automatic": false,
     "protected": false,
     "bytes": 10,
     "refs": {
-     "$": "d463"
+     "$": "d471"
     },
     "address": {
-     "$": "d466"
+     "$": "d474"
     }
    }
   ],
-  "d466": {
+  "d474": {
    "@address": [
     "fixture@1",
     {
@@ -4648,9 +4737,9 @@
     null
    ]
   },
-  "d469": [
+  "d477": [
    {
-    "$": "d405"
+    "$": "d413"
    },
    {
     "kind": "commitment-link",
@@ -4659,11 +4748,11 @@
     },
     "commitment": "commitment:external",
     "address": {
-     "$": "d466"
+     "$": "d474"
     }
    }
   ],
-  "d471": [
+  "d479": [
    {
     "$": "d90"
    },
@@ -4674,10 +4763,10 @@
     "$": "d108"
    },
    {
-    "$": "d466"
+    "$": "d474"
    }
   ],
-  "d472": {
+  "d480": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4696,10 +4785,10 @@
     "emitter": "brit:1"
    }
   },
-  "d473": {
+  "d481": {
    "records": [
     {
-     "$": "d475"
+     "$": "d483"
     }
    ],
    "links": [],
@@ -4712,24 +4801,24 @@
    "notes": [],
    "addresses": [
     {
-     "$": "d476"
+     "$": "d484"
     }
    ],
    "count": 1
   },
-  "d475": {
+  "d483": {
    "policy": "fixture@1",
    "record": {
-    "$": "d472"
+    "$": "d480"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d476"
+    "$": "d484"
    }
   },
-  "d476": {
+  "d484": {
    "@address": [
     "fixture@1",
     {
@@ -4755,7 +4844,7 @@
     null
    ]
   },
-  "d480": {
+  "d488": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4774,21 +4863,21 @@
     "emitter": "brit:1"
    }
   },
-  "d481": {
+  "d489": {
    "records": [
     {
-     "$": "d475"
+     "$": "d483"
     },
     {
      "policy": "fixture@1",
      "record": {
-      "$": "d480"
+      "$": "d488"
      },
      "automatic": true,
      "protected": false,
      "bytes": 10,
      "address": {
-      "$": "d484"
+      "$": "d492"
      }
     }
    ],
@@ -4801,11 +4890,11 @@
    "releaseLinks": [],
    "notes": [],
    "addresses": {
-    "$": "d487"
+    "$": "d495"
    },
    "count": 2
   },
-  "d484": {
+  "d492": {
    "@address": [
     "fixture@1",
     {
@@ -4831,15 +4920,15 @@
     null
    ]
   },
-  "d487": [
-   {
-    "$": "d476"
-   },
+  "d495": [
    {
     "$": "d484"
+   },
+   {
+    "$": "d492"
    }
   ],
-  "d488": {
+  "d496": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4858,19 +4947,19 @@
     "emitter": "brit:1"
    }
   },
-  "d489": {
+  "d497": {
    "policy": "fixture@1",
    "record": {
-    "$": "d488"
+    "$": "d496"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d490"
+    "$": "d498"
    }
   },
-  "d490": {
+  "d498": {
    "@address": [
     "fixture@1",
     {
@@ -4896,39 +4985,39 @@
     null
    ]
   },
-  "d493": [
+  "d501": [
    {
-    "$": "d476"
+    "$": "d484"
    },
    {
-    "$": "d490"
+    "$": "d498"
    }
   ],
-  "d494": {
+  "d502": {
    "kind": "evidence-link",
    "occurrence": {
-    "$": "d476"
+    "$": "d484"
    },
    "evidence": {
-    "$": "d490"
+    "$": "d498"
    },
    "relation": "experienced-recovery",
    "observer": "alice",
    "outcome": "passed",
    "at": 2
   },
-  "d495": {
+  "d503": {
    "@address": [
     "fixture@1",
     {
      "at": 2,
      "evidence": {
-      "$": "d490"
+      "$": "d498"
      },
      "kind": "evidence-link",
      "observer": "alice",
      "occurrence": {
-      "$": "d476"
+      "$": "d484"
      },
      "outcome": "passed",
      "relation": "experienced-recovery"
@@ -4937,31 +5026,31 @@
     null
    ]
   },
-  "d498": {
+  "d506": {
    "kind": "evidence-link",
    "occurrence": {
-    "$": "d436"
+    "$": "d444"
    },
    "evidence": {
-    "$": "d436"
+    "$": "d444"
    },
    "relation": "routine-success",
    "observer": "alice",
    "outcome": "passed",
    "at": 89
   },
-  "d499": {
+  "d507": {
    "@address": [
     "fixture@1",
     {
      "at": 89,
      "evidence": {
-      "$": "d436"
+      "$": "d444"
      },
      "kind": "evidence-link",
      "observer": "alice",
      "occurrence": {
-      "$": "d436"
+      "$": "d444"
      },
      "outcome": "passed",
      "relation": "routine-success"
@@ -4970,15 +5059,15 @@
     null
    ]
   },
-  "d502": [
+  "d510": [
    {
-    "$": "d436"
+    "$": "d444"
    },
    {
-    "$": "d499"
+    "$": "d507"
    }
   ],
-  "d503": [
+  "d511": [
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    },
@@ -5034,7 +5123,7 @@
     "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure."
    }
   ],
-  "d504": {
+  "d512": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5053,18 +5142,18 @@
     "emitter": "brit:1"
    }
   },
-  "d505": {
+  "d513": {
    "records": [
     {
      "policy": "fixture@1",
      "record": {
-      "$": "d504"
+      "$": "d512"
      },
      "automatic": true,
      "protected": false,
      "bytes": 23,
      "address": {
-      "$": "d508"
+      "$": "d516"
      }
     }
    ],
@@ -5083,11 +5172,11 @@
    },
    "notes": [],
    "addresses": {
-    "$": "d511"
+    "$": "d519"
    },
    "count": 1
   },
-  "d508": {
+  "d516": {
    "@address": [
     "fixture@1",
     {
@@ -5113,19 +5202,19 @@
     null
    ]
   },
-  "d511": [
+  "d519": [
    {
-    "$": "d508"
+    "$": "d516"
    }
   ],
-  "d512": {
+  "d520": {
    "records": [],
    "links": [],
    "receipts": [],
    "spool": {},
    "clock": 0,
    "aggregates": {
-    "$": "d513"
+    "$": "d521"
    },
    "interpretations": {
     "$": "d318"
@@ -5137,7 +5226,7 @@
    "addresses": [],
    "count": 0
   },
-  "d513": [
+  "d521": [
    {
     "$": "d316"
    },
@@ -5146,7 +5235,7 @@
      "producer": "brit",
      "run": "compacted",
      "item": {
-      "$": "d516"
+      "$": "d524"
      }
     },
     "subject": "claim",
@@ -5165,7 +5254,7 @@
     "protected": false
    }
   ],
-  "d516": {
+  "d524": {
    "@compacted": [
     "claim",
     "failed",
@@ -5173,16 +5262,16 @@
     "brit:1",
     "brit:2",
     {
-     "$": "d518"
+     "$": "d526"
     }
    ]
   },
-  "d518": {
+  "d526": {
    "@address": {
-    "$": "d511"
+    "$": "d519"
    }
   },
-  "d519": {
+  "d527": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5201,24 +5290,24 @@
     "emitter": "brit:1"
    }
   },
-  "d520": [
+  "d528": [
    {
-    "$": "d521"
+    "$": "d529"
    }
   ],
-  "d521": {
+  "d529": {
    "policy": "fixture@1",
    "record": {
-    "$": "d519"
+    "$": "d527"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d522"
+    "$": "d530"
    }
   },
-  "d522": {
+  "d530": {
    "@address": [
     "fixture@1",
     {
@@ -5244,12 +5333,12 @@
     null
    ]
   },
-  "d525": [
+  "d533": [
    {
-    "$": "d522"
+    "$": "d530"
    }
   ],
-  "d526": [
+  "d534": [
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
    },
@@ -5308,20 +5397,20 @@
    "section": "7",
    "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |"
   },
-  "d527": {
+  "d535": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d306"
    },
    "evidence": {
-    "$": "d522"
+    "$": "d530"
    },
    "relation": "experienced-recovery",
    "observer": "alice",
    "outcome": "passed",
    "at": 9
   },
-  "d528": {
+  "d536": {
    "source": {
     "$": "d255"
    },
@@ -5341,12 +5430,12 @@
    },
    "protected": true
   },
-  "d530": [
+  "d538": [
    {
-    "$": "d527"
+    "$": "d535"
    }
   ],
-  "d531": {
+  "d539": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5365,7 +5454,7 @@
     "emitter": "brit:1"
    }
   },
-  "d532": {
+  "d540": {
    "@address": [
     "fixture@1",
     {
@@ -5391,7 +5480,7 @@
     null
    ]
   },
-  "d535": [
+  "d543": [
    {
     "$": "d316"
    },
@@ -5409,7 +5498,7 @@
        {
         "@address": [
          {
-          "$": "d532"
+          "$": "d540"
          }
         ]
        }
@@ -5432,12 +5521,12 @@
     "protected": false
    }
   ],
-  "d542": {
+  "d550": {
    "kind": "release",
    "name": "brit:3",
    "sentence": "The later release fixed the claim."
   },
-  "d543": {
+  "d551": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5452,7 +5541,7 @@
     "objective": null
    }
   },
-  "d545": {
+  "d553": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5468,7 +5557,7 @@
     "outcome": "passed"
    }
   },
-  "d547": [
+  "d555": [
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    },
@@ -5524,25 +5613,25 @@
     "$": "generation.rs:406"
    }
   ],
-  "d548": [
+  "d556": [
    {
     "$": "d303"
    },
    {
-    "$": "d543"
+    "$": "d551"
    }
   ],
-  "d549": [
+  "d557": [
    {
     "$": "d312"
    },
    {
-    "$": "d545"
+    "$": "d553"
    }
   ],
-  "d550": {
+  "d558": {
    "records": {
-    "$": "d362"
+    "$": "d370"
    },
    "links": [],
    "receipts": [],
@@ -5559,16 +5648,16 @@
    },
    "notes": [],
    "addresses": {
-    "$": "d367"
+    "$": "d375"
    },
    "count": 1
   },
-  "d551": {
+  "d559": {
    "records": {
-    "$": "d362"
+    "$": "d370"
    },
    "links": {
-    "$": "d552"
+    "$": "d560"
    },
    "receipts": [],
    "spool": {},
@@ -5583,32 +5672,32 @@
     "$": "d319"
    },
    "notes": {
-    "$": "d381"
+    "$": "d389"
    },
    "addresses": {
-    "$": "d367"
+    "$": "d375"
    },
    "count": 1
   },
-  "d552": [
+  "d560": [
    {
-    "$": "d553"
+    "$": "d561"
    }
   ],
-  "d553": {
+  "d561": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d306"
    },
    "evidence": {
-    "$": "d364"
+    "$": "d372"
    },
    "relation": "experienced-recovery",
    "observer": "alice",
    "outcome": "passed",
    "at": 3
   },
-  "d554": {
+  "d562": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5627,7 +5716,7 @@
     "emitter": "brit:1"
    }
   },
-  "d555": {
+  "d563": {
    "@address": [
     "fixture@1",
     {
@@ -5653,7 +5742,7 @@
     null
    ]
   },
-  "d558": {
+  "d566": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5668,7 +5757,7 @@
     "objective": null
    }
   },
-  "d560": {
+  "d568": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5684,7 +5773,7 @@
     "outcome": "passed"
    }
   },
-  "d562": [
+  "d570": [
    {
     "$": "d316"
    },
@@ -5693,7 +5782,7 @@
      "producer": "brit",
      "run": "compacted",
      "item": {
-      "$": "d565"
+      "$": "d573"
      }
     },
     "subject": "claim",
@@ -5712,7 +5801,7 @@
     "protected": false
    }
   ],
-  "d565": {
+  "d573": {
    "@compacted": [
     "claim",
     "failed",
@@ -5722,29 +5811,29 @@
     {
      "@address": [
       {
-       "$": "d555"
+       "$": "d563"
       }
      ]
     }
    ]
   },
-  "d569": [
+  "d577": [
    {
     "$": "d303"
    },
    {
-    "$": "d558"
+    "$": "d566"
    }
   ],
-  "d570": [
+  "d578": [
    {
     "$": "d312"
    },
    {
-    "$": "d560"
+    "$": "d568"
    }
   ],
-  "d571": {
+  "d579": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5763,24 +5852,24 @@
     "emitter": "brit:1"
    }
   },
-  "d572": [
+  "d580": [
    {
-    "$": "d363"
+    "$": "d371"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d571"
+     "$": "d579"
     },
     "automatic": true,
     "protected": false,
     "bytes": 10,
     "address": {
-     "$": "d574"
+     "$": "d582"
     }
    }
   ],
-  "d574": {
+  "d582": {
    "@address": [
     "fixture@1",
     {
@@ -5806,15 +5895,15 @@
     null
    ]
   },
-  "d577": [
+  "d585": [
    {
-    "$": "d364"
+    "$": "d372"
    },
    {
-    "$": "d574"
+    "$": "d582"
    }
   ],
-  "d578": {
+  "d586": {
    "source": {
     "producer": "brit",
     "run": "retired",
@@ -5842,7 +5931,7 @@
    },
    "protected": true
   },
-  "d581": {
+  "d589": {
    "records": [],
    "links": [],
    "receipts": [],
@@ -5868,7 +5957,7 @@
    "addresses": [],
    "count": 0
   },
-  "d582": {
+  "d590": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5883,7 +5972,7 @@
     "objective": null
    }
   },
-  "d584": {
+  "d592": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -8560,7 +8649,7 @@
   },
   {
    "name": "commitment-holds-compaction",
-   "about": "R1 makes a commitment-linked occurrence kept; the section 7 default holds its unit.",
+   "about": "R1 makes a commitment-linked occurrence kept, and under the section 7 default a kept record holds its whole unit: the covered failure of another session beside it is not compacted either.",
    "cases": [
     "H1"
    ],
@@ -8624,6 +8713,30 @@
     },
     {
      "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "record": {
+        "$": "d350"
+       },
+       "automatic": true,
+       "protected": false,
+       "bytes": 10
+      }
+     },
+     "by": "code",
+     "cite": {
+      "$": "d9"
+     },
+     "holds": {
+      "$": "d351"
+     },
+     "result": {
+      "$": "d354"
+     }
+    },
+    {
+     "act": {
       "type": "compact",
       "claim": "claim",
       "cure": {
@@ -8645,7 +8758,7 @@
       }
      ],
      "holds": {
-      "$": "d57"
+      "$": "d351"
      },
      "result": null
     }
@@ -8688,7 +8801,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d350"
+        "$": "d358"
        },
        "automatic": true,
        "protected": false,
@@ -8707,13 +8820,13 @@
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d350"
+         "$": "d358"
         },
         "automatic": true,
         "protected": false,
         "bytes": 10,
         "address": {
-         "$": "d351"
+         "$": "d359"
         }
        }
       ],
@@ -8730,13 +8843,13 @@
         "$": "d261"
        },
        {
-        "$": "d351"
+        "$": "d359"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d351"
+      "$": "d359"
      }
     },
     {
@@ -8766,7 +8879,7 @@
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d354"
+       "$": "d362"
       },
       "interpretations": {
        "$": "d285"
@@ -8787,7 +8900,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d361"
+        "$": "d369"
        },
        "automatic": true,
        "protected": false,
@@ -8800,14 +8913,14 @@
      },
      "holds": {
       "records": {
-       "$": "d362"
+       "$": "d370"
       },
       "links": [],
       "receipts": [],
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d354"
+       "$": "d362"
       },
       "interpretations": {
        "$": "d285"
@@ -8817,12 +8930,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d367"
+       "$": "d375"
       },
       "count": 1
      },
      "result": {
-      "$": "d364"
+      "$": "d372"
      }
     },
     {
@@ -8831,7 +8944,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d368"
+        "$": "d376"
        },
        "automatic": true,
        "protected": false,
@@ -8845,10 +8958,10 @@
      "holds": {
       "records": [
        {
-        "$": "d363"
+        "$": "d371"
        },
        {
-        "$": "d369"
+        "$": "d377"
        }
       ],
       "links": [],
@@ -8856,7 +8969,7 @@
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d354"
+       "$": "d362"
       },
       "interpretations": {
        "$": "d285"
@@ -8867,16 +8980,16 @@
       "notes": [],
       "addresses": [
        {
-        "$": "d364"
+        "$": "d372"
        },
        {
-        "$": "d370"
+        "$": "d378"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d370"
+      "$": "d378"
      }
     },
     {
@@ -8885,7 +8998,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d373"
+        "$": "d381"
        },
        "automatic": true,
        "protected": false,
@@ -8898,14 +9011,14 @@
      },
      "holds": {
       "records": {
-       "$": "d374"
+       "$": "d382"
       },
       "links": [],
       "receipts": [],
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d354"
+       "$": "d362"
       },
       "interpretations": {
        "$": "d285"
@@ -8915,12 +9028,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d379"
+       "$": "d387"
       },
       "count": 3
      },
      "result": {
-      "$": "d376"
+      "$": "d384"
      }
     },
     {
@@ -8940,11 +9053,11 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d380"
+      "$": "d388"
      },
      "holds": {
       "records": {
-       "$": "d374"
+       "$": "d382"
       },
       "links": [
        {
@@ -8953,7 +9066,7 @@
          "$": "d273"
         },
         "evidence": {
-         "$": "d364"
+         "$": "d372"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -8979,7 +9092,7 @@
           "protected": false,
           "source": {
            "item": {
-            "$": "d357"
+            "$": "d365"
            },
            "producer": "brit",
            "run": "compacted"
@@ -8988,7 +9101,7 @@
          }
         },
         "evidence": {
-         "$": "d370"
+         "$": "d378"
         },
         "relation": "experienced-recovery",
         "observer": "bob",
@@ -9000,7 +9113,7 @@
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d354"
+       "$": "d362"
       },
       "interpretations": {
        "$": "d285"
@@ -9009,15 +9122,15 @@
        "$": "d286"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d379"
+       "$": "d387"
       },
       "count": 3
      },
      "result": {
-      "$": "d382"
+      "$": "d390"
      }
     }
    ]
@@ -9101,7 +9214,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d361"
+        "$": "d369"
        },
        "automatic": true,
        "protected": false,
@@ -9113,10 +9226,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d384"
+      "$": "d392"
      },
      "result": {
-      "$": "d364"
+      "$": "d372"
      }
     },
     {
@@ -9137,7 +9250,7 @@
      ],
      "error": "undecided: read-back",
      "holds": {
-      "$": "d384"
+      "$": "d392"
      },
      "result": null
     }
@@ -9252,7 +9365,7 @@
      },
      "by": "code",
      "cite": {
-      "$": "d385"
+      "$": "d393"
      },
      "holds": {
       "$": "d105"
@@ -9276,7 +9389,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d386"
+        "$": "d394"
        },
        "automatic": true,
        "protected": false,
@@ -9289,7 +9402,7 @@
      },
      "holds": {
       "records": {
-       "$": "d387"
+       "$": "d395"
       },
       "links": [],
       "receipts": [],
@@ -9300,12 +9413,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d392"
+       "$": "d400"
       },
       "count": 1
      },
      "result": {
-      "$": "d389"
+      "$": "d397"
      }
     },
     {
@@ -9343,7 +9456,7 @@
      ],
      "holds": {
       "records": {
-       "$": "d387"
+       "$": "d395"
       },
       "links": [],
       "receipts": [],
@@ -9354,7 +9467,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d392"
+       "$": "d400"
       },
       "count": 1
      },
@@ -9375,7 +9488,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d393"
+        "$": "d401"
        },
        "automatic": true,
        "protected": false,
@@ -9388,7 +9501,7 @@
      },
      "holds": {
       "records": {
-       "$": "d394"
+       "$": "d402"
       },
       "links": [],
       "receipts": [],
@@ -9399,12 +9512,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d399"
+       "$": "d407"
       },
       "count": 1
      },
      "result": {
-      "$": "d396"
+      "$": "d404"
      }
     },
     {
@@ -9447,7 +9560,7 @@
      ],
      "holds": {
       "records": {
-       "$": "d394"
+       "$": "d402"
       },
       "links": [],
       "receipts": [],
@@ -9458,7 +9571,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d399"
+       "$": "d407"
       },
       "count": 1
      },
@@ -9527,7 +9640,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d400"
+        "$": "d408"
        },
        "automatic": false,
        "protected": false,
@@ -9542,7 +9655,7 @@
       "$": "d114"
      },
      "holds": {
-      "$": "d401"
+      "$": "d409"
      },
      "result": {
       "$": "d108"
@@ -9554,7 +9667,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d406"
+        "$": "d414"
        },
        "automatic": true,
        "protected": false,
@@ -9570,10 +9683,10 @@
      },
      "holds": {
       "records": {
-       "$": "d407"
+       "$": "d415"
       },
       "links": {
-       "$": "d404"
+       "$": "d412"
       },
       "receipts": [],
       "spool": {},
@@ -9583,12 +9696,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d412"
+       "$": "d420"
       },
       "count": 4
      },
      "result": {
-      "$": "d409"
+      "$": "d417"
      }
     },
     {
@@ -9626,10 +9739,10 @@
      ],
      "holds": {
       "records": {
-       "$": "d407"
+       "$": "d415"
       },
       "links": {
-       "$": "d404"
+       "$": "d412"
       },
       "receipts": [],
       "spool": {},
@@ -9639,7 +9752,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d412"
+       "$": "d420"
       },
       "count": 4
      },
@@ -9660,7 +9773,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d413"
+        "$": "d421"
        },
        "automatic": true,
        "protected": false,
@@ -9673,7 +9786,7 @@
      },
      "holds": {
       "records": {
-       "$": "d414"
+       "$": "d422"
       },
       "links": [],
       "receipts": [],
@@ -9684,12 +9797,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d419"
+       "$": "d427"
       },
       "count": 1
      },
      "result": {
-      "$": "d416"
+      "$": "d424"
      }
     },
     {
@@ -9702,7 +9815,7 @@
       "recentReceipts": 1,
       "policyCid": "capacity@1",
       "flowRefs": {
-       "$": "d419"
+       "$": "d427"
       }
      },
      "by": "code",
@@ -9730,7 +9843,7 @@
      ],
      "holds": {
       "records": {
-       "$": "d414"
+       "$": "d422"
       },
       "links": [],
       "receipts": [],
@@ -9741,7 +9854,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d419"
+       "$": "d427"
       },
       "count": 1
      },
@@ -9762,7 +9875,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d420"
+        "$": "d428"
        },
        "automatic": true,
        "protected": false,
@@ -9775,7 +9888,7 @@
      },
      "holds": {
       "records": {
-       "$": "d422"
+       "$": "d430"
       },
       "links": [],
       "receipts": [],
@@ -9786,12 +9899,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d428"
+       "$": "d436"
       },
       "count": 1
      },
      "result": {
-      "$": "d424"
+      "$": "d432"
      }
     },
     {
@@ -9804,7 +9917,7 @@
       "recentReceipts": 1,
       "policyCid": "capacity@1",
       "incoming": {
-       "$": "d428"
+       "$": "d436"
       }
      },
      "by": "code",
@@ -9832,7 +9945,7 @@
      ],
      "holds": {
       "records": {
-       "$": "d422"
+       "$": "d430"
       },
       "links": [],
       "receipts": [],
@@ -9843,7 +9956,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d428"
+       "$": "d436"
       },
       "count": 1
      },
@@ -9912,13 +10025,13 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d400"
+        "$": "d408"
        },
        "automatic": false,
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d429"
+        "$": "d437"
        }
       }
      },
@@ -9928,10 +10041,10 @@
      },
      "holds": {
       "records": {
-       "$": "d430"
+       "$": "d438"
       },
       "links": {
-       "$": "d404"
+       "$": "d412"
       },
       "receipts": [],
       "spool": {},
@@ -9989,10 +10102,10 @@
      ],
      "holds": {
       "records": {
-       "$": "d430"
+       "$": "d438"
       },
       "links": {
-       "$": "d404"
+       "$": "d412"
       },
       "receipts": [],
       "spool": {},
@@ -10023,7 +10136,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d432"
+        "$": "d440"
        },
        "automatic": true,
        "protected": false,
@@ -10035,10 +10148,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d433"
+      "$": "d441"
      },
      "result": {
-      "$": "d436"
+      "$": "d444"
      }
     },
     {
@@ -10047,26 +10160,26 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d440"
+        "$": "d448"
        },
        "automatic": false,
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d439"
+        "$": "d447"
        }
       }
      },
      "by": "code",
      "cite": {
-      "$": "d441"
+      "$": "d449"
      },
      "holds": {
       "records": {
-       "$": "d442"
+       "$": "d450"
       },
       "links": {
-       "$": "d447"
+       "$": "d455"
       },
       "receipts": [],
       "spool": {},
@@ -10076,12 +10189,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d449"
+       "$": "d457"
       },
       "count": 2
      },
      "result": {
-      "$": "d444"
+      "$": "d452"
      }
     },
     {
@@ -10122,10 +10235,10 @@
      ],
      "holds": {
       "records": {
-       "$": "d442"
+       "$": "d450"
       },
       "links": {
-       "$": "d447"
+       "$": "d455"
       },
       "receipts": [],
       "spool": {},
@@ -10135,7 +10248,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d449"
+       "$": "d457"
       },
       "count": 2
      },
@@ -10156,7 +10269,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d450"
+        "$": "d458"
        },
        "automatic": true,
        "protected": false,
@@ -10170,7 +10283,7 @@
      "holds": {
       "records": [
        {
-        "$": "d451"
+        "$": "d459"
        }
       ],
       "links": [],
@@ -10183,13 +10296,13 @@
       "notes": [],
       "addresses": [
        {
-        "$": "d452"
+        "$": "d460"
        }
       ],
       "count": 1
      },
      "result": {
-      "$": "d452"
+      "$": "d460"
      }
     },
     {
@@ -10198,7 +10311,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d455"
+        "$": "d463"
        },
        "automatic": true,
        "protected": false,
@@ -10212,10 +10325,10 @@
      "holds": {
       "records": [
        {
-        "$": "d451"
+        "$": "d459"
        },
        {
-        "$": "d456"
+        "$": "d464"
        }
       ],
       "links": [],
@@ -10227,12 +10340,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d460"
+       "$": "d468"
       },
       "count": 2
      },
      "result": {
-      "$": "d457"
+      "$": "d465"
      }
     },
     {
@@ -10270,7 +10383,7 @@
      "holds": {
       "records": [
        {
-        "$": "d456"
+        "$": "d464"
        }
       ],
       "links": [],
@@ -10283,12 +10396,12 @@
         "removedRecords": 1,
         "beforeDigest": {
          "@address": {
-          "$": "d460"
+          "$": "d468"
          }
         },
         "afterDigest": {
          "@address": {
-          "$": "d461"
+          "$": "d469"
          }
         }
        }
@@ -10300,7 +10413,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d461"
+       "$": "d469"
       },
       "count": 1
      },
@@ -10369,7 +10482,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d400"
+        "$": "d408"
        },
        "automatic": false,
        "protected": false,
@@ -10384,7 +10497,7 @@
       "$": "d114"
      },
      "holds": {
-      "$": "d401"
+      "$": "d409"
      },
      "result": {
       "$": "d108"
@@ -10396,13 +10509,13 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d462"
+        "$": "d470"
        },
        "automatic": false,
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d463"
+        "$": "d471"
        }
       }
      },
@@ -10416,10 +10529,10 @@
      ],
      "holds": {
       "records": {
-       "$": "d464"
+       "$": "d472"
       },
       "links": {
-       "$": "d469"
+       "$": "d477"
       },
       "receipts": [],
       "spool": {},
@@ -10429,12 +10542,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d471"
+       "$": "d479"
       },
       "count": 4
      },
      "result": {
-      "$": "d466"
+      "$": "d474"
      }
     },
     {
@@ -10475,10 +10588,10 @@
      ],
      "holds": {
       "records": {
-       "$": "d464"
+       "$": "d472"
       },
       "links": {
-       "$": "d469"
+       "$": "d477"
       },
       "receipts": [],
       "spool": {},
@@ -10488,7 +10601,7 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d471"
+       "$": "d479"
       },
       "count": 4
      },
@@ -10503,30 +10616,6 @@
     "H1"
    ],
    "steps": [
-    {
-     "act": {
-      "type": "append",
-      "entry": {
-       "policy": "fixture@1",
-       "record": {
-        "$": "d472"
-       },
-       "automatic": true,
-       "protected": false,
-       "bytes": 10
-      }
-     },
-     "by": "code",
-     "cite": {
-      "$": "d9"
-     },
-     "holds": {
-      "$": "d473"
-     },
-     "result": {
-      "$": "d476"
-     }
-    },
     {
      "act": {
       "type": "append",
@@ -10553,16 +10642,40 @@
     },
     {
      "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "record": {
+        "$": "d488"
+       },
+       "automatic": true,
+       "protected": false,
+       "bytes": 10
+      }
+     },
+     "by": "code",
+     "cite": {
+      "$": "d9"
+     },
+     "holds": {
+      "$": "d489"
+     },
+     "result": {
+      "$": "d492"
+     }
+    },
+    {
+     "act": {
       "type": "link",
       "entry": {
        "policy": "fixture@1",
        "record": {
         "kind": "evidence-link",
         "occurrence": {
-         "$": "d476"
+         "$": "d484"
         },
         "evidence": {
-         "$": "d484"
+         "$": "d492"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -10573,7 +10686,7 @@
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d487"
+        "$": "d495"
        }
       }
      },
@@ -10583,7 +10696,7 @@
      },
      "error": "recovery needs a later successful experience by the original participant on the same subject",
      "holds": {
-      "$": "d481"
+      "$": "d489"
      },
      "result": null
     }
@@ -10602,7 +10715,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d472"
+        "$": "d480"
        },
        "automatic": true,
        "protected": false,
@@ -10614,10 +10727,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d473"
+      "$": "d481"
      },
      "result": {
-      "$": "d476"
+      "$": "d484"
      }
     },
     {
@@ -10626,7 +10739,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d488"
+        "$": "d496"
        },
        "automatic": true,
        "protected": false,
@@ -10640,10 +10753,10 @@
      "holds": {
       "records": [
        {
-        "$": "d475"
+        "$": "d483"
        },
        {
-        "$": "d489"
+        "$": "d497"
        }
       ],
       "links": [],
@@ -10655,12 +10768,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d493"
+       "$": "d501"
       },
       "count": 2
      },
      "result": {
-      "$": "d490"
+      "$": "d498"
      }
     },
     {
@@ -10669,13 +10782,13 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d494"
+        "$": "d502"
        },
        "automatic": false,
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d493"
+        "$": "d501"
        }
       }
      },
@@ -10686,24 +10799,24 @@
      "holds": {
       "records": [
        {
-        "$": "d475"
+        "$": "d483"
        },
        {
-        "$": "d489"
+        "$": "d497"
        },
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d494"
+         "$": "d502"
         },
         "automatic": false,
         "protected": false,
         "bytes": 10,
         "refs": {
-         "$": "d493"
+         "$": "d501"
         },
         "address": {
-         "$": "d495"
+         "$": "d503"
         }
        }
       ],
@@ -10711,17 +10824,17 @@
        {
         "kind": "evidence-link",
         "occurrence": {
-         "$": "d476"
+         "$": "d484"
         },
         "evidence": {
-         "$": "d490"
+         "$": "d498"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
         "outcome": "passed",
         "at": 2,
         "address": {
-         "$": "d495"
+         "$": "d503"
         }
        }
       ],
@@ -10734,19 +10847,19 @@
       "notes": [],
       "addresses": [
        {
-        "$": "d476"
+        "$": "d484"
        },
        {
-        "$": "d490"
+        "$": "d498"
        },
        {
-        "$": "d495"
+        "$": "d503"
        }
       ],
       "count": 3
      },
      "result": {
-      "$": "d495"
+      "$": "d503"
      }
     }
    ]
@@ -10764,7 +10877,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d432"
+        "$": "d440"
        },
        "automatic": true,
        "protected": false,
@@ -10776,10 +10889,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d433"
+      "$": "d441"
      },
      "result": {
-      "$": "d436"
+      "$": "d444"
      }
     },
     {
@@ -10788,38 +10901,38 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d498"
+        "$": "d506"
        },
        "automatic": false,
        "protected": false,
        "bytes": 10,
        "refs": {
-        "$": "d439"
+        "$": "d447"
        }
       }
      },
      "by": "code",
      "cite": {
-      "$": "d441"
+      "$": "d449"
      },
      "holds": {
       "records": [
        {
-        "$": "d435"
+        "$": "d443"
        },
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d498"
+         "$": "d506"
         },
         "automatic": false,
         "protected": false,
         "bytes": 10,
         "refs": {
-         "$": "d439"
+         "$": "d447"
         },
         "address": {
-         "$": "d499"
+         "$": "d507"
         }
        }
       ],
@@ -10827,17 +10940,17 @@
        {
         "kind": "evidence-link",
         "occurrence": {
-         "$": "d436"
+         "$": "d444"
         },
         "evidence": {
-         "$": "d436"
+         "$": "d444"
         },
         "relation": "routine-success",
         "observer": "alice",
         "outcome": "passed",
         "at": 89,
         "address": {
-         "$": "d499"
+         "$": "d507"
         }
        }
       ],
@@ -10849,12 +10962,12 @@
       "releaseLinks": [],
       "notes": [],
       "addresses": {
-       "$": "d502"
+       "$": "d510"
       },
       "count": 2
      },
      "result": {
-      "$": "d499"
+      "$": "d507"
      }
     },
     {
@@ -10900,7 +11013,7 @@
         "removedRecords": 2,
         "beforeDigest": {
          "@address": {
-          "$": "d502"
+          "$": "d510"
          }
         },
         "afterDigest": {
@@ -11019,7 +11132,7 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d503"
+      "$": "d511"
      },
      "holds": {
       "$": "d314"
@@ -11114,7 +11227,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d504"
+        "$": "d512"
        },
        "automatic": true,
        "protected": false,
@@ -11126,10 +11239,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d505"
+      "$": "d513"
      },
      "result": {
-      "$": "d508"
+      "$": "d516"
      }
     },
     {
@@ -11150,10 +11263,10 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d503"
+      "$": "d511"
      },
      "holds": {
-      "$": "d512"
+      "$": "d520"
      },
      "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
@@ -11247,7 +11360,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d504"
+        "$": "d512"
        },
        "automatic": true,
        "protected": false,
@@ -11259,10 +11372,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d505"
+      "$": "d513"
      },
      "result": {
-      "$": "d508"
+      "$": "d516"
      }
     },
     {
@@ -11283,10 +11396,10 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d503"
+      "$": "d511"
      },
      "holds": {
-      "$": "d512"
+      "$": "d520"
      },
      "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
@@ -11296,7 +11409,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d519"
+        "$": "d527"
        },
        "automatic": true,
        "protected": false,
@@ -11309,14 +11422,14 @@
      },
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": [],
       "receipts": [],
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d513"
+       "$": "d521"
       },
       "interpretations": {
        "$": "d318"
@@ -11326,12 +11439,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
      "result": {
-      "$": "d522"
+      "$": "d530"
      }
     },
     {
@@ -11349,15 +11462,15 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d526"
+      "$": "d534"
      },
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": [
        {
-        "$": "d527"
+        "$": "d535"
        },
        {
         "kind": "evidence-link",
@@ -11378,7 +11491,7 @@
           "protected": false,
           "source": {
            "item": {
-            "$": "d516"
+            "$": "d524"
            },
            "producer": "brit",
            "run": "compacted"
@@ -11387,7 +11500,7 @@
          }
         },
         "evidence": {
-         "$": "d522"
+         "$": "d530"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -11399,7 +11512,7 @@
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d513"
+       "$": "d521"
       },
       "interpretations": {
        "$": "d318"
@@ -11409,16 +11522,16 @@
       },
       "notes": [
        {
-        "$": "d528"
+        "$": "d536"
        }
       ],
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
      "result": {
-      "$": "d528"
+      "$": "d536"
      }
     }
    ]
@@ -11509,7 +11622,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d519"
+        "$": "d527"
        },
        "automatic": true,
        "protected": false,
@@ -11522,7 +11635,7 @@
      },
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": [],
       "receipts": [],
@@ -11539,12 +11652,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
      "result": {
-      "$": "d522"
+      "$": "d530"
      }
     },
     {
@@ -11562,14 +11675,14 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d526"
+      "$": "d534"
      },
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": {
-       "$": "d530"
+       "$": "d538"
       },
       "receipts": [],
       "spool": {},
@@ -11584,15 +11697,15 @@
        "$": "d319"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
      "result": {
-      "$": "d382"
+      "$": "d390"
      }
     },
     {
@@ -11601,7 +11714,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d531"
+        "$": "d539"
        },
        "automatic": true,
        "protected": false,
@@ -11615,23 +11728,23 @@
      "holds": {
       "records": [
        {
-        "$": "d521"
+        "$": "d529"
        },
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d531"
+         "$": "d539"
         },
         "automatic": true,
         "protected": false,
         "bytes": 23,
         "address": {
-         "$": "d532"
+         "$": "d540"
         }
        }
       ],
       "links": {
-       "$": "d530"
+       "$": "d538"
       },
       "receipts": [],
       "spool": {},
@@ -11646,20 +11759,20 @@
        "$": "d319"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": [
        {
-        "$": "d522"
+        "$": "d530"
        },
        {
-        "$": "d532"
+        "$": "d540"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d532"
+      "$": "d540"
      }
     },
     {
@@ -11680,20 +11793,20 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d503"
+      "$": "d511"
      },
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": {
-       "$": "d530"
+       "$": "d538"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d535"
+       "$": "d543"
       },
       "interpretations": {
        "$": "d318"
@@ -11702,10 +11815,10 @@
        "$": "d319"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
@@ -11780,16 +11893,16 @@
      ],
      "holds": {
       "records": {
-       "$": "d520"
+       "$": "d528"
       },
       "links": {
-       "$": "d530"
+       "$": "d538"
       },
       "receipts": [],
       "spool": {},
       "clock": 60,
       "aggregates": {
-       "$": "d535"
+       "$": "d543"
       },
       "interpretations": {
        "$": "d318"
@@ -11798,15 +11911,15 @@
        "$": "d319"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d525"
+       "$": "d533"
       },
       "count": 1
      },
      "result": {
-      "$": "d382"
+      "$": "d390"
      }
     }
    ]
@@ -12011,7 +12124,7 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d503"
+      "$": "d511"
      },
      "holds": {
       "$": "d314"
@@ -12106,7 +12219,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d504"
+        "$": "d512"
        },
        "automatic": true,
        "protected": false,
@@ -12118,10 +12231,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d505"
+      "$": "d513"
      },
      "result": {
-      "$": "d508"
+      "$": "d516"
      }
     },
     {
@@ -12129,18 +12242,18 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d542"
+       "$": "d550"
       },
       "interpretation": {
-       "$": "d543"
+       "$": "d551"
       },
       "releaseLink": {
-       "$": "d545"
+       "$": "d553"
       }
      },
      "by": "spec",
      "cite": {
-      "$": "d547"
+      "$": "d555"
      },
      "holds": {
       "records": [],
@@ -12164,7 +12277,7 @@
            "brit:1",
            "brit:3",
            {
-            "$": "d518"
+            "$": "d526"
            }
           ]
          }
@@ -12186,10 +12299,10 @@
        }
       ],
       "interpretations": {
-       "$": "d548"
+       "$": "d556"
       },
       "releaseLinks": {
-       "$": "d549"
+       "$": "d557"
       },
       "notes": [],
       "addresses": [],
@@ -12284,18 +12397,18 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d542"
+       "$": "d550"
       },
       "interpretation": {
-       "$": "d543"
+       "$": "d551"
       },
       "releaseLink": {
-       "$": "d545"
+       "$": "d553"
       }
      },
      "by": "spec",
      "cite": {
-      "$": "d547"
+      "$": "d555"
      },
      "holds": {
       "records": [],
@@ -12307,10 +12420,10 @@
        "$": "d315"
       },
       "interpretations": {
-       "$": "d548"
+       "$": "d556"
       },
       "releaseLinks": {
-       "$": "d549"
+       "$": "d557"
       },
       "notes": [],
       "addresses": [],
@@ -12406,7 +12519,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d361"
+        "$": "d369"
        },
        "automatic": true,
        "protected": false,
@@ -12418,10 +12531,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d550"
+      "$": "d558"
      },
      "result": {
-      "$": "d364"
+      "$": "d372"
      }
     },
     {
@@ -12439,13 +12552,13 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d380"
+      "$": "d388"
      },
      "holds": {
-      "$": "d551"
+      "$": "d559"
      },
      "result": {
-      "$": "d382"
+      "$": "d390"
      }
     },
     {
@@ -12454,7 +12567,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d554"
+        "$": "d562"
        },
        "automatic": true,
        "protected": false,
@@ -12468,23 +12581,23 @@
      "holds": {
       "records": [
        {
-        "$": "d363"
+        "$": "d371"
        },
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d554"
+         "$": "d562"
         },
         "automatic": true,
         "protected": false,
         "bytes": 23,
         "address": {
-         "$": "d555"
+         "$": "d563"
         }
        }
       ],
       "links": {
-       "$": "d552"
+       "$": "d560"
       },
       "receipts": [],
       "spool": {},
@@ -12499,20 +12612,20 @@
        "$": "d319"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": [
        {
-        "$": "d364"
+        "$": "d372"
        },
        {
-        "$": "d555"
+        "$": "d563"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d555"
+      "$": "d563"
      }
     },
     {
@@ -12520,43 +12633,43 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d542"
+       "$": "d550"
       },
       "interpretation": {
-       "$": "d558"
+       "$": "d566"
       },
       "releaseLink": {
-       "$": "d560"
+       "$": "d568"
       }
      },
      "by": "spec",
      "cite": {
-      "$": "d547"
+      "$": "d555"
      },
      "holds": {
       "records": {
-       "$": "d362"
+       "$": "d370"
       },
       "links": {
-       "$": "d552"
+       "$": "d560"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d562"
-      },
-      "interpretations": {
-       "$": "d569"
-      },
-      "releaseLinks": {
        "$": "d570"
       },
+      "interpretations": {
+       "$": "d577"
+      },
+      "releaseLinks": {
+       "$": "d578"
+      },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d367"
+       "$": "d375"
       },
       "count": 1
      },
@@ -12568,7 +12681,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d571"
+        "$": "d579"
        },
        "automatic": true,
        "protected": false,
@@ -12581,33 +12694,33 @@
      },
      "holds": {
       "records": {
-       "$": "d572"
+       "$": "d580"
       },
       "links": {
-       "$": "d552"
+       "$": "d560"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d562"
-      },
-      "interpretations": {
-       "$": "d569"
-      },
-      "releaseLinks": {
        "$": "d570"
       },
+      "interpretations": {
+       "$": "d577"
+      },
+      "releaseLinks": {
+       "$": "d578"
+      },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d577"
+       "$": "d585"
       },
       "count": 2
      },
      "result": {
-      "$": "d574"
+      "$": "d582"
      }
     },
     {
@@ -12625,15 +12738,15 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d380"
+      "$": "d388"
      },
      "holds": {
       "records": {
-       "$": "d572"
+       "$": "d580"
       },
       "links": [
        {
-        "$": "d553"
+        "$": "d561"
        },
        {
         "kind": "evidence-link",
@@ -12641,7 +12754,7 @@
          "$": "d306"
         },
         "evidence": {
-         "$": "d574"
+         "$": "d582"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -12667,7 +12780,7 @@
           "protected": false,
           "source": {
            "item": {
-            "$": "d565"
+            "$": "d573"
            },
            "producer": "brit",
            "run": "compacted"
@@ -12676,7 +12789,7 @@
          }
         },
         "evidence": {
-         "$": "d574"
+         "$": "d582"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -12688,29 +12801,29 @@
       "spool": {},
       "clock": 100,
       "aggregates": {
-       "$": "d562"
+       "$": "d570"
       },
       "interpretations": {
-       "$": "d569"
+       "$": "d577"
       },
       "releaseLinks": {
-       "$": "d570"
+       "$": "d578"
       },
       "notes": [
        {
-        "$": "d382"
+        "$": "d390"
        },
        {
-        "$": "d578"
+        "$": "d586"
        }
       ],
       "addresses": {
-       "$": "d577"
+       "$": "d585"
       },
       "count": 2
      },
      "result": {
-      "$": "d578"
+      "$": "d586"
      }
     }
    ]
@@ -12801,7 +12914,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d361"
+        "$": "d369"
        },
        "automatic": true,
        "protected": false,
@@ -12813,10 +12926,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d550"
+      "$": "d558"
      },
      "result": {
-      "$": "d364"
+      "$": "d372"
      }
     },
     {
@@ -12834,13 +12947,13 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d380"
+      "$": "d388"
      },
      "holds": {
-      "$": "d551"
+      "$": "d559"
      },
      "result": {
-      "$": "d382"
+      "$": "d390"
      }
     },
     {
@@ -12848,25 +12961,25 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d542"
+       "$": "d550"
       },
       "interpretation": {
-       "$": "d558"
+       "$": "d566"
       },
       "releaseLink": {
-       "$": "d560"
+       "$": "d568"
       }
      },
      "by": "spec",
      "cite": {
-      "$": "d547"
+      "$": "d555"
      },
      "holds": {
       "records": {
-       "$": "d362"
+       "$": "d370"
       },
       "links": {
-       "$": "d552"
+       "$": "d560"
       },
       "receipts": [],
       "spool": {},
@@ -12875,16 +12988,16 @@
        "$": "d315"
       },
       "interpretations": {
-       "$": "d569"
+       "$": "d577"
       },
       "releaseLinks": {
-       "$": "d570"
+       "$": "d578"
       },
       "notes": {
-       "$": "d381"
+       "$": "d389"
       },
       "addresses": {
-       "$": "d367"
+       "$": "d375"
       },
       "count": 1
      },
@@ -13000,7 +13113,7 @@
       }
      ],
      "holds": {
-      "$": "d581"
+      "$": "d589"
      },
      "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
@@ -13016,11 +13129,11 @@
      },
      "by": "code",
      "cite": {
-      "$": "d385"
+      "$": "d393"
      },
      "error": "undecided: compaction-evidence-identity",
      "holds": {
-      "$": "d581"
+      "$": "d589"
      }
     }
    ]
@@ -13115,10 +13228,10 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {
-       "$": "d582"
+       "$": "d590"
       },
       "releaseLink": {
-       "$": "d584"
+       "$": "d592"
       }
      },
      "by": "code",
@@ -13141,7 +13254,7 @@
         "$": "d303"
        },
        {
-        "$": "d582"
+        "$": "d590"
        }
       ],
       "releaseLinks": [
@@ -13149,7 +13262,7 @@
         "$": "d312"
        },
        {
-        "$": "d584"
+        "$": "d592"
        }
       ],
       "notes": [],
