@@ -969,7 +969,17 @@ mod tests {
             program: fake,
             pid: 1,
         };
-        let refusal = berth.claim().unwrap_err();
+        // The fake was just written, and another test thread may fork while its write fd is still
+        // open, so exec can meet ETXTBSY (backlog row 135's race, at a second site). That is the
+        // harness, not the refusal under test: retry only that, a few times, then assert.
+        let mut refusal = berth.claim().unwrap_err();
+        for wait_ms in [10, 20, 40, 80] {
+            if !refusal.contains("Text file busy") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+            refusal = berth.claim().unwrap_err();
+        }
         assert!(refusal.contains("held by lsp-device-old"), "{refusal}");
         assert!(refusal.contains("exit status: 3"), "{refusal}");
     }
