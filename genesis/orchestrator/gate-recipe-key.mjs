@@ -580,6 +580,18 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   return result;
 }
 
+/** Recipe names in the root justfile at `commit`, from the same bounded `just --dump` reader. */
+export function recipeNamesAt(root, commit, { env = process.env, spawn = spawnSync, justBin = null, run = null } = {}) {
+  const runner = run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
+  const blob = blobAt(root, commit, runner);
+  if (!blob) return { why: `no justfile at ${String(commit).slice(0, 9)}` };
+  const text = memoRead(root, ['cat-file', 'blob', blob], runner);
+  if (text === null) return { why: `justfile ${blob.slice(0, 9)} unreadable` };
+  const model = modelOf(text, { env, justBin, run: runner });
+  if (model.why) return { why: model.why };
+  return { names: Object.keys(model.dump.recipes || {}).sort() };
+}
+
 /** Reset the per-process caches and the shadow budget (tests; a gate process runs once). */
 export function clearRecipeKeyCache({ totalMs = DEFAULT_BUDGET.totalMs, callMs = DEFAULT_BUDGET.callMs } = {}) {
   models.clear();

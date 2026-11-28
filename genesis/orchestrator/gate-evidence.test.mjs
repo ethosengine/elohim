@@ -35,6 +35,7 @@ import {
   gateReuseWithheldReason,
   noKeyLine,
   isHabitAtom,
+  isSiblingGovernancePath,
   patternDigest,
   projectTree,
   readDirectories,
@@ -1427,6 +1428,98 @@ test('the sibling governance class is data-driven and fails closed', function si
   }
   const absent = siblingGovernanceChange({ root: '/repo', env: {}, spawn: () => ({ status: 1, stdout: '' }) });
   assert.deepEqual(absent, { changed: true, why: 'integration merge base unavailable' });
+});
+
+test('the sibling governance class covers every added carrier machinery path', () => {
+  for (const path of [
+    'genesis/orchestrator/run-local-gate.sh',
+    'genesis/orchestrator/rust-style.sh',
+    'genesis/orchestrator/rust-style/src/lib.rs',
+    'genesis/orchestrator/ci-ignore.mjs',
+    'genesis/orchestrator/cargo-affected.mjs',
+    'genesis/orchestrator/crate-keys.mjs',
+    'genesis/orchestrator/device-epr.mjs',
+    'genesis/orchestrator/graph-walker.mjs',
+    'genesis/orchestrator/manifest-utils.mjs',
+    'genesis/orchestrator/pipeline-registry.mjs',
+    'genesis/orchestrator/scripts/brit-attest.mjs',
+    'genesis/orchestrator/fleet-roll-guard.mjs',
+    'genesis/orchestrator/doc-cut-guard.mjs',
+    'genesis/orchestrator/c-baseline.mjs',
+    'genesis/agentic/bin/held-tool-watch',
+    '.ci-ignore',
+  ]) assert.equal(isSiblingGovernancePath(path), true, path);
+  assert.equal(isSiblingGovernancePath('justfile'), false, 'the recipe-aware rule is not a path rule');
+});
+
+function justfileGovernanceRepo(t, before, after) {
+  const root = mkdtempSync(join(tmpdir(), 'gate-governance-justfile-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+  };
+  git('init', '-q');
+  git('config', 'user.email', 'gate-test@example.test');
+  git('config', 'user.name', 'Gate Test');
+  writeFileSync(join(root, 'justfile'), before);
+  git('add', 'justfile');
+  git('commit', '-q', '-m', 'base');
+  git('branch', 'dev');
+  writeFileSync(join(root, 'justfile'), after);
+  git('add', 'justfile');
+  git('commit', '-q', '-m', 'candidate');
+  return root;
+}
+
+const JUST_GATE = `gate:\n    @echo gate\n`;
+
+test('a non-gate root recipe change does not change sibling governance', t => {
+  const root = justfileGovernanceRepo(
+    t,
+    `${JUST_GATE}\nhelper:\n    @echo before\n`,
+    `${JUST_GATE}\nhelper:\n    @echo after\n`,
+  );
+  assert.deepEqual(siblingGovernanceChange({ root }), { changed: false, paths: [] });
+});
+
+test('a changed gate recipe is named as sibling governance', t => {
+  const root = justfileGovernanceRepo(
+    t,
+    `${JUST_GATE}\n_gate-eprfs:\n    @echo before\n`,
+    `${JUST_GATE}\n_gate-eprfs:\n    @echo after\n`,
+  );
+  assert.deepEqual(siblingGovernanceChange({ root }), {
+    changed: true,
+    why: 'governance-class change: justfile recipe _gate-eprfs',
+    paths: ['justfile recipe _gate-eprfs'],
+  });
+});
+
+test('added and removed gate recipes each change sibling governance', async t => {
+  for (const [kind, before, after, recipe] of [
+    ['added', JUST_GATE, `${JUST_GATE}\n_gate-added:\n    @echo added\n`, '_gate-added'],
+    ['removed', `${JUST_GATE}\n_gate-removed:\n    @echo removed\n`, JUST_GATE, '_gate-removed'],
+  ]) await t.test(kind, child => {
+    const root = justfileGovernanceRepo(child, before, after);
+    assert.deepEqual(siblingGovernanceChange({ root }), {
+      changed: true,
+      why: `governance-class change: justfile recipe ${recipe}`,
+      paths: [`justfile recipe ${recipe}`],
+    });
+  });
+});
+
+test('an unreadable gate recipe closure fails sibling governance closed', t => {
+  const root = justfileGovernanceRepo(
+    t,
+    `${JUST_GATE}\n_gate-eprfs:\n    @echo before\n`,
+    `${JUST_GATE}\n_gate-eprfs:\n    just $recipe\n`,
+  );
+  const result = siblingGovernanceChange({ root });
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.paths, []);
+  assert.match(result.why, /^justfile recipe _gate-eprfs closure unavailable at HEAD:/);
 });
 
 test('closure key v3 includes every new piece of material and is deterministic', () => {
