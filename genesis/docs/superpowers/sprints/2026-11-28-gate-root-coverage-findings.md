@@ -128,8 +128,10 @@ elsewhere, such as the carrier record above. A signature check alone is not enou
    carrier record, and never takes the commit from the signature. That the signed body should carry
    the commit is filed for the brit lane (backlog `steward-device-arrival-open-items`, row 137).
 4. **Data must follow the candidate.** `.ci-ignore`, the fleet-roll inputs and the changed-file list
-   are data, so they follow the candidate. `GIT_*` is scrubbed for the whole carried run, not only
-   the recipe child. Both go in the same slice.
+   are data, so they follow the candidate, in the same slice. (Scrubbing `GIT_*` for the runner's own
+   repository reads is NOT part of the carried slice: correction (d) below shows the carrier's
+   environment carries none, and the inheritance bites only runs started under pre-push. It stays a
+   pre-push follow-up.)
 5. **What a carried run writes.** It writes only its own run log, the carrier record and the
    verdict crossing. It writes nothing in another session's working files (see the table below).
 
