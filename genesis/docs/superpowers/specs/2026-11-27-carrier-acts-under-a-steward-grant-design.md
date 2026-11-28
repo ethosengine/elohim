@@ -450,9 +450,9 @@ producer work, not yet done (without it no record crosses and every sibling answ
 slots, each AT MOST once, are the ones the lander's parser and producer contract define in
 `elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition: today it holds only the parser; adding a
 constructor there, through which the writer builds the record without re-spelling a slot, is producer work): `grant` (optional; a CID when present; absent when
-the run was under no grant, which the lander refuses), `project`, `closure`, `commit` (required),
-`builtAt` (required, RFC3339) and `agentId` (required, the signer's key id), both read from the attestation's
-signed body, `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
+the run was under no grant, which the lander refuses), `project`, `closure` (the key the carrier recomputed from the trusted side), `inputsHash` (the attestation's
+signed `inputsHash` as the carrier read it), `commit` (all required), `builtAt` (required, RFC3339) and `agentId`
+(required, the signer's key id), both also read from the attestation's signed body, `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
 `exec-root`, optional for `candidate`; 40 or 64 lowercase hex), `exitStatus` (required, an integer) and
 `exitedAt` (required, RFC3339). A record with a missing, repeated or malformed slot is refused as
 `carrier-record-malformed`; so is a run with no attestation found, since `builtAt` and `agentId` are required.
@@ -463,23 +463,31 @@ signed body, `machinery` (required: `exec-root` or `candidate`), `execRootCommit
 - `exitedAt` is the carrier's own clock at that exit (RFC3339 UTC). The lander judges the grant as of
   `exitedAt` and refuses a verdict whose stated `observedAt` is later, so a recorder cannot back-date.
 - `closure` is the key the carrier recomputed with trusted code before the run (held-tool-watch's
-  `recompute_closure`), never the key the candidate's runner printed or put.
-- `builtAt` and `agentId` come from the attestation's SIGNED BODY, read by the carrier after the exit with this
-  device's brit from the trusted root: `brit-build-ref build get --step gate:<project> --commit <commit>` (the step
-  is `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`). The lander matches the verdict's `agentId`
-  to the record's `agentId`, and the verdict's `observedAt` to the record's `builtAt` as instants, keeps
-  `observedAt` at or before `exitedAt`, and does not compare an attestation CID. The record's `closure` is the
-  body's `inputsHash` (ruled by the integrator on 2026-11-28: matching on the signed body's own fields now; brit
-  printing the note's CID, so a CID could be matched too, is backlog row 140 for the brit lane).
+  `recompute_closure`), never the key the candidate's runner printed or put. `inputsHash` is a separate slot: what
+  the attestation's signed body says. The lander requires BOTH to equal the requested closure; an `inputsHash`
+  that differs is the latest-put-wins case below and refuses.
+- `builtAt`, `agentId` and `inputsHash` come from the attestation's SIGNED BODY, read by the carrier after the exit
+  with this device's brit from the trusted root: `brit-build-ref build get --step gate:<project> --commit <commit>`
+  (the step is `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`). How the lander matches them, as
+  corrected by the integrator on 2026-11-28 after its reader opened the producer code:
+  - `agentId` is compared ONLY when the verdict itself carries an `agentId`. Today none does: at the pinned brit
+    `build put` prints a bare CID, so `buildPutIdentity` sets only `attestationId`. Making `emitGateVerdict` write
+    `agentId` from the read-back note (`recordEvidence` already reads it) is producer work in this stack, a
+    gate-evidence change of the governance class that needs a second-device run.
+  - The verdict's `observedAt` is `builtAt` truncated to whole seconds, so the lander floors the record's `builtAt`
+    to the second and requires equality. A verdict has NO `observedAt` when the read-back note does not verify,
+    its `inputsHash` differs from the key, or `builtAt` does not parse (`recordEvidence`; it never falls back to
+    the current time). Such a carried run is refused `no-recorded-time`: an honest refusal, fail closed.
+  - `observedAt` must be at or before `exitedAt`. No attestation CID is compared (ruled on 2026-11-28: the signed
+    body's own fields now; brit printing the note's CID so a CID could be matched too is backlog row 140).
   Why not the CID: checked on the author's device on 2026-11-28, `build get` prints the note's view (its signed
   body, epoch, key and signature) and no CID, while the verdict's `attestationId` is the CID the recorder's `build
   put` printed.
   The latest put wins: the note at a commit is the newest put for that step, so a later run of the same project on
   the same commit replaces it (on that device the orchestrator note at `00dd77df` carried inputs hash `0247e494…`
   while its verdicts named closures `43953985…` and `6bd34e04…`). So the carrier reads the attestation
-  immediately after the exit, while it still holds the cargo seat. If what it reads does not carry the closure it
-  recomputed (the `inputsHash` differs), it writes the record anyway with what it observed, and the lander refuses
-  it as a non-matching closure.
+  immediately after the exit, while it still holds the cargo seat. If the `inputsHash` it reads differs from the
+  closure it recomputed, it writes the record anyway with what it observed, and the lander refuses it.
   The attestation is still PUT by the candidate's recorder, so its fields are what the candidate placed; they are
   usable only because the carrier binds them to the exit it observed and the closure it recomputed.
 - `machinery` says `candidate` until the runner work of the GATE_ROOT page makes a carried run execute the
