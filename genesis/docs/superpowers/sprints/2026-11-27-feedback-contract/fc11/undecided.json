@@ -97,25 +97,6 @@
     "note": "The store/judge reconstruction contract needs a recommendation, including the absent compaction-time boundary."
   },
   {
-    "id": "aggregate-move",
-    "cases": [
-      "C5"
-    ],
-    "question": "How is an aggregate moved to another cure when its cure is part of its source and the store cannot update it in place?",
-    "options": [
-      {
-        "name": "successor",
-        "holds": "Append a successor addressed under the new cure and define when the old aggregate can be reclaimed."
-      },
-      {
-        "name": "retain",
-        "holds": "Keep the old aggregate and record its relationship to the new cure separately."
-      }
-    ],
-    "whoDecides": "designer, in lives",
-    "note": "Collision decided on 2026-11-28: append each batch with the address of its sorted replaced-record addresses in source.item. Only moving an aggregate to another cure remains undecided."
-  },
-  {
     "id": "condition-instance",
     "cases": [
       "C6"
@@ -252,5 +233,46 @@
     ],
     "note": "Neither R1 nor code fixes how store protection affects compaction; bring a recommendation to the steward.",
     "whoDecides": "designer, with a recommendation to the steward"
+  },
+  {
+    "id": "compaction-evidence-identity",
+    "cases": [
+      "C4"
+    ],
+    "question": "What does the retire command put in the fields that give a compaction's Interpretation and its AvailableRelease link their identity (which occurrences, the author or observer, the time, and the address the link's `evidence` names), and how many of each does one compaction write?",
+    "options": [
+      {
+        "name": "per-batch",
+        "holds": "One Interpretation and one link per aggregate written, naming that batch's aggregates and dated by the newest record replaced. The same batch compacted again gives the entries already held. A move with no covered record writes nothing, so the store holds no trace of it."
+      },
+      {
+        "name": "per-act",
+        "holds": "One Interpretation per act, naming every aggregate the unit then holds and dated at the act, with its links. Each act writes new entries, a move with no covered record included, and the newest one gives `read-back` the cure and the time it became current."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Registered 2026-11-28; decided together with `read-back`, because the second option is one way to answer it. The code fixes three things the design's section 7 does not allow for. An Interpretation must name at least one held occurrence, so a move with no covered record can only name aggregates compacted under an earlier cure. Entries equal in every field are the one already held, and entries that differ only in their time are both held. And a link's `evidence` is an address: retention treats any record that names an address the store does not hold, and no flow record holds, as protecting its whole group, so a link whose evidence is a release held outside the store would keep its aggregate from ever being reclaimed, against the design's line 565. That last is read from the code and not yet run; the Rust test of this station is to pin it. The lives hand complete entries to the act as the caller's inputs and decide none of this.",
+    "cite": [
+      {
+        "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+        "line": 406,
+        "quote": "if old.cid == entry.cid {\n            return Ok(old.cid);\n        }"
+      },
+      {
+        "path": "elohim/epr-rea/src/feedback_store.rs",
+        "line": 195,
+        "quote": "if occurrences.is_empty() || author.is_empty() || summary.is_empty() {"
+      },
+      {
+        "path": "elohim/epr-rea/src/feedback_store/retention.rs",
+        "line": 81,
+        "quote": "} else if !flow_refs.contains(&cid) {"
+      },
+      {
+        "path": "elohim/epr-rea/src/feedback_store/retention.rs",
+        "line": 102,
+        "quote": "|| unknown.contains(i)"
+      }
+    ]
   }
 ]

@@ -49,7 +49,8 @@
     },
     "surveyWords": "“Whether an aggregate or a note counts as an observation”; “counts the runs”; “release and the time of each past failure”",
     "undecided": [
-      "read-back"
+      "read-back",
+      "compaction-evidence-identity"
     ]
   },
   {
@@ -61,8 +62,11 @@
       "quote": "- A second aggregate with the same address. An aggregate's source carries nothing that varies with time. Compacting a late record under a cure that already has an aggregate for the same participant, outcome and emitter gives the same source with a different count, which the store refuses (section 5.2). The model appends: life `g-late-own-emitter` ends with two aggregates for one participant under one cure. Whether the command merges, replaces or appends is not designed. Moving an aggregate to another cure (R5) raises the same question: the cure is part of the address, the store appends and retains, and the model changes the cure in place."
     },
     "surveyWords": "“merges, replaces or appends”; “Moving an aggregate to another cure”",
-    "undecided": [
-      "aggregate-move"
+    "lives": [
+      "move-with-new-batch",
+      "move-without-covered-record",
+      "second-life-retirement",
+      "move-after-note-without-covered-record"
     ]
   },
   {
@@ -336,7 +340,9 @@
       "routine-link-not-newest",
       "batch-compaction-retry",
       "late-batch-appends",
-      "same-batch-held-aggregate"
+      "same-batch-held-aggregate",
+      "compaction-identity-not-in-projection",
+      "compaction-changed-entry-time"
     ]
   },
   {

@@ -25,11 +25,20 @@ const copy = structuredClone;
 // `records`, so the checks that `link` applies to held records are not applied to them.
 // A step is fixed by code, by the spec, or `by: designer`: a rule the designer decided in these
 // lives that the spec does not yet say. Such a step names the spec words it changes in `amends`.
-// One rule is decided so far (2026-11-28): a compaction's `source.item` ends with a batch part,
+// The batch rule (2026-11-28): a compaction's `source.item` ends with a batch part,
 // the address of the sorted addresses of the records it replaces. A later batch then appends
 // its own aggregate, and the same batch compacted again is the one already held
-// (generation.rs:406-421 unchanged). The guard for a move to another cure reads the cure out of
-// the symbolic address, which the real store cannot do: how it would know is part of that question.
+// (generation.rs:406-421 unchanged). RETAIN (2026-11-28): held aggregates never change
+// or gain successors on a move; their source.item keeps the cure of their compaction.
+// Nor does `reclaim` select aggregates, so the reclaim of a retired unit's aggregates
+// (the design's section 7) is not modelled here; it is for this station's Rust test.
+// The design words each designer rule changes. A designer step amends one of these and nothing else.
+const RULES = {
+  batch: { says: "a compaction's source.item gains a batch part",
+    amends: '| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure) | `retired:` and the address of (claim id, failing emitter, cure) |' },
+  retain: { says: 'an aggregate already held is never rewritten',
+    amends: 'aggregates under the present cure, moves the aggregates the unit already holds to the present\ncure, and makes the present cure the current cure.' },
+};
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const address = value => `address:${canonical(value)}`;
@@ -48,7 +57,7 @@ const unresolved = id => { throw new Error(`undecided: ${id}`); };
 export const undecidedActs = {
   'select-session': 'session-selection', 'attribute-authored': 'authored-session',
   'compact-linked-neighbor': 'linked-neighbor', 'reconstruct': 'read-back',
-  'move': 'aggregate-move', 'condition-instance': 'condition-instance',
+  'condition-instance': 'condition-instance',
   'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
   'old-declaration': 'old-declaration', 'fulfil': 'fulfilled-link', 'close-kept': 'kept-closure',
 };
@@ -118,16 +127,23 @@ function reclaim(s, a, fault) {
 }
 function compact(s, a, fault) {
   if (a.cure.kind !== 'release') unresolved('condition-instance');
-  // Symbolic addresses expose the tuple; no invented mutable cure column is stored.
-  if (s.aggregates.some(g => g.subject === a.claim &&
-      JSON.parse(g.source.item.slice('compacted:address:'.length))[4] !== a.cure.name))
-    unresolved('aggregate-move');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
   // Decision 10's current default, not a ruling on author closure.
   if (unit.some(e => !e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address))) return;
   const covered = unit.filter(e => fault === 'compact-pass' || e.record.outcome !== 'passed');
   if (covered.some(e => e.protected)) unresolved('protected-compaction');
-  if (!covered.length) return; // A repeated act has nothing left to replace or write.
+  // Mutation faults deliberately violate RETAIN; the normal path never reads a cure
+  // back from an aggregate's symbolic source.
+  if (['rewrite-aggregate-cure', 'successor-aggregate-copy'].includes(fault)) {
+    for (const g of [...s.aggregates].filter(g => g.subject === a.claim)) {
+      const tuple = JSON.parse(g.source.item.slice('compacted:address:'.length));
+      if (tuple[4] === a.cure.name) continue;
+      tuple[4] = a.cure.name;
+      const moved = copy(g); moved.source.item = `compacted:${address(tuple)}`;
+      if (fault === 'rewrite-aggregate-cure') g.source.item = moved.source.item;
+      else s.aggregates.push(moved);
+    }
+  }
   const runs = covered.map(e => e.record.source.run);
   if (new Set(runs).size !== runs.length ||
       runs.some(r => r.startsWith('spool-')) && runs.some(r => !r.startsWith('spool-')))
@@ -166,8 +182,21 @@ function compact(s, a, fault) {
     } else s.aggregates.push(aggregate);
   }
   if (fault !== 'retain-covered') s.records = s.records.filter(e => !covered.includes(e));
-  s.interpretations.push({ claim: a.claim, summary: a.cure.sentence });
-  if (fault !== 'omit-release-link') s.releaseLinks.push({ claim: a.claim, relation: 'available-release', evidence: a.cure.name });
+  // The old projections omit identity-bearing native fields. A caller may supply
+  // complete entries as fixture inputs; without them equal projections do not prove
+  // equal native addresses (in particular author/time/occurrence refs may differ).
+  const interpretation = a.interpretation ?? { claim: a.claim, summary: a.cure.sentence };
+  const releaseLink = a.releaseLink ?? { claim: a.claim, relation: 'available-release', evidence: a.cure.name };
+  const hold = (list, entry) => {
+    if (entry.record) {
+      if (!list.some(old => old.record && identity(old) === identity(entry))) list.push(copy(entry));
+    } else {
+      if (list.some(old => canonical(old) === canonical(entry))) unresolved('compaction-evidence-identity');
+      list.push(copy(entry));
+    }
+  };
+  hold(s.interpretations, interpretation);
+  if (fault !== 'omit-release-link') hold(s.releaseLinks, releaseLink);
 }
 function retire(s, a, fault) {
   const held = s.notes.find(n => n.subject === a.claim && n.detail.cure === a.cure);
@@ -192,7 +221,8 @@ function retire(s, a, fault) {
         evidence: pass.address, relation: 'experienced-recovery', observer: g.participant,
         outcome: 'passed', at: pass.record.observed_at });
     }
-    if (fault !== 'omit-recovery') s.links.push(...recoveries);
+    if (fault !== 'omit-recovery') for (const link of recoveries)
+      if (!s.links.some(held => canonical(held) === canonical(link))) s.links.push(link);
   }
   s.notes.push({ source: { producer: a.producer, run: 'retired', item: `retired:${address([a.claim, a.emitter, a.cure])}` },
     subject: a.claim, outcome: 'passed', participant: a.participant, observed_at: s.clock,
@@ -262,6 +292,11 @@ function replay(life, fault = null) {
     assert.deepEqual(read(s), before, `${label}: input mutated`);
     s = next.store;
     assert.deepEqual(read(s), step.holds, label);
+    // The batch rule sets the source of every aggregate a compaction writes.
+    if (!fault && step.act.type === 'compact' && step.holds.aggregates.length > before.aggregates.length) {
+      assert.equal(step.by, 'designer', `${label}: a compaction that writes an aggregate rests on the batch rule`);
+      assert.equal(step.amends?.quote, RULES.batch.amends, `${label}: it amends the source.item cell`);
+    }
     if ('result' in step) assert.deepEqual(next.result, step.result, `${label}: result`);
     if (step.oracle) assert.deepEqual(oracle.get(s), step.oracle.everHeld, `${label}: oracle`);
   }
@@ -293,7 +328,10 @@ test('every cite quotes words its source still holds, and every row of the decay
       assert.equal(step.amends.path, SPEC);
       verifyQuote(step.amends);
       assert.ok(step.cite.some(c => c.path === SPEC && c.quote === step.amends.quote));
-      assert.ok(life.about.includes('new rule, 2026-11-28'));
+      const rule = Object.values(RULES).find(r => r.amends === step.amends.quote);
+      assert.ok(rule, `${life.name}: a designer step amends the words of a declared rule`);
+      assert.ok(life.about.includes('new rule, 2026-11-28') && life.about.includes(rule.says),
+        `${life.name}: its about states the rule its designer step rests on`);
     }
     for (const c of step.cite) {
       verifyQuote(c);
@@ -346,7 +384,8 @@ test('unresolved acts stop at registered questions', () => {
   }
   // Also exercise context-dependent guards, not just explicit question acts.
   const s = replay(lives.find(l => l.name === 'release-compaction'));
-  assert.throws(() => apply(s, { type: 'compact', claim: 'claim', cure: { kind: 'release' } }), /undecided: aggregate-move/);
+  const missing = replay(lives.find(l => l.name === 'compaction-identity-not-in-projection'));
+  assert.throws(() => apply(missing, { type: 'compact', claim: 'claim', cure: { kind: 'release', name: 'brit:2', sentence: missing.interpretations[0].summary } }), /undecided: compaction-evidence-identity/);
   assert.throws(() => apply(start(), { type: 'compact', cure: { kind: 'condition' } }), /undecided: condition-instance/);
   assert.throws(() => apply(s, { type: 'retire', claim: 'claim' }), /undecided: read-back/);
   const thrown = [...readFileSync(new URL(import.meta.url), 'utf8').matchAll(/unresolved\('([^']+)'\)/g)].map(m => m[1]);
@@ -360,6 +399,7 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 export const faults = [
+  ['rewrite-aggregate-cure', 'move-with-new-batch'], ['successor-aggregate-copy', 'move-with-new-batch'],
   ['omit-batch', 'late-batch-appends'], ['merge-batches', 'late-batch-appends'],
   ['duplicate-retry', 'held-retry'], ['accept-conflict', 'conflicting-evidence'],
   ['remove-protected', 'protected-record'], ['read-reclaimed', 'forgotten-address'],
