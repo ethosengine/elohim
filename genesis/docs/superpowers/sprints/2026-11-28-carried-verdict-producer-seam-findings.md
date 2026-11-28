@@ -25,9 +25,15 @@ This is true in both run modes: the ark Task path only replaces the child that r
 2. **The crossing verdict.** `emitGateVerdict` (`gate-evidence.mjs:1137-1210`) appends one
    `gate-verdict@1` observation with the device's head epr, into the device's channel store (not the
    pushing worktree's), and only when the device's standing reads `device`. Its slots are
-   `project`, `closure`, `commit` (a resolved sha), `success`, `seconds`, `attestationId` and
-   `agentId` (from the put's output), and `observedAt` (brit's `builtAt`). The note is `--dated-by` the
-   judged commit when the epr supports that flag.
+   `project`, `closure`, `commit` (a resolved sha), `success`, `seconds`, `attestationId`, and
+   `observedAt`. `buildPutIdentity` (`gate-evidence.mjs:1122-1135`) would also set `agentId` from JSON
+   output, but at the pinned brit `build put` prints a bare CID (`build_cmd.rs:116`); JSON parsing
+   fails and only `attestationId` is set. So today's verdicts carry **no `agentId`** (corrected
+   2026-11-28 after the integrator's reader opened the producer; an earlier draft said they did).
+   `observedAt` is brit's `builtAt` read back from the verified note, truncated to whole seconds. It is
+   absent when the read-back note does not verify, its `inputsHash` differs from the key, or `builtAt`
+   does not parse (`recordEvidence`, `gate-evidence.mjs:~1106-1113`; there is no fallback to the current
+   time). The note is `--dated-by` the judged commit when the epr supports that flag.
 
 ## 2. What names the device and the time, and what is signed
 
@@ -39,8 +45,8 @@ This is true in both run modes: the ark Task path only replaces the child that r
 - **Signatures.** Only the attestation is signed (by the brit agent key). The `gate-verdict@1` note
   carries no signature of its own: it is authenticated once, when a sibling folds this device's
   signed channel head. After that fold it is a row in a same-user-writable `flows.jsonl`. The note
-  and the attestation are joined only by `attestationId` and `agentId`, which are values the note
-  states, not anything a reader re-verifies today.
+  and the attestation are joined only by `attestationId`, a value the note states and no reader
+  re-verifies today (there is no `agentId` on the note at the pinned brit; see section 1).
 
 ## 3. Where `GATE_CARRY_GRANT` and `GATE_CARRY_COMMITMENT` would be set
 
