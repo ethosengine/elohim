@@ -413,7 +413,15 @@ impl Store {
                 }
                 Err(error) => {
                     let mut refusal = error.into_refusal();
-                    if refusal.kind != "command-timeout" {
+                    if refusal.kind == "command-timeout" {
+                        // The spawn was given only the time left of the budget; name the budget
+                        // itself, not that remainder (which read as "exceeded 14999ms").
+                        refusal.detail = format!(
+                            "{} exceeded identity's {}ms budget",
+                            spec.program,
+                            IDENTITY_TIMEOUT.as_millis()
+                        );
+                    } else {
                         refusal.kind = "identity-failed".into();
                     }
                     if retries > 0 {

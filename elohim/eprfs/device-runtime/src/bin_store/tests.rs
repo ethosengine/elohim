@@ -3569,7 +3569,22 @@ fn identity_retries_etxtbsy_then_succeeds() {
         .unwrap();
 
     assert_eq!(version.as_deref(), Some("fixture"));
-    assert_eq!(f.state.lock().unwrap().calls.len(), 4);
+    let calls = f.state.lock().unwrap().calls.clone();
+    assert_eq!(calls.len(), 4);
+    // Every retry spawns the same command as the first; only the time left may differ.
+    for call in &calls[1..] {
+        assert_eq!(
+            (&call.program, &call.args, &call.cwd, &call.env),
+            (
+                &calls[0].program,
+                &calls[0].args,
+                &calls[0].cwd,
+                &calls[0].env
+            ),
+            "a retry changed the spawned command"
+        );
+        assert!(call.timeout <= calls[0].timeout);
+    }
 }
 
 #[test]
