@@ -376,7 +376,14 @@ record; a recipient that has folded no head of the issuer within berth's `freshn
 | carry claim (crosses) | actor empty; steward = human:matthew; signer = the device did; `env:runner=<did>`, `env:grant=<commitment cid>`, `env:carry=<id>`, the miss, commit, closure | the grant clause names the steward and the session that recorded it |
 | gate verdict (`gate-verdict@1`, crosses) | the device signer, the closure, `env:grant` | same |
 | feedback item (device-local) | `participant` = the steward; detail key `grant` = the clause CID (the feedback lifecycle spec adds it); `EPR_FEEDBACK_INVOCATION` = the carry id | its closing rule reads `participant` |
-| algedonic observation | `carry-unanswered@1`, `carry-grant-expired@1`, `carry-grant-unverified@1` (the clause and the Commitment disagree) | each needs a declaration in the measure registry and a bound, and a slot in the headline, which today renders a closed set (report.rs:100-140, 2367-2385): both are in the carry-watch slice |
+| algedonic observation | `carry-unanswered@1`, `carry-grant-expired@1`, `carry-grant-unverified@1` (the clause and the Commitment disagree) | each needs a declaration in the measure registry, a bound and a named reader, and a slot in the headline, which today renders a closed set (report.rs:100-140, 2367-2385): both are in the carry-watch slice. A measure with no reader is not declared (proposed, below) |
+
+The readers and bounds proposed for the two measures slice 3 declares (`carry-grant-unverified@1` is declared
+by slice 1b). `carry-unanswered@1`, value 1 per carry that declined `unanswered` or whose answering session went
+away mid-carry: read by the steward in the carrying device's start headline, where it tells him that his grant
+is idle for want of an open session with the wake armed; bound hard 1 (the first shows). `carry-grant-expired@1`,
+value 1 per grant that reached `validUntil` while a miss it covers was still waiting (an expiry with nothing
+waiting records nothing): read by the steward in the same headline, to decide whether to grant again; bound hard 1.
 
 The answering session is in none of these records (sessions are replaced; the grant resolves who answers now),
 and the device did appears only on what leaves the device.
@@ -400,8 +407,10 @@ session is **on the carrying device** (a berth
 acknowledgement is visible only on the reader's device), and a carry claims only after that session has
 **acknowledged** the claim note within 120 seconds (decision 3). The session acknowledges by reading the note
 on its own `main` reader (the hook or the `--wait` wake does this). carry-watch learns of it through a berth read
-that slice 3 adds, `berth acked --session <S> --note <cid>`, which exits 0 once any reader of that session has
-acknowledged that note. No acknowledgement in time declines the carry, recorded. If the answering session goes away
+that slice 3 adds, `berth acked --session <S> --note <dseq>`, which exits 0 once any reader of that session has
+acknowledged that note. The note is named by the `dseq` that `berth say` prints, because the acknowledgement is on
+the same device as the note it answers and that number is local and exact; berth refuses a `dseq` that is not a
+note addressed to that session (the integrator's derivation, 2026-11-28, not the steward's ruling). No acknowledgement in time declines the carry, recorded. If the answering session goes away
 mid-carry, the job in flight finishes (it holds a seat and a worktree; stopping it would waste the work without
 making it safer) and records `carry-unanswered@1`; no new carry starts until an answering session acknowledges
 again (step 3 below is that check). A note addressed to the carrier needs an address berth does not have today (berth addresses sessions):
@@ -410,10 +419,15 @@ again (step 3 below is that check). A note addressed to the carrier needs an add
 Three cases a stranger asks about. When several sessions are open on the carrying device, the first to
 acknowledge a claim note answers for that carry. A grant voided (revoked, or failing its check) while a carry
 under it runs is treated as an expiry: the carry finishes and records, and no lander reuses its verdict. Two
-devices each holding a grant for the same miss: whether a second device's claim on a miss already claimed is
-refused is not established here (the claim is `epr flow intend --carry`, held-tool-watch:1447); slice 3
-confirms it, and if it is not, carry-watch skips a miss for which the fold already holds another device's
-unexpired carry claim.
+devices each holding a grant for the same miss: a claim on a miss that another device's unexpired claim already
+holds is refused, but only when that claim has already been folded here (flow/carry.rs, `decide` returning
+`AlreadyCarried`, :373-394). Two devices that claim inside one exchange window each succeed. So after claiming,
+carry-watch waits `CARRY_RACE_WAIT_S` (30 s, proposed; every carry pays it in wall clock) and re-reads the fold;
+if another device's claim on the same miss is now folded, the loser releases with a declined claim, reason
+`raced`, before fetching anything. The tie-break is total and the same on both sides: the earlier claim time
+wins, and equal times go to the lower device did, so exactly one releases. This is best effort: when the exchange
+is slower than the wait both still run, their verdicts agree, and the cost is one gate's wall clock. The slice's
+test folds two claims in each order and finds one survivor (the integrator's derivation, 2026-11-28, not the steward's ruling).
 
 ## One attribution resolver
 
@@ -443,6 +457,14 @@ independent reader). It is cited here, not fixed here.
   grant is valid and that pid is alive (berth's existing pid-liveness check). Its record (slice 3, not built):
   `{"kind": "grant", "commitment": "<cid>", "pid": <n>, "since": <time>, "ttl": <s>}`, and berth is to refuse
   that holder for any resource but `cargo` (slice 3, not built).
+- **An older berth does not know that holder, and reads it as free.** `holder_is_live` (berth:1610-1618) ends
+  in `is_live(mooring(holder))`; a grant holder has no mooring, so an older berth reads it as NOT live, takes the
+  seat, and `berth reap` (berth:1351-1389) deletes the lease. The berth on PATH is the main checkout's copy, one
+  per device. So carry-watch refuses to start unless the berth on PATH reports the grant holder kind (a
+  capability report berth gains in this slice), naming the cure: the device's main checkout predates slice 3.
+  It probes at start AND before each seat claim, because the berth on PATH changes when the main checkout moves.
+  No second kind of liveness is added for the transition: a sessionless mooring that an older berth would read
+  as live was considered and refused, because it would sit outside the envelope guard (the integrator's derivation, 2026-11-28, not the steward's ruling).
 - **The bounds he accepted, each with where it is enforced, in this order.** Every refusal records a declined
   carry claim: the same carry-claim record with `env:declined=<reason>`, which crosses like any carry claim and shows in `carry show`. An older
   epr ignores the `env:` tag, so a declined claim also carries a `valid_until` at or before its own time: every
@@ -464,7 +486,10 @@ independent reader). It is cited here, not fixed here.
      a private execution root (a read-only worktree of the commit `origin/dev` named at the runner's last
      fetch, outside the candidate's tree; trusted because every commit on `dev` passed the full gate when it
      landed, and it is not the candidate's; refreshed at the start of each pass, never during a carry; the
-     author's derivation, for slice 3), reading the worktree as data (the closure includes cargo-derived and directory
+     author's derivation, for slice 3). The commit is resolved ONCE per pass, from the fetch just made, and that
+     commit id (not the ref name, which is same-user writable and so movable by a candidate's recipe) is used
+     everywhere in the pass and recorded on the carry claim as `env:exec_root=<commit>`, so `carry show` can say
+     which orchestrator code computed the closure (the integrator's derivation, 2026-11-28, not the steward's ruling) , reading the worktree as data (the closure includes cargo-derived and directory
      reads, so a key from the object store alone exists nowhere today), and must equal the miss's key. Else
      reason `key`, and the worktree is removed.
   6. *Only then* the vouched-for recipe runs in that worktree. The candidate's code first runs here.
@@ -677,8 +702,11 @@ nothing.
    glob (holochain build-manifest.json:127), and anything under `device-runtime/**` is one too (:126), so it rides
    an authorised roll bundle. The grant-held cargo holder is a berth change in this slice (berth is the agentic
    tools gate). berth runs from each device's own checkout, so a device whose checkout predates the slice does
-   not know the holder kind: slice 3 confirms that an older berth reads an unknown holder as held, which is the
-   safe reading (it then takes no seat that holder has). Status: not built.
+   not know the holder kind. Corrected 2026-11-28: an earlier draft said an older berth reads an unknown holder as
+   held; it does not. It reads it as free and `berth reap` deletes it (above), so carry-watch's capability probe
+   refuses to run beside such a berth. The berth half ships FIRST, as its own ref with its own reader (the
+   holder kind, the capability report, `acked`), because it must be on the devices' main checkouts before
+   carry-watch can start anywhere; carry-watch is a second ref on top. Status: not built.
 4. **carry show.** Needs slices 1 and 3. Status: not built. Rolls nothing.
 5. **The `carrier@<device>` berth address.** Routing a note to the acknowledged answering session needs a
    resolution rule this page does not give (which session, when several are moored or none is); slice 5 gets its
