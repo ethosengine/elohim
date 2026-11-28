@@ -445,10 +445,11 @@ against a **carrier record**, written by the trusted carrier, and matched field 
 
 **The record.** A `dev-landing@1` Cite whose resource is the carry claim's Commitment, classified
 `dev-landing:carried` with reason `carried`, built by the landing module's one event builder (as the carry claim
-and the grant Cite are), and crossing (`carried` is added to `KINDS` and to `berth.channel.crosses`). Its env
+and the grant Cite are). To cross, `carried` must be added to `KINDS` and to `berth.channel.crosses`; that is
+producer work, not yet done (without it no record crosses and every sibling answers `no-carrier-record`). Its env
 slots, each AT MOST once, are the ones the lander's parser and producer contract define in
-`elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition; the writer constructs the
-record through a constructor there and never re-spells a slot): `grant` (optional; a CID when present; absent when
+`elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition: today it holds only the parser; adding a
+constructor there, through which the writer builds the record without re-spelling a slot, is producer work): `grant` (optional; a CID when present; absent when
 the run was under no grant, which the lander refuses), `project`, `closure`, `commit` (required),
 `attestationId` (required), `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
 `exec-root`, optional for `candidate`; 40 or 64 lowercase hex), `exitStatus` (required, an integer) and
@@ -462,10 +463,21 @@ the run was under no grant, which the lander refuses), `project`, `closure`, `co
   `exitedAt` and refuses a verdict whose stated `observedAt` is later, so a recorder cannot back-date.
 - `closure` is the key the carrier recomputed with trusted code before the run (held-tool-watch's
   `recompute_closure`), never the key the candidate's runner printed or put.
-- `attestationId` is read after the exit with this device's brit from the trusted root
-  (`brit-build-ref build get --step <project> --commit <commit>`), never from the candidate's printed line.
-  The attestation is still PUT by the candidate's recorder, so the cid is what the candidate placed; what makes
-  it usable is only that the carrier binds it to the exit it observed and the closure it recomputed.
+- `attestationId` must EQUAL the one the verdict carries, because the lander compares them. The verdict's comes
+  from the stdout of the recorder's `build put` (`buildPutIdentity`: `attestationId || id || cid`), which prints
+  the note's own content CID. How the trusted carrier obtains that same identifier is OPEN. Checked on the
+  author's device on 2026-11-28: `brit-build-ref build get --step gate:<project> --commit <commit>` (the step is
+  `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`) prints the note's view (its signed body,
+  epoch, key and signature) and no CID; and the note at a commit is the latest put for that step, so a later run
+  of the same project on the same commit replaces the one an earlier verdict names (on that device the
+  orchestrator note at `00dd77df` carried inputs hash `0247e494…` while its verdicts named closures
+  `43953985…` and `6bd34e04…`). Options: brit prints the note CID from `build get` and `build find` (a brit-lane
+  change); the carrier computes the CID of the stored note with trusted code (unproven: it needs the exact bytes
+  `store.put` hashed); or the record names the signed body's own fields (`inputsHash`, `builtAt`, `agentId`) and
+  the lander matches those to the verdict's `closure`, `observedAt` and `agentId` instead of a CID. Not decided
+  here; the producer must not rely on an equality nobody has shown.
+  The attestation is still PUT by the candidate's recorder, so whatever identifies it is what the candidate placed;
+  it is usable only because the carrier binds it to the exit it observed and the closure it recomputed.
 - `machinery` says `candidate` until the runner work of the GATE_ROOT page makes a carried run execute the
   exec root's gate machinery; until then every record is refused, honestly, and nothing is admitted on a promise.
 
@@ -475,8 +487,10 @@ whatever the verdict says about itself; so a recorder that leaves `env:grant` of
 granted path. A carried verdict is judged as of `exitedAt`, and a verdict whose `observedAt` is later refuses. The
 lander refuses `no-carrier-record` without a record; any record for the run with `candidate` machinery or a
 non-zero exit refuses, whatever another says; and records that agree but differ in `exitedAt` refuse. So: exactly
-one record per run, for EVERY carried run, pass or fail, written after the exit. Later, carry-watch writes no record
-at all when the grant is expired or revoked at exit. `epr flow carry admit-verdict` exits 0 to admit, 1 for a
+one record per run, for EVERY carried run, pass or fail, written after the exit; ALWAYS, even when the grant has
+expired or been revoked by then, because the record is the trusted statement that a carried run happened and how
+it exited, and refusing an expired or revoked grant is the lander's decision by the record's own `exitedAt`, not
+the carrier's silence (the integrator's call, 2026-11-28). `epr flow carry admit-verdict` exits 0 to admit, 1 for a
 decided refusal (its JSON still printed) and 2 for a usage error or an unreadable log.
 
 **A forged recorder.** A verdict claiming success beside a carrier record with a non-zero exit is evidence that
