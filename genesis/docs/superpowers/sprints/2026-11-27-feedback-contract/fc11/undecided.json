@@ -5,22 +5,23 @@
       "C1",
       "N4"
     ],
-    "question": "Which occurrence is covered when one session has several sources, outcomes or a spool run; what happens to captured passes?",
+    "question": "R1 settles captured passes: they stay where they are and are not compacted. Which failing covered record represents a run with several occurrences, and how does a spool run correspond to a session run?",
     "options": [
       {
         "name": "per-source",
-        "holds": "All source occurrences remain independently eligible for replacement; spool run is distinct."
+        "holds": "All source occurrences remain independently eligible for replacement; spool run is distinct. Captured passes remain in place; only failing covered records are candidates."
       },
       {
         "name": "per-session",
-        "holds": "One selected occurrence represents the session; other occurrences remain, including passes."
+        "holds": "One selected occurrence represents the session; other occurrences remain, including passes. Captured passes remain in place; only failing covered records are candidates."
       },
       {
         "name": "fold-session",
-        "holds": "Occurrences are combined before replacement; spool run joins its originating session."
+        "holds": "Occurrences are combined before replacement; spool run joins its originating session. Captured passes remain in place; only failing covered records are candidates."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Passes are settled by R1; failing-session selection and spool correspondence need a designer recommendation."
   },
   {
     "id": "authored-session",
@@ -31,7 +32,7 @@
     "options": [
       {
         "name": "source-run",
-        "holds": "Authored run is the session; pass is kept and may witness recovery."
+        "holds": "Authored run is the session; pass is kept and may witness recovery. Only a same-producer pass can witness recovery; a human pass cannot witness brit."
       },
       {
         "name": "explicit-session",
@@ -42,7 +43,15 @@
         "holds": "Authored pass remains held but cannot witness recovery."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Recovery requires the same producer: a pass written under producer human cannot witness a brit record; session attribution needs a recommendation.",
+    "cite": [
+      {
+        "path": "elohim/epr-rea/src/feedback_store.rs",
+        "line": 239,
+        "quote": "|| recovered.source.producer != original.source.producer"
+      }
+    ]
   },
   {
     "id": "linked-neighbor",
@@ -60,7 +69,8 @@
         "holds": "Tied occurrence and link remain; covered neighbor becomes an aggregate."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "steward",
+    "note": "A new retention policy is the steward’s decision 1."
   },
   {
     "id": "read-back",
@@ -68,18 +78,23 @@
       "C4",
       "N10"
     ],
-    "question": "What observations and sessions can a judge reconstruct from aggregates and notes after session records are gone?",
+    "question": "What observations and sessions can a judge reconstruct from aggregates and notes after session records are gone? No stored record carries compaction time: how can a reader find a session after the retire that made the current cure current (latest compaction or move), or a horizon starting at an aggregate first-day?",
     "options": [
       {
         "name": "summary-only",
-        "holds": "Only aggregate counts, day bounds and note totals remain; individual times and releases are unavailable."
+        "holds": "Only aggregate counts, day bounds and note totals remain; individual times and releases are unavailable. The session boundary cannot be reconstructed; retirement needing it throws undecided: read-back."
       },
       {
         "name": "extra-evidence",
-        "holds": "Additional retained observation evidence preserves individual failure releases and times."
+        "holds": "Additional retained observation evidence preserves individual failure releases and times. Evidence would also need to preserve the compaction/move boundary."
+      },
+      {
+        "name": "caller-qualified-sessions",
+        "holds": "The judge/caller supplies the qualifying sessions for this act; the store chooses each earliest matching pass and writes recovery links then the note without persisting an invented compaction time."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "The store/judge reconstruction contract needs a recommendation, including the absent compaction-time boundary."
   },
   {
     "id": "aggregate-collision",
@@ -101,7 +116,8 @@
         "holds": "Both batches remain under a newly distinguished source; old addresses remain."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, in lives",
+    "note": "Readings do not depend on it; the same-source rule constrains it. Remains undecided, to be decided in lives next."
   },
   {
     "id": "condition-instance",
@@ -123,7 +139,8 @@
         "holds": "One declared condition is selected; its instance key identifies each note."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, in lives",
+    "note": "R4 already makes each instance distinct; simultaneous clears need a recommendation. Remains undecided, to be decided in lives next."
   },
   {
     "id": "summary-cure",
@@ -145,29 +162,8 @@
         "holds": "Read projection retains condition identity separately from its release."
       }
     ],
-    "whoDecides": "steward"
-  },
-  {
-    "id": "watch-origin",
-    "cases": [
-      "C14"
-    ],
-    "question": "Which pass starts the watch when participants pass at different times or one passes twice?",
-    "options": [
-      {
-        "name": "earliest",
-        "holds": "All records stay; watch metadata uses first pass."
-      },
-      {
-        "name": "latest-participant",
-        "holds": "All records stay; watch metadata uses latest first qualifying participant pass."
-      },
-      {
-        "name": "latest-pass",
-        "holds": "All records stay; watch metadata resets on each pass."
-      }
-    ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, in lives",
+    "note": "A projection detail; section 7 fixes the condition-names-a-release case. Remains undecided, to be decided in lives next."
   },
   {
     "id": "summary-class",
@@ -189,7 +185,8 @@
         "holds": "Summary needs a new explicit class datum."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Class ties to the steward’s decision on development devices, section 7a node 7."
   },
   {
     "id": "old-declaration",
@@ -211,7 +208,8 @@
         "holds": "Additional declaration fields must be held before a cure is usable."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "The reviewer recommends unrecorded; this is a recommendation, not a selected outcome."
   },
   {
     "id": "fulfilled-link",
@@ -233,7 +231,8 @@
         "holds": "Historical tie is replaced by a retention-neutral fulfilment record."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "steward",
+    "note": "Releasing commitment protection is a retention policy decision."
   },
   {
     "id": "kept-closure",
@@ -255,6 +254,30 @@
         "holds": "Author explicitly releases evidence for replacement by an aggregate and note."
       }
     ],
-    "whoDecides": "steward"
+    "whoDecides": "steward",
+    "note": "Decision 10’s third ask belongs to the steward."
+  },
+  {
+    "id": "protected-compaction",
+    "cases": [
+      "C3"
+    ],
+    "question": "What does compaction do with an automatically captured failing record that the store holds as protected?",
+    "options": [
+      {
+        "name": "hold-unit",
+        "holds": "It holds the unit as a kept record does."
+      },
+      {
+        "name": "leave-protected",
+        "holds": "It is left in place and the rest is compacted."
+      },
+      {
+        "name": "compact",
+        "holds": "It is compacted like any other; this would require reconciling section 7 protection."
+      }
+    ],
+    "note": "Neither R1 nor code fixes how store protection affects compaction; bring a recommendation to the steward.",
+    "whoDecides": "designer, with a recommendation to the steward"
   }
 ]

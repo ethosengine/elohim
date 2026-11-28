@@ -11,7 +11,12 @@ const copy = structuredClone;
 // Injective symbolic addresses stand for atom_cid, not its binary codec. Bytes are fixture
 // measurements of serialized lines, not JS object sizes. Days abbreviate RFC3339 UTC days.
 // This model covers admitted records in an already migrated, sufficiently sized store;
-// it does not emulate locking, disk failures, capacity admission or the native CID codec.
+// it does not emulate locking, disk failures, general capacity admission or the native CID codec.
+// Rust scans the whole serialized record (detail included) for content-address-shaped values;
+// this model takes explicit refs. Rust compares address bytes; symbolic addresses here use
+// plain JS code-unit order, not localeCompare. Rust fails reclaim if the flow log cannot be
+// read (generation.rs:232-236); this model assumes readable flowRefs. Append-triggered
+// reclaim is not modelled. Drain models only the producer-policy admission refusal.
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const address = value => `address:${canonical(value)}`;
@@ -31,13 +36,13 @@ export const undecidedActs = {
   'select-session': 'session-selection', 'attribute-authored': 'authored-session',
   'compact-linked-neighbor': 'linked-neighbor', 'reconstruct': 'read-back',
   'move': 'aggregate-collision', 'condition-instance': 'condition-instance',
-  'summary-cure': 'summary-cure', 'watch-origin': 'watch-origin', 'summary-class': 'summary-class',
+  'summary-cure': 'summary-cure', 'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
   'old-declaration': 'old-declaration', 'fulfil': 'fulfilled-link', 'close-kept': 'kept-closure',
 };
 function append(s, input, fault) {
   const e = copy(input); e.address = identity(e);
   for (const old of s.records) {
-    if (old.address === e.address && fault !== 'duplicate-retry') return old.address;
+    if (old.address === e.address && !['duplicate-retry', 'duplicate-link'].includes(fault)) return old.address;
     if (old.record.kind === 'occurrence' && e.record.kind === 'occurrence' &&
         canonical(old.record.source) === canonical(e.record.source) && fault !== 'duplicate-retry') {
       const normalized = { ...e.record, observed_at: old.record.observed_at };
@@ -52,6 +57,7 @@ function append(s, input, fault) {
   s.records.push(e);
   return e.address;
 }
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function reclaim(s, a, fault) {
   const records = s.records, groups = records.map(e => [e]);
   // References connect undirected dependency groups, as the Rust union-find does.
@@ -65,27 +71,27 @@ function reclaim(s, a, fault) {
     const classified = new Set(g.filter(e => e.record.relation === 'routine-success').map(e => e.record.occurrence));
     const protectedGroup = g.some(e => (e.protected && fault !== 'remove-protected') ||
       e.record.kind === 'commitment-link' && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
-      (a.flowRefs ?? []).includes(e.address) || (a.incoming ?? []).includes(e.address) ||
-      (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref)) ||
-      e.record.observed_at > s.clock || e.record.at > s.clock);
+      (fault !== 'ignore-flow' && (a.flowRefs ?? []).includes(e.address)) || (fault !== 'ignore-incoming' && (a.incoming ?? []).includes(e.address)) ||
+      fault !== 'ignore-unknown' && (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref)) ||
+      fault !== 'ignore-future' && (e.record.observed_at > s.clock || e.record.at > s.clock));
     const occurrences = g.filter(e => e.record.kind === 'occurrence');
     const routine = occurrences.every(e => (e.automatic === true || classified.has(e.address)) &&
-      e.record.outcome === 'passed' && e.record.source.producer !== 'human' && e.record.message === null && !e.refs?.length) &&
+      e.record.outcome === 'passed' && (fault === 'routine-human' || e.record.source.producer !== 'human') && (fault === 'routine-message' || e.record.message === null) && !e.refs?.length) &&
       g.every(e => e.record.kind === 'occurrence' || e.record.relation === 'routine-success');
-    const resolved = recovery.size > 0 && occurrences.every(e => recovery.has(e.address));
-    const newest = Math.max(...g.filter(e => e.record.relation !== 'routine-success')
+    const resolved = recovery.size > 0 && occurrences[fault === 'resolved-some' ? 'some' : 'every'](e => recovery.has(e.address));
+    const newest = Math.max(...g.filter(e => e.record.kind !== 'commitment-link' && (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success'))
       .map(e => e.record.observed_at ?? e.record.at));
     return !protectedGroup && (routine || resolved) && s.clock - newest >=
       (routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
   });
-  const newest = g => Math.max(...g.filter(e => e.record.relation !== 'routine-success').map(e => e.record.observed_at ?? e.record.at));
+  const newest = g => Math.max(...g.filter(e => e.record.kind !== 'commitment-link' && (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success')).map(e => e.record.observed_at ?? e.record.at));
   eligible.sort((a, b) => newest(a) - newest(b) ||
-    a.map(e => e.address).sort()[0].localeCompare(b.map(e => e.address).sort()[0]));
+    compare(a.map(e => e.address).sort()[0], b.map(e => e.address).sort()[0]));
   if (fault === 'newest-first') eligible.reverse();
   const selected = new Set();
   let remaining = bytes(records);
   for (const g of eligible) {
-    if (remaining <= Math.max(0, a.target - (a.reservedBytes ?? 0))) break;
+    if (remaining <= Math.max(0, a.target - (fault === 'ignore-reserve' ? 0 : (a.reservedBytes ?? 0)))) break;
     for (const e of g) selected.add(e.address);
     remaining -= bytes(g);
   }
@@ -102,9 +108,15 @@ function compact(s, a, fault) {
   if (s.aggregates.some(g => g.subject === a.claim)) unresolved('aggregate-collision');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
   // Decision 10's current default, not a ruling on author closure.
-  if (unit.some(e => !e.automatic || e.protected || s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address))) return;
+  if (unit.some(e => !e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address))) return;
+  const covered = unit.filter(e => fault === 'compact-pass' || e.record.outcome !== 'passed');
+  if (covered.some(e => e.protected)) unresolved('protected-compaction');
+  const runs = covered.map(e => e.record.source.run);
+  if (new Set(runs).size !== runs.length ||
+      runs.some(r => r.startsWith('spool-')) && runs.some(r => !r.startsWith('spool-')))
+    unresolved('session-selection');
   const groups = new Map();
-  for (const e of unit) {
+  for (const e of covered) {
     const r = e.record, key = fault === 'one-aggregate' ? 'unit' : canonical([r.participant, r.outcome, r.detail.emitter]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(e);
@@ -115,25 +127,45 @@ function compact(s, a, fault) {
       item: `compacted:${address([a.claim, r.outcome, r.participant, r.detail.emitter, a.cure.name])}` },
     subject: a.claim, outcome: r.outcome, participant: r.participant, observed_at: Math.max(...times),
     count: group.length, duration_ms: null,
-    detail: { emitter: r.detail.emitter, sessions: new Set(group.map(e => e.record.source.run)).size,
+    detail: { emitter: r.detail.emitter, sessions: fault === 'wrong-sessions' ? 1 : new Set(group.map(e => e.record.source.run)).size,
       'first-day': Math.min(...times), 'last-day': Math.max(...times), bytes: bytes(group) }, protected: false });
   }
-  if (fault !== 'retain-covered') s.records = s.records.filter(e => !unit.includes(e));
+  if (fault !== 'retain-covered') s.records = s.records.filter(e => !covered.includes(e));
   s.interpretations.push({ claim: a.claim, summary: a.cure.sentence });
   if (fault !== 'omit-release-link') s.releaseLinks.push({ claim: a.claim, relation: 'available-release', evidence: a.cure.name });
 }
 function retire(s, a, fault) {
-  if (s.notes.some(n => n.subject === a.claim && n.detail.cure === a.cure)) return;
-  // The life supplies the person's ruling. Natural recovery needs the separately
-  // undecided watch origin; this act does not infer it from lost observations.
-  if (!a.ruling) unresolved('watch-origin');
+  const held = s.notes.find(n => n.subject === a.claim && n.detail.cure === a.cure);
+  // The caller repeats the same note source and evidence; generation's time-normalized
+  // same-source rule returns it. This is not the command-level R7 refusal.
+  if (held) return held;
   const gs = s.aggregates.filter(g => g.subject === a.claim);
+  if (!a.ruling && gs.length) {
+    // The judge/caller supplies qualifying sessions. Stored aggregates have no compaction
+    // timestamp, so the store cannot reconstruct this boundary from first/last-day.
+    if (!a.afterCurrentCure) unresolved('read-back');
+    const recoveries = [];
+    for (const g of gs) {
+      const pass = s.records.filter(e => e.record.kind === 'occurrence' &&
+        e.record.subject === g.subject && e.record.outcome === 'passed' && g.participant &&
+        e.record.participant === g.participant && e.record.source.producer === g.source.producer &&
+        a.afterCurrentCure.includes(e.record.source.run) && e.record.source.run !== g.source.run &&
+        e.record.observed_at >= g.observed_at).sort((a, b) => a.record.observed_at - b.record.observed_at)[0];
+      // A known boundary with no qualifying pass is on-watch, not missing history.
+      if (!pass) return null;
+      recoveries.push({ kind: 'evidence-link', occurrence: address(g),
+        evidence: pass.address, relation: 'experienced-recovery', observer: g.participant,
+        outcome: 'passed', at: pass.record.observed_at });
+    }
+    if (fault !== 'omit-recovery') s.links.push(...recoveries);
+  }
   s.notes.push({ source: { producer: a.producer, run: 'retired', item: `retired:${address([a.claim, a.emitter, a.cure])}` },
     subject: a.claim, outcome: 'passed', participant: a.participant, observed_at: s.clock,
     count: gs.reduce((n, g) => n + g.count, 0), duration_ms: null,
     detail: { emitter: a.emitter, cure: a.cure, sessions: gs.reduce((n, g) => n + g.detail.sessions, 0),
       'first-day': Math.min(...gs.map(g => g.detail['first-day'])), 'last-day': Math.max(...gs.map(g => g.detail['last-day'])),
       bytes: gs.reduce((n, g) => n + g.detail.bytes, 0) }, protected: fault !== 'unprotected-note' });
+  return s.notes.at(-1);
 }
 export function apply(store, act, fault = null) {
   const s = copy(store), ever = copy(oracle.get(store));
@@ -153,7 +185,7 @@ export function apply(store, act, fault = null) {
         if (!recovered || r.outcome !== 'passed' || recovered.outcome !== 'passed' ||
             !r.observer || original.participant !== r.observer || recovered.participant !== r.observer ||
             original.subject !== recovered.subject || original.source.producer !== recovered.source.producer ||
-            original.source.run === recovered.source.run || recovered.observed_at < original.observed_at)
+            original.source.run === recovered.source.run || fault !== 'accept-earlier-recovery' && recovered.observed_at < original.observed_at)
           throw new Error('recovery needs a later successful experience by the original participant on the same subject');
       }
       result = append(s, act.entry, fault);
@@ -165,13 +197,17 @@ export function apply(store, act, fault = null) {
       // note is the file observed by this invocation, not an invisible observation history.
       s.spool[act.file] = copy(act.note);
       if (fault === 'remove-before-append') delete s.spool[act.file];
-      try { result = append(s, act.note, fault); }
+      try {
+        if (act.producers && !act.producers.includes(act.note.record.source.producer))
+          throw new Error('invalid occurrence or producer outside policy');
+        result = append(s, act.note, fault);
+      }
       catch (error) { return { store: s, result: { error: error.message } }; }
       if (act.remove) delete s.spool[act.file];
       break;
     }
     case 'compact': compact(s, act, fault); break;
-    case 'retire': case 'note': retire(s, act, fault); break;
+    case 'retire': case 'note': result = retire(s, act, fault); break;
     case 'read': break;
     default: throw new Error(`not modelled: ${act.type}`);
   }
@@ -202,16 +238,30 @@ for (const life of lives) test(`store life: ${life.name}`, () => replay(life));
 const text = path => readFileSync(resolve(root, path), 'utf8');
 const SPEC = 'genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md';
 test('every cite quotes words its source still holds, and every row of the decay table is cited', () => {
-  const quoted = [];
+  const quoted = [], tableQuotes = [];
+  const verifyQuote = c => {
+    assert.ok(c.quote.length > 0);
+    const source = text(c.path);
+    // Where the words are found now, as line numbers, so a quote that has gained a second
+    // occurrence names both places and one that is gone says where it was.
+    const found = [];
+    for (let at = source.indexOf(c.quote); at >= 0; at = source.indexOf(c.quote, at + 1))
+      found.push(source.slice(0, at).split('\n').length);
+    assert.equal(found.length, 1, found.length
+      ? `${c.path}: quote occurs ${found.length} times, at lines ${found.join(' and ')} (cited at line ${c.line}): ${c.quote}`
+      : `${c.path}: quote is gone (was line ${c.line}): ${c.quote}`);
+  };
   for (const life of lives) for (const step of life.steps) {
     assert.ok(['code', 'spec'].includes(step.by));
     for (const c of step.cite) {
-      assert.ok(c.quote.length > 0);
-      assert.ok(text(c.path).includes(c.quote), `${life.name}: ${c.path} no longer holds "${c.quote}" (was line ${c.line})`);
-      if (step.by === 'code') assert.match(c.path, /^elohim\/.*\.rs$/);
-      else { assert.equal(c.path, SPEC); assert.ok(c.section); quoted.push(c.quote); }
+      verifyQuote(c);
+      if (c.table === 'decay-fields') tableQuotes.push(c.quote);
+      assert.ok(c.path === SPEC || /^elohim\/.*\.rs$/.test(c.path));
+      if (c.path === SPEC) { assert.ok(c.section); quoted.push(c.quote); }
     }
   }
+  for (const c of cases) if (c.spec) verifyQuote(c.spec);
+  for (const u of undecided) for (const c of u.cite ?? []) verifyQuote(c);
   // The table of section 7 that says what compaction and retirement write, one row for each field.
   const spec = text(SPEC), section = spec.slice(spec.indexOf('\n## 7. '), spec.indexOf('\n## 7a. '));
   const lines = section.split('\n'), head = lines.findIndex(l => l.startsWith('| Field |'));
@@ -219,7 +269,13 @@ test('every cite quotes words its source still holds, and every row of the decay
   const rows = [];
   for (const l of lines.slice(head + 2)) { if (!l.startsWith('|')) break; rows.push(l); }
   assert.equal(rows.length, 12, 'rows of the field table of section 7');
-  for (const row of rows) assert.ok(quoted.some(q => row.includes(q)), `no life cites the table row: ${row.slice(0, 60)}`);
+  // A substring (even '|') cannot pass as a table citation. Stage-table rows are
+  // separate citations; every field-table citation must equal a complete field row.
+  const stageRows = lines.slice(0, head).filter(l => l.startsWith('|'));
+  for (const q of quoted.filter(q => q.startsWith('|')))
+    assert.ok(rows.includes(q) || stageRows.includes(q), `not a whole decay-table row: ${q}`);
+  for (const q of tableQuotes) assert.ok(rows.includes(q), `not a whole field-table row: ${q}`);
+  for (const row of rows) assert.ok(quoted.includes(row.trim()), `no life cites the table row: ${row.slice(0, 60)}`);
 });
 test('case accounting is total, exclusive, bidirectional, and has no orphan', () => {
   const ids = [...Array.from({ length: 18 }, (_, i) => `C${i + 1}`), 'N1', 'N2', 'N4', 'N5', 'N7', 'N8', 'N10',
@@ -237,7 +293,7 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   }
   for (const l of lives) assert.ok(cases.some(c => c.lives?.includes(l.name)), l.name);
   for (const u of undecided) {
-    assert.equal(u.whoDecides, 'steward'); assert.ok(u.options.length >= 2 && u.options.every(o => o.holds));
+    assert.ok(['steward', 'designer, with a recommendation to the steward', 'designer, in lives'].includes(u.whoDecides)); assert.ok(u.note); assert.ok(u.options.length >= 2 && u.options.every(o => o.holds));
     assert.ok(cases.some(c => c.undecided?.includes(u.id)), u.id);
   }
 });
@@ -250,7 +306,7 @@ test('unresolved acts stop at registered questions', () => {
   const s = replay(lives.find(l => l.name === 'release-compaction'));
   assert.throws(() => apply(s, { type: 'compact', claim: 'claim', cure: { kind: 'release' } }), /undecided: aggregate-collision/);
   assert.throws(() => apply(start(), { type: 'compact', cure: { kind: 'condition' } }), /undecided: condition-instance/);
-  assert.throws(() => apply(s, { type: 'retire', claim: 'claim' }), /undecided: watch-origin/);
+  assert.throws(() => apply(s, { type: 'retire', claim: 'claim' }), /undecided: read-back/);
   const thrown = [...readFileSync(new URL(import.meta.url), 'utf8').matchAll(/unresolved\('([^']+)'\)/g)].map(m => m[1]);
   for (const id of thrown) assert.ok(undecided.some(u => u.id === id), id);
 });
@@ -268,6 +324,14 @@ export const faults = [
   ['early-reclaim', 'age-and-order'], ['newest-first', 'age-and-order'],
   ['unbounded-receipts', 'forgotten-address'], ['retain-covered', 'release-compaction'],
   ['omit-release-link', 'release-compaction'], ['unprotected-note', 'archival-note'],
+  ['compact-pass', 'captured-pass-stays'], ['wrong-sessions', 'two-session-count'],
+  ['compact-commitment', 'commitment-holds-compaction'], ['omit-recovery', 'natural-retirement'],
+  ['duplicate-link', 'link-exact-retry'], ['routine-human', 'routine-human-stays'],
+  ['routine-message', 'routine-message-stays'], ['resolved-some', 'every-occurrence-recovered'],
+  ['ignore-flow', 'flow-reference-holds'], ['ignore-incoming', 'incoming-reference-holds'],
+  ['ignore-unknown', 'unknown-reference-holds'], ['ignore-future', 'future-reference-time-holds'],
+  ['ignore-reserve', 'byte-reserve'], ['ignore-commitment', 'resolved-commitment-holds'],
+  ['accept-earlier-recovery', 'earlier-recovery-refused'], ['newest-includes-routine', 'routine-link-not-newest'],
 ];
 for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, () => {
   assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);

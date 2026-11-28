@@ -35,7 +35,8 @@
     },
     "surveyWords": "“linked on the device”; “whether a covered record beside a tied one can be compacted”",
     "undecided": [
-      "linked-neighbor"
+      "linked-neighbor",
+      "protected-compaction"
     ]
   },
   {
@@ -119,7 +120,7 @@
       "quote": "Smaller things: the day a validity horizon is counted from; when `path:<p>` and `bound:<measure@v>` hold; which cure a `reopened` summary names when the observation counts against two, and what `cure` holds for a condition that names a release; how the command knows a ruling given with `--as` is a person's and not the session's (section 16, decision 3, states the intent); the instant a watch period is measured from when several participants pass at different times or one passes twice; what the judge does with a claim of `positive` polarity; where a summary's `class` is read from; how a head whose `cures` entries have only the three fields of brit 0.3.10 is read; and a session that fails, passes and fails again, where brit's marker skips the second failure (section 12), so the newest observation the device holds is the pass and `observed` holds."
     },
     "surveyWords": "“day a validity horizon is counted from”",
-    "outside": "Validity horizon origin belongs to the judge and declaration."
+    "outside": "Validity horizon origin belongs to the judge and declaration. If a horizon counts from the first observation, after compaction that day exists only in an aggregate’s first-day; this is a read-back matter."
   },
   {
     "id": "C11",
@@ -158,16 +159,14 @@
   },
   {
     "id": "C14",
-    "kind": "b",
+    "kind": "c",
     "spec": {
       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
       "line": 528,
       "quote": "Smaller things: the day a validity horizon is counted from; when `path:<p>` and `bound:<measure@v>` hold; which cure a `reopened` summary names when the observation counts against two, and what `cure` holds for a condition that names a release; how the command knows a ruling given with `--as` is a person's and not the session's (section 16, decision 3, states the intent); the instant a watch period is measured from when several participants pass at different times or one passes twice; what the judge does with a claim of `positive` polarity; where a summary's `class` is read from; how a head whose `cures` entries have only the three fields of brit 0.3.10 is read; and a session that fails, passes and fails again, where brit's marker skips the second failure (section 12), so the newest observation the device holds is the pass and `observed` holds."
     },
     "surveyWords": "“several participants pass at different times or one passes twice”",
-    "undecided": [
-      "watch-origin"
-    ]
+    "outside": "Which pass starts or resets the watch is a judge question. All its options leave the same records; the store outcome does not depend on watch origin."
   },
   {
     "id": "C15",
@@ -317,7 +316,26 @@
       "commitment-group",
       "age-and-order",
       "resolved-group",
-      "kept-holds-unit"
+      "kept-holds-unit",
+      "captured-pass-stays",
+      "two-session-count",
+      "duplicate-session-undecided",
+      "spool-session-undecided",
+      "protected-compaction-undecided",
+      "commitment-holds-compaction",
+      "link-exact-retry",
+      "routine-human-stays",
+      "routine-message-stays",
+      "every-occurrence-recovered",
+      "flow-reference-holds",
+      "incoming-reference-holds",
+      "unknown-reference-holds",
+      "future-reference-time-holds",
+      "byte-reserve",
+      "resolved-commitment-holds",
+      "earlier-recovery-refused",
+      "equal-time-recovery-accepted",
+      "routine-link-not-newest"
     ]
   },
   {
@@ -343,7 +361,9 @@
     },
     "surveyWords": "“One protected occurrence”",
     "lives": [
-      "archival-note"
+      "archival-note",
+      "natural-retirement",
+      "retirement-needs-read-back"
     ]
   },
   {
