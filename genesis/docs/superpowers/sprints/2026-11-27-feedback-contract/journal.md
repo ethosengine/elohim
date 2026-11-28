@@ -898,3 +898,26 @@ since, and has not answered them.
 The question was put alone, on the integrating session's advice, because everything else in
 FB-2 hangs on it. Until it was answered the designing session started nothing of FB-2 and did
 not read his silence as sight.
+
+### 2026-11-28, FB-2a: the judge's reading in Rust, and the model in a module of its own
+
+Two pieces of FB-2 were built on the steward's pick. The judge's model moved out of its test
+file into `genesis/orchestrator/reading-and-summary-model.mjs`, so that a script can import it
+without running the suite; the text the fault table cuts and alters is byte for byte what it
+was, and the 42 checked changes die as before. And FB-2a: `read` and `summary_state` in Rust,
+ported clause for clause from the model by Codex (astra) and compared with it line by line by
+the designing session, with a test that reads the model's own 73 precedence cases and its
+reading-to-state mapping from the sprint directory. It compiled and passed at the first run;
+with the summary of `on-watch` altered both tests of the cases failed, and with `superseded`
+tested first the case `adjacent-retired-superseded` caught it.
+
+Two corrections came out of reading the draft. The crate's register of decision points had the
+new entry marked "answered" for eight concerns that only later stations will pin, which that
+register's own rules call a claim with nothing behind it: they are marked partial, each naming
+the station that will pin it, and one is answered. And `fc4/facts.json` still described the
+`aggregates` fact with "retire on cure-available moves existing aggregates to the present
+cure", after the rule that a held aggregate is never rewritten had landed: the prose commit's
+author and the integrator's reader both missed that sentence. It now says what the rule says.
+
+Not built: the facts of a unit in Rust (the rest of FB-2b), and the command (FB-2c), which waits
+on the steward's answers to the plan's two questions. Nothing on a device calls the judge yet.
