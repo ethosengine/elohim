@@ -38,11 +38,14 @@ Commands:
   berth touch   --session S [--pid N]                              liveness heartbeat (hooks call it)
   berth claim   RESOURCE --session S [--class verify|measure|mesh] [--ttl SECONDS] [--note TEXT]
                 [--closure KEY] [--offline-ok]                      take one unit; exit 3 if held or refused
+  berth claim   cargo --grant CID --pid N --ttl SECONDS [--note TEXT]
+                                                                   take one cargo unit for a live grant holder
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
   berth release RESOURCE --session S [--expected-claimed-at T] [--force]
                                                                    --force gives back whoever holds it
+  berth release cargo --grant CID --pid N                           give back exactly that grant holder
   berth owner-check RESOURCE [--action A] [--force]                exit 3 while another live session
                                                                    holds it; --force = override row
   berth say     --session S [--to SESSION] TEXT                    a deliberation note; the addressee reads
@@ -55,6 +58,9 @@ Commands:
   berth said    --session S [--json]                             read-only: the notes S said on this device,
                                                                    as folded in its channel store (a sender
                                                                    that says a thing once reads this record)
+  berth acked   --session S --note DSEQ                           read-only: exit 0 once S or one of its readers
+                                                                   acknowledged this device's addressed note;
+                                                                   1 not yet, 2 refused
   berth inbox   --session S [--peek] [--all] [--follow] [--json]  read notes said to this session
   berth inbox   --session S --reader R [--limit N] [--peek] [--json]
   berth inbox   --session S --reader R --follow
@@ -85,6 +91,7 @@ Commands:
                                                                    acks it into an output file the agent may not
                                                                    read (backlog row 132)
   berth who     RESOURCE                                           json of the holder (or null)
+  berth capabilities [--json]                                      holder kinds and callable feature verbs
   berth room    cargo [--json] [--want N]                          read-only: may N more builds start here now?
                                                                    seats (io.max_concurrent_heavy), the builds
                                                                    running (the cargo guard hook's own count),
@@ -131,6 +138,9 @@ and gets no default ttl). The mesh lease is the dev berth's router:
            expiry, only when its holder's mooring is dead. A lane the holder runs under it is covered;
            any other class change on a held lease is refused (release, then claim)
 A lease carries class · ttl_s · claimed_at · holder · seat (the REA `use` commitment's fields).
+A cargo carrier instead carries `kind: grant`, its commitment CID, pid and pid incarnation, and
+uses `grant:<cid>` as its holder. It is live only inside its ttl while that exact process incarnation
+is alive; it has no mooring or session envelope.
 A mooring's runtime-asserted pid carries its incarnation (`pid_start`, /proc stat field 22): a live pid
 with a different start time is a dead mooring. `claimed_at` is set once; a renew (the holder claiming again) resets `since` only, is on the record
 as a `renew` row carrying $BERTH_SEAT, and cannot carry the hold past the class's max_ttl_s without
@@ -249,6 +259,11 @@ POLICY_FILE = os.path.join(PROJECT_DIR, "genesis", "agentic", "pool-policy.json"
 DEFAULT_TTL_S = 3 * 3600
 DEFAULT_RESOURCES = {"mesh": 1, "cargo": 1, "disk-heavy": 1}
 DEFAULT_CLASS = "verify"
+CAPABILITY_VERBS = sorted({
+    "acked", "capabilities", "claim", "claim-grant", "holds", "impact", "inbox", "ledger",
+    "moor", "observed", "overrun-check", "owner-check", "reap", "release", "release-grant",
+    "room", "said", "say", "session-show", "status", "touch", "unmoor", "verify-released", "who",
+})
 DEFAULT_CONFIRM_WAIT_S = 10
 DEFAULT_FRESHNESS_S = 90
 DEFAULT_FENCE_MARGIN_S = 30
@@ -1117,7 +1132,8 @@ class Berth:
             path = self._inbox_reader_path(session, reader)
             if not entries:
                 if end > offset or pending:
-                    write_json_atomic(path, {"offset": max(offset, end)})
+                    write_json_atomic(path, {"session": session, "reader": reader,
+                                             "offset": max(offset, end)})
                 return [], None, max(offset, end), False, False
             token = secrets.token_hex(12)
             self._log_reader_claim(session, reader, token, entries)
@@ -1127,7 +1143,7 @@ class Berth:
                 except ValueError:
                     lease_s = self.READER_LEASE_S
             lease = lease_s if math.isfinite(lease_s) and lease_s > 0 else self.READER_LEASE_S
-            write_json_atomic(path, {"offset": offset,
+            write_json_atomic(path, {"session": session, "reader": reader, "offset": offset,
                                      "pending": {"token": token, "end": end, "expires": now + lease}})
             return entries, token, end, more, False
 
@@ -1169,7 +1185,7 @@ class Berth:
             if not pending or pending["token"] != token:
                 return False
             moved = max(current, min(int(offset), pending["end"]))
-            state = {"offset": moved}
+            state = {"session": session, "reader": reader, "offset": moved}
             if moved < pending["end"]:
                 state["pending"] = pending
             write_json_atomic(self._inbox_reader_path(session, reader), state)
@@ -1180,7 +1196,78 @@ class Berth:
         with self._locked("inbox"):
             current, pending = self._reader_state(session, reader)
             if pending and pending["token"] == token:
-                write_json_atomic(self._inbox_reader_path(session, reader), {"offset": current})
+                write_json_atomic(self._inbox_reader_path(session, reader),
+                                  {"session": session, "reader": reader, "offset": current})
+
+    def note_acked(self, session, dseq):
+        """Whether this device's addressed note was acknowledged by `session` or one of its readers.
+
+        Cursor offsets are commits over the normalized notes stream. For a note that this method has
+        proved would be selected for `session`, a committed cursor at or past the end of its line
+        proves the note was shown: plain inbox writes `seen` only after selecting the addressed line,
+        and a reader moves its top-level offset only in `reader_ack` after delivery. A pending claim's
+        `end` is intentionally ignored because selection without acknowledgement is not delivery.
+        This is a pure read; atomic cursor and stream replacements make an inbox lock unnecessary.
+        """
+        matches = []
+        try:
+            with open(self._inbox_notes_path(), encoding="utf-8") as stream:
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    end = stream.tell()
+                    try:
+                        note = json.loads(line)
+                    except (ValueError, TypeError):
+                        continue
+                    if (isinstance(note, dict) and note.get("dseq") == dseq
+                            and note.get("from_device") is None):
+                        matches.append((note, end))
+        except FileNotFoundError:
+            pass
+        if not matches:
+            return None, f"no note #{dseq} recorded by this device is in the inbox"
+        if len(matches) != 1:
+            return None, f"note #{dseq} is ambiguous: {len(matches)} records from this device match"
+        note, end = matches[0]
+        if not _addressed_to(note.get("to"), session):
+            return None, f"note #{dseq} is not addressed to {session}"
+        if note.get("session") == session:
+            return None, f"note #{dseq} was sent by {session}"
+        if _gate_live_note(note.get("text")):
+            return None, f"note #{dseq} is a gate-live note, which berth readers never show"
+        seen = self._read_json(self._inbox_seen_path(session), {}).get("offset", 0)
+        if isinstance(seen, int) and not isinstance(seen, bool) and seen >= end:
+            return True, "acknowledged by the session inbox"
+        readers = os.path.join(self._inbox_dir(), "readers")
+        legacy = {}
+        for log_name in ("claims.log", "claims.log.1"):
+            try:
+                with open(os.path.join(readers, log_name), encoding="utf-8") as log:
+                    for line in log:
+                        try:
+                            claim = json.loads(line)
+                        except (ValueError, TypeError):
+                            continue
+                        if claim.get("session") == session and isinstance(claim.get("reader"), str):
+                            legacy[os.path.basename(self._inbox_reader_path(session, claim["reader"]))] = claim["reader"]
+            except FileNotFoundError:
+                pass
+        try:
+            names = os.listdir(readers)
+        except FileNotFoundError:
+            names = []
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            state = self._read_json(os.path.join(readers, name), {})
+            # Only the committed top-level offset counts; pending.end is an unacknowledged claim.
+            reader = state.get("reader") if state.get("session") == session else legacy.get(name)
+            offset = state.get("offset") if reader is not None else None
+            if isinstance(offset, int) and not isinstance(offset, bool) and offset >= end:
+                return True, f"acknowledged by reader {reader or '?'}"
+        return False, "not acknowledged yet"
 
     def reader_peek(self, session, reader, limit=None):
         """(notes, more) this reader would be shown next; claims and moves nothing."""
@@ -1322,6 +1409,10 @@ class Berth:
             return groups.setdefault(key, {"durations": [], "refusals": 0})
 
         for ev in self.ledger(0):
+            # Grant holders have no session hold-duration fold. Their bounded ttl and process
+            # incarnation are the lifecycle record; keep this session-oriented summary honest.
+            if ev.get("holder_kind") == "grant":
+                continue
             at = ev.get("at")
             resource, session = ev.get("resource"), ev.get("session")
             if not isinstance(at, (int, float)) or not isinstance(resource, str) or not isinstance(session, str):
@@ -1378,7 +1469,8 @@ class Berth:
                         session = lease.get("holder")
                         removed["leases"].append({"resource": resource, "holder": session})
                         self.record("reap", resource=resource, session=session, reason="expired",
-                                    expired_at=lease.get("since", 0) + ttl if ttl is not None else None)
+                                    expired_at=lease.get("since", 0) + ttl if ttl is not None else None,
+                                    **self._holder_event_fields(lease))
                     else:
                         kept.append(lease)
                 if kept:
@@ -1547,7 +1639,7 @@ class Berth:
         for res in {key.removesuffix("/slots") for key in leases}:
             candidates = [leases.get(res)] + leases.get(res + "/slots", [])
             generations = [self._lease_generation(lease) for lease in candidates
-                           if isinstance(lease, dict) and lease.get("holder") == session]
+                           if isinstance(lease, dict) and self._same_holder(lease, session)]
             for claimed_at in generations:
                 self._release(res, session, reason="unmoor", expected_claimed_at=claimed_at)
         with self._locked():
@@ -1599,7 +1691,7 @@ class Berth:
             raise BerthStateError(f"cannot read moorings {self.moor_dir}: {exc}") from exc
         held = [row for value in leases.values()
                 for row in (value if isinstance(value, list) else [value])
-                if row["holder"] == session]
+                if self._same_holder(row, session)]
         if moorings or held:
             return {"released": False, "moorings": moorings, "leases": held}
         return {"released": True}
@@ -1610,12 +1702,42 @@ class Berth:
     def holder_is_live(self, lease):
         if not lease:
             return False
+        ttl = lease.get("ttl_s")
+        if lease.get("kind") == "grant":
+            if ttl is None or self.now() >= lease.get("since", 0) + ttl:
+                return False
+            pid = lease.get("pid")
+            return (type(pid) is int and pid > 0 and self.pid_alive(pid)
+                    and self.pid_start(pid) == lease.get("pid_start"))
         if self._predecessor(lease, lease.get("holder")):
             return False
-        ttl = lease.get("ttl_s")
         if ttl is not None and (self.now() - lease.get("since", 0)) > ttl:
             return False
         return self.is_live(self.mooring(lease.get("holder")))
+
+    @staticmethod
+    def _same_holder(lease, holder, grant=None):
+        if not isinstance(lease, dict):
+            return False
+        if grant is not None:
+            return (lease.get("kind") == "grant" and lease.get("holder") == holder
+                    and lease.get("commitment") == grant.get("commitment")
+                    and lease.get("pid") == grant.get("pid"))
+        return lease.get("kind") != "grant" and lease.get("holder") == holder
+
+    @staticmethod
+    def _holder_event_fields(lease):
+        if lease.get("kind") != "grant":
+            return {}
+        return {"holder_kind": "grant", "commitment": lease.get("commitment"),
+                "pid": lease.get("pid"), "pid_start": lease.get("pid_start")}
+
+    @staticmethod
+    def _grant_event_fields(grant):
+        if grant is None:
+            return {}
+        return {"holder_kind": "grant", "commitment": grant.get("commitment"),
+                "pid": grant.get("pid"), "pid_start": grant.get("pid_start")}
 
     def live_leases(self, leases, resource):
         """Both storage shapes count, even after the declared capacity changes."""
@@ -1666,13 +1788,15 @@ class Berth:
                 remaining = int(claimed + cap - now)
                 if remaining <= 0:
                     self.record("refuse", resource=lease.get("resource"), session=lease.get("holder"),
-                                reason="max_ttl", max_ttl_s=cap, claimed_at=claimed, **{"class": lease_class})
+                                reason="max_ttl", max_ttl_s=cap, claimed_at=claimed,
+                                **{"class": lease_class}, **self._holder_event_fields(lease))
                     return (f"the {lease_class} hold reached its {cap}s cap (claimed {_age(now - claimed)} ago) — "
                             f"release it, or renew with an explicit --ttl (capped at {cap}s)")
                 ttl = min(ttl, remaining) if ttl is not None else remaining
-        generation = self._generation(lease.get("holder"))
-        if generation is not None:
-            lease["generation"] = generation
+        if lease.get("kind") != "grant":
+            generation = self._generation(lease.get("holder"))
+            if generation is not None:
+                lease["generation"] = generation
         lease["since"] = now
         lease["claimed_at"] = claimed
         lease["ttl_s"] = ttl
@@ -1688,21 +1812,65 @@ class Berth:
         self.record("renew", resource=lease.get("resource"), session=lease.get("holder"), ttl_s=ttl,
                     claimed_at=claimed, seat=seat, note=note, session_source=session_source,
                     closure=lease.get("closure"), **supersession, **_lease_times(lease),
-                    **{"class": lease_class})
+                    **{"class": lease_class}, **self._holder_event_fields(lease))
         return None
 
-    def _new_lease(self, resource, session, note, ttl_s, klass, seat, closure=None):
+    def _new_lease(self, resource, session, note, ttl_s, klass, seat, closure=None, grant=None):
         now = round(self.now(), 3)
         lease = {"resource": resource, "holder": session, "since": now, "claimed_at": now,
                  "note": note, "ttl_s": ttl_s, "class": klass, "action": "use"}
-        generation = self._generation(session)
-        if generation is not None:
-            lease["generation"] = generation
+        if grant is not None:
+            lease.update(kind="grant", commitment=grant["commitment"], pid=grant["pid"],
+                         pid_start=grant["pid_start"])
+        else:
+            generation = self._generation(session)
+            if generation is not None:
+                lease["generation"] = generation
         if seat:
             lease["seat"] = seat
         if closure is not None:
             lease["closure"] = closure
         return lease
+
+    @staticmethod
+    def validate_grant(resource, commitment, pid, ttl_s):
+        if resource != "cargo":
+            raise BerthUsage("--grant holders may claim only exactly cargo")
+        if not isinstance(commitment, str) or not re.fullmatch(r"b[a-z2-7]{39,}", commitment):
+            raise BerthUsage("--grant must be a plausible lowercase base32 CID (b…, at least 40 characters)")
+        if type(ttl_s) is not int or ttl_s <= 0 or ttl_s > 86400:
+            raise BerthUsage("--ttl for a grant must be a positive integer no greater than 86400")
+        if type(pid) is not int or pid <= 0:
+            raise BerthUsage("--pid for a grant must be a positive integer")
+
+    def claim_grant(self, resource, commitment, pid, ttl_s, note=None):
+        """Claim cargo for a process-bound grant without consulting a session or mooring."""
+        self.validate_grant(resource, commitment, pid, ttl_s)
+        if self.steward_scoped(resource):
+            raise BerthUsage(f"--grant cannot claim steward-scoped resource {resource}")
+        if not self.pid_alive(pid):
+            raise BerthUsage(f"--pid {pid} is not a live process")
+        reason = self.claim_preflight(resource, ttl_s, DEFAULT_CLASS, False)
+        if reason:
+            return False, None, reason
+        start = self.pid_start(pid)
+        if start is None:
+            # Without the incarnation a reused pid would read as this holder until the ttl ends.
+            raise BerthUsage(f"--pid {pid}: its start time is unreadable, so its incarnation cannot be held")
+        grant = {"commitment": commitment, "pid": pid, "pid_start": start}
+        holder = f"grant:{commitment}"
+        with self._locked():
+            return self._claim_locked(resource, holder, note, ttl_s, ttl_s, DEFAULT_CLASS,
+                                      None, False, None, grant=grant)
+
+    def release_grant(self, resource, commitment, pid):
+        """Release only the exact commitment + pid grant holder, without a session envelope."""
+        # Release has no ttl, but shares every other grant identity validation.
+        self.validate_grant(resource, commitment, pid, 1)
+        if self.steward_scoped(resource):
+            raise BerthUsage(f"--grant cannot release steward-scoped resource {resource}")
+        grant = {"commitment": commitment, "pid": pid}
+        return self._release(resource, f"grant:{commitment}", grant=grant)
 
     def claim_preflight(self, resource, ttl_s=None, klass=None, override=False):
         """Pure refusals precede session resolution and all lifecycle locking."""
@@ -1819,13 +1987,13 @@ class Berth:
         return ok, lease, reason
 
     def _claim_locked(self, resource, session, note, explicit_ttl, ttl_s, klass, seat, overriding, session_source=None,
-                      seen=None, closure=None):
+                      seen=None, closure=None, grant=None):
         if resource not in self.capacities:
             self.capacities[resource] = 1
         leases = self.leases()
         cap = self.capacities[resource]
         live = self.live_leases(leases, resource)
-        mine = [lease for lease in live if lease.get("holder") == session]
+        mine = [lease for lease in live if self._same_holder(lease, session, grant)]
         if mine:
             covered = None
             for lease in mine:
@@ -1843,7 +2011,8 @@ class Berth:
                                     **_lease_times(lease))
                         continue
                     self.record("refuse", resource=resource, session=session, reason="class-transition",
-                                held_class=held_class, session_source=session_source, **{"class": klass})
+                                held_class=held_class, session_source=session_source, **{"class": klass},
+                                **self._grant_event_fields(grant))
                     return False, lease, (f"you hold {resource} as {held_class}; a {klass} claim is a class "
                                           f"transition — release it first (`berth release {resource}`), "
                                           f"then claim {klass}")
@@ -1858,37 +2027,40 @@ class Berth:
                 # One slot: the refusal names THE holder as a record (who/claim callers index it).
                 cur = live[0]
                 self.record("refuse", resource=resource, session=session, holder=cur["holder"], since=cur.get("since"),
-                            reason="held", **{"class": klass})
+                            reason="held", **{"class": klass}, **self._grant_event_fields(grant))
                 return False, cur, f"held by {cur['holder']} since {time.strftime('%H:%M:%SZ', time.gmtime(cur['since']))}"
             holders = ",".join(lease["holder"] for lease in live)
-            self.record("refuse", resource=resource, session=session, holder=holders, reason="held", **{"class": klass})
+            self.record("refuse", resource=resource, session=session, holder=holders, reason="held",
+                        **{"class": klass}, **self._grant_event_fields(grant))
             return False, live, f"all {cap} slots held by {holders}"
         if cap == 1:
             cur = leases.get(resource)
             if cur and self.holder_is_live(cur):
                 self.record("refuse", resource=resource, session=session, holder=cur["holder"], since=cur["since"],
-                            reason="held", **{"class": klass})
+                            reason="held", **{"class": klass}, **self._grant_event_fields(grant))
                 return False, cur, f"held by {cur['holder']} since {time.strftime('%H:%M:%SZ', time.gmtime(cur['since']))}"
             prior = cur["holder"] if cur else None
-            takeover = prior if prior and prior != session else None
-            lease = self._new_lease(resource, session, note, ttl_s, klass, seat, closure)
+            takeover = prior if prior and not self._same_holder(cur, session, grant) else None
+            lease = self._new_lease(resource, session, note, ttl_s, klass, seat, closure, grant=grant)
             leases[resource] = lease
             self._write_leases(leases)
             self.record("claim", resource=resource, session=session, note=note, ttl_s=ttl_s,
                         claimed_at=lease["claimed_at"], seat=seat, took_over_from=takeover,
                         session_source=session_source, seen=seen, closure=closure, **_lease_times(lease),
-                        expired_after_s=self._expired_after(cur) if cur else None, **{"class": klass})
+                        expired_after_s=self._expired_after(cur) if cur else None, **{"class": klass},
+                        **self._holder_event_fields(lease))
             if takeover:
                 return True, lease, "taken over from a stale holder"
             return True, lease, "re-claimed after its own lease lapsed" if prior else "claimed"
         slots = [l for l in leases.get(resource + "/slots", []) if self.holder_is_live(l)]
-        lease = self._new_lease(resource, session, note, ttl_s, klass, seat, closure)
+        lease = self._new_lease(resource, session, note, ttl_s, klass, seat, closure, grant=grant)
         slots.append(lease)
         leases[resource + "/slots"] = slots
         self._write_leases(leases)
         self.record("claim", resource=resource, session=session, note=note, ttl_s=ttl_s,
                     claimed_at=lease["claimed_at"], seat=seat, session_source=session_source, seen=seen,
-                    closure=closure, **_lease_times(lease), **{"class": klass})
+                    closure=closure, **_lease_times(lease), **{"class": klass},
+                    **self._holder_event_fields(lease))
         return True, lease, "claimed"
 
     def release(self, resource, session, reason=None, force=False, expected_claimed_at=None):
@@ -1904,13 +2076,13 @@ class Berth:
         """The generation token of a local lease, including the pre-`claimed_at` storage shape."""
         return lease.get("claimed_at", lease.get("since"))
 
-    def _release(self, resource, session, reason=None, force=False, expected_claimed_at=None):
+    def _release(self, resource, session, reason=None, force=False, expected_claimed_at=None, grant=None):
         """Compare and release under the lifecycle guard held by claim, unmoor or release."""
         with self._locked():
             leases = self.leases()
             changed = []
             cur = leases.get(resource)
-            if (cur and (force or cur.get("holder") == session)
+            if (cur and (force or self._same_holder(cur, session, grant))
                     and (expected_claimed_at is None
                          or self._lease_generation(cur) == expected_claimed_at)):
                 del leases[resource]
@@ -1920,7 +2092,7 @@ class Berth:
                 released = []
                 kept = []
                 for lease in slots:
-                    if ((force or lease.get("holder") == session)
+                    if ((force or self._same_holder(lease, session, grant))
                             and (expected_claimed_at is None
                                  or self._lease_generation(lease) == expected_claimed_at)):
                         released.append(lease)
@@ -1942,6 +2114,7 @@ class Berth:
                     else:
                         fields["forced_from"] = holder
                         fields["forced_claimed_at"] = {holder: generation}
+                    fields.update(self._holder_event_fields(lease))
                     self.record("release", **fields)
         return bool(changed)
 
@@ -1979,7 +2152,7 @@ class Berth:
                         verdict, self._view_now(view), fence_after_s)
         with self._locked():
             live = self.live_leases(self.leases(), resource)
-            others = [l for l in live if l.get("holder") != session]
+            others = [l for l in live if not self._same_holder(l, session)]
             if not others:
                 return True, [], "yours" if live else "free"
             holders = ",".join(f"{l['holder']} ({l.get('class') or '?'}, {_age(self.now() - l.get('claimed_at', l['since']))})"
@@ -1997,14 +2170,16 @@ class Berth:
         held past its ttl, marked under emitted/<holder>-<claimed_at>. Returns the seconds emitted, or
         None. No marker without a landed emit, so an unavailable emitter retries on a later call."""
         lease = self.raw_lease(resource)
-        if not lease or lease.get("claimed_at") is None or not lease.get("ttl_s"):
+        if (not lease or lease.get("kind") == "grant" or lease.get("claimed_at") is None
+                or not lease.get("ttl_s")):
             return None
         if self.now() - lease["claimed_at"] <= lease["ttl_s"]:
             return None
         # check → emit → mark is one critical section: two prompt-triggered checks cannot both emit.
         with self._locked("emit"):
             lease = self.raw_lease(resource)
-            if not lease or lease.get("claimed_at") is None or not lease.get("ttl_s"):
+            if (not lease or lease.get("kind") == "grant" or lease.get("claimed_at") is None
+                    or not lease.get("ttl_s")):
                 return None
             claimed, ttl = lease["claimed_at"], lease["ttl_s"]
             held = self.now() - claimed
@@ -2185,7 +2360,7 @@ class Berth:
 
     def _mine(self, resource, session):
         return next((lease for lease in self.live_leases(self.leases(), resource)
-                     if lease.get("holder") == session), None)
+                     if self._same_holder(lease, session)), None)
 
     def _steward_precheck(self, resource, session, klass):
         """Before any steward lease is written: (steward, seen, renewing, refusal). A lease this session
@@ -2261,7 +2436,7 @@ class Berth:
         with self._locked():
             leases = self.leases()
             for lease in [leases.get(resource)] + leases.get(resource + "/slots", []):
-                if isinstance(lease, dict) and lease.get("holder") == session:
+                if isinstance(lease, dict) and self._same_holder(lease, session):
                     lease["effective"] = effective
                     if override_row:
                         if supersede_override:
@@ -2278,7 +2453,7 @@ class Berth:
         with self._locked():
             leases = self.leases()
             for lease in [leases.get(resource)] + leases.get(resource + "/slots", []):
-                if (isinstance(lease, dict) and lease.get("holder") == session
+                if (isinstance(lease, dict) and self._same_holder(lease, session)
                         and lease.get("claimed_at") == claimed_at):
                     lease["override_at_ms"] = override_at_ms
             self._write_leases(leases)
@@ -2856,6 +3031,13 @@ def _lease_times(lease):
     return {"last_renewed_at": since, "expires_at": since + ttl if ttl is not None else None}
 
 
+def _holder_description(lease):
+    if lease.get("kind") == "grant":
+        commitment = str(lease.get("commitment") or "?")
+        return f"grant:{commitment[:12]}… pid {lease.get('pid', '?')}"
+    return str(lease.get("holder"))
+
+
 def _lease_description(lease, now):
     times = _lease_times(lease)
     expires = times["expires_at"]
@@ -2866,7 +3048,7 @@ def _lease_description(lease, now):
                                  f"last renewed {_age(now - times['last_renewed_at'])} ago", expiry) if x)
     override = ({"superseded": " — override superseded (claim became effective before it was needed)",
                  "needed": " — override on the record"}.get(lease.get("override_state"), ""))
-    return (f"held by {lease['holder']} for {_age(now - lease.get('claimed_at', lease['since']))} ({terms})"
+    return (f"held by {_holder_description(lease)} for {_age(now - lease.get('claimed_at', lease['since']))} ({terms})"
             + (f" closure={lease['closure']}" if lease.get("closure") else "")
             + (f" — {lease['note']}" if lease.get("note") else "") + override)
 
@@ -3727,11 +3909,12 @@ def render_status(b):
             raw = b.raw_lease(res)
             if raw and raw.get("holder"):
                 held = _age(now - raw.get("claimed_at", raw.get("since", now)))
+                holder = _holder_description(raw)
                 if raw.get("ttl_s"):
-                    lines.append(f"    {res:<11} EXPIRED {raw['holder']} — held {held} of a {_age(raw['ttl_s'])} "
+                    lines.append(f"    {res:<11} EXPIRED {holder} — held {held} of a {_age(raw['ttl_s'])} "
                                  f"{raw.get('class') or 'unclassed'} ttl (takeover on next claim)")
                 else:
-                    lines.append(f"    {res:<11} EXPIRED {raw['holder']} — held {held}, mooring stale "
+                    lines.append(f"    {res:<11} EXPIRED {holder} — held {held}, mooring stale "
                                  f"(takeover on next claim)")
             elif res in elsewhere:
                 lines.append(f"    {res:<11} {steward_reason(elsewhere[res], now_ms)} (another device)")
@@ -3870,7 +4053,7 @@ def _fmt_ledger(ev):
     k = ev.get("kind")
     if k == "note":
         return f"{t} {ev.get('session')}→{ev.get('to') or 'all'}: {ev.get('text')}"
-    if k in ("claim", "release", "refuse", "renew", "override", "overrun"):
+    if k in ("claim", "release", "refuse", "renew", "override", "overrun", "reap"):
         extra = f" [{ev['class']}{', ttl ' + _age(ev['ttl_s']) if ev.get('ttl_s') else ''}]" if ev.get("class") else ""
         extra += f" (holder {ev.get('holder')})" if ev.get("holder") and k != "override" else ""
         extra += f" took over from {ev['took_over_from']}" if ev.get("took_over_from") else ""
@@ -3885,7 +4068,9 @@ def _fmt_ledger(ev):
         extra += (f" — supersedes override #{ev['supersedes_override']}"
                   if k == "renew" and ev.get("supersedes_override") is not None else "")
         extra += f" — {ev['note']}" if ev.get("note") else ""
-        return f"{t} {k:<7} {ev.get('resource')} by {ev.get('session') or ev.get('holder')}{extra}"
+        actor = (f"grant:{str(ev.get('commitment'))[:12]}… pid {ev.get('pid')}"
+                 if ev.get("holder_kind") == "grant" else ev.get("session") or ev.get("holder"))
+        return f"{t} {k:<7} {ev.get('resource')} by {actor}{extra}"
     if k == "moor":
         r = ev.get("recipient", {})
         return f"{t} moor    {ev.get('session')} {r.get('runtime', '?')} {r.get('model', '?')}@{r.get('lab', '?')} task={ev.get('task') or '-'}"
@@ -3924,6 +4109,9 @@ def main(argv):
     """Exit 4 when this invocation cannot open its store — e.g. the stage runner's guest (UID 65534,
     BERTH_DIR stripped) meeting the host's root-owned berth.lock: the lane proceeds unleased and says
     so, rather than dying with a traceback the wrapper would propagate."""
+    if len(argv) > 1 and argv[1] == "capabilities":
+        # Capability discovery is deliberately store-free: an older berth lacks the verb entirely.
+        return _main(argv)
     if len(argv) > 1 and argv[1] == "status" and "--json" in argv:
         # Presence is a local read, never a lease-proxy request.
         return _main(argv)
@@ -3994,6 +4182,17 @@ def _main(argv):
         # A flag is never a resource: `berth claim --help` once took a lease named "--help".
         print(__doc__.split("Commands:")[1].split("Resources")[0])
         return 0
+    if cmd == "capabilities":
+        if any(arg != "--json" for arg in argv) or argv.count("--json") > 1:
+            print("usage: berth capabilities [--json]", file=sys.stderr)
+            return 2
+        value = {"holder_kinds": ["grant", "session"], "verbs": CAPABILITY_VERBS}
+        if "--json" in argv:
+            print(json.dumps(value, sort_keys=True))
+        else:
+            print("holder_kinds: " + " ".join(value["holder_kinds"]))
+            print("verbs: " + " ".join(value["verbs"]))
+        return 0
     if cmd == "room":
         # Read-only and store-free: capacity is this device's own lines, never a lease.
         return room_main(argv)
@@ -4001,9 +4200,61 @@ def _main(argv):
         print(json.dumps(status_json(Berth(read_only=True), no_peer="--no-peer" in argv)))
         return 0
     claim_check = cmd == "claim" and "--check" in argv
-    b = Berth(read_only=True) if cmd in ("verify-released", "holds", "impact") or claim_check else Berth()
+    b = Berth(read_only=True) if cmd in ("verify-released", "holds", "impact", "acked") or claim_check else Berth()
     session = _opt(argv, "--session")
     source = "flag" if session else None
+    if cmd == "acked":
+        note = _opt(argv, "--note")
+        if (not session or note is None or argv or not note.isdigit() or int(note) < 1):
+            print("usage: berth acked --session S --note DSEQ", file=sys.stderr)
+            return 2
+        acknowledged, reason = b.note_acked(session, int(note))
+        if acknowledged is None:
+            print(f"berth acked: REFUSED — {reason}", file=sys.stderr)
+            return 2
+        if acknowledged:
+            print(f"note #{note}: acknowledged — {reason}")
+            return 0
+        print(f"note #{note}: not acknowledged yet")
+        return 1
+
+    if cmd in ("claim", "release") and "--grant" in argv:
+        usage = (f"usage: berth {cmd} cargo --grant CID --pid N"
+                 + (" --ttl SECONDS [--note TEXT]" if cmd == "claim" else ""))
+        grant = _opt(argv, "--grant")
+        pid_text = _opt(argv, "--pid")
+        ttl_text = _opt(argv, "--ttl") if cmd == "claim" else None
+        note = _opt(argv, "--note") if cmd == "claim" else None
+        if (session or not grant or not pid_text or (cmd == "claim" and not ttl_text)
+                or len(argv) != 1):
+            reason = "--session and --grant are mutually exclusive" if session else usage
+            print(f"berth: {reason}", file=sys.stderr)
+            return 2
+        if not pid_text.isdigit() or int(pid_text) < 1:
+            print("berth: --pid for a grant must be a positive integer", file=sys.stderr)
+            return 2
+        if cmd == "claim" and (not ttl_text.isdigit() or int(ttl_text) < 1 or int(ttl_text) > 86400):
+            print("berth: --ttl for a grant must be a positive integer no greater than 86400", file=sys.stderr)
+            return 2
+        pid = int(pid_text)
+        resource = argv[0]
+        try:
+            if cmd == "release":
+                done = b.release_grant(resource, grant, pid)
+                if not done:
+                    print(f"{resource}: REFUSED — not held by that exact grant and pid", file=sys.stderr)
+                    return 2
+                print(f"{resource}: released by grant:{grant}")
+                return 0
+            ok, lease, reason = b.claim_grant(resource, grant, pid, int(ttl_text), note=note)
+        except BerthUsage as e:
+            print(f"berth: {e}", file=sys.stderr)
+            return 2
+        if ok:
+            print(f"{resource}: {reason} by grant:{grant} pid {pid} claimed_at={lease.get('claimed_at')}")
+            return 0
+        print(f"{resource}: REFUSED — {reason}", file=sys.stderr)
+        return 3
     if cmd == "verify-released":
         generation = _opt(argv, "--generation")
         if not session or argv or (generation is not None and
@@ -4129,10 +4380,10 @@ def _main(argv):
         return EXIT_NO_SESSION
     if cmd == "session-show":
         with b._locked():
-            leases = {k: ([v for v in value if v.get("holder") == session] if isinstance(value, list)
+            leases = {k: ([v for v in value if b._same_holder(v, session)] if isinstance(value, list)
                            else value) for k, value in b.leases().items()
-                      if (any(v.get("holder") == session for v in value) if isinstance(value, list)
-                          else value.get("holder") == session)}
+                      if (any(b._same_holder(v, session) for v in value) if isinstance(value, list)
+                          else b._same_holder(value, session))}
             print(json.dumps({"mooring": b.mooring(session), "leases": leases}))
         return 0
     if cmd == "inbox":
