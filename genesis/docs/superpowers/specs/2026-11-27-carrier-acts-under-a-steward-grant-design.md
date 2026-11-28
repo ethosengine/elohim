@@ -405,19 +405,35 @@ carrier: it is any session Matthew has open on the carrying device, moored by th
 `berth inbox --wait` wake and acknowledges the carrier's notes. With none, carries decline. The answering
 session is **on the carrying device** (a berth
 acknowledgement is visible only on the reader's device), and a carry claims only after that session has
-**acknowledged** the claim note within 120 seconds (decision 3). The session acknowledges by reading the note
-on its own `main` reader (the hook or the `--wait` wake does this). carry-watch learns of it through a berth read
-that slice 3 adds, `berth acked --session <S> --note <dseq>`, which exits 0 once any reader of that session has
-acknowledged that note. The note is named by the `dseq` that `berth say` prints, because the acknowledgement is on
-the same device as the note it answers and that number is local and exact; berth refuses a `dseq` that is not a
-note addressed to that session (the integrator's derivation, 2026-11-28, not the steward's ruling). No acknowledgement in time declines the carry, recorded. If the answering session goes away
+**acknowledged** the claim note within 120 seconds (decision 3).
+
+What acknowledges is an explicit REPLY, not a read: a printed note is not an answer, and decision 3 is about a
+live agent that can answer (the integrator's derivation, 2026-11-28, not the steward's ruling). The answering
+session replies `berth say --session <S> "carry-ack #<dseq>"`, naming the claim note by the `dseq` that `berth
+say` printed for it (local and exact, because the reply is on the same device as the note). carry-watch accepts
+a reply only when all of these hold: it names that claim note's `dseq` exactly; it was said after that note and
+within the 120 s bound; and the session that said it passes the same check as a voider (a live session envelope
+on this device with an actor claim: the code reuses `validate_voiding_session`, not a second liveness rule). One
+reply acknowledges one claim: there is no standing or wildcard acknowledgement, and a reply naming an unknown or
+already-settled `dseq` is ignored, not an error. Admitted residual, as everywhere else in this design: any process
+of the same user can say a note as a live session, so a reply proves that a process on this device answered in
+that session's name. Whatever tells an agent to reply (the answering session's skill or hook text) must say what
+replying commits it to: it answers for the carry, so it must be able to say what is being carried and under which
+grant (it runs `carry show` first); otherwise agents reply by reflex and the acknowledgement means nothing.
+
+`berth acked --session <S> --note <dseq>` (slice 3's berth half) is only the cheap pre-check before waiting for
+a reply: it exits 0 once reader `main` of that session has acknowledged printing the note (for a `--follow` or
+`--wait`, a write to its pipe or file; for the hook's reader, its receipt in that agent's transcript), and a
+subagent's reader, a plain `berth inbox` or any other reader does not count. berth refuses a `dseq` that is not a
+note addressed to that session. No acknowledgement in time declines the carry, recorded. If the answering session goes away
 mid-carry, the job in flight finishes (it holds a seat and a worktree; stopping it would waste the work without
 making it safer) and records `carry-unanswered@1`; no new carry starts until an answering session acknowledges
-again (step 3 below is that check). A note addressed to the carrier needs an address berth does not have today (berth addresses sessions):
-`carrier@<device>` routed to the acknowledged answering session is new berth work, listed below.
+again (step 3 below is that check). The reply needs no address for the carrier, since carry-watch reads what the session said on its own
+device. Only the claim note itself needs routing to an answering session: `carrier@<device>` is new berth work for
+that alone, listed below.
 
-Three cases a stranger asks about. When several sessions are open on the carrying device, the first to
-acknowledge a claim note answers for that carry. A grant voided (revoked, or failing its check) while a carry
+Three cases a stranger asks about. When several sessions are open on the carrying device, the first whose reply
+carry-watch accepts answers for that carry. A grant voided (revoked, or failing its check) while a carry
 under it runs is treated as an expiry: the carry finishes and records, and no lander reuses its verdict. Two
 devices each holding a grant for the same miss: a claim on a miss that another device's unexpired claim already
 holds is refused, but only when that claim has already been folded here (flow/carry.rs, `decide` returning
