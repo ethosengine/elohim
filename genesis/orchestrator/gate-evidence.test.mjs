@@ -1552,6 +1552,7 @@ function manifestGovernanceRepo(t, before, after) {
 }
 
 const MANIFEST = {
+  pipeline: 'proj',
   description: 'a project',
   steps: { 'rust-build-test': { inputs: { sources: ['src/**'] } }, other: { inputs: { sources: ['x/**'] } } },
   gate: { projects: { proj: { dir: 'proj', steps: ['rust-build-test'], run: { kind: 'root-just', recipe: '_gate-proj' } } } },
@@ -1559,22 +1560,57 @@ const MANIFEST = {
 const manifestText = value => `${JSON.stringify(value, null, 2)}\n`;
 const withChange = mutate => { const copy = JSON.parse(JSON.stringify(MANIFEST)); mutate(copy); return manifestText(copy); };
 
-test('a gate project entry edited to run nothing is sibling governance, named by manifest', t => {
-  for (const [kind, mutate] of [
-    ['steps emptied', m => { m.gate.projects.proj.steps = []; }],
-    ['kind made attested', m => { m.gate.projects.proj.run.kind = 'attested'; }],
-    ['project removed', m => { delete m.gate.projects.proj; }],
-    ['project added', m => { m.gate.projects.second = { dir: 'b', steps: [], run: { kind: 'attested' } }; }],
-    ['a named step narrowed', m => { m.steps['rust-build-test'].inputs.sources = []; }],
+test('a gate project entry edited to run nothing, or a step it names, is sibling governance', t => {
+  const projectNamed = 'build-manifest gate.projects proj/build-manifest.json';
+  for (const [kind, mutate, named] of [
+    ['steps emptied', m => { m.gate.projects.proj.steps = []; }, projectNamed],
+    ['kind made attested', m => { m.gate.projects.proj.run.kind = 'attested'; }, projectNamed],
+    ['project removed', m => { delete m.gate.projects.proj; }, projectNamed],
+    ['project added', m => { m.gate.projects.second = { dir: 'b', steps: [], run: { kind: 'attested' } }; }, projectNamed],
+    ['a named step narrowed', m => { m.steps['rust-build-test'].inputs.sources = []; }, 'build-manifest step proj:rust-build-test'],
   ]) {
     const root = manifestGovernanceRepo(t, { 'proj/build-manifest.json': manifestText(MANIFEST) },
       { 'proj/build-manifest.json': withChange(mutate) });
     assert.deepEqual(siblingGovernanceChange({ root }), {
-      changed: true,
-      why: 'governance-class change: build-manifest gate.projects proj/build-manifest.json',
-      paths: ['build-manifest gate.projects proj/build-manifest.json'],
+      changed: true, why: `governance-class change: ${named}`, paths: [named],
     }, kind);
   }
+});
+
+test('B1: a project naming neither steps nor inputs triggers on every step, so each is compared', t => {
+  const implicit = JSON.parse(JSON.stringify(MANIFEST));
+  delete implicit.gate.projects.proj.steps;
+  const narrowed = JSON.parse(JSON.stringify(implicit));
+  narrowed.steps.other.inputs.sources = [];
+  const root = manifestGovernanceRepo(t, { 'proj/build-manifest.json': manifestText(implicit) },
+    { 'proj/build-manifest.json': manifestText(narrowed) });
+  assert.deepEqual(siblingGovernanceChange({ root }), {
+    changed: true,
+    why: 'governance-class change: build-manifest step proj:other',
+    paths: ['build-manifest step proj:other'],
+  });
+});
+
+test('B2: a step one hop upstream of a gated step, in another manifest, is compared', t => {
+  const upstream = { pipeline: 'up', steps: { build: { inputs: { sources: ['up/**'] } } } };
+  const gated = JSON.parse(JSON.stringify(MANIFEST));
+  gated.steps['rust-build-test'].depends = ['up:build'];
+  for (const [kind, after, named] of [
+    ['upstream sources narrowed', { ...upstream, steps: { build: { inputs: { sources: [] } } } }, 'build-manifest step up:build'],
+    ['upstream pipeline renamed', { ...upstream, pipeline: 'up2' }, 'build-manifest step up:build'],
+  ]) {
+    const root = manifestGovernanceRepo(t,
+      { 'proj/build-manifest.json': manifestText(gated), 'up/build-manifest.json': manifestText(upstream) },
+      { 'up/build-manifest.json': manifestText(after) });
+    assert.deepEqual(siblingGovernanceChange({ root }), {
+      changed: true, why: `governance-class change: ${named}`, paths: [named],
+    }, kind);
+  }
+  // An upstream manifest change no gated step depends on is not governance.
+  const unrelated = manifestGovernanceRepo(t,
+    { 'proj/build-manifest.json': manifestText(gated), 'up/build-manifest.json': manifestText(upstream) },
+    { 'up/build-manifest.json': manifestText({ ...upstream, steps: { ...upstream.steps, extra: { inputs: { sources: [] } } } }) });
+  assert.deepEqual(siblingGovernanceChange({ root: unrelated }), { changed: false, paths: [] });
 });
 
 test('a manifest change outside its gate projects and their steps is not sibling governance', t => {
