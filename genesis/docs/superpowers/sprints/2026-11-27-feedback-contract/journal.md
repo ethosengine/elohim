@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:0e2d5d15bd455754 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:69273d2b88cf026f | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -684,3 +684,33 @@ again. Current state, as the reader found it and this session has not run: the s
 records it again, once for each reclaim, because the store answers "already held" only while
 it holds the address. It belongs with the retire command's contract with the store (node 10
 of section 7a), which has no design station yet.
+
+### 2026-11-28, four answers from the steward, and one cost the question left out
+
+With the founding slice and its readers' follow-ups landed or handed over, nothing in this
+work's lane could move without the steward. Four questions were put to him as offered options,
+and he picked one option of each. His picks, as the labels read:
+
+- What this session takes up next: "Plan slice FB-2". The option said: a plan for the device
+  reading its producers' declarations and giving each claim one reading, natively in Rust,
+  under the designs' working postures, and no code until he has seen the plan.
+- Whether the store's contract gets its own design station before any drain is built: "Own
+  station, lives first". It is station FC-11 of the plan now.
+- Where the two draft schemas live: "Declaration now, rest later". The producer-declaration
+  schema and its test go to `elohim/sdk/schemas/v1/manifest/`; the reading-and-summary schemas
+  stay drafts until decision 10 is ruled.
+- The fourteen older branches and the `feedback-range` worktree, which cannot be proved
+  commit by commit to be on dev: "Keep until the sprint closes".
+
+Not asked, and still his: decision 10's three asks, which acts must name an actor (FC-5), the
+seven safeguards FC-9 leaves unanswered, one interface or two carriers (FC-3), whether FC-8's
+second case is worth new resolver code, and the difference between how a reopening ends
+against a condition cure and against a release cure.
+
+The third question was put without its cost. A file under `elohim/sdk/schemas/v1/manifest/`
+selects four pipelines, one of them the Edge storage build, and an Edge build restarts the
+fleet. The designing session found that only when it ran the selection for the path, after he
+had answered, and stopped to tell the integrator before assembling anything. So "now" is "with
+the next planned roll": the move is one closed commit that the integrator holds for a roll
+already forming, and it carries no roll tag of this session's. The lesson is the cheap check
+that was skipped: run the selection for a path before asking whether to put a file there.
