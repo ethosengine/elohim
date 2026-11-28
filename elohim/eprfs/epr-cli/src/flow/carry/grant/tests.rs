@@ -152,7 +152,6 @@ fn assert_first_failure_with_basis(case: &Case, expected: &str, expected_basis: 
 fn void_event(commitment: Cid, via: Option<&str>, voided_by: Option<&str>) -> (Cid, FlowRecord) {
     let mut classified_as = vec![
         "dev-landing:grant".into(),
-        String::new(),
         "reason:grant".into(),
         "measure:dev-landing@1".into(),
         "value:1".into(),
@@ -200,31 +199,31 @@ fn verify_grant_accepts_a_fully_consistent_grant() {
         case.audit()
             .checks
             .iter()
-            .map(|check| check.check)
+            .map(|check| (check.check, check.voids))
             .collect::<Vec<_>>(),
         [
-            "commitment exists",
-            "commitment is carry-grant@1",
-            "words clause is named",
-            "clause exists",
-            "clause verifies",
-            "clause is grantsCarry",
-            "provider matches clause party",
-            "clause session has an envelope on this device",
-            "clause session was moored here as claude-code",
-            "clause runner matches commitment runner",
-            "clause runner is this device",
-            "projects match as sets",
-            "refs match as sets",
-            "validUntil matches",
-            "validity is at most 24 hours after validFrom",
-            "grant has not expired",
-            "no revokesClause names the grant clause",
-            "clause is signed by this device's brit key",
-            "clause payload has Brit grantsCarry shape",
-            "clause refs exclude dev and main",
-            "clause party has standing on this device",
-            "no void names the Commitment",
+            ("commitment exists", false),
+            ("commitment is carry-grant@1", false),
+            ("words clause is named", false),
+            ("clause exists", false),
+            ("clause verifies", false),
+            ("clause is grantsCarry", false),
+            ("provider matches clause party", true),
+            ("clause session has an envelope on this device", false),
+            ("clause session was moored here as claude-code", false),
+            ("clause runner matches commitment runner", true),
+            ("clause runner is this device", false),
+            ("projects match as sets", true),
+            ("refs match as sets", true),
+            ("validUntil matches", true),
+            ("validity is at most 24 hours after validFrom", true),
+            ("grant has not expired", false),
+            ("no revokesClause names the grant clause", false),
+            ("clause is signed by this device's brit key", false),
+            ("clause payload has Brit grantsCarry shape", true),
+            ("clause refs exclude dev and main", true),
+            ("clause party has standing on this device", false),
+            ("no void names the Commitment", false),
         ]
     );
 }
@@ -433,6 +432,7 @@ fn a_void_without_voided_by_still_fails_the_grant() {
 }
 
 #[test]
+// This exercises the current event fold with sibling provenance; it is not a legacy decoder test.
 fn a_void_folded_from_a_sibling_still_fails_the_grant() {
     let commitment = elohim_epr::cid::compute_raw_cid(b"voided grant Commitment");
     assert_void_fails_grant_check(void_event(

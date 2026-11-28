@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+use chrono::{SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     decode_flow_records, AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb,
@@ -17,10 +18,10 @@ use elohim_epr_rea::{
 use serde::Serialize;
 
 use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
-use crate::{device_key, session_envelope};
+use crate::{actor, device_key, session_envelope};
 
 use crate::flow::intend::EventCommon;
-use crate::flow::note::{self, NoteActor, REASON_SLOT_PREFIX};
+use crate::flow::note::{self, REASON_SLOT_PREFIX};
 use crate::flow::{
     head_commit_provenance, intend, measures, repository_agent, repository_scope, FlowError,
     FlowResult,
@@ -37,6 +38,24 @@ const WORDS_PREFIX: &str = "words:";
 pub(crate) const GRANT_KIND: &str = "grant";
 const VOID_ENV_PREFIX: &str = "env:void=";
 const UNVERIFIED_MEASURE: &str = "carry-grant-unverified@1";
+
+/// Failures internal to the grant's own records are the only failures that may void it. Every
+/// audit row derives its public `voids` field from this list, and the effect path consumes that
+/// field, so verifier-local absence can never become a second eligibility rule.
+const VOIDING_CHECKS: [&str; 8] = [
+    "provider matches clause party",
+    "clause runner matches commitment runner",
+    "projects match as sets",
+    "refs match as sets",
+    "validUntil matches",
+    "validity is at most 24 hours after validFrom",
+    "clause payload has Brit grantsCarry shape",
+    "clause refs exclude dev and main",
+];
+
+fn check_voids(name: &str) -> bool {
+    VOIDING_CHECKS.contains(&name)
+}
 
 /// Append the one native Commitment named by a verified grantsCarry clause.
 pub(crate) fn write_commitment_once(root: &Path, clause: &GrantClause) -> FlowResult<String> {
@@ -145,6 +164,7 @@ pub(crate) fn write_void_once(
     commitment: &str,
     reason: &str,
     session: &str,
+    runner: &str,
 ) -> FlowResult<bool> {
     intend::served_store_guard(root)?;
     let commitment: Cid = commitment.parse().map_err(|_| {
@@ -154,10 +174,11 @@ pub(crate) fn write_void_once(
     })?;
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
-    let (author, occurred_at) = head_commit_provenance(root).ok_or_else(|| {
+    let (author, _) = head_commit_provenance(root).ok_or_else(|| {
         FlowError::InvalidArguments("cannot date grant void: repository has no HEAD commit".into())
     })?;
-    let attribution = note::resolve_attribution(root, None, Some(session), &author);
+    let occurred_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let attribution = note::resolve_runner_attribution(root, runner, &author);
     let provider = attribution.provider(&author);
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
@@ -180,6 +201,7 @@ pub(crate) fn write_void_once(
         vec![
             ("void".to_string(), reason.to_string()),
             ("voided_by".to_string(), session.to_string()),
+            ("runner".to_string(), runner.to_string()),
         ],
         &EventCommon {
             provider: &provider,
@@ -260,6 +282,7 @@ pub(crate) struct GrantCheck {
     pub check: &'static str,
     pub passed: bool,
     pub basis: GrantCheckBasis,
+    pub voids: bool,
     pub detail: String,
 }
 
@@ -377,6 +400,7 @@ pub(crate) fn verify_grant_voiding_failure(
     target: VerifyTarget<'_>,
     session: &str,
 ) -> FlowResult<GrantVerification> {
+    let runner = validate_voiding_session(root, session)?;
     let result = verify_grant(root, target)?;
     if result.verified() {
         return Ok(result);
@@ -390,21 +414,23 @@ pub(crate) fn verify_grant_voiding_failure(
                 "--void-on-failure found no failed check to classify".into(),
             )
         })?;
-    if failing_check.basis == GrantCheckBasis::Unreadable {
-        eprintln!(
-            "did not void because the verifier could not read `{}`",
-            failing_check.check
-        );
-        return Ok(result);
-    }
-    // A grant that expired, or that its party revoked, ended lawfully. It fails like any ended
-    // grant, but it is no breach: no void, no observation, and no feedback telling the steward that
-    // a grant in his name did not check out.
-    if LAWFUL_ENDS.contains(&failing_check.check) {
-        eprintln!(
-            "did not void: the grant ended (`{}`), which is not a breach",
-            failing_check.check
-        );
+    if !failing_check.voids {
+        if failing_check.basis == GrantCheckBasis::Unreadable {
+            eprintln!(
+                "did not void because the verifier could not read `{}`",
+                failing_check.check
+            );
+        } else if LAWFUL_ENDS.contains(&failing_check.check) {
+            eprintln!(
+                "did not void: the grant ended (`{}`), which is not a breach",
+                failing_check.check
+            );
+        } else {
+            eprintln!(
+                "did not void: `{}` is not a failure internal to the grant's own records",
+                failing_check.check
+            );
+        }
         return Ok(result);
     }
     let commitment = result.commitment.as_deref().ok_or_else(|| {
@@ -429,8 +455,12 @@ pub(crate) fn verify_grant_voiding_failure(
     let env = BTreeMap::from([
         ("check".to_string(), failing_check.to_string()),
         ("clause_session".to_string(), clause.session.clone()),
+        ("runner".to_string(), runner.clone()),
     ]);
-    note::observe(
+    if !write_void_once(root, commitment, failing_check, session, &runner)? {
+        return verify_grant(root, target);
+    }
+    note::observe_as_runner(
         root,
         "observation",
         UNVERIFIED_MEASURE,
@@ -442,10 +472,7 @@ pub(crate) fn verify_grant_voiding_failure(
             "carry grant verification failed at `{failing_check}`; clause recorded by session {}",
             clause.session
         )),
-        &NoteActor {
-            as_ref: None,
-            session: Some(session.to_string()),
-        },
+        &runner,
         &measures::default_measures(root),
     )?;
     crate::feedback::capture_carry_grant_unverified(
@@ -458,8 +485,29 @@ pub(crate) fn verify_grant_voiding_failure(
         session,
     )
     .map_err(|error| FlowError::Unavailable(format!("grant feedback capture: {error}")))?;
-    write_void_once(root, commitment, failing_check, session)?;
     verify_grant(root, target)
+}
+
+fn validate_voiding_session(root: &Path, session: &str) -> FlowResult<String> {
+    let runner = session_envelope::require_live_on_this_device(session).map_err(|reason| {
+        FlowError::InvalidArguments(format!(
+            "--void-on-failure requires --session to name a live envelope on this device: {reason}"
+        ))
+    })?;
+    if !root.join(".eprfs/status/actors.jsonl").is_file() {
+        return Err(FlowError::InvalidArguments(format!(
+            "--void-on-failure requires session `{session}` to carry an actor claim; the actor sidecar is absent"
+        )));
+    }
+    match actor::current_claim(root, session) {
+        Ok(Some(_)) => Ok(runner),
+        Ok(None) => Err(FlowError::InvalidArguments(format!(
+            "--void-on-failure requires session `{session}` to carry an actor claim"
+        ))),
+        Err(error) => Err(FlowError::InvalidArguments(format!(
+            "--void-on-failure could not read session `{session}`'s actor claim: {error}"
+        ))),
+    }
 }
 
 fn select_clause_result(clause: &str, results: Vec<GrantVerification>) -> GrantVerification {
