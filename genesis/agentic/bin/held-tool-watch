@@ -1449,15 +1449,23 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 governance = candidate_governance_change(
                     REPO_ROOT, worktree, checkout_env, runner, timeout=remaining)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                reason = f"governance read failed: {_one_line(error)}"
+                # The household hears a fixed reason (decline_once crosses); the detail, which can
+                # quote a tool's output, stays in this device's own carry line.
+                reason = "governance read failed"
                 decline_once(status_dir, repo, miss, reason, runner)
-                say(carry_line(miss, reason))
+                say(carry_line(miss, f"{reason}: {_one_line(error)}"))
                 continue
             if governance["changed"]:
-                detail = governance["paths"][0] if governance["paths"] else governance["why"]
-                reason = f"governance change: {detail}"
+                if governance["paths"]:
+                    reason = f"governance change: {governance['paths'][0]}"
+                    local = reason
+                else:
+                    # A fail-closed answer names why in free text (a dump or read error); that
+                    # stays local and the household hears only that the read failed closed.
+                    reason = "governance change: read failed closed"
+                    local = f"{reason}: {_one_line(governance['why'])}"
                 decline_once(status_dir, repo, miss, reason, runner)
-                say(carry_line(miss, reason))
+                say(carry_line(miss, local))
                 continue
             # Capacity and local integration are read again at the last safe point before candidate
             # code is authorized to run.
