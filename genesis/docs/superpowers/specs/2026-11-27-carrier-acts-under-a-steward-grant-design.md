@@ -451,10 +451,11 @@ slots, each AT MOST once, are the ones the lander's parser and producer contract
 `elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition: today it holds only the parser; adding a
 constructor there, through which the writer builds the record without re-spelling a slot, is producer work): `grant` (optional; a CID when present; absent when
 the run was under no grant, which the lander refuses), `project`, `closure`, `commit` (required),
-`attestationId` (required), `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
+`builtAt` (required, RFC3339) and `agentId` (required, the signer's key id), both read from the attestation's
+signed body, `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
 `exec-root`, optional for `candidate`; 40 or 64 lowercase hex), `exitStatus` (required, an integer) and
 `exitedAt` (required, RFC3339). A record with a missing, repeated or malformed slot is refused as
-`carrier-record-malformed`; so is a run with no attestation found, since `attestationId` is required.
+`carrier-record-malformed`; so is a run with no attestation found, since `builtAt` and `agentId` are required.
 
 **How each slot is filled, and from where.** Every value comes from the trusted side:
 
@@ -463,21 +464,24 @@ the run was under no grant, which the lander refuses), `project`, `closure`, `co
   `exitedAt` and refuses a verdict whose stated `observedAt` is later, so a recorder cannot back-date.
 - `closure` is the key the carrier recomputed with trusted code before the run (held-tool-watch's
   `recompute_closure`), never the key the candidate's runner printed or put.
-- `attestationId` must EQUAL the one the verdict carries, because the lander compares them. The verdict's comes
-  from the stdout of the recorder's `build put` (`buildPutIdentity`: `attestationId || id || cid`), which prints
-  the note's own content CID. How the trusted carrier obtains that same identifier is OPEN. Checked on the
-  author's device on 2026-11-28: `brit-build-ref build get --step gate:<project> --commit <commit>` (the step is
-  `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`) prints the note's view (its signed body,
-  epoch, key and signature) and no CID; and the note at a commit is the latest put for that step, so a later run
-  of the same project on the same commit replaces the one an earlier verdict names (on that device the
-  orchestrator note at `00dd77df` carried inputs hash `0247e494…` while its verdicts named closures
-  `43953985…` and `6bd34e04…`). Options: brit prints the note CID from `build get` and `build find` (a brit-lane
-  change); the carrier computes the CID of the stored note with trusted code (unproven: it needs the exact bytes
-  `store.put` hashed); or the record names the signed body's own fields (`inputsHash`, `builtAt`, `agentId`) and
-  the lander matches those to the verdict's `closure`, `observedAt` and `agentId` instead of a CID. Not decided
-  here; the producer must not rely on an equality nobody has shown.
-  The attestation is still PUT by the candidate's recorder, so whatever identifies it is what the candidate placed;
-  it is usable only because the carrier binds it to the exit it observed and the closure it recomputed.
+- `builtAt` and `agentId` come from the attestation's SIGNED BODY, read by the carrier after the exit with this
+  device's brit from the trusted root: `brit-build-ref build get --step gate:<project> --commit <commit>` (the step
+  is `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`). The lander matches the verdict's `agentId`
+  to the record's `agentId`, and the verdict's `observedAt` to the record's `builtAt` as instants, keeps
+  `observedAt` at or before `exitedAt`, and does not compare an attestation CID. The record's `closure` is the
+  body's `inputsHash` (ruled by the integrator on 2026-11-28: matching on the signed body's own fields now; brit
+  printing the note's CID, so a CID could be matched too, is backlog row 140 for the brit lane).
+  Why not the CID: checked on the author's device on 2026-11-28, `build get` prints the note's view (its signed
+  body, epoch, key and signature) and no CID, while the verdict's `attestationId` is the CID the recorder's `build
+  put` printed.
+  The latest put wins: the note at a commit is the newest put for that step, so a later run of the same project on
+  the same commit replaces it (on that device the orchestrator note at `00dd77df` carried inputs hash `0247e494…`
+  while its verdicts named closures `43953985…` and `6bd34e04…`). So the carrier reads the attestation
+  immediately after the exit, while it still holds the cargo seat. If what it reads does not carry the closure it
+  recomputed (the `inputsHash` differs), it writes the record anyway with what it observed, and the lander refuses
+  it as a non-matching closure.
+  The attestation is still PUT by the candidate's recorder, so its fields are what the candidate placed; they are
+  usable only because the carrier binds them to the exit it observed and the closure it recomputed.
 - `machinery` says `candidate` until the runner work of the GATE_ROOT page makes a carried run execute the
   exec root's gate machinery; until then every record is refused, honestly, and nothing is admitted on a promise.
 
