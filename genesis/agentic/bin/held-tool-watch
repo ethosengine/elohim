@@ -675,6 +675,16 @@ const evidence = gateEvidence(project, { env, root: candidate, commit, cargoEnv,
 process.stdout.write(JSON.stringify({ key: evidence.key || null, line: evidence.line || '' }));
 """
 
+_GOVERNANCE_PROGRAM = r"""
+import { pathToFileURL } from 'url';
+const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
+const candidate = process.env.HELD_TOOL_CARRY_CANDIDATE_ROOT;
+const { siblingGovernanceChange } = await import(
+  pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
+);
+process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate })));
+"""
+
 
 def device_head_epr(bin_store):
     """The authoritative device head binary, never a session pin."""
@@ -1085,6 +1095,26 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     return key
 
 
+def candidate_governance_change(trusted_root, worktree, checkout_env, runner=run_command,
+                                timeout=300):
+    """Ask trusted gate code whether candidate commit data changes gate governance."""
+    env = dict(checkout_env)
+    env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
+    env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
+    env.pop("GATE_EVIDENCE", None)
+    data = _json_call(runner, ["node", "--input-type=module", "--eval", _GOVERNANCE_PROGRAM],
+                      timeout=timeout, cwd=trusted_root, env=env)
+    if not isinstance(data, dict) or type(data.get("changed")) is not bool:
+        raise RuntimeError("unexpected governance answer")
+    paths = data.get("paths", [])
+    why = data.get("why")
+    if (not isinstance(paths, list) or any(not isinstance(path, str) or not path for path in paths)
+            or (why is not None and not isinstance(why, str))
+            or (data["changed"] and not paths and not why)):
+        raise RuntimeError("unexpected governance answer")
+    return data
+
+
 def _claim_cargo(repo, session, ttl_s, runner):
     code, out, err = runner(
         [berth_bin(), "claim", "cargo", "--session", session, "--class", "verify", "--ttl",
@@ -1411,6 +1441,21 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining)
             if computed != announced:
                 reason = f"closure mismatch: announced {announced[:12]}, computed {computed[:12]}"
+                decline_once(status_dir, repo, miss, reason, runner)
+                say(carry_line(miss, reason))
+                continue
+            remaining = max(1, pass_s - (time.monotonic() - started))
+            try:
+                governance = candidate_governance_change(
+                    REPO_ROOT, worktree, checkout_env, runner, timeout=remaining)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                reason = f"governance read failed: {_one_line(error)}"
+                decline_once(status_dir, repo, miss, reason, runner)
+                say(carry_line(miss, reason))
+                continue
+            if governance["changed"]:
+                detail = governance["paths"][0] if governance["paths"] else governance["why"]
+                reason = f"governance change: {detail}"
                 decline_once(status_dir, repo, miss, reason, runner)
                 say(carry_line(miss, reason))
                 continue
