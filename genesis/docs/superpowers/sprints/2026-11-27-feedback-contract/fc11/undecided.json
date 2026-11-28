@@ -1,0 +1,260 @@
+[
+  {
+    "id": "session-selection",
+    "cases": [
+      "C1",
+      "N4"
+    ],
+    "question": "Which occurrence is covered when one session has several sources, outcomes or a spool run; what happens to captured passes?",
+    "options": [
+      {
+        "name": "per-source",
+        "holds": "All source occurrences remain independently eligible for replacement; spool run is distinct."
+      },
+      {
+        "name": "per-session",
+        "holds": "One selected occurrence represents the session; other occurrences remain, including passes."
+      },
+      {
+        "name": "fold-session",
+        "holds": "Occurrences are combined before replacement; spool run joins its originating session."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "authored-session",
+    "cases": [
+      "C2"
+    ],
+    "question": "Which session owns an authored source, and does an authored pass become kept evidence or recovery?",
+    "options": [
+      {
+        "name": "source-run",
+        "holds": "Authored run is the session; pass is kept and may witness recovery."
+      },
+      {
+        "name": "explicit-session",
+        "holds": "Authored record remains kept; recovery waits for an explicit session association."
+      },
+      {
+        "name": "no-recovery",
+        "holds": "Authored pass remains held but cannot witness recovery."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "linked-neighbor",
+    "cases": [
+      "C3"
+    ],
+    "question": "Under the alternative to decision 10, can compaction replace a covered neighbor of a tied record?",
+    "options": [
+      {
+        "name": "group",
+        "holds": "Whole dependency group remains."
+      },
+      {
+        "name": "split",
+        "holds": "Tied occurrence and link remain; covered neighbor becomes an aggregate."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "read-back",
+    "cases": [
+      "C4",
+      "N10"
+    ],
+    "question": "What observations and sessions can a judge reconstruct from aggregates and notes after session records are gone?",
+    "options": [
+      {
+        "name": "summary-only",
+        "holds": "Only aggregate counts, day bounds and note totals remain; individual times and releases are unavailable."
+      },
+      {
+        "name": "extra-evidence",
+        "holds": "Additional retained observation evidence preserves individual failure releases and times."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "aggregate-collision",
+    "cases": [
+      "C5"
+    ],
+    "question": "Does a late failure compacting to an existing aggregate source merge, replace or append, and how is a move addressed?",
+    "options": [
+      {
+        "name": "merge",
+        "holds": "One recomputed aggregate replaces the previous totals under a newly defined write contract."
+      },
+      {
+        "name": "replace",
+        "holds": "One new aggregate holds the late batch; earlier aggregate is removed."
+      },
+      {
+        "name": "append",
+        "holds": "Both batches remain under a newly distinguished source; old addresses remain."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "condition-instance",
+    "cases": [
+      "C6"
+    ],
+    "question": "What distinguishes recurring condition instances and chooses among simultaneously holding clears?",
+    "options": [
+      {
+        "name": "literal",
+        "holds": "Same condition source returns or refuses the second note; only the first remains."
+      },
+      {
+        "name": "instance",
+        "holds": "Distinct instance keys retain separate aggregates and notes."
+      },
+      {
+        "name": "priority",
+        "holds": "One declared condition is selected; its instance key identifies each note."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "summary-cure",
+    "cases": [
+      "C12"
+    ],
+    "question": "Which cure is exposed when a reopening counts against two cures or a condition names a release?",
+    "options": [
+      {
+        "name": "latest",
+        "holds": "Read projection names latest applicable release cure."
+      },
+      {
+        "name": "all",
+        "holds": "Read projection carries both cure references."
+      },
+      {
+        "name": "condition",
+        "holds": "Read projection retains condition identity separately from its release."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "watch-origin",
+    "cases": [
+      "C14"
+    ],
+    "question": "Which pass starts the watch when participants pass at different times or one passes twice?",
+    "options": [
+      {
+        "name": "earliest",
+        "holds": "All records stay; watch metadata uses first pass."
+      },
+      {
+        "name": "latest-participant",
+        "holds": "All records stay; watch metadata uses latest first qualifying participant pass."
+      },
+      {
+        "name": "latest-pass",
+        "holds": "All records stay; watch metadata resets on each pass."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "summary-class",
+    "cases": [
+      "C16"
+    ],
+    "question": "Where is a summary class read from?",
+    "options": [
+      {
+        "name": "record",
+        "holds": "Held occurrence classification supplies the read."
+      },
+      {
+        "name": "device",
+        "holds": "Device declaration supplies class; records unchanged."
+      },
+      {
+        "name": "explicit",
+        "holds": "Summary needs a new explicit class datum."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "old-declaration",
+    "cases": [
+      "C17"
+    ],
+    "question": "How are three-field brit 0.3.10 cure entries read?",
+    "options": [
+      {
+        "name": "compatible",
+        "holds": "Old declaration is usable without additional held fields."
+      },
+      {
+        "name": "unrecorded",
+        "holds": "Records stay, but old declaration supplies no admissible cure."
+      },
+      {
+        "name": "upgrade",
+        "holds": "Additional declaration fields must be held before a cure is usable."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "fulfilled-link",
+    "cases": [
+      "N2"
+    ],
+    "question": "How does fulfilment release a commitment-protected group?",
+    "options": [
+      {
+        "name": "retain",
+        "holds": "Occurrence and commitment link remain protected indefinitely."
+      },
+      {
+        "name": "resolved",
+        "holds": "Fulfilment evidence permits the whole resolved group to be reclaimed after its age."
+      },
+      {
+        "name": "unlink",
+        "holds": "Historical tie is replaced by a retention-neutral fulfilment record."
+      }
+    ],
+    "whoDecides": "steward"
+  },
+  {
+    "id": "kept-closure",
+    "cases": [
+      "N8"
+    ],
+    "question": "How can an author close a kept-only unit?",
+    "options": [
+      {
+        "name": "hold",
+        "holds": "Kept records remain and no note is written."
+      },
+      {
+        "name": "author-close",
+        "holds": "An authored closing record permits a note while original evidence remains."
+      },
+      {
+        "name": "release",
+        "holds": "Author explicitly releases evidence for replacement by an aggregate and note."
+      }
+    ],
+    "whoDecides": "steward"
+  }
+]
