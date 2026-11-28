@@ -170,14 +170,13 @@ export function apply(unit, event) {
     case 'condition': // R4: non-observed conditions are explicit events.
       assert.notEqual(e.name, 'observed'); u.condition = e.name; condition(e.holds); break;
     case 'retire':
-      if (reading === 'cure-available') { // R2, R3, R5 (D5): move aggregates, never notes.
+      if (reading === 'cure-available') { // R2, R3, R5: advance the current cure; retain held aggregates and notes.
         const cure = present(u);
         if (cure.kind === 'condition') cure.compactedAt ??= u.tick;
         u.current = cure.id; u.currentAt = u.tick; u.currentSession = u.session;
-        for (const aggregate of u.aggregates) aggregate.cure = u.current;
         const participants = new Set(u.records.filter(r => r.kind === 'covered').map(r => r.participant));
         for (const participant of participants)
-          u.aggregates.push({ cure: u.current, participant, at: u.tick, session: u.session });
+          u.aggregates.push({ cure: u.current, participant, at: u.tick, session: u.session }); // cure: the cure this batch was compacted under.
         u.records = u.records.filter(r => r.kind === 'kept');
       } else u.notes.push({ cure: u.current, at: u.tick }); // R3, R7, R8
       break;
@@ -369,8 +368,8 @@ for (const life of lives) test(`life: ${life.name}`, () => {
       assert.deepEqual(next.records.filter(r => r.kind === 'kept'),
         before.records.filter(r => r.kind === 'kept'), `${label}: kept records changed`);
       assert.deepEqual(next.aggregates.slice(0, before.aggregates.length),
-        prior === 'cure-available' ? before.aggregates.map(a => ({ ...a, cure: next.current })) : before.aggregates,
-        `${label}: R5 (D5) preserves existing aggregates except their cure`);
+        before.aggregates,
+        `${label}: R5: a retire leaves the aggregates already held exactly as they were`);
       assert.deepEqual(next.notes.slice(0, before.notes.length), before.notes, `${label}: old notes changed`);
     }
     if (step.event.type === 'fail') {
@@ -493,8 +492,11 @@ test('rule mutations are killed by scripted lives', () => {
       ['entries-newer-than-the-head-are-ignored']],
     ['d4-release-does-not-end-condition-reopening', 'Boolean(releasePresent(u)) || ', ''],
     ['d5-no-aggregate-branch', '(f.aggregates && f.currentCureCountedAgainst && f.differentCure)', 'false'],
-    ['d5-moves-notes', 'for (const aggregate of u.aggregates) aggregate.cure = u.current;',
-      'for (const aggregate of [...u.aggregates, ...u.notes]) aggregate.cure = u.current;'],
+    ['d5-moves-notes', 'u.current = cure.id;',
+      'u.current = cure.id; for (const note of u.notes) note.cure = u.current;', ['a-release-life']],
+    ['r5-rewrites-aggregate-cure', 'u.current = cure.id;',
+      'u.current = cure.id; for (const aggregate of u.aggregates) aggregate.cure = u.current;',
+      ['a-move-leaves-the-aggregate-as-it-was']],
     ['a', 'a.participant !== null &&', 'true &&'],
     ['b', 'last.afterHead && last.at > u.landed', 'true'],
     ['c', 'u.known && u.horizon && !present(u)', 'u.known && u.horizon'],
@@ -518,7 +520,7 @@ test('rule mutations are killed by scripted lives', () => {
       ['reviewer5-U3-named-after-compaction-with-kept-if-decision-10-lets-the-machine-close', 'witness-commit-compacted-with-person-throws-under-the-default']],
   ];
   const expectedKinds = Object.fromEntries(mutations.map(([name]) => [name, 'reading']));
-  for (const name of ['r1-commit-adds-record', 'r1-kept-replaces-covered', 'd']) expectedKinds[name] = 'stock check';
+  for (const name of ['r1-commit-adds-record', 'r1-kept-replaces-covered', 'd', 'r5-rewrites-aggregate-cure']) expectedKinds[name] = 'stock check';
   for (const name of ['decision10-n-commit-only-kept-throws', 'commit-compacted-with-person-throws']) expectedKinds[name] = 'throw';
   for (const [name, from, to, required = []] of mutations) {
     assert.ok(model.includes(from), `mutation ${name}: missing target`);
