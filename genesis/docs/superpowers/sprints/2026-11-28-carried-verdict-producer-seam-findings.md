@@ -90,7 +90,7 @@ itself.** On its own it authenticates nothing. Two consequences for 2b and slice
   it runs. The design already accepts this residual. So the lander's check (2b) should not rest on
   the verdict alone. It should require a record written by the carrier after the recipe exited: the
   carry claim's release, or a carrier-written record naming the grant, the closure, the commit, the
-  `attestationId` and the exec-root commit (`env:exec_root`). The lander then admits a verdict only
+  attestation's signed fields and the exec-root commit (`env:exec_root`) (superseded by the integrator's ruling of 2026-11-28: the record matches the attestation by its signed body's fields, `inputsHash`, `builtAt`, and `agentId` when the verdict carries one, not by `attestationId`; the final slots are on the carrier design page). The lander then admits a verdict only
   when that record matches it. A verdict with no matching carrier record is not a carried verdict.
 
 ## 5. Not checked here

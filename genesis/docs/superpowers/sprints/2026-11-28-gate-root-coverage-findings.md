@@ -88,7 +88,8 @@ integrator's code and it rolls nothing.
 **A cheaper first step.** Because of the next section, a trusted runner alone still would not make a
 carried verdict trustworthy. The candidate's recipe runs with the device user's rights. So the
 first producer step can be the carrier-written record alone: carry-watch writes, after the recipe
-exits, a record of the grant, closure, commit, `attestationId` and `exec_root`. It writes it from
+exits, a record of the grant, closure, commit, the attestation's signed `inputsHash`, `builtAt` and
+`agentId`, and `exec_root` (superseded by the integrator's ruling of 2026-11-28: the record matches the attestation by its signed body's fields, `inputsHash`, `builtAt`, and `agentId` when the verdict carries one, not by `attestationId`; the final slots are on the carrier design page). It writes it from
 trusted code, and the gate's exit status is what carry-watch itself observed. The lander admits
 only against that record (the integrator's call of 2026-11-28). The trusted-runner work above then
 narrows what the candidate can forge, rather than being what makes admission safe.
@@ -124,8 +125,9 @@ elsewhere, such as the carrier record above. A signature check alone is not enou
 
    Until the sites above are changed, every record says `candidate`, honestly, and is refused.
    Nothing is admitted on a promise.
-3. **brit's attestation.** The lander matches the verdict's commit and `attestationId` against the
-   carrier record, and never takes the commit from the signature. That the signed body should carry
+3. **brit's attestation.** The lander matches the verdict's commit, and the attestation's signed fields
+   (`inputsHash`, `builtAt`, and `agentId` when the verdict carries one), against the carrier record,
+   and never takes the commit from the signature (superseded by the integrator's ruling of 2026-11-28: the record matches the attestation by its signed body's fields, `inputsHash`, `builtAt`, and `agentId` when the verdict carries one, not by `attestationId`; the final slots are on the carrier design page). That the signed body should carry
    the commit is filed for the brit lane (backlog `steward-device-arrival-open-items`, row 137).
 4. **Data must follow the candidate.** `.ci-ignore`, the fleet-roll inputs and the changed-file list
    are data, so they follow the candidate, in the same slice. (Scrubbing `GIT_*` for the runner's own
@@ -202,7 +204,7 @@ central claims, and corrected five wordings:
 - **(e) Re-placing an attestation.** Placing it against another commit is mechanically possible, but
   the signed body carries `inputs_hash`, which is the closure key. So a re-placed note matches only a
   commit with the same closure, which is what reuse permits anyway. The lander still matches the
-  commit and `attestationId` against the carrier record; 2b need not do more.
+  commit and the attestation's signed fields against the carrier record; 2b need not do more (superseded by the integrator's ruling of 2026-11-28: the record matches the attestation by its signed body's fields, `inputsHash`, `builtAt`, and `agentId` when the verdict carries one, not by `attestationId`; the final slots are on the carrier design page).
 
 **suiteDecision, traced by the author: it cannot turn a red into a green.** For a suite's named half,
 `suiteDecision` (`suite-inventory.mjs:442-463`) reads the result file the attempt wrote. The status
@@ -241,8 +243,9 @@ sites, plus the suite inputs. The files are `gate-runner`, `gate-task`, `run-loc
 **Order (the reader's, adopted by the integrator):**
 
 1. **The carrier-written record.** Trusted carry-watch writes it after the recipe exits. Its fields
-   are the observed exit status, grant, closure, commit, `attestationId`, exec-root commit, and
-   `machinery`, which says `candidate` today. The record's shape is agreed byte for byte with the
+   are the observed exit status and its time, grant, closure, the attestation's signed `inputsHash`,
+   `builtAt` and `agentId`, commit, exec-root commit, and `machinery`, which says `candidate` today
+   (superseded by the integrator's ruling of 2026-11-28: the record matches the attestation by its signed body's fields, `inputsHash`, `builtAt`, and `agentId` when the verdict carries one, not by `attestationId`; the final slots are on the carrier design page). The record's shape is agreed byte for byte with the
    reader that 2b's `admit-verdict` builds.
 2. **Extend `SIBLING_REUSE_GOVERNANCE_PATHS`, and have the carrier decline a candidate whose diff
    touches it.** This closes the machinery-edit route now. It is its own commit, and it needs a
