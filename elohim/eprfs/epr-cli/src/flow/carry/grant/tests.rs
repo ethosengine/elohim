@@ -29,7 +29,7 @@ impl Case {
             refs: vec!["self/*".into()],
             valid_from,
             valid_until,
-            agent_id: "11".repeat(32),
+            agent_id: Some("11".repeat(32)),
             payload: serde_json::json!({
                 "runner": "did:key:zRunner",
                 "projects": ["eprfs", "orchestrator"],

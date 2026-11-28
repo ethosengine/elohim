@@ -70,6 +70,8 @@ if verb == "put":
         "validFrom": now, "validUntil": opts.get("valid-until"), "supersedes": None,
         "agentId": agent_id, "signature": "00",
     }
+    if os.environ.get("COVENANT_STUB_NO_CLAUSE_AGENT"):
+        del clause["agentId"]
     digest = hashlib.sha256((json.dumps(clause, sort_keys=True) + str(len(rows))).encode()).digest()
     cid = "b" + base64.b32encode(bytes([1, 0x55, 0x12, 0x20]) + digest).decode().lower().rstrip("=")
     rows.append({"cid": cid, "clause": clause})
@@ -2217,6 +2219,131 @@ fn verify_grant_refuses_a_non_cid_words_slot_before_brit() {
             .unwrap()
             .contains("not a content identifier"),
         "{report}"
+    );
+}
+
+/// Remove `agentId` from every clause the stand-in has stored for SESSION, as a store whose writer
+/// never wrote the field would hold them.
+fn strip_agent_ids(f: &Fixture) {
+    let store = f.tools.path().join("store").join(format!("{SESSION}.json"));
+    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    for row in &mut rows {
+        row["clause"].as_object_mut().unwrap().remove("agentId");
+    }
+    std::fs::write(&store, serde_json::to_vec(&rows).unwrap()).unwrap();
+}
+
+#[test]
+fn a_clause_without_agent_id_still_shows_and_checks() {
+    // Only the grant validator reads the signer; one clause without the field must not make every
+    // covenant read on the device fail (show, check, and the hooks that call check on each write).
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let varied = f.vary(&[]);
+    strip_agent_ids(&f);
+    let shown = f.json("show", &[]);
+    assert!(
+        shown.to_string().contains(&varied),
+        "show lists the clause: {shown}"
+    );
+    let checked = f.check("area/features/a.feature");
+    assert!(checked.is_object(), "check answers: {checked}");
+}
+
+#[test]
+fn a_grant_clause_without_agent_id_fails_the_signer_check_at_record_repair_and_verify() {
+    // Record: the stand-in stores the clause without the field, so the after-record check refuses
+    // and no Commitment is written.
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let out = f
+        .cmd(
+            "record",
+            &[
+                "--kind",
+                "grantsCarry",
+                "--party",
+                MATTHEW,
+                "--quote",
+                "a clause with no signer named",
+                "--valid-until",
+                &until,
+                "--project",
+                "eprfs",
+                "--ref",
+                "self/*",
+            ],
+        )
+        .env("COVENANT_STUB_NO_CLAUSE_AGENT", "1")
+        .output()
+        .expect("epr runs");
+    assert!(!out.status.success());
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        why.contains("failed its after-record check") && why.contains("carries no agentId"),
+        "{why}"
+    );
+
+    // Repair and verify: a recorded grant whose stored clause has lost the field. Repair runs before
+    // the session envelope is bound (covenant refuses a bound envelope's owner, as in the fixture).
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "a stored clause loses its signer",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = grant["cid"].as_str().unwrap().to_string();
+    let commitment = grant["commitment"].as_str().unwrap().to_string();
+    strip_agent_ids(&f);
+    let why = f.refusal(
+        "record",
+        &["--kind", "grantsCarry", "--commitment-for", &clause],
+    );
+    assert!(why.contains("carries no agentId"), "repair: {why}");
+    f.bind_envelope(SESSION, MATTHEW);
+
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .output()
+        .expect("epr flow runs");
+    assert_eq!(out.status.code(), Some(1), "fails, and does not void");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let signer = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "clause is signed by this device's brit key")
+        .expect("the signer check is reported");
+    assert_eq!(signer["passed"], false, "{report}");
+    assert_eq!(signer["voids"], false, "{report}");
+    assert!(
+        signer["detail"]
+            .as_str()
+            .unwrap()
+            .contains("carries no agentId"),
+        "{report}"
+    );
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before,
+        "no void is written"
     );
 }
 
