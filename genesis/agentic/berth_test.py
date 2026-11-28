@@ -898,6 +898,23 @@ class GrantHolderTest(unittest.TestCase):
     def claim(self, cid=None, pid=10, ttl=60, note=None):
         return self.berth.claim_grant("cargo", cid or self.CID, pid, ttl, note=note)
 
+    def test_a_zombie_process_is_not_alive(self):
+        child = subprocess.Popen(["true"])
+        try:
+            deadline = time.time() + 10
+            state = None
+            while time.time() < deadline:
+                with open(f"/proc/{child.pid}/stat") as f:
+                    state = f.read().rsplit(")", 1)[1].split()[0]
+                if state == "Z":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(state, "Z", "the child should be an unreaped zombie")
+            self.assertFalse(_NS["pid_alive"](child.pid))
+        finally:
+            child.wait()
+        self.assertTrue(_NS["pid_alive"](os.getpid()))
+
     def test_a_pid_whose_start_time_is_unreadable_is_refused(self):
         self.alive[30] = True  # alive, but no start time recorded
         with self.assertRaisesRegex(BerthUsage, "start time is unreadable"):
@@ -2057,12 +2074,39 @@ class BerthInboxTest(unittest.TestCase):
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("reader main", out)
 
-    def test_acked_is_zero_after_plain_inbox_marks_the_note_seen(self):
+    def test_acked_does_not_count_a_plain_inbox_read(self):
+        # `berth inbox` moves the seen offset for anyone who runs it, a subagent included.
         self.append(self.folded("local-11", 1001, to=self.SESSION, via=None, dseq=11))
         self.assertEqual([note["cid"] for note in self.berth.inbox(self.SESSION)], ["local-11"])
         rc, out, err = self.run_main("acked", "--session", self.SESSION, "--note", "11")
-        self.assertEqual((rc, err), (0, ""))
-        self.assertIn("session inbox", out)
+        self.assertEqual((rc, err), (1, ""))
+        # Nor does main's cursor passing a note the session had already read: main never printed it.
+        self.assertEqual(self.claim()["notes"], [])
+        rc, _, _ = self.run_main("acked", "--session", self.SESSION, "--note", "11")
+        self.assertEqual(rc, 1)
+
+    def test_acked_counts_only_the_named_reader(self):
+        self.append(self.folded("local-16", 1001, to=self.SESSION, via=None, dseq=16))
+        sub = self.claim(reader="agent-1")  # a subagent's hook reader
+        self.assertEqual(self.ack(sub, reader="agent-1"), 0)
+        rc, _, _ = self.run_main("acked", "--session", self.SESSION, "--note", "16")
+        self.assertEqual(rc, 1, "a subagent's reader is not the session's main reader")
+        rc, out, _ = self.run_main("acked", "--session", self.SESSION, "--note", "16",
+                                   "--reader", "agent-1")
+        self.assertEqual(rc, 0)
+        self.assertIn("reader agent-1", out)
+
+    def test_acked_is_one_not_refused_before_the_stream_copies_the_note(self):
+        # `berth say` records into the source store; nothing has scanned it into the stream yet.
+        self.append(self.folded("local-17", 1001, to=self.SESSION, via=None, dseq=17))
+        rc, out, err = self.run_main("acked", "--session", self.SESSION, "--note", "17")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertIn("not yet in the inbox stream", out)
+        # Refusals still hold for an unscanned note.
+        self.append(self.folded("local-18", 1002, to="another-session", via=None, dseq=18))
+        rc, _, err = self.run_main("acked", "--session", self.SESSION, "--note", "18")
+        self.assertEqual(rc, 2)
+        self.assertIn("not addressed", err)
 
     def test_acked_refuses_unknown_wrong_recipient_sender_gate_live_and_duplicate(self):
         gate = json.dumps({"kind": "gate-red@1", "run": "r-abc", "device": DEVICE_A,

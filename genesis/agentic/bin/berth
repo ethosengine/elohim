@@ -39,7 +39,12 @@ Commands:
   berth claim   RESOURCE --session S [--class verify|measure|mesh] [--ttl SECONDS] [--note TEXT]
                 [--closure KEY] [--offline-ok]                      take one unit; exit 3 if held or refused
   berth claim   cargo --grant CID --pid N --ttl SECONDS [--note TEXT]
-                                                                   take one cargo unit for a live grant holder
+                                                                   take one cargo unit for a live grant holder.
+                                                                   Any process may name any well-formed cid and
+                                                                   any live pid (no weaker than moor --pid). A
+                                                                   renewal is uncapped in total and berth cannot
+                                                                   know the grant's validUntil: the caller stops
+                                                                   renewing at expiry (carry-watch's duty)
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
@@ -58,9 +63,14 @@ Commands:
   berth said    --session S [--json]                             read-only: the notes S said on this device,
                                                                    as folded in its channel store (a sender
                                                                    that says a thing once reads this record)
-  berth acked   --session S --note DSEQ                           read-only: exit 0 once S or one of its readers
-                                                                   acknowledged this device's addressed note;
-                                                                   1 not yet, 2 refused
+  berth acked   --session S --note DSEQ [--reader R]              read-only: exit 0 once reader R (default main)
+                                                                   of S acknowledged this device's note #DSEQ:
+                                                                   it was PRINTED to that reader (a --follow or
+                                                                   --wait: written to its pipe or file; the hook:
+                                                                   its receipt is in that agent's transcript),
+                                                                   not proof an agent read or can answer it.
+                                                                   1 not yet (also before the stream copies
+                                                                   it), 2 refused
   berth inbox   --session S [--peek] [--all] [--follow] [--json]  read notes said to this session
   berth inbox   --session S --reader R [--limit N] [--peek] [--json]
   berth inbox   --session S --reader R --follow
@@ -394,6 +404,10 @@ EXIT_NO_SESSION = 4  # no session resolvable (or ambiguous): callers may proceed
 
 
 def pid_alive(pid):
+    """A process that can still be signalled and is not a zombie. kill(pid, 0) succeeds on a zombie
+    (exited, not yet reaped) and its stat keeps the same start time, so a holder bound to an exited
+    process would read as live until its ttl: the stat state field after `)` says Z or X for those.
+    A PermissionError from kill counts as alive (the process exists under another user)."""
     try:
         os.kill(int(pid), 0)
     except ProcessLookupError:
@@ -402,7 +416,12 @@ def pid_alive(pid):
         pass
     except (ValueError, OSError):
         return False
-    return True
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, ValueError, IndexError):
+        return True  # no /proc reading: kill's answer stands
+    return state not in ("Z", "X")
 
 
 def pid_start_time(pid):
@@ -1130,10 +1149,11 @@ class Berth:
                 return [], None, None, False, True
             entries, end, more = self._reader_select(session, reader, limit)
             path = self._inbox_reader_path(session, reader)
+            acked = self._reader_acked(session, reader)
             if not entries:
                 if end > offset or pending:
                     write_json_atomic(path, {"session": session, "reader": reader,
-                                             "offset": max(offset, end)})
+                                             "offset": max(offset, end), "acked": acked})
                 return [], None, max(offset, end), False, False
             token = secrets.token_hex(12)
             self._log_reader_claim(session, reader, token, entries)
@@ -1144,10 +1164,18 @@ class Berth:
                     lease_s = self.READER_LEASE_S
             lease = lease_s if math.isfinite(lease_s) and lease_s > 0 else self.READER_LEASE_S
             write_json_atomic(path, {"session": session, "reader": reader, "offset": offset,
-                                     "pending": {"token": token, "end": end, "expires": now + lease}})
+                                     "acked": acked,
+                                     "pending": {"token": token, "end": end, "expires": now + lease,
+                                                 "notes": [[n.get("cid"), e] for n, e in entries]}})
             return entries, token, end, more, False
 
     READER_LOG_MAX = 1 << 20
+    READER_ACKED_MAX = 256  # the newest note cids a reader acknowledged, for `berth acked`
+
+    def _reader_acked(self, session, reader):
+        state = self._read_json(self._inbox_reader_path(session, reader), {})
+        acked = state.get("acked") if isinstance(state, dict) else None
+        return [c for c in acked if isinstance(c, str)] if isinstance(acked, list) else []
 
     def _log_reader_claim(self, session, reader, token, entries):
         """One line per claim that hands out notes: who claimed (pid and the parent's command line),
@@ -1185,7 +1213,13 @@ class Berth:
             if not pending or pending["token"] != token:
                 return False
             moved = max(current, min(int(offset), pending["end"]))
-            state = {"session": session, "reader": reader, "offset": moved}
+            # Only the notes this consumer acknowledged delivering (their lines end at or before the
+            # acknowledged offset) are added; an older claim without `notes` adds none (fail closed).
+            done = [cid for cid, end in (pending.get("notes") or [])
+                    if isinstance(cid, str) and isinstance(end, int) and end <= moved]
+            acked = [c for c in self._reader_acked(session, reader) if c not in done] + done
+            state = {"session": session, "reader": reader, "offset": moved,
+                     "acked": acked[-self.READER_ACKED_MAX:]}
             if moved < pending["end"]:
                 state["pending"] = pending
             write_json_atomic(self._inbox_reader_path(session, reader), state)
@@ -1197,77 +1231,99 @@ class Berth:
             current, pending = self._reader_state(session, reader)
             if pending and pending["token"] == token:
                 write_json_atomic(self._inbox_reader_path(session, reader),
-                                  {"session": session, "reader": reader, "offset": current})
+                                  {"session": session, "reader": reader, "offset": current,
+                                   "acked": self._reader_acked(session, reader)})
 
-    def note_acked(self, session, dseq):
-        """Whether this device's addressed note was acknowledged by `session` or one of its readers.
+    def note_acked(self, session, dseq, reader="main"):
+        """Whether reader `reader` of `session` acknowledged this device's note #dseq: (True|False,
+        why), or (None, why) for a refusal.
 
-        Cursor offsets are commits over the normalized notes stream. For a note that this method has
-        proved would be selected for `session`, a committed cursor at or past the end of its line
-        proves the note was shown: plain inbox writes `seen` only after selecting the addressed line,
-        and a reader moves its top-level offset only in `reader_ack` after delivery. A pending claim's
-        `end` is intentionally ignored because selection without acknowledgement is not delivery.
-        This is a pure read; atomic cursor and stream replacements make an inbox lock unnecessary.
-        """
-        matches = []
+        What a True proves: the note was PRINTED to that reader and its consumer acknowledged the
+        claim. For a `--follow` or `--wait` of the reader that is a successful write to its pipe or
+        file; for the hook's reader, that the receipt appeared in that agent's transcript. It does
+        not prove that an agent read or can answer it. Only the named reader counts: a subagent's
+        reader, a plain `berth inbox` (the seen offset) or any other reader of the session never
+        does. The proof is the reader's own record of the notes it acknowledged (`acked` in its
+        state file); an older berth that rewrites that file drops the record, which reads as not yet.
+
+        A note `berth say` recorded that the inbox stream has not copied yet (no inbox call has
+        scanned since) is not yet acknowledged, never refused: the source store is read for it.
+        This is a pure read."""
+        found, why = self._find_local_note(self._inbox_notes_path(), dseq)
+        if not found and why is None:
+            found, why = self._find_unscanned_note(dseq)
+            if found:
+                refusal = self._acked_refusal(found, session, dseq)
+                return (None, refusal) if refusal else (False, "not acknowledged yet (not yet in the inbox stream)")
+        if why:
+            return None, why
+        if not found:
+            return None, f"no note #{dseq} recorded by this device is in the inbox or its source"
+        refusal = self._acked_refusal(found, session, dseq)
+        if refusal:
+            return None, refusal
+        if found.get("cid") in self._reader_acked(session, reader):
+            return True, f"acknowledged by reader {reader}"
+        return False, "not acknowledged yet"
+
+    @staticmethod
+    def _acked_refusal(note, session, dseq):
+        if not _addressed_to(note.get("to"), session):
+            return f"note #{dseq} is not addressed to {session}"
+        if note.get("session") == session:
+            return f"note #{dseq} was sent by {session}"
+        if _gate_live_note(note.get("text")):
+            return f"note #{dseq} is a gate-live note, which berth readers never show"
+        return None
+
+    @staticmethod
+    def _local_note_matches(notes, dseq):
+        matches = [n for n in notes if isinstance(n, dict) and n.get("dseq") == dseq
+                   and n.get("from_device") is None]
+        if len(matches) > 1:
+            return None, f"note #{dseq} is ambiguous: {len(matches)} records from this device match"
+        return (matches[0] if matches else None), None
+
+    def _find_local_note(self, path, dseq):
+        notes = []
         try:
-            with open(self._inbox_notes_path(), encoding="utf-8") as stream:
-                while True:
-                    line = stream.readline()
-                    if not line:
-                        break
-                    end = stream.tell()
+            with open(path, encoding="utf-8") as stream:
+                for line in stream:
                     try:
-                        note = json.loads(line)
+                        notes.append(json.loads(line))
                     except (ValueError, TypeError):
                         continue
-                    if (isinstance(note, dict) and note.get("dseq") == dseq
-                            and note.get("from_device") is None):
-                        matches.append((note, end))
         except FileNotFoundError:
             pass
-        if not matches:
-            return None, f"no note #{dseq} recorded by this device is in the inbox"
-        if len(matches) != 1:
-            return None, f"note #{dseq} is ambiguous: {len(matches)} records from this device match"
-        note, end = matches[0]
-        if not _addressed_to(note.get("to"), session):
-            return None, f"note #{dseq} is not addressed to {session}"
-        if note.get("session") == session:
-            return None, f"note #{dseq} was sent by {session}"
-        if _gate_live_note(note.get("text")):
-            return None, f"note #{dseq} is a gate-live note, which berth readers never show"
-        seen = self._read_json(self._inbox_seen_path(session), {}).get("offset", 0)
-        if isinstance(seen, int) and not isinstance(seen, bool) and seen >= end:
-            return True, "acknowledged by the session inbox"
-        readers = os.path.join(self._inbox_dir(), "readers")
-        legacy = {}
-        for log_name in ("claims.log", "claims.log.1"):
-            try:
-                with open(os.path.join(readers, log_name), encoding="utf-8") as log:
-                    for line in log:
-                        try:
-                            claim = json.loads(line)
-                        except (ValueError, TypeError):
-                            continue
-                        if claim.get("session") == session and isinstance(claim.get("reader"), str):
-                            legacy[os.path.basename(self._inbox_reader_path(session, claim["reader"]))] = claim["reader"]
-            except FileNotFoundError:
-                pass
+        return self._local_note_matches(notes, dseq)
+
+    def _find_unscanned_note(self, dseq):
+        """This device's note #dseq in the source flow store past the stream's scan offset, read
+        without writing (the scan itself writes). (note|None, refusal|None)."""
+        root = self.channel_root or self.cached_channel_root() or REPO_ROOT
+        source = os.path.join(root, ".eprfs", "status", "flows.jsonl")
+        state = self._read_json(self._inbox_offset_path(), {})
+        offset = state.get("offset", 0) if state.get("source") == source else 0
+        if not isinstance(offset, int) or offset < 0:
+            offset = 0
+        notes = []
         try:
-            names = os.listdir(readers)
-        except FileNotFoundError:
-            names = []
-        for name in names:
-            if not name.endswith(".json"):
-                continue
-            state = self._read_json(os.path.join(readers, name), {})
-            # Only the committed top-level offset counts; pending.end is an unacknowledged claim.
-            reader = state.get("reader") if state.get("session") == session else legacy.get(name)
-            offset = state.get("offset") if reader is not None else None
-            if isinstance(offset, int) and not isinstance(offset, bool) and offset >= end:
-                return True, f"acknowledged by reader {reader or '?'}"
-        return False, "not acknowledged yet"
+            with open(source, "rb") as f:
+                if os.fstat(f.fileno()).st_size < offset:
+                    offset = 0
+                f.seek(offset)
+                for raw in f:
+                    if b'"env:kind=note"' not in raw:
+                        continue
+                    try:
+                        note = self._normalized_note(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError, TypeError):
+                        continue
+                    if note:
+                        notes.append(note)
+        except OSError:
+            return None, None
+        return self._local_note_matches(notes, dseq)
 
     def reader_peek(self, session, reader, limit=None):
         """(notes, more) this reader would be shown next; claims and moves nothing."""
@@ -4205,17 +4261,18 @@ def _main(argv):
     source = "flag" if session else None
     if cmd == "acked":
         note = _opt(argv, "--note")
+        reader = _opt(argv, "--reader") or "main"
         if (not session or note is None or argv or not note.isdigit() or int(note) < 1):
-            print("usage: berth acked --session S --note DSEQ", file=sys.stderr)
+            print("usage: berth acked --session S --note DSEQ [--reader R]", file=sys.stderr)
             return 2
-        acknowledged, reason = b.note_acked(session, int(note))
+        acknowledged, reason = b.note_acked(session, int(note), reader)
         if acknowledged is None:
             print(f"berth acked: REFUSED — {reason}", file=sys.stderr)
             return 2
         if acknowledged:
             print(f"note #{note}: acknowledged — {reason}")
             return 0
-        print(f"note #{note}: not acknowledged yet")
+        print(f"note #{note}: {reason}")
         return 1
 
     if cmd in ("claim", "release") and "--grant" in argv:
