@@ -188,8 +188,9 @@ them. That narrowing is a choice for the slice.
 The reader opened every line reference against dev 469bdb8eb. It found the page accurate on its
 central claims, and corrected five wordings:
 
-- **(a) The verdict's `agentId`.** It comes from the put's stdout via `buildPutIdentity`
-  (`gate-evidence.mjs:1122-1135`). The signer read is `signerIdentity` (`:396-417`).
+- **(a) The verdict's `agentId`.** `buildPutIdentity` (`gate-evidence.mjs:1122-1135`) would take it from
+  the put's JSON stdout, but at the pinned brit `build put` prints a bare CID (`build_cmd.rs:116`), so
+  the verdict carries no `agentId` today. The signer read is `signerIdentity` (`:396-417`).
 - **(b) run-local-gate.sh's sources.** It sources `pool-lib.sh` and `gate-tap.mjs` from `$repo_root`,
   which is its argument. Its own directory is only a fallback when `gate-tap.mjs` is absent
   (`run-local-gate.sh:46`).
