@@ -3475,6 +3475,7 @@ So a valid signed attestation can be placed against a different commit without b
 - Today's mitigation (the integrator's ruling of 2026-11-28): a lander that admits a carried verdict matches the verdict's commit and `attestationId` against a record written by the trusted carrier, and never takes the commit from the signature.
 - Wanted from the brit lane: a body version whose signed fields include the attested commit, and a verify that checks it against the note's placement. Old notes keep their frozen format.
 - Cost: a new note format version (`brit.build@3`) and a brit release before the monorepo's pin moves.
+- Row 138 is reserved for the integrator's retention row, which lands beside this one.
 
 ## Row 139 — gate governance does not look inside a submodule's own build manifest when its pin moves (OPEN; low risk)
 
