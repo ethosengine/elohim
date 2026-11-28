@@ -3484,3 +3484,10 @@ Found 2026-11-28 by an independent reader of the carrier's breach record. `refer
 - The contract rule that cures both is in the feedback lifecycle design, section 5.2, as its author's decision: an address in a record that is neither a feedback record nor a flow record is written with its kind in front. `elohim/eprfs/epr-cli/tests/feedback_store_lives.rs` pins both halves on the real store.
 - Left open, the root: retention decides what is a reference by parsing strings, so any future writer that puts a bare address in any field silently makes its group permanent. The cure at the root is for a record to declare its references, or for retention to read only the typed link fields. That is a change in `elohim/epr-rea`, an Edge input, and waits for the next roll that carries that crate.
 - For the brit lane: the launcher that exports `EPR_BIN_RECORD` writes it with the `release:` prefix.
+
+## Row 139 — gate governance does not look inside a submodule's own build manifest when its pin moves (OPEN; low risk)
+
+Found on 2026-11-28 by the integrator's reader of the manifest-governance change (`self/ethosengine-carrier-manifest-governance`). `siblingGovernanceChange` compares the gate projects and their steps across the superproject's build manifests. A submodule's own `build-manifest.json` is not examined. The superproject's diff shows only the gitlink, so a pin move that changes a submodule's own `gate.projects` is not compared.
+
+- Why the risk is low: a pin names the submodule's own reviewed commit, and the submodule gates are `attested`, which read the pinned commit's upstream CI rather than running a local recipe.
+- Wanted: when a gitlink moves, compare the submodule's manifests at the old and the new commit, as the superproject's are compared. Fail closed when the objects are absent locally.
