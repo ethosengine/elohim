@@ -443,13 +443,17 @@ device user's rights (the brit agent key is a 0600 file that user can read). So 
 is a claim the candidate could have written itself. The lander (2b) therefore admits a granted verdict only
 against a **carrier record**, written by the trusted carrier, and matched field for field.
 
-**The record.** A `dev-landing@1` Cite of kind `carried`, whose resource is the carry claim's Commitment, built
-by the landing module's one event builder (as the carry claim and the grant Cite are), and crossing (`carried`
-is added to `KINDS` and to `berth.channel.crosses`). Its slots, exactly one of each, spelled as the lander's
-`CarrierRecord` parses them (that struct is the one definition; the writer and the lander share it):
-`grant` (absent when the run was under no grant; the lander then refuses), `project`, `closure`, `commit`,
-`attestationId` (absent when no attestation was found; the lander then refuses), `machinery` (`exec-root` or
-`candidate`), `execRootCommit` (required when `exec-root`), `exitStatus`, `exitedAt`.
+**The record.** A `dev-landing@1` Cite whose resource is the carry claim's Commitment, classified
+`dev-landing:carried` with reason `carried`, built by the landing module's one event builder (as the carry claim
+and the grant Cite are), and crossing (`carried` is added to `KINDS` and to `berth.channel.crosses`). Its env
+slots, each AT MOST once, are the ones the lander's parser and producer contract define in
+`elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition; the writer constructs the
+record through a constructor there and never re-spells a slot): `grant` (optional; a CID when present; absent when
+the run was under no grant, which the lander refuses), `project`, `closure`, `commit` (required),
+`attestationId` (required), `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
+`exec-root`, optional for `candidate`; 40 or 64 lowercase hex), `exitStatus` (required, an integer) and
+`exitedAt` (required, RFC3339). A record with a missing, repeated or malformed slot is refused as
+`carrier-record-malformed`; so is a run with no attestation found, since `attestationId` is required.
 
 **How each slot is filled, and from where.** Every value comes from the trusted side:
 
@@ -465,11 +469,15 @@ is added to `KINDS` and to `berth.channel.crosses`). Its slots, exactly one of e
 - `machinery` says `candidate` until the runner work of the GATE_ROOT page makes a carried run execute the
   exec root's gate machinery; until then every record is refused, honestly, and nothing is admitted on a promise.
 
-**When it is written.** For every carried run, pass or fail: the lander decides that a run was carried from
-trusted records (a carry claim or a carried record from that device naming the commit and closure force the
-granted path), so a recorder that leaves `env:grant` off a verdict does not escape it. Exactly one record per
-run: any record for the same (grant, project, closure, commit) that says `candidate` or a non-zero exit refuses,
-whatever another says. Later, carry-watch writes no record at all when the grant is expired or revoked at exit.
+**When it is written, and how the lander reads it.** A verdict is CARRIED when a carry claim from that device (its
+project and closure, and its miss naming the commit) or any carrier record naming the commit and closure exists,
+whatever the verdict says about itself; so a recorder that leaves `env:grant` off a verdict does not escape the
+granted path. A carried verdict is judged as of `exitedAt`, and a verdict whose `observedAt` is later refuses. The
+lander refuses `no-carrier-record` without a record; any record for the run with `candidate` machinery or a
+non-zero exit refuses, whatever another says; and records that agree but differ in `exitedAt` refuse. So: exactly
+one record per run, for EVERY carried run, pass or fail, written after the exit. Later, carry-watch writes no record
+at all when the grant is expired or revoked at exit. `epr flow carry admit-verdict` exits 0 to admit, 1 for a
+decided refusal (its JSON still printed) and 2 for a usage error or an unreadable log.
 
 **A forged recorder.** A verdict claiming success beside a carrier record with a non-zero exit is evidence that
 the recorder lied. The carrier, which saw the exit, writes that as a breach record; the read-only lander only
@@ -482,8 +490,8 @@ forgery refuse only when it disagrees with the carrier's own record. The boundar
 recipe's execution envelope (an ark Task with real isolation), which does not exist today (`ark task run` gives
 `Isolation::None`); until it does, this record narrows what is admitted and is accountability, not containment.
 
-**Revocation on a sibling.** The lander reads an optional `revoked_at` slot on a crossing grant Cite and refuses
-at or after it. Writing that Cite when the steward revokes, and adding the clause's party to the grant Cite, are
+**Revocation on a sibling.** The lander reads an optional `revoked_at` slot (RFC3339) on a folded grant Cite and
+refuses `grant-revoked` for an `exitedAt` at or after the earliest. Writing that Cite when the steward revokes, and adding the clause's party to the grant Cite, are
 producer work in the same stack as the record's writer (follow-ups to slice 1b).
 
 ## The live agent that answers for it
