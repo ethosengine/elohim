@@ -29,7 +29,9 @@ use super::{
 pub(crate) const LANDING_MEASURE: &str = "dev-landing@1";
 pub(crate) const INTENT_TAG: &str = "dev-landing:intent";
 #[cfg(feature = "peer")] // read only by `epr peer` (src/peer.rs)
-pub(crate) const KINDS: [&str; 6] = ["intent", "landed", "withdraw", "dismiss", "misses", "carry"];
+pub(crate) const KINDS: [&str; 7] = [
+    "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant",
+];
 pub(crate) const LANDING_UNIT: &str = "dev-landing";
 pub(crate) const CLASSES_LITERAL: [&str; 5] = ["0", "low", "channel", "governance", "high"];
 pub(crate) const CLASSES: [&str; 5] = CLASSES_LITERAL;
@@ -905,10 +907,14 @@ pub(crate) fn event_record(
     action: ReaVerb,
     resource: Cid,
     satisfies: Vec<Cid>,
-    env: BTreeMap<String, String>,
+    env: impl IntoIterator<Item = (String, String)>,
     common: &EventCommon<'_>,
 ) -> FlowRecord {
-    let change = env.get("change").cloned().unwrap_or_default();
+    let env = env.into_iter().collect::<Vec<_>>();
+    let change = env
+        .iter()
+        .find_map(|(key, value)| (key == "change").then(|| value.clone()))
+        .unwrap_or_default();
     let mut classified_as = vec![
         format!("dev-landing:{kind}"),
         change,

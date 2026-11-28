@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use chrono::DateTime;
 use elohim_epr_rea::Commitment;
 
-use super::{one_slot, GrantCheck, GrantVerification, PROJECT_PREFIX, REF_PREFIX, RUNNER_PREFIX};
+use super::{
+    one_slot, GrantCheck, GrantCheckBasis, GrantVerification, PROJECT_PREFIX, REF_PREFIX,
+    RUNNER_PREFIX,
+};
 use crate::covenant::{grant::GrantRule, GrantClauseStatus};
 
 pub(super) struct AuditInput<'a> {
@@ -13,25 +16,34 @@ pub(super) struct AuditInput<'a> {
     pub commitment: Option<&'a Commitment>,
     pub words: Option<&'a str>,
     pub clause_status: &'a GrantClauseStatus,
+    pub clause_unreadable: bool,
     pub envelope: Result<bool, String>,
     pub runtime: Result<Option<String>, String>,
     pub current_device: Result<String, String>,
     pub revoked: Result<bool, String>,
+    pub voided: Result<bool, String>,
 }
 
 pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
     let mut checks = Vec::new();
-    let push = |checks: &mut Vec<GrantCheck>, check, passed, detail: String| {
+    let push = |checks: &mut Vec<GrantCheck>, check, passed, basis, detail: String| {
         checks.push(GrantCheck {
             check,
             passed,
+            basis,
             detail,
         });
+    };
+    let clause_basis = if input.clause_unreadable {
+        GrantCheckBasis::Unreadable
+    } else {
+        GrantCheckBasis::Content
     };
     push(
         &mut checks,
         "commitment exists",
         input.commitment.is_some(),
+        GrantCheckBasis::Content,
         input.commitment.map_or_else(
             || format!("{} is absent or is not a Commitment", input.commitment_cid),
             |_| input.commitment_cid.to_string(),
@@ -48,6 +60,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "commitment is carry-grant@1",
         classified,
+        GrantCheckBasis::Content,
         if classified {
             super::GRANT_CLASS.into()
         } else {
@@ -58,6 +71,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "words clause is named",
         input.words.is_some(),
+        GrantCheckBasis::Content,
         input.words.unwrap_or("no single words: entry").to_string(),
     );
 
@@ -75,15 +89,33 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
             (true, true, false, Some(party.as_str()), None, None)
         }
         GrantClauseStatus::Absent(reason) => {
-            push(&mut checks, "clause exists", false, reason.clone());
+            push(
+                &mut checks,
+                "clause exists",
+                false,
+                GrantCheckBasis::Content,
+                reason.clone(),
+            );
             (false, false, false, None, None, None)
         }
         GrantClauseStatus::Unverifiable(reason) => {
-            push(&mut checks, "clause exists", true, reason.clone());
+            push(
+                &mut checks,
+                "clause exists",
+                true,
+                GrantCheckBasis::Unreadable,
+                reason.clone(),
+            );
             (true, false, false, None, None, None)
         }
         GrantClauseStatus::Unavailable(reason) => {
-            push(&mut checks, "clause exists", false, reason.clone());
+            push(
+                &mut checks,
+                "clause exists",
+                false,
+                GrantCheckBasis::Unreadable,
+                reason.clone(),
+            );
             (false, false, false, None, None, None)
         }
     };
@@ -97,6 +129,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
             &mut checks,
             "clause exists",
             exists,
+            GrantCheckBasis::Content,
             "Brit found the clause CID".into(),
         );
     }
@@ -104,6 +137,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause verifies",
         verifies,
+        clause_basis,
         if verifies {
             "Brit verified the signed covenant note".into()
         } else {
@@ -114,6 +148,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause is grantsCarry",
         kind,
+        clause_basis,
         match input.clause_status {
             GrantClauseStatus::Verified { .. } | GrantClauseStatus::Rejected { .. } => {
                 "grantsCarry".into()
@@ -132,6 +167,11 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "provider matches clause party",
         provider_matches,
+        if party.is_some() {
+            GrantCheckBasis::Content
+        } else {
+            clause_basis
+        },
         match (input.commitment, party) {
             (Some(commitment), Some(party)) => {
                 format!("provider={} party={party}", commitment.provider.0)
@@ -145,6 +185,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause session has an envelope on this device",
         envelope_passed,
+        result_basis(&input.envelope),
         result_detail(&input.envelope, "envelope exists", "envelope is absent"),
     );
     let moored = input
@@ -155,6 +196,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause session was moored here as claude-code",
         moored,
+        result_basis(&input.runtime),
         match &input.runtime {
             Ok(Some(runtime)) => format!("runtime={runtime}"),
             Ok(None) => "the session's envelope on this device records no runtime".into(),
@@ -173,6 +215,11 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause runner matches commitment runner",
         runner_matches,
+        if clause.is_some() {
+            GrantCheckBasis::Content
+        } else {
+            clause_basis
+        },
         format!(
             "commitment={} clause={}",
             commitment_runner.as_deref().unwrap_or("none"),
@@ -189,6 +236,13 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause runner is this device",
         current_matches,
+        if input.current_device.is_err() {
+            GrantCheckBasis::Unreadable
+        } else if clause.is_none() {
+            clause_basis
+        } else {
+            GrantCheckBasis::Content
+        },
         match (&input.current_device, clause) {
             (Ok(device), Some(clause)) => {
                 format!("device={device} runner={}", clause.runner)
@@ -203,12 +257,14 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         "projects match as sets",
         input.commitment,
         clause.map(|clause| (PROJECT_PREFIX, clause.projects.as_slice())),
+        clause_basis,
     );
     set_check(
         &mut checks,
         "refs match as sets",
         input.commitment,
         clause.map(|clause| (REF_PREFIX, clause.refs.as_slice())),
+        clause_basis,
     );
 
     let commitment_until = input
@@ -222,6 +278,11 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "validUntil matches",
         validity_equal,
+        if clause.is_some() {
+            GrantCheckBasis::Content
+        } else {
+            clause_basis
+        },
         match (commitment_until, clause) {
             (Some(commitment), Some(clause)) => format!(
                 "commitment={} clause={}",
@@ -236,6 +297,9 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "validity is at most 24 hours after validFrom",
         window_valid,
+        validation
+            .map(|validation| rule_basis(&validation.validity))
+            .unwrap_or(clause_basis),
         validation.map_or_else(
             || "verified grant validity is unavailable".into(),
             |validation| validation.validity.detail.clone(),
@@ -246,6 +310,9 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "grant has not expired",
         unexpired,
+        validation
+            .map(|validation| rule_basis(&validation.unexpired))
+            .unwrap_or(clause_basis),
         validation.map_or_else(
             || "verified grant validity is unavailable".into(),
             |validation| validation.unexpired.detail.clone(),
@@ -256,6 +323,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "no revokesClause names the grant clause",
         not_revoked,
+        result_basis(&input.revoked),
         match input.revoked {
             Ok(false) => "no verified revocation names the clause".into(),
             Ok(true) => "a verified revocation names the clause".into(),
@@ -266,21 +334,37 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         &mut checks,
         "clause is signed by this device's brit key",
         validation.map(|validation| &validation.signer),
+        clause_basis,
     );
     validation_rule(
         &mut checks,
         "clause payload has Brit grantsCarry shape",
         validation.map(|validation| &validation.payload),
+        clause_basis,
     );
     validation_rule(
         &mut checks,
         "clause refs exclude dev and main",
         validation.map(|validation| &validation.shared_refs),
+        clause_basis,
     );
     validation_rule(
         &mut checks,
         "clause party has standing on this device",
         validation.map(|validation| &validation.standing),
+        clause_basis,
+    );
+    let not_voided = input.voided.as_ref().is_ok_and(|voided| !*voided);
+    push(
+        &mut checks,
+        "no void names the Commitment",
+        not_voided,
+        result_basis(&input.voided),
+        match input.voided {
+            Ok(false) => "no grant void names the Commitment".into(),
+            Ok(true) => "a grant void names the Commitment".into(),
+            Err(reason) => reason,
+        },
     );
 
     GrantVerification {
@@ -296,10 +380,16 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
     }
 }
 
-fn validation_rule(checks: &mut Vec<GrantCheck>, name: &'static str, rule: Option<&GrantRule>) {
+fn validation_rule(
+    checks: &mut Vec<GrantCheck>,
+    name: &'static str,
+    rule: Option<&GrantRule>,
+    unavailable_basis: GrantCheckBasis,
+) {
     checks.push(GrantCheck {
         check: name,
         passed: rule.is_some_and(|rule| rule.passed),
+        basis: rule.map(rule_basis).unwrap_or(unavailable_basis),
         detail: rule.map_or_else(
             || "verified grantsCarry clause is unavailable".into(),
             |rule| rule.detail.clone(),
@@ -319,6 +409,7 @@ fn set_check(
     name: &'static str,
     commitment: Option<&Commitment>,
     clause: Option<(&str, &[String])>,
+    unavailable_basis: GrantCheckBasis,
 ) {
     let actual = commitment
         .zip(clause.as_ref())
@@ -331,6 +422,11 @@ fn set_check(
     checks.push(GrantCheck {
         check: name,
         passed,
+        basis: if commitment.is_some() && clause.is_some() {
+            GrantCheckBasis::Content
+        } else {
+            unavailable_basis
+        },
         detail: match (actual, expected) {
             (Some(actual), Some(expected)) => format!("commitment={actual:?} clause={expected:?}"),
             _ => "commitment or verified grantsCarry clause is unavailable".into(),
@@ -343,5 +439,21 @@ fn result_detail(result: &Result<bool, String>, yes: &str, no: &str) -> String {
         Ok(true) => yes.into(),
         Ok(_) => no.into(),
         Err(reason) => reason.clone(),
+    }
+}
+
+fn result_basis<T>(result: &Result<T, String>) -> GrantCheckBasis {
+    if result.is_err() {
+        GrantCheckBasis::Unreadable
+    } else {
+        GrantCheckBasis::Content
+    }
+}
+
+fn rule_basis(rule: &GrantRule) -> GrantCheckBasis {
+    if rule.unreadable {
+        GrantCheckBasis::Unreadable
+    } else {
+        GrantCheckBasis::Content
     }
 }

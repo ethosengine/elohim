@@ -1,4 +1,5 @@
 use chrono::{TimeDelta, Utc};
+use elohim_epr_rea::{FlowEvent, Magnitude};
 
 use super::*;
 use crate::covenant::grant::{GrantRule, GrantValidation};
@@ -7,10 +8,12 @@ struct Case {
     commitment: Option<Commitment>,
     words: Option<String>,
     clause_status: GrantClauseStatus,
+    clause_unreadable: bool,
     envelope: Result<bool, String>,
     runtime: Result<Option<String>, String>,
     current_device: Result<String, String>,
     revoked: Result<bool, String>,
+    voided: Result<bool, String>,
 }
 
 impl Case {
@@ -62,10 +65,12 @@ impl Case {
                 clause,
                 validation: valid_validation(),
             },
+            clause_unreadable: false,
             envelope: Ok(true),
             runtime: Ok(Some("claude-code".into())),
             current_device: Ok("did:key:zRunner".into()),
             revoked: Ok(false),
+            voided: Ok(false),
         }
     }
 
@@ -86,10 +91,12 @@ impl Case {
             commitment: self.commitment.as_ref(),
             words: self.words.as_deref(),
             clause_status: &self.clause_status,
+            clause_unreadable: self.clause_unreadable,
             envelope: self.envelope.clone(),
             runtime: self.runtime.clone(),
             current_device: self.current_device.clone(),
             revoked: self.revoked.clone(),
+            voided: self.voided.clone(),
         })
     }
 
@@ -104,6 +111,7 @@ impl Case {
 fn passing(detail: &str) -> GrantRule {
     GrantRule {
         passed: true,
+        unreadable: false,
         detail: detail.into(),
     }
 }
@@ -126,6 +134,10 @@ fn assert_verified(case: &Case) {
 }
 
 fn assert_first_failure(case: &Case, expected: &str) {
+    assert_first_failure_with_basis(case, expected, GrantCheckBasis::Content);
+}
+
+fn assert_first_failure_with_basis(case: &Case, expected: &str, expected_basis: GrantCheckBasis) {
     let result = case.audit();
     let failed = result
         .checks
@@ -133,7 +145,51 @@ fn assert_first_failure(case: &Case, expected: &str) {
         .find(|check| !check.passed)
         .unwrap_or_else(|| panic!("expected `{expected}` to fail: {:?}", result.checks));
     assert_eq!(failed.check, expected, "{:?}", result.checks);
+    assert_eq!(failed.basis, expected_basis, "{:?}", result.checks);
     assert_eq!(result.status, "failed");
+}
+
+fn void_event(commitment: Cid, via: Option<&str>, voided_by: Option<&str>) -> (Cid, FlowRecord) {
+    let mut classified_as = vec![
+        "dev-landing:grant".into(),
+        String::new(),
+        "reason:grant".into(),
+        "measure:dev-landing@1".into(),
+        "value:1".into(),
+        "env:void=fixture failure".into(),
+    ];
+    if let Some(voided_by) = voided_by {
+        classified_as.push(format!("env:voided_by={voided_by}"));
+    }
+    if let Some(via) = via {
+        classified_as.push(format!("via:{via}"));
+    }
+    let record = FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef("human:verifier".into()),
+        receiver: AgentRef("repo:ethosengine/elohim".into()),
+        resource: commitment,
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "dev-landing".into(),
+        },
+        process: None,
+        in_scope_of: elohim_epr::cid::compute_raw_cid(b"test repository scope"),
+        fulfills: Vec::new(),
+        satisfies: Vec::new(),
+        occurred_at: Utc::now().to_rfc3339(),
+        classified_as,
+    });
+    (record.cid().expect("void event CID"), record)
+}
+
+fn assert_void_fails_grant_check(record: (Cid, FlowRecord)) {
+    let commitment = elohim_epr::cid::compute_raw_cid(b"voided grant Commitment");
+    let records = vec![record];
+    assert!(grant_is_voided(&records, &commitment));
+    let mut case = Case::verified();
+    case.voided = Ok(grant_is_voided(&records, &commitment));
+    assert_first_failure(&case, "no void names the Commitment");
 }
 
 #[test]
@@ -168,6 +224,7 @@ fn verify_grant_accepts_a_fully_consistent_grant() {
             "clause payload has Brit grantsCarry shape",
             "clause refs exclude dev and main",
             "clause party has standing on this device",
+            "no void names the Commitment",
         ]
     );
 }
@@ -231,7 +288,19 @@ fn verify_grant_checks_clause_exists() {
 fn verify_grant_checks_clause_verifies() {
     let mut case = Case::verified();
     case.clause_status = GrantClauseStatus::Unverifiable("bad fixture signature".into());
-    assert_first_failure(&case, "clause verifies");
+    case.clause_unreadable = true;
+    assert_first_failure_with_basis(&case, "clause verifies", GrantCheckBasis::Unreadable);
+}
+
+#[test]
+fn verify_grant_marks_envelope_read_errors_unreadable() {
+    let mut case = Case::verified();
+    case.envelope = Err("fixture envelope store cannot be read".into());
+    assert_first_failure_with_basis(
+        &case,
+        "clause session has an envelope on this device",
+        GrantCheckBasis::Unreadable,
+    );
 }
 
 #[test]
@@ -317,6 +386,7 @@ fn verify_grant_checks_twenty_four_hour_window() {
     case.commitment_mut().valid_until = Some(changed.to_rfc3339());
     case.validation_mut().validity = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture validity exceeds 24 hours".into(),
     };
     assert_first_failure(&case, "validity is at most 24 hours after validFrom");
@@ -332,6 +402,7 @@ fn verify_grant_checks_expiry() {
     case.commitment_mut().valid_until = Some(changed.to_rfc3339());
     case.validation_mut().unexpired = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture grant expired".into(),
     };
     assert_first_failure(&case, "grant has not expired");
@@ -345,10 +416,38 @@ fn verify_grant_checks_revocation() {
 }
 
 #[test]
+fn verify_grant_checks_void_last() {
+    let mut case = Case::verified();
+    case.voided = Ok(true);
+    assert_first_failure(&case, "no void names the Commitment");
+    assert_eq!(
+        case.audit().checks.last().unwrap().check,
+        "no void names the Commitment"
+    );
+}
+
+#[test]
+fn a_void_without_voided_by_still_fails_the_grant() {
+    let commitment = elohim_epr::cid::compute_raw_cid(b"voided grant Commitment");
+    assert_void_fails_grant_check(void_event(commitment, None, None));
+}
+
+#[test]
+fn a_void_folded_from_a_sibling_still_fails_the_grant() {
+    let commitment = elohim_epr::cid::compute_raw_cid(b"voided grant Commitment");
+    assert_void_fails_grant_check(void_event(
+        commitment,
+        Some("did:key:zSibling"),
+        Some("sibling-verifier"),
+    ));
+}
+
+#[test]
 fn verify_grant_checks_repository_signer() {
     let mut case = Case::verified();
     case.validation_mut().signer = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture clause was signed by a foreign key".into(),
     };
     assert_first_failure(&case, "clause is signed by this device's brit key");
@@ -359,6 +458,7 @@ fn verify_grant_checks_brit_payload_shape() {
     let mut case = Case::verified();
     case.validation_mut().payload = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture ref uses ?".into(),
     };
     assert_first_failure(&case, "clause payload has Brit grantsCarry shape");
@@ -369,6 +469,7 @@ fn verify_grant_checks_shared_branches() {
     let mut case = Case::verified();
     case.validation_mut().shared_refs = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture ref matches dev".into(),
     };
     assert_first_failure(&case, "clause refs exclude dev and main");
@@ -379,7 +480,23 @@ fn verify_grant_checks_party_standing() {
     let mut case = Case::verified();
     case.validation_mut().standing = GrantRule {
         passed: false,
+        unreadable: false,
         detail: "fixture party has no standing".into(),
     };
     assert_first_failure(&case, "clause party has standing on this device");
+}
+
+#[test]
+fn verify_grant_marks_standing_read_errors_unreadable() {
+    let mut case = Case::verified();
+    case.validation_mut().standing = GrantRule {
+        passed: false,
+        unreadable: true,
+        detail: "fixture actor log cannot be read".into(),
+    };
+    assert_first_failure_with_basis(
+        &case,
+        "clause party has standing on this device",
+        GrantCheckBasis::Unreadable,
+    );
 }

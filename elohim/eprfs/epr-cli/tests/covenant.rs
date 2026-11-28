@@ -33,6 +33,9 @@ if args and args[0] == "--repo":
     args = args[2:]
 agent_id = os.environ.get("COVENANT_STUB_AGENT_ID", "11" * 32)
 if args == ["signer", "--json"]:
+    if os.environ.get("COVENANT_STUB_SIGNER_FAIL"):
+        print("fixture signer read failed", file=sys.stderr)
+        sys.exit(1)
     print(json.dumps({"agentId": agent_id}))
     sys.exit(0)
 assert args[0] == "covenant", args
@@ -82,6 +85,9 @@ elif verb == "list":
     else:
         print(json.dumps(load(opts["session"])))
 elif verb == "show":
+    if os.environ.get("COVENANT_STUB_UNVERIFIABLE_SHOW"):
+        print("unverifiable: fixture reader does not implement this clause scheme", file=sys.stderr)
+        sys.exit(1)
     for name in os.listdir(store):
         for row in json.load(open(os.path.join(store, name))):
             if row["cid"] == opts["cid"]:
@@ -210,6 +216,28 @@ impl Fixture {
             root,
             ".epr-meta/collective.json",
             include_str!("../../../../.epr-meta/collective.json"),
+        );
+        write(
+            root,
+            ".epr-meta/feedback-policy.json",
+            &json!({
+                "id": "carry-grant-fixture@1",
+                "authority": "human:fixture",
+                "participant": null,
+                "producers": ["epr"],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "maxBytes": 1_000_000,
+                "maxRecordBytes": 65_536,
+                "response": "report",
+                "sharing": "separately-authorized"
+            })
+            .to_string(),
+        );
+        write(
+            root,
+            ".claude/epr-meta/measures.yaml",
+            "measures-version: 1\nmeasures:\n  - id: carry-grant-unverified\n    version: 1\n    family: carry\n    unit: grants\n    procedure: fixture grant audit failure\n    env-sensitivity: [check, clause_session]\n    default-authority: observation\n    status: active\n",
         );
         write(
             root,
@@ -457,6 +485,193 @@ impl Fixture {
 
 fn grant_until(delta: TimeDelta) -> String {
     (Utc::now() + delta).to_rfc3339()
+}
+
+fn grant_verification_fixture(quote: &str) -> (Fixture, String) {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            quote,
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    f.bind_envelope(SESSION, MATTHEW);
+    let commitment = grant["commitment"].as_str().unwrap().to_string();
+    (f, commitment)
+}
+
+fn void_grant_command(f: &Fixture, commitment: &str) -> Command {
+    f.flow_cmd(&[
+        "carry",
+        "verify-grant",
+        commitment,
+        "--void-on-failure",
+        "--session",
+        SESSION,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ])
+}
+
+fn assert_unreadable_void_is_effect_free(
+    f: &Fixture,
+    before: &[u8],
+    out: &Output,
+    expected_check: &str,
+) {
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["passed"] == false)
+        .unwrap();
+    assert_eq!(failed["check"], expected_check, "{report}");
+    assert_eq!(failed["basis"], "unreadable", "{report}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "did not void because the verifier could not read `{expected_check}`"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before,
+        "an unreadable audit writes no void or observation"
+    );
+    assert!(
+        !f.root().join(".eprfs/status/feedback.jsonl").exists(),
+        "an unreadable audit writes no feedback"
+    );
+}
+
+fn assert_lawful_end_is_effect_free(
+    f: &Fixture,
+    before: &[u8],
+    out: &Output,
+    expected_check: &str,
+) {
+    assert!(!out.status.success(), "an ended grant does not verify");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["passed"] == false)
+        .unwrap();
+    assert_eq!(failed["check"], expected_check, "{report}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "did not void: the grant ended (`{expected_check}`), which is not a breach"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before,
+        "a lawful end writes no void or observation"
+    );
+    assert!(
+        !f.root().join(".eprfs/status/feedback.jsonl").exists(),
+        "a lawful end writes no feedback"
+    );
+}
+
+#[test]
+fn an_expired_grant_fails_without_a_void_or_a_breach_notice() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::seconds(2));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "short-lived words",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let commitment = grant["commitment"].as_str().unwrap().to_string();
+    f.bind_envelope(SESSION, MATTHEW);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .output()
+        .expect("epr flow runs");
+    assert_lawful_end_is_effect_free(&f, &before, &out, "grant has not expired");
+}
+
+#[test]
+fn a_revoked_grant_fails_without_a_void_or_a_breach_notice() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "words he later takes back",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = grant["cid"].as_str().unwrap().to_string();
+    let commitment = grant["commitment"].as_str().unwrap().to_string();
+    f.json(
+        "record",
+        &[
+            "--kind",
+            "revokesClause",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "I take that grant back",
+            "--revokes",
+            &clause,
+        ],
+    );
+    f.bind_envelope(SESSION, MATTHEW);
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .output()
+        .expect("epr flow runs");
+    assert_lawful_end_is_effect_free(&f, &before, &out, "no revokesClause names the grant clause");
 }
 
 // ── record: refusals ────────────────────────────────────────────────────────────────────────────
@@ -921,6 +1136,47 @@ fn grants_carry_writes_the_exact_commitment_and_refuses_same_words() {
             &format!("words:{clause}"),
         ]
     );
+    let grant_events = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if event
+                    .classified_as
+                    .iter()
+                    .any(|slot| slot == "reason:grant") =>
+            {
+                Some(event)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(grant_events.len(), 1, "one crossing grant Cite");
+    let event = grant_events[0];
+    assert_eq!(event.action, ReaVerb::Cite);
+    assert_eq!(event.resource.to_string(), commitment_cid);
+    let valid_from = recorded["clause"]["validFrom"].as_str().unwrap();
+    assert_eq!(
+        event
+            .classified_as
+            .iter()
+            .filter_map(|slot| slot.strip_prefix("env:"))
+            .collect::<Vec<_>>(),
+        vec![
+            format!("grant={commitment_cid}"),
+            format!("runner={}", f.did),
+            "project=eprfs".to_string(),
+            "project=orchestrator".to_string(),
+            "ref=self/*".to_string(),
+            format!("valid_from={valid_from}"),
+            format!("valid_until={until}"),
+            format!("words={clause}"),
+            format!("clause_session={SESSION}"),
+            format!("clause_at={valid_from}"),
+        ]
+    );
+    let wire = serde_json::to_string(event).unwrap();
+    assert!(!wire.contains("bounded carrier words"), "{wire}");
+    assert!(!wire.contains("env:quote="), "{wire}");
 
     let current_store = f.tools.path().join("store").join(format!("{SESSION}.json"));
     let mut rows: Vec<Value> =
@@ -1214,6 +1470,305 @@ fn grants_carry_can_be_revoked_from_a_later_session() {
         .find(|check| check["check"] == "no revokesClause names the grant clause")
         .unwrap();
     assert_eq!(revocation["passed"], false);
+}
+
+#[test]
+fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "a mismatched grant is voided",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let clause = grant["cid"].as_str().unwrap();
+    let commitment = grant["commitment"].as_str().unwrap();
+    f.bind_envelope(SESSION, MATTHEW);
+
+    let covenant_store = f.tools.path().join("store").join(format!("{SESSION}.json"));
+    let mut clauses: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(&covenant_store).unwrap()).unwrap();
+    clauses.last_mut().unwrap()["clause"]["payload"]["projects"] = json!(["eprfs", "orchestrator"]);
+    std::fs::write(&covenant_store, serde_json::to_vec(&clauses).unwrap()).unwrap();
+
+    let flow_path = f.root().join(".eprfs/status/flows.jsonl");
+    let before = std::fs::read(&flow_path).unwrap();
+    let read_only = f.flow(&[
+        "carry",
+        "verify-grant",
+        commitment,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(!read_only.status.success());
+    assert_eq!(std::fs::read(&flow_path).unwrap(), before);
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+
+    let void = || {
+        f.flow(&[
+            "carry",
+            "verify-grant",
+            commitment,
+            "--void-on-failure",
+            "--session",
+            SESSION,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ])
+    };
+    let out = void();
+    assert!(
+        !out.status.success(),
+        "a voided grant remains failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checks = report["checks"].as_array().unwrap();
+    assert_eq!(
+        checks
+            .iter()
+            .find(|check| check["passed"] == false)
+            .unwrap()["check"],
+        "projects match as sets"
+    );
+    assert_eq!(
+        checks.last().unwrap()["check"],
+        "no void names the Commitment"
+    );
+    assert_eq!(checks.last().unwrap()["passed"], false);
+
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    let voids = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if event.resource.to_string() == commitment
+                    && event
+                        .classified_as
+                        .iter()
+                        .any(|slot| slot == "reason:grant")
+                    && event
+                        .classified_as
+                        .iter()
+                        .any(|slot| slot.starts_with("env:void=")) =>
+            {
+                Some(event)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(voids.len(), 1);
+    assert_eq!(
+        voids[0]
+            .classified_as
+            .iter()
+            .filter_map(|slot| slot.strip_prefix("env:"))
+            .collect::<Vec<_>>(),
+        [
+            "void=projects match as sets",
+            &format!("voided_by={SESSION}"),
+        ]
+    );
+    let observations = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if event.resource.to_string() == commitment
+                    && event
+                        .classified_as
+                        .iter()
+                        .any(|slot| slot == "measure:carry-grant-unverified@1") =>
+            {
+                Some(event)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(observations.len(), 1);
+    for slot in [
+        "env:check=projects match as sets",
+        &format!("env:clause_session={SESSION}"),
+    ] {
+        assert!(observations[0]
+            .classified_as
+            .iter()
+            .any(|actual| actual == slot));
+    }
+
+    let feedback = std::fs::read_to_string(f.root().join(".eprfs/status/feedback.jsonl")).unwrap();
+    let entries = feedback
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["record"]["participant"], MATTHEW);
+    assert_eq!(entries[0]["record"]["detail"]["grant"], clause);
+    assert_eq!(
+        entries[0]["record"]["detail"]["check"],
+        "projects match as sets"
+    );
+    assert_eq!(entries[0]["record"]["detail"]["clauseSession"], SESSION);
+
+    let retry = void();
+    assert!(!retry.status.success());
+    let retry_report: Value = serde_json::from_slice(&retry.stdout).unwrap();
+    assert_eq!(
+        retry_report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["passed"] == false)
+            .unwrap()["check"],
+        "projects match as sets"
+    );
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|(_, record)| matches!(
+                record,
+                FlowRecord::Event(event)
+                    if event.resource.to_string() == commitment
+                        && event.classified_as.iter().any(|slot| slot.starts_with("env:void="))
+            ))
+            .count(),
+        1,
+        "a retry leaves exactly one void"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root().join(".eprfs/status/feedback.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "feedback capture is retry-stable"
+    );
+
+    let mut clauses: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(&covenant_store).unwrap()).unwrap();
+    clauses.last_mut().unwrap()["clause"]["payload"]["projects"] = json!(["eprfs"]);
+    std::fs::write(&covenant_store, serde_json::to_vec(&clauses).unwrap()).unwrap();
+    let later = f.flow(&[
+        "carry",
+        "verify-grant",
+        commitment,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        !later.status.success(),
+        "a void is final after content is repaired"
+    );
+    let later_report: Value = serde_json::from_slice(&later.stdout).unwrap();
+    let later_failure = later_report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["passed"] == false)
+        .unwrap();
+    assert_eq!(later_failure["check"], "no void names the Commitment");
+    assert_eq!(later_failure["basis"], "content");
+}
+
+#[test]
+fn verify_grant_does_not_void_when_brit_is_missing() {
+    let (f, commitment) = grant_verification_fixture("missing brit cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .env(
+            "BRIT_BUILD_REF_BIN",
+            f.tools.path().join("missing-brit-build-ref"),
+        )
+        .output()
+        .unwrap();
+    assert_unreadable_void_is_effect_free(&f, &before, &out, "clause exists");
+}
+
+#[test]
+fn verify_grant_does_not_void_when_the_signer_read_errors() {
+    let (f, commitment) = grant_verification_fixture("signer read failure cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .env("COVENANT_STUB_SIGNER_FAIL", "1")
+        .output()
+        .unwrap();
+    assert_unreadable_void_is_effect_free(&f, &before, &out, "clause exists");
+}
+
+#[test]
+fn verify_grant_does_not_void_an_unverifiable_clause() {
+    let (f, commitment) = grant_verification_fixture("unknown clause scheme cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .env("COVENANT_STUB_UNVERIFIABLE_SHOW", "1")
+        .output()
+        .unwrap();
+    assert_unreadable_void_is_effect_free(&f, &before, &out, "clause verifies");
+}
+
+#[test]
+fn verify_grant_void_flag_writes_nothing_when_the_grant_verifies() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "a verified grant stays untouched",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    f.bind_envelope(SESSION, MATTHEW);
+    let flow_path = f.root().join(".eprfs/status/flows.jsonl");
+    let before = std::fs::read(&flow_path).unwrap();
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        grant["commitment"].as_str().unwrap(),
+        "--void-on-failure",
+        "--session",
+        SESSION,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&flow_path).unwrap(), before);
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
 }
 
 #[test]

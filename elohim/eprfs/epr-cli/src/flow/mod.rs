@@ -679,31 +679,63 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `epr flow carry verify-grant` — read the complete local grant audit without side effects.
+/// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
+/// explicit failure-void flag and verifying session.
 fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     if args.first().map(String::as_str) != Some("verify-grant") {
         return Err(FlowError::InvalidArguments(
-            "usage: epr flow carry verify-grant <commitment-cid> [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--json] [--root DIR]"
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]"
                 .into(),
         ));
     }
     let (opts, rest) = parse_global(&args[1..])?;
-    let target = if rest.first().map(String::as_str) == Some("--clause") {
-        if rest.len() != 2 {
+    let void_on_failure = rest.iter().any(|arg| arg == "--void-on-failure");
+    let session = take_opt(&rest, "--session")?;
+    if !void_on_failure && session.is_some() {
+        return Err(FlowError::InvalidArguments(
+            "verify-grant --session applies only with --void-on-failure".into(),
+        ));
+    }
+    let mut target_args = Vec::new();
+    let mut index = 0;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--void-on-failure" => index += 1,
+            "--session" => index += 2,
+            _ => {
+                target_args.push(rest[index].clone());
+                index += 1;
+            }
+        }
+    }
+    let target = if target_args.first().map(String::as_str) == Some("--clause") {
+        if target_args.len() != 2 {
             return Err(FlowError::InvalidArguments(
                 "verify-grant --clause needs exactly one clause CID".into(),
             ));
         }
-        carry::grant::VerifyTarget::Clause(&rest[1])
+        carry::grant::VerifyTarget::Clause(&target_args[1])
     } else {
-        if rest.len() != 1 || rest[0].starts_with("--") {
+        if target_args.len() != 1 || target_args[0].starts_with("--") {
             return Err(FlowError::InvalidArguments(
                 "verify-grant needs one Commitment CID or --clause <clause-cid>".into(),
             ));
         }
-        carry::grant::VerifyTarget::Commitment(&rest[0])
+        carry::grant::VerifyTarget::Commitment(&target_args[0])
     };
-    let result = carry::grant::verify_grant(&opts.root, target)?;
+    let result = if void_on_failure {
+        let session = session
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                FlowError::InvalidArguments(
+                    "verify-grant --void-on-failure requires an explicit --session <S>".into(),
+                )
+            })?;
+        carry::grant::verify_grant_voiding_failure(&opts.root, target, session)?
+    } else {
+        carry::grant::verify_grant(&opts.root, target)?
+    };
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
@@ -2563,10 +2595,10 @@ fn usage() -> String {
      | ledger <path|cid> [--json] [--root DIR] \
      (the FORWARD read — claims, fulfilments and notes oldest first, rendered as markdown a \
      status section is pasted from rather than retyped)\n  \
-     | carry verify-grant <commitment-cid> [--json] [--root DIR]\n  \
-     | carry verify-grant --clause <clause-cid> [--json] [--root DIR] \
-     (read-only: audits the local Commitment, signed covenant clause, session envelope and \
-     runtime, device, coverage, validity and revocation; writes no measure, feedback or void)\n  \
+     | carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n  \
+     | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
+     (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \
+     coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \
