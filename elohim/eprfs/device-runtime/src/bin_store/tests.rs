@@ -97,6 +97,8 @@ struct State {
     build_timeout: bool,
     /// `cargo build` writes the epr release fixture and succeeds.
     build_success: bool,
+    identity_spawn_errno: Option<i32>,
+    identity_spawn_failures: usize,
 }
 struct Fake {
     state: Arc<Mutex<State>>,
@@ -258,6 +260,31 @@ impl Runner for Fake {
             stdout: out,
             stderr: err,
         })
+    }
+
+    fn run_with_spawn_error(
+        &self,
+        c: &CommandSpec,
+    ) -> std::result::Result<CommandOutput, CommandError> {
+        if c.args == ["--version"] {
+            let errno = {
+                let mut state = self.state.lock().unwrap();
+                if state.identity_spawn_failures > 0 {
+                    state.identity_spawn_failures -= 1;
+                    state.calls.push(c.clone());
+                    state.identity_spawn_errno
+                } else {
+                    None
+                }
+            };
+            if let Some(errno) = errno {
+                return Err(CommandError::spawn(
+                    &c.program,
+                    std::io::Error::from_raw_os_error(errno),
+                ));
+            }
+        }
+        self.run(c).map_err(CommandError::from)
     }
 }
 struct Fixture {
@@ -3523,6 +3550,74 @@ fn f2_deadline_includes_descendant_pipe_drain() {
     let result = SystemRunner.run(&spec);
     assert!(start.elapsed() < Duration::from_secs(1));
     assert_eq!(result.unwrap_err().kind, "command-timeout");
+}
+
+#[test]
+fn identity_retries_etxtbsy_then_succeeds() {
+    let f = Fixture::new("epr");
+    let release = f.release("identity-retry");
+    {
+        let mut state = f.state.lock().unwrap();
+        state.calls.clear();
+        state.identity_spawn_errno = Some(libc::ETXTBSY);
+        state.identity_spawn_failures = 3;
+    }
+
+    let version = f
+        .store
+        .identity(&f.path("identity-retry"), &release.cid, &f.commit())
+        .unwrap();
+
+    assert_eq!(version.as_deref(), Some("fixture"));
+    assert_eq!(f.state.lock().unwrap().calls.len(), 4);
+}
+
+#[test]
+fn identity_stops_retrying_etxtbsy_inside_budget() {
+    let f = Fixture::new("epr");
+    let release = f.release("identity-busy");
+    {
+        let mut state = f.state.lock().unwrap();
+        state.calls.clear();
+        state.identity_spawn_errno = Some(libc::ETXTBSY);
+        state.identity_spawn_failures = usize::MAX;
+    }
+    let started = std::time::Instant::now();
+
+    let refusal = f
+        .store
+        .identity(&f.path("identity-busy"), &release.cid, &f.commit())
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(refusal.kind, "identity-failed");
+    assert!(
+        refusal.detail.contains("after 4 ETXTBSY retries"),
+        "{}",
+        refusal.detail
+    );
+    assert_eq!(f.state.lock().unwrap().calls.len(), 5);
+}
+
+#[test]
+fn identity_does_not_retry_other_spawn_errors() {
+    let f = Fixture::new("epr");
+    let release = f.release("identity-denied");
+    {
+        let mut state = f.state.lock().unwrap();
+        state.calls.clear();
+        state.identity_spawn_errno = Some(libc::EACCES);
+        state.identity_spawn_failures = usize::MAX;
+    }
+
+    let refusal = f
+        .store
+        .identity(&f.path("identity-denied"), &release.cid, &f.commit())
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "identity-failed");
+    assert!(!refusal.detail.contains("ETXTBSY"), "{}", refusal.detail);
+    assert_eq!(f.state.lock().unwrap().calls.len(), 1);
 }
 
 #[test]

@@ -3435,3 +3435,9 @@ Read in the code by an independent reader, not reproduced on demand. `ingest` co
 - Cure, not built: a bounded retry on `ETXTBSY` around the `--version` spawn in `identity()`, inside its existing 15 s budget. `epr-cli/src/payload.rs:200-229` already does this for the private probe; two test helpers do it for tests only. The error's kind has to reach `identity()` unflattened for the retry to key on it.
 - Cost of landing the cure: `device-runtime` is copied into the storage image, so the change selects an Edge storage build. It rides the next landing that rolls Edge, with row 134's cap.
 - Until then a red on one of the tests above with this detail is this row, and a re-run is the reading.
+
+## Row 135, delta (2026-11-28): the ETXTBSY retry around identity()'s spawn
+
+The command runner now carries a spawn failure's raw operating-system error to `identity()`, including through the CLI's device runner. The identity probe retries only `ETXTBSY`, with four back-offs of 10, 20, 40 and 80 milliseconds inside its existing 15 second budget. A refusal after those attempts keeps the existing category and diagnostic and adds the number of ETXTBSY retries. Other spawn errors are refused after the first attempt.
+
+The runner-double tests `identity_retries_etxtbsy_then_succeeds`, `identity_stops_retrying_etxtbsy_inside_budget` and `identity_does_not_retry_other_spawn_errors` prove success after transient ETXTBSY, bounded refusal with the retry count, and immediate refusal for a different spawn error. The fork race itself is not reproduced on demand, so the proof is the retry's behavior under the double, not disappearance of the original flake.

@@ -47,15 +47,69 @@ pub struct CommandOutput {
     /// Standard error, captured rather than printed (may contain external credentials).
     pub stderr: String,
 }
+/// A command refusal that retains a spawn error's raw operating-system code.
+#[derive(Debug)]
+pub struct CommandError {
+    refusal: Refusal,
+    raw_os_error: Option<i32>,
+}
+impl CommandError {
+    /// Preserve a failed spawn for a caller that can recover from one specific OS error.
+    pub fn spawn(program: &str, error: std::io::Error) -> Self {
+        Self {
+            refusal: Refusal::new("command-unavailable", format!("{program}: {error}")),
+            raw_os_error: error.raw_os_error(),
+        }
+    }
+
+    /// The spawn error's raw operating-system code, when this refusal came from spawning.
+    pub fn raw_os_error(&self) -> Option<i32> {
+        self.raw_os_error
+    }
+
+    /// Flatten the command error into the stable device-boundary refusal.
+    pub fn into_refusal(self) -> Refusal {
+        self.refusal
+    }
+}
+impl From<Refusal> for CommandError {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            refusal,
+            raw_os_error: None,
+        }
+    }
+}
+impl From<std::io::Error> for CommandError {
+    fn from(error: std::io::Error) -> Self {
+        Refusal::from(error).into()
+    }
+}
 /// External operations needed for source checks, health, builds and attestations.
 pub trait Runner: Send + Sync {
     /// Execute one bounded command. Implementations must not print environment credentials.
     fn run(&self, command: &CommandSpec) -> Result<CommandOutput>;
+
+    /// Execute while preserving a spawn error for a caller with a narrow recovery policy.
+    fn run_with_spawn_error(
+        &self,
+        command: &CommandSpec,
+    ) -> std::result::Result<CommandOutput, CommandError> {
+        self.run(command).map_err(CommandError::from)
+    }
 }
 /// Native subprocess implementation with a process-group timeout.
 pub struct SystemRunner;
 impl Runner for SystemRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput> {
+        self.run_with_spawn_error(spec)
+            .map_err(CommandError::into_refusal)
+    }
+
+    fn run_with_spawn_error(
+        &self,
+        spec: &CommandSpec,
+    ) -> std::result::Result<CommandOutput, CommandError> {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(&spec.program);
         command
@@ -75,7 +129,7 @@ impl Runner for SystemRunner {
         }
         let mut child = command
             .spawn()
-            .map_err(|e| Refusal::new("command-unavailable", format!("{}: {e}", spec.program)))?;
+            .map_err(|error| CommandError::spawn(&spec.program, error))?;
         // Drain both pipes concurrently: a compiler can fill either pipe before exiting.
         let out = child.stdout.take();
         let err = child.stderr.take();
@@ -112,7 +166,8 @@ impl Runner for SystemRunner {
                         spec.program,
                         spec.timeout.as_millis()
                     ),
-                ));
+                )
+                .into());
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -134,6 +189,12 @@ impl Runner for SystemRunner {
 impl Store {
     pub(super) fn run(&self, spec: &CommandSpec) -> Result<CommandOutput> {
         self.runner.run(spec)
+    }
+    pub(super) fn run_with_spawn_error(
+        &self,
+        spec: &CommandSpec,
+    ) -> std::result::Result<CommandOutput, CommandError> {
+        self.runner.run_with_spawn_error(spec)
     }
     pub(super) fn git(&self, repo: &Path, args: &[&str]) -> Result<String> {
         let out = self.git_output(repo, args)?;
@@ -378,10 +439,7 @@ impl Store {
         }
         .join("modules/elohim/brit"))
     }
-    pub(super) fn build_target(&self, repo: &Path) -> Result<PathBuf> {
-        self.build_target_with(repo, &files::env)
-    }
-    /// [`Self::build_target`] reading the environment through `env`.
+    /// Resolve the build target while reading the environment through `env`.
     pub(super) fn build_target_with(
         &self,
         repo: &Path,

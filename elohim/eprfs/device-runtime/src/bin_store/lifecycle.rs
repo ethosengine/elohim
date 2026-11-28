@@ -467,7 +467,7 @@ impl Store {
         attempts: &mut Vec<String>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Release> {
-        let target = self.build_target(repo)?;
+        let target = self.build_target_with(repo, env)?;
         if self.tool == "epr" {
             for offline in [true, false] {
                 let mut spec = CommandSpec::new(
