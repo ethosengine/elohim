@@ -1682,7 +1682,28 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
         entries[0]["record"]["source"]["run"],
         format!("session-{:x}", session_hasher.finalize())
     );
-    assert_eq!(entries[0]["record"]["detail"]["grant"], clause);
+    assert_eq!(
+        entries[0]["record"]["detail"]["grant"],
+        format!("clause:{clause}"),
+        "a clause CID is written with its kind prefixed"
+    );
+    // No value anywhere in the record is a bare CID other than the Commitment (a flow record) and
+    // the record's own links: retention would read any other as a reference it cannot find.
+    fn bare_cids(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) if s.parse::<cid::Cid>().is_ok() => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|v| bare_cids(v, out)),
+            Value::Object(o) => o.values().for_each(|v| bare_cids(v, out)),
+            _ => {}
+        }
+    }
+    let mut bare = Vec::new();
+    bare_cids(&entries[0]["record"]["detail"], &mut bare);
+    assert_eq!(
+        bare,
+        vec![commitment.to_string()],
+        "detail's only bare CID is the Commitment"
+    );
     assert_eq!(
         entries[0]["record"]["detail"]["check"],
         "projects match as sets"

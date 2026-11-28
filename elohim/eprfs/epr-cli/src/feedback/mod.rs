@@ -359,8 +359,12 @@ pub(crate) fn capture_carry_grant_unverified(
         duration_ms: None,
         impact: Some("a carry grant in this steward's name did not check out".into()),
         message: None,
+        // A CID that is neither a feedback nor a flow record is written with its kind prefixed: a bare
+        // CID anywhere in a record is read by retention as a reference the store must hold, and a
+        // covenant clause lives in brit's notes, so a bare one would keep this item from ever being
+        // reclaimed. The Commitment stays bare: it is a flow record.
         detail: json!({
-            "grant": clause,
+            "grant": format!("clause:{clause}"),
             "commitment": commitment,
             "check": check,
             "clauseSession": clause_session,
