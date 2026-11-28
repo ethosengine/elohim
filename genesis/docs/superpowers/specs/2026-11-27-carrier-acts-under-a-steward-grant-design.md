@@ -513,7 +513,9 @@ independent reader). It is cited here, not fixed here.
   keeps that session's name after the session ends (on the author's device, a runner started 2026-11-26 still
   carried the starting session's `CLAUDE_CODE_SESSION_ID`). Its cargo seat names a synthetic berth session
   `held-tool-carry-<pid>` (held-tool-watch:1356, :1088), which berth refuses ("no P1 session"), so on that
-  device no carry has run: the one attempt declined there. carry-watch is an ark child with no session, takes
+  device no carry has run: the one attempt declined there. NOT verified: what its `flow intend --carry` (no
+  `--session`) resolves to from that inherited environment, so whose act a carry claim records today is open.
+  carry-watch is an ark child with no session, takes
   its seat as a grant holder, and names no session on any record it writes.
 - **Two facts checked at the berth half's review** (af390054e, read from the code). A grant claim from inside a
   contained shift is refused, never forwarded: the shift-lease proxy admits only `--session --class --ttl --note
