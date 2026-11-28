@@ -251,7 +251,7 @@
       }
     ],
     "whoDecides": "designer, with a recommendation to the steward",
-    "note": "Registered 2026-11-28; decided together with `read-back`, because the second option is one way to answer it. The code fixes three things the design's section 7 does not allow for. An Interpretation must name at least one held occurrence, so a move with no covered record can only name aggregates compacted under an earlier cure. Entries equal in every field are the one already held, and entries that differ only in their time are both held. And a link's `evidence` is an address: retention treats any record that names an address the store does not hold, and no flow record holds, as protecting its whole group, so a link whose evidence is a release held outside the store would keep its aggregate from ever being reclaimed, against the design's line 565. That last is read from the code and not yet run; the Rust test of this station is to pin it. The lives hand complete entries to the act as the caller's inputs and decide none of this.",
+    "note": "Registered 2026-11-28; decided together with `read-back`, because the second option is one way to answer it. The code fixes three things the design's section 7 does not allow for. An Interpretation must name at least one held occurrence, so a move with no covered record can only name aggregates compacted under an earlier cure. Entries equal in every field are the one already held, and entries that differ only in their time are both held. And a link's `evidence` is an address: retention treats any record that names an address the store does not hold, and no flow record holds, as protecting its whole group, so a link whose evidence is a release held outside the store would keep its aggregate from ever being reclaimed, as the design's section 7 now explicitly allows for in its condition on reclaim. That last is read from the code and not yet run; the Rust test of this station is to pin it. The lives hand complete entries to the act as the caller's inputs and decide none of this.",
     "cite": [
       {
         "path": "elohim/epr-rea/src/feedback_store/generation.rs",
@@ -272,6 +272,12 @@
         "path": "elohim/epr-rea/src/feedback_store/retention.rs",
         "line": 102,
         "quote": "|| unknown.contains(i)"
+      },
+      {
+        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+        "line": 587,
+        "section": "7",
+        "quote": "That holds only while no record of the group names an address the store does not hold (section 5.2)."
       }
     ]
   }

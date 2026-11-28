@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e201dfd0d434c0ee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a08c3115265c1e5b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:142d17e33bb3510d | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -732,3 +732,119 @@ runs in the orchestrator's gate and in no package script. The SDK README's
 one line is the fifth pointer of FC-10. The path selects the Edge storage build because the
 storage crate's schema contract test loads every schema in that directory as a possible target
 of a reference; no view refers to this one.
+
+### 2026-11-28, the store gets its own model, and reading its code finds a rule the contract lacked
+
+Station FC-11 began as the steward picked it ("Own station, lives first"): a model of the store
+beside the judge's, with scripted lives, before any prose. Codex (astra) wrote the model and the
+lives from the store's Rust and the spec; the designing session set the rule that no step may
+state an outcome nobody fixed (each step names the code or the spec words that fix it, or the
+model stops at a registered question), read each round, and decided what was its to decide. The
+integrator's reader read every commit against the Rust.
+
+What the first rounds corrected. The first model quietly decided two things nobody had decided
+(which sessions a compaction selects, and that a protected machine-written record holds its unit
+as a kept record does): both became registered questions. Its cite checks could be satisfied by
+any text anywhere in a file: a cite's quote must now occur exactly once in its source, and a
+cite of the spec's field table must equal a whole row. And an earlier entry of this journal, and
+the stations plan, said a spool note read again after its record was reclaimed is recorded
+twice. That cannot happen to a spool note today: its record is a failure that names no
+participant, and retention never selects one. The general case is real and is a life.
+
+Three questions were the designer's to decide in lives, and two are decided (the steward has
+not ruled on either, and both are now in the spec). In the lives, each step that rests on one
+of the two says so, so a reader can tell it from a step the steward's design fixes, and the
+mark comes off with one edit when he rules. A second compaction of a claim appends its
+own aggregate. The records one compaction replaces are its batch, and the aggregate's
+`source.item` now ends with a part that names the batch: the address of the list of those
+records' addresses, sorted. So the same batch compacted again is the aggregate already held,
+and a later batch is a new one. And an aggregate already held is never rewritten
+when its unit moves to a later cure: it keeps the cure its batch was compacted under. Neither
+needs a change to the store. The judge's model, which rewrote every held aggregate's cure at a
+retire, was brought into line by one life written first; no reading changed at any of its 960
+steps. The third question, how one instance of a recurring condition cure is told from the
+next, is not decided: it waits on how a device observes a condition, and goes to the steward
+with a recommendation.
+
+What reading the store found. Retention treats any text in a record that is, whole, a content
+address as a reference to something the store must hold, `detail` included, and keeps for good
+the whole group of a record that names an address neither the store nor a flow record holds.
+The spec had the emitter as a bare release address. And a second piece of work on this
+repository, by a session on a sibling device, carries a steward's grant to a service that runs
+unattended (the notes call it the carrier); the record it writes into the feedback store when
+such a grant fails names the grant's covenant clause by a bare address. A bare release address
+would make its record, and everything linked to it, impossible to reclaim, since no flow record
+names a release; a bare clause address would do the same wherever no flow record names that
+clause, and a report can be about a grant that was never recorded. Nothing sets the release
+address yet, so no record was lost to it. The cure is a rule of the contract: an address that names
+something held elsewhere carries its kind in front (`release:`, `clause:`). The designing
+session wrote it into the spec's section 5.2 as its own decision, in words agreed with the
+integrating session and the carrier's author; the steward has not ruled on it. The same reading left one question registered and open
+(`compaction-evidence-identity`): what a compaction's interpretation and release link carry in
+the fields that give them their identity, and what address a release link's evidence names.
+
+The lives are driven against the real store. A Rust test in the CLI crate reads a fixture
+generated from the lives, holding only the steps code fixes, and performs them on a real
+store; its first case pins the rule above. It reads a fixture inside its own crate, and not the
+documents tree, because it pins what the store's code does and must run in the gate a change
+to the store pays; a test in the orchestrator's suite fails when the fixture is not what the
+lives give. Driving the real refusal texts corrected one life at once (the store's words for a
+retry that tries to change protection are longer than the model's were). Of the 25 lives that
+the store's code fixes entirely, ten run to their end there and two part of the way. The other
+thirteen cannot be driven as the test stands: three need the clock to move between two
+reclaims, two sit within a day of an age boundary, and the others need a drain, a flow record
+or an input that the store's explicit reclaim and append do not take, or name references in a
+form the stored record does not. The remaining 22 lives each have a step that the spec fixes
+and no code implements: no command compacts or retires yet, so nothing on the real store shows
+the two rules above, which are designed outcomes and not implemented ones. The fixture lists
+every life that is not driven with its reason.
+
+A cost, named. `fc11/lives.json` reached 1.84 MB in four rounds, because the model's addresses
+are text that nests inside text and every life states its whole store after every step. The
+integrator named it a debt to pay before the next landing. The file is now kept in a short
+form (about 246 kB for the same 47 lives), each repeated part stored once, and read by the test
+through a loader; expanding the short file gives exactly the long one, and one command prints a
+life in full for a reader. The earlier, long versions are in history up to 822 kB.
+
+Not done by this entry's work: the spec's sections 7 and 7a do not yet name the life behind
+each statement; eleven questions are open, three of them the steward's; and a scratch replay of
+the judge's default lives against the store's model (80 of 104 ran to their end, the rest
+stopping at two of the open questions) is not a test in the suite.
+
+### 2026-11-28, the plan for FB-2, and what its first draft would have let pass
+
+The steward picked "Plan slice FB-2": a plan under the designs' working postures, and no code
+until he has seen it. The plan is
+`genesis/docs/superpowers/plans/2026-11-28-feedback-fb2-device-reading-plan.md`. It cuts the
+station in four: the judge's `read` in Rust, checked against the 73 precedence cases (FB-2a);
+the facts derived from a unit's stock, checked at every step of every life through a generated
+file (FB-2b); `epr feedback triage --readings` over the device's real store (FB-2c); and the
+declarations read from the bin store, where a device keeps each release of a tool with its record (FB-2d), which cannot start until the device's brit has a
+`feedback` subcommand.
+
+The integrator's reader found the first draft unsafe in three places, and each was corrected
+in the plan before it was put in front of the steward. Its Rust tests were named so that the
+workspace gate would skip them, and the one gate recipe that runs such tests (the live-corpus
+recipe, for tests that read the documents tree) runs only the test targets it names, so nothing
+would ever have run them: the plan now adds its target to that recipe's list. It read a
+producer's head release and the time that head landed, and named no source for either: FB-2c
+now reads a producer view, a small file written by hand that gives a producer's declaration,
+its head release and the time the head landed, and says so. And it decided, in passing, what a device
+does with a store whose records were reclaimed, which is station FC-11's to say: it now
+refuses that store form until FC-11 says how its order is read.
+
+One correction was to the designing session's own rule. The plan derived "was this observation
+made after the head landed" from the order in which the device came to hold its records. The
+model keeps those two orders apart, on purpose: a record can be made before the head landed
+and arrive after. Replayed over the 139 lives the model then had, deriving the one from the
+other changed 42 steps in 19 lives. The lives and R11 agree with each other, and the plan was
+wrong. It now takes the flag from the record's own time against the time the head landed, and
+says whose clock that time is: a captured record's is this device's; a drained note's is the
+emitter's own claim, read as stored. That last is an engineering decision of the plan, listed
+where its decisions are listed, and the steward may overrule it.
+
+The plan asks the steward two things: whether a record whose provenance is unknown counts as
+kept or as covered (kept is recommended; under decision 10's default those claims then read
+`open` for good), and whether FB-2c may ship reading hand-written producer views and the
+repository's own claims file while brit's declaration waits on a brit release (yes is
+recommended). He has not answered yet. Nothing of FB-2 is built.

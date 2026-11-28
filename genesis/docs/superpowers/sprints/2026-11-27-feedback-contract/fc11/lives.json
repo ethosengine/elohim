@@ -2181,51 +2181,51 @@
   "d236": [
    {
     "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-    "line": 541,
+    "line": 563,
     "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |",
     "section": "7"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:571"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:593"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:519"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
    },
    {
     "$": "generation.rs:421"
@@ -2234,100 +2234,101 @@
     "$": "generation.rs:406"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:551": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:573": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 551,
+   "line": 573,
    "quote": "| How many | One for each participant, outcome and emitter among the records it replaces | One for the unit and its cure. Its failing emitter is the one the unit is named by, which is the emitter its summary carries (section 5.5) |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:552": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:574": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 552,
+   "line": 574,
    "quote": "| `source.producer` | The producer | The producer |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:553": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:575": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 553,
+   "line": 575,
    "quote": "| `source.run` | `compacted` | `retired` |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:555": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:577": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 555,
+   "line": 577,
    "quote": "| `subject` | The claim id | The claim id |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:556": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:578": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 556,
+   "line": 578,
    "quote": "| `outcome` | The one the replaced records shared | `passed` |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:557": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:579": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 557,
+   "line": 579,
    "quote": "| `participant` | The one the replaced records shared | The participant of the retiring session |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:558": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:580": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 558,
+   "line": 580,
    "quote": "| `observed_at` | The last replaced record's time | The time of retirement |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:559": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:581": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 559,
+   "line": 581,
    "quote": "| `count` | The number of records replaced | The number of records dropped in all |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:560": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:582": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 560,
+   "line": 582,
    "quote": "| `duration_ms` | Empty | Empty |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:561": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:583": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 561,
+   "line": 583,
    "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:562": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:584": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 562,
+   "line": 584,
    "quote": "| Protected | No | Yes, by the store's existing protected append |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:571": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:593": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 571,
+   "line": 593,
    "quote": "- **What compaction covers:** automatically captured records only. A record a person wrote, and a record tied to a commitment, are kept as they are. The detail keys `about`, `judged` and `level` are dropped with the records that held them.",
    "section": "7"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:554": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:576": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 554,
+   "line": 576,
    "section": "7",
-   "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure) | `retired:` and the address of (claim id, failing emitter, cure) |"
+   "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |",
+   "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:519": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:541": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 519,
+   "line": 541,
    "section": "6",
-   "quote": "- A second aggregate with the same address. An aggregate's source carries nothing that varies with time. Compacting a late record under a cure that already has an aggregate for the same participant, outcome and emitter gives the same source with a different count, which the store refuses (section 5.2). The model appends: life `g-late-own-emitter` ends with two aggregates for one participant under one cure. Whether the command merges, replaces or appends is not designed. Moving an aggregate to another cure (R5) raises the same question: the cure is part of the address, the store appends and retains, and the model changes the cure in place."
+   "quote": "- A second aggregate for one participant, outcome and emitter under one cure. This was open and is now decided, in the lives of the store's model (section 7) on 2026-11-28, by this design's author; the steward has not ruled on it. The command appends. The records one compaction replaces are its batch, and an aggregate's `source.item` ends with a part that names its batch (the address of the list of those records' addresses, sorted), so a late record compacted under a cure that already has an aggregate becomes a second aggregate with its own source (life `g-late-own-emitter` here; `late-batch-appends` in the store's model), and the same batch compacted again is the aggregate already held (`batch-compaction-retry`, `same-batch-held-aggregate`). Without the batch part the store would refuse the second compaction as different evidence under a source it holds (section 5.2). A move to another cure rewrites nothing, because the cure is part of the address and the store only appends: an aggregate keeps the cure its batch was compacted under (R5; `move-with-new-batch` there, `a-move-leaves-the-aggregate-as-it-was` here). Two things this leaves: `sessions` summed across two batches counts a session twice when a late record shares a session with an earlier batch and differs from it in emitter or outcome; and a note written before a late batch does not include it, as the item on a summary's numbers above says."
   },
   "generation.rs:421": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
@@ -2490,9 +2491,9 @@
     "$": "d250"
    }
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:544": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:566": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 544,
+   "line": 566,
    "quote": "A kept record is part of none of these steps: compaction leaves it as it is. Under the default of section 16, decision 10, a unit that holds one is not compacted, watched or noted while it holds it, so a unit at the first step does not leave it. A unit that was already on watch or archival when a kept record arrived keeps its aggregates and, where it has one, its note. If the record is itself a recurrence the unit reads `reopened` first, and `open` once the claim is cured again (life `reviewer5-N1b-note-then-kept-from-curing-release`). Otherwise it reads `open` from then on, or `superseded`, `review-due` or `unrecorded` when one of those holds (section 6), with no recurrence: the device sends `open` after having sent `cured` or `retired` (lives `a-persons-report-arrives-during-the-watch`, `reviewer4-N1-note-then-kept-counting-against-nothing`). Under the other outcome a kept record changes no step, and stays beside the aggregate and the note.",
    "section": "7"
   },
@@ -2550,10 +2551,10 @@
     ]
    }
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:554#2": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 554,
-   "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure) | `retired:` and the address of (claim id, failing emitter, cure) |",
+   "line": 576,
+   "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |",
    "section": "7",
    "table": "decay-fields"
   },
@@ -2769,46 +2770,46 @@
   },
   "d281": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:519"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
    },
    {
     "$": "generation.rs:421"
@@ -2817,9 +2818,9 @@
     "$": "generation.rs:406"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:408": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:428": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 408,
+   "line": 428,
    "quote": "- Session records, of two kinds. A covered record is one captured automatically that no commitment is tied to: at most one per session in which the claim did not pass, however many times that session captures it. A kept record comes about in two ways. A person writes one: every such record is its own record whenever it is written, it does not change or replace the session's covered record, and it is held whether or not that covered record has already been compacted. Two in one session are two records when their author gives them different sources: the store folds an exact repeat of one source and refuses different evidence under one (section 5.2). Or a commitment is tied to a covered record: it is the same record, kept from then on. The tie is a link in the store; it adds no occurrence and no observation. The link names one occurrence, and a session at the device writes it with `epr feedback link --id <occurrence> --commitment <commitment>`; the model names the tied record by its session. Compaction (section 7) replaces covered records and touches no kept one. A record a person writes that passed is among the things not designed below. `[R1]`",
    "section": "6"
   },
@@ -3241,7 +3242,7 @@
   },
   "d328": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
    }
   ],
   "d329": {
@@ -3748,49 +3749,49 @@
   ],
   "d380": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:565"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554#2"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:565": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:587": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 565,
-   "quote": "- **From cured to archival.** When the judge reads `retired`, the retire command writes, for each aggregate, the store's existing recovery link to the earliest `passed` occurrence of the claim by that aggregate's participant in a session after the retire that made the unit's current cure current, dated at that occurrence's time. Then it appends the note. The aggregates, the interpretation and the links are not kept on purpose: until a recovery link exists retention cannot select them, and once it does they are a resolved group past its 30 days, which ordinary retention reclaims. The cure's sentence and citation are not copied into the note, because the release's own `cures` list keeps them and the note names the release. An aggregate whose participant has not seen the claim pass keeps the claim on watch; a person may rule on it.",
+   "line": 587,
+   "quote": "- **From cured to archival.** When the judge reads `retired`, the retire command writes, for each aggregate, the store's existing recovery link to the earliest `passed` occurrence of the claim by that aggregate's participant in a session after the retire that made the unit's current cure current, dated at that occurrence's time. Then it appends the note. The aggregates, the interpretation and the links are not kept on purpose: until a recovery link exists retention cannot select them, and once it does they are a resolved group past its 30 days, which ordinary retention reclaims. That holds only while no record of the group names an address the store does not hold (section 5.2). What address the release link's `evidence` carries is not designed, and neither is who the interpretation and the link name as author and observer or what time they carry: the store's model registers both as `compaction-evidence-identity`. The cure's sentence and citation are not copied into the note, because the release's own `cures` list keeps them and the note names the release. An aggregate whose participant has not seen the claim pass keeps the claim on watch; a person may rule on it.",
    "section": "7"
   },
   "d381": [
@@ -4977,7 +4978,63 @@
     "$": "d499"
    }
   ],
-  "d503": {
+  "d503": [
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+   },
+   {
+    "$": "generation.rs:421"
+   },
+   {
+    "$": "generation.rs:406"
+   },
+   {
+    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+    "line": 470,
+    "section": "6",
+    "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure."
+   }
+  ],
+  "d504": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -4996,18 +5053,18 @@
     "emitter": "brit:1"
    }
   },
-  "d504": {
+  "d505": {
    "records": [
     {
      "policy": "fixture@1",
      "record": {
-      "$": "d503"
+      "$": "d504"
      },
      "automatic": true,
      "protected": false,
      "bytes": 23,
      "address": {
-      "$": "d507"
+      "$": "d508"
      }
     }
    ],
@@ -5026,11 +5083,11 @@
    },
    "notes": [],
    "addresses": {
-    "$": "d510"
+    "$": "d511"
    },
    "count": 1
   },
-  "d507": {
+  "d508": {
    "@address": [
     "fixture@1",
     {
@@ -5056,19 +5113,19 @@
     null
    ]
   },
-  "d510": [
+  "d511": [
    {
-    "$": "d507"
+    "$": "d508"
    }
   ],
-  "d511": {
+  "d512": {
    "records": [],
    "links": [],
    "receipts": [],
    "spool": {},
    "clock": 0,
    "aggregates": {
-    "$": "d512"
+    "$": "d513"
    },
    "interpretations": {
     "$": "d318"
@@ -5080,7 +5137,7 @@
    "addresses": [],
    "count": 0
   },
-  "d512": [
+  "d513": [
    {
     "$": "d316"
    },
@@ -5089,7 +5146,7 @@
      "producer": "brit",
      "run": "compacted",
      "item": {
-      "$": "d515"
+      "$": "d516"
      }
     },
     "subject": "claim",
@@ -5108,7 +5165,7 @@
     "protected": false
    }
   ],
-  "d515": {
+  "d516": {
    "@compacted": [
     "claim",
     "failed",
@@ -5116,16 +5173,16 @@
     "brit:1",
     "brit:2",
     {
-     "$": "d517"
+     "$": "d518"
     }
    ]
   },
-  "d517": {
+  "d518": {
    "@address": {
-    "$": "d510"
+    "$": "d511"
    }
   },
-  "d518": {
+  "d519": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5144,24 +5201,24 @@
     "emitter": "brit:1"
    }
   },
-  "d519": [
+  "d520": [
    {
-    "$": "d520"
+    "$": "d521"
    }
   ],
-  "d520": {
+  "d521": {
    "policy": "fixture@1",
    "record": {
-    "$": "d518"
+    "$": "d519"
    },
    "automatic": true,
    "protected": false,
    "bytes": 10,
    "address": {
-    "$": "d521"
+    "$": "d522"
    }
   },
-  "d521": {
+  "d522": {
    "@address": [
     "fixture@1",
     {
@@ -5187,84 +5244,84 @@
     null
    ]
   },
-  "d524": [
-   {
-    "$": "d521"
-   }
-  ],
   "d525": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:565"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554#2"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559#2"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561#2"
+    "$": "d522"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:559#2": {
+  "d526": [
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2"
+   }
+  ],
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 559,
+   "line": 581,
    "section": "7",
    "quote": "| `count` | The number of records replaced | The number of records dropped in all |"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:561#2": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 561,
+   "line": 583,
    "section": "7",
    "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |"
   },
-  "d526": {
+  "d527": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d306"
    },
    "evidence": {
-    "$": "d521"
+    "$": "d522"
    },
    "relation": "experienced-recovery",
    "observer": "alice",
    "outcome": "passed",
    "at": 9
   },
-  "d527": {
+  "d528": {
    "source": {
     "$": "d255"
    },
@@ -5284,12 +5341,12 @@
    },
    "protected": true
   },
-  "d529": [
+  "d530": [
    {
-    "$": "d526"
+    "$": "d527"
    }
   ],
-  "d530": {
+  "d531": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5308,7 +5365,7 @@
     "emitter": "brit:1"
    }
   },
-  "d531": {
+  "d532": {
    "@address": [
     "fixture@1",
     {
@@ -5334,7 +5391,7 @@
     null
    ]
   },
-  "d534": [
+  "d535": [
    {
     "$": "d316"
    },
@@ -5352,7 +5409,7 @@
        {
         "@address": [
          {
-          "$": "d531"
+          "$": "d532"
          }
         ]
        }
@@ -5375,12 +5432,12 @@
     "protected": false
    }
   ],
-  "d541": {
+  "d542": {
    "kind": "release",
    "name": "brit:3",
    "sentence": "The later release fixed the claim."
   },
-  "d542": {
+  "d543": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5395,7 +5452,7 @@
     "objective": null
    }
   },
-  "d544": {
+  "d545": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5411,82 +5468,79 @@
     "outcome": "passed"
    }
   },
-  "d546": [
+  "d547": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:519"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
    },
    {
     "$": "generation.rs:421"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:450"
+    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+    "line": 470,
+    "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure.",
+    "section": "6"
    },
    {
     "$": "generation.rs:406"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:450": {
-   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 450,
-   "quote": "aggregates under the present cure, moves the aggregates the unit already holds to the present\ncure, and makes the present cure the current cure.",
-   "section": "6"
-  },
-  "d547": [
+  "d548": [
    {
     "$": "d303"
    },
    {
-    "$": "d542"
+    "$": "d543"
    }
   ],
-  "d548": [
+  "d549": [
    {
     "$": "d312"
    },
    {
-    "$": "d544"
+    "$": "d545"
    }
   ],
-  "d549": {
+  "d550": {
    "records": {
     "$": "d362"
    },
@@ -5509,12 +5563,12 @@
    },
    "count": 1
   },
-  "d550": {
+  "d551": {
    "records": {
     "$": "d362"
    },
    "links": {
-    "$": "d551"
+    "$": "d552"
    },
    "receipts": [],
    "spool": {},
@@ -5536,12 +5590,12 @@
    },
    "count": 1
   },
-  "d551": [
+  "d552": [
    {
-    "$": "d552"
+    "$": "d553"
    }
   ],
-  "d552": {
+  "d553": {
    "kind": "evidence-link",
    "occurrence": {
     "$": "d306"
@@ -5554,7 +5608,7 @@
    "outcome": "passed",
    "at": 3
   },
-  "d553": {
+  "d554": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5573,7 +5627,7 @@
     "emitter": "brit:1"
    }
   },
-  "d554": {
+  "d555": {
    "@address": [
     "fixture@1",
     {
@@ -5599,7 +5653,7 @@
     null
    ]
   },
-  "d557": {
+  "d558": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5614,7 +5668,7 @@
     "objective": null
    }
   },
-  "d559": {
+  "d560": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5630,7 +5684,7 @@
     "outcome": "passed"
    }
   },
-  "d561": [
+  "d562": [
    {
     "$": "d316"
    },
@@ -5639,7 +5693,7 @@
      "producer": "brit",
      "run": "compacted",
      "item": {
-      "$": "d564"
+      "$": "d565"
      }
     },
     "subject": "claim",
@@ -5658,7 +5712,7 @@
     "protected": false
    }
   ],
-  "d564": {
+  "d565": {
    "@compacted": [
     "claim",
     "failed",
@@ -5668,29 +5722,29 @@
     {
      "@address": [
       {
-       "$": "d554"
+       "$": "d555"
       }
      ]
     }
    ]
   },
-  "d568": [
+  "d569": [
    {
     "$": "d303"
    },
    {
-    "$": "d557"
+    "$": "d558"
    }
   ],
-  "d569": [
+  "d570": [
    {
     "$": "d312"
    },
    {
-    "$": "d559"
+    "$": "d560"
    }
   ],
-  "d570": {
+  "d571": {
    "kind": "occurrence",
    "source": {
     "producer": "brit",
@@ -5709,24 +5763,24 @@
     "emitter": "brit:1"
    }
   },
-  "d571": [
+  "d572": [
    {
     "$": "d363"
    },
    {
     "policy": "fixture@1",
     "record": {
-     "$": "d570"
+     "$": "d571"
     },
     "automatic": true,
     "protected": false,
     "bytes": 10,
     "address": {
-     "$": "d573"
+     "$": "d574"
     }
    }
   ],
-  "d573": {
+  "d574": {
    "@address": [
     "fixture@1",
     {
@@ -5752,15 +5806,15 @@
     null
    ]
   },
-  "d576": [
+  "d577": [
    {
     "$": "d364"
    },
    {
-    "$": "d573"
+    "$": "d574"
    }
   ],
-  "d577": {
+  "d578": {
    "source": {
     "producer": "brit",
     "run": "retired",
@@ -5788,7 +5842,7 @@
    },
    "protected": true
   },
-  "d580": {
+  "d581": {
    "records": [],
    "links": [],
    "receipts": [],
@@ -5814,7 +5868,7 @@
    "addresses": [],
    "count": 0
   },
-  "d581": {
+  "d582": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -5829,7 +5883,7 @@
     "objective": null
    }
   },
-  "d583": {
+  "d584": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -7408,7 +7462,7 @@
   },
   {
    "name": "release-compaction",
-   "about": "First compaction of unambiguously covered records, each in its own session; participant, outcome and emitter each partition aggregates. No kept record is present. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "First compaction of unambiguously covered records, each in its own session; participant, outcome and emitter each partition aggregates. No kept record is present. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H2",
     "H4",
@@ -7606,16 +7660,14 @@
      "holds": {
       "$": "d206"
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d236"
      },
      "oracle": {
       "$": "d194"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
@@ -7714,10 +7766,10 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:544"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:566"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:571"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:593"
       },
       {
        "$": "generation.rs:406"
@@ -7731,7 +7783,7 @@
   },
   {
    "name": "archival-note",
-   "about": "A person rules on watch: append the protected archival note, leave aggregates unchanged, refuse a repeat. Natural watch timing is undecided. R7 says a repeated note \"is refused\"; the store behaviour is \"returns the held note\" for the same-source retry. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A person rules on watch: append the protected archival note, leave aggregates unchanged, refuse a repeat. Natural watch timing is undecided. R7 says a repeated note \"is refused\"; the store behaviour is \"returns the held note\" for the same-source retry. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H3",
     "H4",
@@ -7929,16 +7981,14 @@
      "holds": {
       "$": "d206"
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d236"
      },
      "oracle": {
       "$": "d194"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -7958,57 +8008,57 @@
      "cite": [
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 456,
+       "line": 478,
        "quote": "ruling (`--as`) writes the note for the current cure and leaves the aggregates as they are. Without",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 457,
+       "line": 479,
        "quote": "a ruling it changes nothing on `on-watch`. A person may rule on any `on-watch` reading, not only one whose watch cannot be met. On every other reading a ruling adds nothing: the command does what it does without one. On a reading other than `cure-available`, `retired` and `on-watch`, with or without a ruling, the command changes nothing and says why. `[R8]`",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 542,
+       "line": 564,
        "quote": "| Archival | One protected occurrence: the claim, the cure as the declaration names it (the producer's release by version, or the condition as written), what was dropped and over how long | A late covered record from the unit's own emitter reads `cure-available`, and `retired` again once a session compacts it (life `g-late-own-emitter`). A recurrence reads `reopened`. Under the default of section 16, decision 10, a kept record that arrives reads `open`, or `reopened` when it is itself a recurrence (see below) |",
        "section": "7"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
       }
      ],
      "oracle": {
@@ -8036,14 +8086,14 @@
      "cite": [
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 454,
+       "line": 476,
        "quote": "the current cure, it writes the note for the current cure. With a note already held for the",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 455,
-       "quote": "current cure it is refused and changes nothing. `[R7]` When `retireWhen` is met is stated in full in section 7. `[R6]` On `on-watch`, the command with a person's",
+       "line": 477,
+       "quote": "current cure it is refused and changes nothing: the command refuses before it writes, and the store, asked anyway for the same note, returns the one it holds. `[R7]`",
        "section": "6"
       },
       {
@@ -8063,7 +8113,7 @@
   },
   {
    "name": "captured-pass-stays",
-   "about": "R1 leaves a captured pass beside the failure that compaction replaces. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "R1 leaves a captured pass beside the failure that compaction replaces. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H1"
    ],
@@ -8156,7 +8206,7 @@
        "$": "d279"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
@@ -8188,15 +8238,13 @@
       "count": 1
      },
      "result": null,
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "two-session-count",
-   "about": "Two failing sessions become one aggregate with sessions 2. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Two failing sessions become one aggregate with sessions 2. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H1"
    ],
@@ -8265,7 +8313,7 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
@@ -8273,9 +8321,7 @@
       "$": "d314"
      },
      "result": null,
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
@@ -8495,11 +8541,11 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 570,
+       "line": 592,
        "quote": "- **What may not be dropped:** a flow-log or channel record, including one that carried a summary, and protected evidence. Sending a summary does not hold back the device's own records, which never crossed.",
        "section": "7"
       }
@@ -8589,10 +8635,10 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:544"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:566"
       },
       {
        "$": "generation.rs:406"
@@ -8607,7 +8653,7 @@
   },
   {
    "name": "natural-retirement",
-   "about": "The caller supplies sessions after the current cure. For each aggregate the earliest pass supplies a recovery link; then the archival note is appended. Aggregates remain for ordinary retention. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "The caller supplies sessions after the current cure. For each aggregate the earliest pass supplies a recovery link; then the archival note is appended. Aggregates remain for ordinary retention. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H3"
    ],
@@ -8709,7 +8755,7 @@
        "$": "d279"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
@@ -8733,9 +8779,7 @@
       "count": 0
      },
      "result": null,
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -8980,7 +9024,7 @@
   },
   {
    "name": "retirement-needs-read-back",
-   "about": "Without a supplied session boundary the store cannot recover compaction time from aggregate observation days. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Without a supplied session boundary the store cannot recover compaction time from aggregate observation days. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H3"
    ],
@@ -9025,7 +9069,7 @@
        "$": "d279"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
@@ -9049,9 +9093,7 @@
       "count": 0
      },
      "result": null,
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     }
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -9090,7 +9132,7 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:565"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
       }
      ],
      "error": "undecided: read-back",
@@ -10881,7 +10923,7 @@
   },
   {
    "name": "batch-compaction-retry",
-   "about": "Repeating the same compaction act with no new covered record writes nothing. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Repeating the same compaction act with no new covered record writes nothing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H1"
    ],
@@ -10950,16 +10992,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -10977,22 +11017,20 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d281"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d503"
      },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "late-batch-appends",
-   "about": "A late failure under the same cure appends a distinct aggregate; counts are 2 and 1. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A late failure under the same cure appends a distinct aggregate; counts are 2 and 1. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H1"
    ],
@@ -11061,16 +11099,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11078,7 +11114,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d503"
+        "$": "d504"
        },
        "automatic": true,
        "protected": false,
@@ -11090,10 +11126,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d504"
+      "$": "d505"
      },
      "result": {
-      "$": "d507"
+      "$": "d508"
      }
     },
     {
@@ -11112,22 +11148,20 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d281"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d503"
      },
      "holds": {
-      "$": "d511"
-     }
+      "$": "d512"
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "two-batch-natural-retirement",
-   "about": "Natural retirement combines count, sessions, earliest day, latest day and bytes across both batches. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Natural retirement combines count, sessions, earliest day, latest day and bytes across both batches. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H3",
     "H12",
@@ -11198,16 +11232,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11215,7 +11247,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d503"
+        "$": "d504"
        },
        "automatic": true,
        "protected": false,
@@ -11227,10 +11259,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d504"
+      "$": "d505"
      },
      "result": {
-      "$": "d507"
+      "$": "d508"
      }
     },
     {
@@ -11249,16 +11281,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d281"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d503"
      },
      "holds": {
-      "$": "d511"
-     }
+      "$": "d512"
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11266,7 +11296,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d518"
+        "$": "d519"
        },
        "automatic": true,
        "protected": false,
@@ -11279,14 +11309,14 @@
      },
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": [],
       "receipts": [],
       "spool": {},
       "clock": 0,
       "aggregates": {
-       "$": "d512"
+       "$": "d513"
       },
       "interpretations": {
        "$": "d318"
@@ -11296,12 +11326,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
      },
      "result": {
-      "$": "d521"
+      "$": "d522"
      }
     },
     {
@@ -11319,15 +11349,15 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d525"
+      "$": "d526"
      },
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": [
        {
-        "$": "d526"
+        "$": "d527"
        },
        {
         "kind": "evidence-link",
@@ -11348,7 +11378,7 @@
           "protected": false,
           "source": {
            "item": {
-            "$": "d515"
+            "$": "d516"
            },
            "producer": "brit",
            "run": "compacted"
@@ -11357,7 +11387,7 @@
          }
         },
         "evidence": {
-         "$": "d521"
+         "$": "d522"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -11369,7 +11399,7 @@
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d512"
+       "$": "d513"
       },
       "interpretations": {
        "$": "d318"
@@ -11379,23 +11409,23 @@
       },
       "notes": [
        {
-        "$": "d527"
+        "$": "d528"
        }
       ],
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
      },
      "result": {
-      "$": "d527"
+      "$": "d528"
      }
     }
    ]
   },
   {
    "name": "late-batch-after-note",
-   "about": "A late covered record compacted after the unit’s note exists leaves that note’s totals unchanged: they do not include the late batch (the design’s section 6 limitation). new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A late covered record compacted after the unit’s note exists leaves that note’s totals unchanged: they do not include the late batch (the design’s section 6 limitation). By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H3"
    ],
@@ -11464,16 +11494,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11481,7 +11509,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d518"
+        "$": "d519"
        },
        "automatic": true,
        "protected": false,
@@ -11494,7 +11522,7 @@
      },
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": [],
       "receipts": [],
@@ -11511,12 +11539,12 @@
       },
       "notes": [],
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
      },
      "result": {
-      "$": "d521"
+      "$": "d522"
      }
     },
     {
@@ -11534,14 +11562,14 @@
      },
      "by": "spec",
      "cite": {
-      "$": "d525"
+      "$": "d526"
      },
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": {
-       "$": "d529"
+       "$": "d530"
       },
       "receipts": [],
       "spool": {},
@@ -11559,7 +11587,7 @@
        "$": "d381"
       },
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
      },
@@ -11573,7 +11601,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d530"
+        "$": "d531"
        },
        "automatic": true,
        "protected": false,
@@ -11587,23 +11615,23 @@
      "holds": {
       "records": [
        {
-        "$": "d520"
+        "$": "d521"
        },
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d530"
+         "$": "d531"
         },
         "automatic": true,
         "protected": false,
         "bytes": 23,
         "address": {
-         "$": "d531"
+         "$": "d532"
         }
        }
       ],
       "links": {
-       "$": "d529"
+       "$": "d530"
       },
       "receipts": [],
       "spool": {},
@@ -11622,16 +11650,16 @@
       },
       "addresses": [
        {
-        "$": "d521"
+        "$": "d522"
        },
        {
-        "$": "d531"
+        "$": "d532"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d531"
+      "$": "d532"
      }
     },
     {
@@ -11650,25 +11678,22 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d281"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d503"
      },
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": {
-       "$": "d529"
+       "$": "d530"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d534"
+       "$": "d535"
       },
       "interpretations": {
        "$": "d318"
@@ -11680,10 +11705,11 @@
        "$": "d381"
       },
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11701,69 +11727,69 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:565"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 506,
+       "line": 528,
        "section": "6",
        "quote": "- The numbers of a summary (section 5.5): the model gives a summary's state, and nothing checks which numbers it carries. Section 5.5 gives a rule for each state, and two cases show it is not settled. Where a unit holds an earlier note beside later aggregates under another cure (after life `withdrawn-after-note`), its rule for `reopened` matches twice, and its rule for `open` takes the note and so leaves out the sessions compacted under the later cure. Where a late record is compacted under a cure already noted (life `g-late-own-emitter`), the second `retired` summary carries the first note's numbers."
       }
      ],
      "holds": {
       "records": {
-       "$": "d519"
+       "$": "d520"
       },
       "links": {
-       "$": "d529"
+       "$": "d530"
       },
       "receipts": [],
       "spool": {},
       "clock": 60,
       "aggregates": {
-       "$": "d534"
+       "$": "d535"
       },
       "interpretations": {
        "$": "d318"
@@ -11775,7 +11801,7 @@
        "$": "d381"
       },
       "addresses": {
-       "$": "d524"
+       "$": "d525"
       },
       "count": 1
      },
@@ -11787,7 +11813,7 @@
   },
   {
    "name": "same-batch-held-aggregate",
-   "about": "Replaying the original records in reverse order and compacting yields the held aggregate. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Replaying the original records in reverse order and compacting yields the held aggregate. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "H1"
    ],
@@ -11856,16 +11882,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -11985,22 +12009,20 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d281"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d503"
      },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "move-with-new-batch",
-   "about": "A new covered failure compacts under B into a second aggregate; A stays byte-for-byte unchanged. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also new rule, 2026-11-28: an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A new covered failure compacts under B into a second aggregate; A stays byte-for-byte unchanged. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "C5"
    ],
@@ -12069,16 +12091,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -12086,7 +12106,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d503"
+        "$": "d504"
        },
        "automatic": true,
        "protected": false,
@@ -12098,10 +12118,10 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d504"
+      "$": "d505"
      },
      "result": {
-      "$": "d507"
+      "$": "d508"
      }
     },
     {
@@ -12109,21 +12129,18 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d541"
-      },
-      "interpretation": {
        "$": "d542"
       },
+      "interpretation": {
+       "$": "d543"
+      },
       "releaseLink": {
-       "$": "d544"
+       "$": "d545"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d546"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d547"
      },
      "holds": {
       "records": [],
@@ -12147,7 +12164,7 @@
            "brit:1",
            "brit:3",
            {
-            "$": "d517"
+            "$": "d518"
            }
           ]
          }
@@ -12169,21 +12186,22 @@
        }
       ],
       "interpretations": {
-       "$": "d547"
+       "$": "d548"
       },
       "releaseLinks": {
-       "$": "d548"
+       "$": "d549"
       },
       "notes": [],
       "addresses": [],
       "count": 0
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "move-without-covered-record",
-   "about": "Moving to B with no covered record retains A and writes the explicitly supplied B interpretation and release link. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also new rule, 2026-11-28: an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Moving to B with no covered record retains A and writes the explicitly supplied B interpretation and release link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "C5"
    ],
@@ -12252,37 +12270,32 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d541"
-      },
-      "interpretation": {
        "$": "d542"
       },
+      "interpretation": {
+       "$": "d543"
+      },
       "releaseLink": {
-       "$": "d544"
+       "$": "d545"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d546"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:450"
+      "$": "d547"
      },
      "holds": {
       "records": [],
@@ -12294,21 +12307,22 @@
        "$": "d315"
       },
       "interpretations": {
-       "$": "d547"
+       "$": "d548"
       },
       "releaseLinks": {
-       "$": "d548"
+       "$": "d549"
       },
       "notes": [],
       "addresses": [],
       "count": 0
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "second-life-retirement",
-   "about": "Two natural retirements retain notes A and B. B totals both held aggregates and adds a later recovery link for A as well as B. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also new rule, 2026-11-28: an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Two natural retirements retain notes A and B. B totals both held aggregates and adds a later recovery link for A as well as B. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "C5"
    ],
@@ -12377,16 +12391,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -12406,7 +12418,7 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d549"
+      "$": "d550"
      },
      "result": {
       "$": "d364"
@@ -12430,7 +12442,7 @@
       "$": "d380"
      },
      "holds": {
-      "$": "d550"
+      "$": "d551"
      },
      "result": {
       "$": "d382"
@@ -12442,7 +12454,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d553"
+        "$": "d554"
        },
        "automatic": true,
        "protected": false,
@@ -12461,18 +12473,18 @@
        {
         "policy": "fixture@1",
         "record": {
-         "$": "d553"
+         "$": "d554"
         },
         "automatic": true,
         "protected": false,
         "bytes": 23,
         "address": {
-         "$": "d554"
+         "$": "d555"
         }
        }
       ],
       "links": {
-       "$": "d551"
+       "$": "d552"
       },
       "receipts": [],
       "spool": {},
@@ -12494,13 +12506,13 @@
         "$": "d364"
        },
        {
-        "$": "d554"
+        "$": "d555"
        }
       ],
       "count": 2
      },
      "result": {
-      "$": "d554"
+      "$": "d555"
      }
     },
     {
@@ -12508,40 +12520,37 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d541"
+       "$": "d542"
       },
       "interpretation": {
-       "$": "d557"
+       "$": "d558"
       },
       "releaseLink": {
-       "$": "d559"
+       "$": "d560"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d546"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+      "$": "d547"
      },
      "holds": {
       "records": {
        "$": "d362"
       },
       "links": {
-       "$": "d551"
+       "$": "d552"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d561"
+       "$": "d562"
       },
       "interpretations": {
-       "$": "d568"
+       "$": "d569"
       },
       "releaseLinks": {
-       "$": "d569"
+       "$": "d570"
       },
       "notes": {
        "$": "d381"
@@ -12550,7 +12559,8 @@
        "$": "d367"
       },
       "count": 1
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -12558,7 +12568,7 @@
       "entry": {
        "policy": "fixture@1",
        "record": {
-        "$": "d570"
+        "$": "d571"
        },
        "automatic": true,
        "protected": false,
@@ -12571,33 +12581,33 @@
      },
      "holds": {
       "records": {
-       "$": "d571"
+       "$": "d572"
       },
       "links": {
-       "$": "d551"
+       "$": "d552"
       },
       "receipts": [],
       "spool": {},
       "clock": 40,
       "aggregates": {
-       "$": "d561"
+       "$": "d562"
       },
       "interpretations": {
-       "$": "d568"
+       "$": "d569"
       },
       "releaseLinks": {
-       "$": "d569"
+       "$": "d570"
       },
       "notes": {
        "$": "d381"
       },
       "addresses": {
-       "$": "d576"
+       "$": "d577"
       },
       "count": 2
      },
      "result": {
-      "$": "d573"
+      "$": "d574"
      }
     },
     {
@@ -12619,11 +12629,11 @@
      },
      "holds": {
       "records": {
-       "$": "d571"
+       "$": "d572"
       },
       "links": [
        {
-        "$": "d552"
+        "$": "d553"
        },
        {
         "kind": "evidence-link",
@@ -12631,7 +12641,7 @@
          "$": "d306"
         },
         "evidence": {
-         "$": "d573"
+         "$": "d574"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -12657,7 +12667,7 @@
           "protected": false,
           "source": {
            "item": {
-            "$": "d564"
+            "$": "d565"
            },
            "producer": "brit",
            "run": "compacted"
@@ -12666,7 +12676,7 @@
          }
         },
         "evidence": {
-         "$": "d573"
+         "$": "d574"
         },
         "relation": "experienced-recovery",
         "observer": "alice",
@@ -12678,36 +12688,36 @@
       "spool": {},
       "clock": 100,
       "aggregates": {
-       "$": "d561"
+       "$": "d562"
       },
       "interpretations": {
-       "$": "d568"
+       "$": "d569"
       },
       "releaseLinks": {
-       "$": "d569"
+       "$": "d570"
       },
       "notes": [
        {
         "$": "d382"
        },
        {
-        "$": "d577"
+        "$": "d578"
        }
       ],
       "addresses": {
-       "$": "d576"
+       "$": "d577"
       },
       "count": 2
      },
      "result": {
-      "$": "d577"
+      "$": "d578"
      }
     }
    ]
   },
   {
    "name": "move-after-note-without-covered-record",
-   "about": "Moving after note A with no covered record retains that note and aggregate and writes the explicitly supplied B interpretation and link. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also new rule, 2026-11-28: an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Moving after note A with no covered record retains that note and aggregate and writes the explicitly supplied B interpretation and link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
    "cases": [
     "C5"
    ],
@@ -12776,16 +12786,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -12805,7 +12813,7 @@
       "$": "d9"
      },
      "holds": {
-      "$": "d549"
+      "$": "d550"
      },
      "result": {
       "$": "d364"
@@ -12829,7 +12837,7 @@
       "$": "d380"
      },
      "holds": {
-      "$": "d550"
+      "$": "d551"
      },
      "result": {
       "$": "d382"
@@ -12840,28 +12848,25 @@
       "type": "compact",
       "claim": "claim",
       "cure": {
-       "$": "d541"
+       "$": "d542"
       },
       "interpretation": {
-       "$": "d557"
+       "$": "d558"
       },
       "releaseLink": {
-       "$": "d559"
+       "$": "d560"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
-      "$": "d546"
-     },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:450"
+      "$": "d547"
      },
      "holds": {
       "records": {
        "$": "d362"
       },
       "links": {
-       "$": "d551"
+       "$": "d552"
       },
       "receipts": [],
       "spool": {},
@@ -12870,10 +12875,10 @@
        "$": "d315"
       },
       "interpretations": {
-       "$": "d568"
+       "$": "d569"
       },
       "releaseLinks": {
-       "$": "d569"
+       "$": "d570"
       },
       "notes": {
        "$": "d381"
@@ -12882,13 +12887,14 @@
        "$": "d367"
       },
       "count": 1
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     }
    ]
   },
   {
    "name": "compaction-identity-not-in-projection",
-   "about": "Equal summaries and release projections cannot establish equal native entries: author, time and occurrence references are missing. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
+   "about": "Equal summaries and release projections cannot establish equal native entries: author, time and occurrence references are missing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
    "cases": [
     "H1"
    ],
@@ -12945,60 +12951,58 @@
        "sentence": "The producer fixed the claim."
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:408"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:551"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:552"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:553"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:555"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:556"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:557"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:558"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:580"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:559"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:560"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:582"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:561"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:562"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:519"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
       },
       {
        "$": "generation.rs:421"
       }
      ],
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
-      "$": "d580"
-     }
+      "$": "d581"
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -13016,14 +13020,14 @@
      },
      "error": "undecided: compaction-evidence-identity",
      "holds": {
-      "$": "d580"
+      "$": "d581"
      }
     }
    ]
   },
   {
    "name": "compaction-changed-entry-time",
-   "about": "Complete fixture entries differing only in time have different native addresses: both interpretations and links are held even under the same cure, with no covered records left. The complete entries are caller inputs, not a command identity rule. new rule, 2026-11-28: a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
+   "about": "Complete fixture entries differing only in time have different native addresses: both interpretations and links are held even under the same cure, with no covered records left. The complete entries are caller inputs, not a command identity rule. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
    "cases": [
     "H1"
    ],
@@ -13092,16 +13096,14 @@
        "$": "d312"
       }
      },
-     "by": "designer",
+     "by": "spec",
      "cite": {
       "$": "d281"
      },
-     "amends": {
-      "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:554"
-     },
      "holds": {
       "$": "d314"
-     }
+     },
+     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
     },
     {
      "act": {
@@ -13113,10 +13115,10 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {
-       "$": "d581"
+       "$": "d582"
       },
       "releaseLink": {
-       "$": "d583"
+       "$": "d584"
       }
      },
      "by": "code",
@@ -13139,7 +13141,7 @@
         "$": "d303"
        },
        {
-        "$": "d581"
+        "$": "d582"
        }
       ],
       "releaseLinks": [
@@ -13147,7 +13149,7 @@
         "$": "d312"
        },
        {
-        "$": "d583"
+        "$": "d584"
        }
       ],
       "notes": [],

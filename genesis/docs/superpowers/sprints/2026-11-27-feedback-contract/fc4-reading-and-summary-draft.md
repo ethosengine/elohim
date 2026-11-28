@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), called the designing session below, orchestrating and checking; schemas, cases, fixtures and the check by Codex (astra) in two rounds
 serves: [private-feedback-loop]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-4 this draft answers | sha256:e201dfd0d434c0ee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the design whose sections 5.5 and 6 these schemas and cases put into a form that can be run | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-4 this draft answers | sha256:a08c3115265c1e5b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the design whose sections 5.5 and 6 these schemas and cases put into a form that can be run | sha256:142d17e33bb3510d | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc2-declaration-draft | the sibling draft whose claim-id pattern and test conventions this one reuses | sha256:88bb72b2bff73f46 | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc2-declaration-draft.md"
 ---
 
@@ -41,7 +41,7 @@ they would be built to.
 | `fc4/reading-to-state.json` | For each reading: the summary state it sends, and the words a person is shown |
 | `fc4/facts.json` | Sixteen yes-or-no facts about what a device holds for one claim, each with the rule of the design that defines it |
 | `fc4/precedence-cases.json` | 73 cases: a set of facts, the reading the design gives, and the rule that decides it |
-| `fc4/lives.json` | 139 lives of one claim, 954 steps in all: each step is an event, and the reading and summary state that must follow it |
+| `fc4/lives.json` | 140 lives of one claim, 960 steps in all: each step is an event, and the reading and summary state that must follow it |
 | `fc4/fixtures/` | Sixteen files the schemas accept and thirty-two they refuse, each refused file wrong in one way and named for it |
 
 The checks are a test, `genesis/orchestrator/reading-and-summary-schema.test.mjs`, which the
@@ -88,7 +88,7 @@ ordinary sequence of events after which the reading was wrong, each time in a st
 correction had opened. So the test now also carries a small model of one claim's life: an event
 goes in (a failure, a pass, a release arriving, the retire command, a ruling, the watch
 elapsing), the model updates what the device holds, the facts are worked out from that, and the
-reading comes out. `fc4/lives.json` scripts 139 such lives and states the reading and the
+reading comes out. `fc4/lives.json` scripts 140 such lives and states the reading and the
 summary state after every step. Seventy-two of them carry a reviewer's name: a reviewer wrote
 them to break the model, or they replay such a life with the switch described below set the
 other way. Eleven more exist because a reviewer showed that a change to the model went
@@ -257,6 +257,15 @@ workspace).
   default. No existing life changed and the model did not change. 139 lives, 954 steps, 73
   cases, 41 checked changes; 154 tests in the reading test and 6 in the declaration test. The
   "152 tests" above counted the reading test alone.
+- On 2026-11-28 the store's model (station FC-11) decided that an aggregate already held is
+  never rewritten when its unit moves to a later fix, and this model was brought into line: it
+  no longer rewrites a held aggregate's cure at a retire. One life pins it
+  (`a-move-leaves-the-aggregate-as-it-was`), written first and failing against the model as it
+  was. One checked change puts the old rewrite back and dies by that life's stock check, and
+  the check made at every step now requires a retire to leave the aggregates already held
+  exactly as they were. No reading and no summary state changed at any step, because no fact
+  reads an aggregate's cure. 140 lives, 960 steps, 73 cases, 42 checked changes; 155 tests in
+  the reading test.
 - One thing the model does behind a named switch, because it is not the designing session's to
   decide: whether a claim can close while a kept record of it stands, without that record's
   author. The switch is `KEPT_REPORT_HOLDS_A_CLAIM_OPEN`, true until the steward rules. With it
