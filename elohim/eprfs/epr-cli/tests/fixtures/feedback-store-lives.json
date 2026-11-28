@@ -1,0 +1,2157 @@
+{
+  "generatedBy": "feedback-store-model.test.mjs; WRITE_FEEDBACK_STORE_FIXTURE=1",
+  "policy": {
+    "id": "fixture@1",
+    "authority": "operator-test",
+    "participant": null,
+    "producers": [
+      "brit",
+      "human",
+      "epr"
+    ],
+    "automaticCapture": true,
+    "deliberateEvidence": true,
+    "response": "report",
+    "sharing": "separately-authorized"
+  },
+  "capacity": {
+    "id": "fixture",
+    "version": 1,
+    "established_by": "operator-test",
+    "binding": "binding-local",
+    "permits": [
+      "reclaim-eligible-feedback"
+    ],
+    "parameter-bounds": {
+      "routineDays": {
+        "min": 7
+      },
+      "resolvedDays": {
+        "min": 30
+      },
+      "controlBytes": {
+        "min": 65536
+      },
+      "recentReceipts": {
+        "min": 1,
+        "max": 32
+      }
+    },
+    "why": "Integration fixture with ample admission capacity and zero reclaim target",
+    "scope": {
+      "path": ".eprfs/status/feedback"
+    },
+    "measure": {
+      "totalBytes": 3000000,
+      "activeBytes": 1000000,
+      "replacementBytes": 1000000,
+      "controlBytes": 1000000,
+      "recordBytes": 65536,
+      "triggerPercent": 100,
+      "resetPercent": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "dwellSeconds": 0
+    },
+    "permitted-local-parameters": [
+      "routineDays",
+      "resolvedDays",
+      "recentReceipts"
+    ]
+  },
+  "driven": [
+    {
+      "name": "held-retry",
+      "reclaimDay": 0,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": false
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 1,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": false
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: retry cannot change retained protection; author a protection evidence link",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "conflicting-evidence",
+      "reclaimDay": 0,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "a",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 2,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: source identity already retained with different evidence",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "protected-record",
+      "reclaimDay": 50,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "protected",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "reclaim",
+            "at": 50,
+            "routineDays": 7,
+            "resolvedDays": 30,
+            "target": 0,
+            "recentReceipts": 1,
+            "policyCid": "capacity@1"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "selected": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "unattributed-record",
+      "reclaimDay": 90,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "unknown",
+                  "item": "claim failed brit:1"
+                },
+                "participant": null,
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "reclaim",
+            "at": 90,
+            "routineDays": 7,
+            "resolvedDays": 30,
+            "target": 0,
+            "recentReceipts": 1,
+            "policyCid": "capacity@1"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "selected": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "link-exact-retry",
+      "reclaimDay": 0,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "fail",
+                  "item": "claim failed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "at": 2,
+                "outcome": "passed"
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "at": 2,
+                "outcome": "passed"
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": false
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "routine-human-stays",
+      "reclaimDay": 90,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "human",
+                  "run": "human-pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "reclaim",
+            "at": 90,
+            "routineDays": 7,
+            "resolvedDays": 30,
+            "target": 0,
+            "recentReceipts": 1,
+            "policyCid": "capacity@1"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "selected": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "future-reference-time-holds",
+      "reclaimDay": 90,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "routine",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 1
+                },
+                "relation": "routine-success",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 100
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "reclaim",
+            "at": 90,
+            "routineDays": 7,
+            "resolvedDays": 30,
+            "target": 0,
+            "recentReceipts": 1,
+            "policyCid": "capacity@1"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0,
+            "selected": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "earlier-recovery-refused",
+      "reclaimDay": 0,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "late-failure",
+                  "item": "claim failed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "early-pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 1,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 1
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: recovery needs a later successful experience by the original participant on the same subject",
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "equal-time-recovery-accepted",
+      "reclaimDay": 0,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "late-failure",
+                  "item": "claim failed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "equal-pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 2
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "routine-link-not-newest",
+      "reclaimDay": 90,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "routine",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 1
+                },
+                "relation": "routine-success",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 89
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "reclaim",
+            "at": 90,
+            "routineDays": 7,
+            "resolvedDays": 30,
+            "target": 0,
+            "recentReceipts": 1,
+            "policyCid": "capacity@1"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [],
+            "links": 0,
+            "receipts": 1,
+            "selected": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "partlyDriven": [
+    {
+      "name": "every-occurrence-recovered",
+      "reclaimDay": 90,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "fail",
+                  "item": "claim failed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 2
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 4,
+        "reason": "Explicit model refs differ from the addresses present in the serialized native record."
+      }
+    },
+    {
+      "name": "resolved-commitment-holds",
+      "reclaimDay": 90,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "fail",
+                  "item": "claim failed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "pass",
+                  "item": "claim passed brit:1"
+                },
+                "participant": "alice",
+                "subject": "claim",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "brit:1"
+                },
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "evidenceLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "evidence": {
+                  "ordinal": 2
+                },
+                "relation": "experienced-recovery",
+                "observer": "alice",
+                "outcome": "passed",
+                "at": 2
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment:external"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 4,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "links": 2,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 5,
+        "reason": "Model flowRefs are bare addresses rather than authenticated native flow records."
+      }
+    }
+  ],
+  "notDriven": [
+    {
+      "name": "reclaimed-retry",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Within one day of an outcome-sensitive routine 7-day age boundary; reclaim day 7. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "forgotten-address",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Different reclaim clocks (7, 15); the real clock cannot move between them."
+      }
+    },
+    {
+      "name": "never-held-control",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Within one day of an outcome-sensitive routine 7-day age boundary; reclaim day 15. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "commitment-group",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Explicit model refs differ from the addresses present in the serialized native record. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "age-and-order",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Different reclaim clocks (6, 8); the real clock cannot move between them."
+      }
+    },
+    {
+      "name": "resolved-group",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Different reclaim clocks (31, 32); the real clock cannot move between them."
+      }
+    },
+    {
+      "name": "spool-replay",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "The model supplies an admitted record and a removal switch, but native drain parses a 64-hex session note and owns file removal. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "spool-refusal",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "The model supplies an admitted record and a removal switch, but native drain parses a 64-hex session note and owns file removal. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "release-compaction",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 7,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "kept-holds-unit",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "archival-note",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 7,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "captured-pass-stays",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "two-session-count",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "duplicate-session-undecided",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "spool-session-undecided",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "protected-compaction-undecided",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "commitment-holds-compaction",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Explicit model refs differ from the addresses present in the serialized native record. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "natural-retirement",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "retirement-needs-read-back",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "routine-message-stays",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Native append refuses automatic narrative capture before the admitted-record model runs. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "flow-reference-holds",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Model flowRefs are bare addresses rather than authenticated native flow records. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "incoming-reference-holds",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 2,
+        "reason": "Fixture byte targets or append-only incoming/reserve inputs cannot drive explicit native reclaim. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "unknown-reference-holds",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "Explicit model refs differ from the addresses present in the serialized native record. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "byte-reserve",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "Fixture byte targets or append-only incoming/reserve inputs cannot drive explicit native reclaim. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "batch-compaction-retry",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "late-batch-appends",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "two-batch-natural-retirement",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "late-batch-after-note",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "same-batch-held-aggregate",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "move-with-new-batch",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "move-without-covered-record",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "second-life-retirement",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "move-after-note-without-covered-record",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "compaction-identity-not-in-projection",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    },
+    {
+      "name": "compaction-changed-entry-time",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 3,
+        "reason": "The first spec step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { expand, write } from './feedback-store-lives-form.mjs';
@@ -84,7 +84,7 @@ function append(s, input, fault) {
       if (canonical(old.record) !== canonical(normalized)) {
         if (fault !== 'accept-conflict') throw new Error('source identity already retained with different evidence');
       } else {
-        if (e.protected && !old.protected) throw new Error('retry cannot change retained protection');
+        if (e.protected && !old.protected) throw new Error('retry cannot change retained protection; author a protection evidence link');
         return old.address;
       }
     }
@@ -455,6 +455,128 @@ test('designer step count', t => {
   for (const quote of Object.values(UNRULED)) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
   t.diagnostic(`steps resting on a rule the steward has not ruled on: ${lives.flatMap(l => l.steps).filter(s => s.decidedBy).length}`);
   t.diagnostic(`designer steps: ${lives.flatMap(l => l.steps).filter(s => s.by === 'designer').length}`);
+});
+
+// Generated bridge, not a second oracle: outcomes come from replaying the pinned lives.
+// Anchor each single-clock life to one native now and express record times as day offsets, preserving future times.
+// Exclude differing reclaim clocks and steps within one day of an outcome-sensitive age boundary because the native clock cannot be injected or stopped.
+const fixturePath = 'elohim/eprfs/epr-cli/tests/fixtures/feedback-store-lives.json';
+export function projectStoreLives() {
+  const fixture = {
+    generatedBy: 'feedback-store-model.test.mjs; WRITE_FEEDBACK_STORE_FIXTURE=1',
+    policy: { id: 'fixture@1', authority: 'operator-test', participant: null,
+      producers: ['brit', 'human', 'epr'], automaticCapture: true, deliberateEvidence: true,
+      response: 'report', sharing: 'separately-authorized' },
+    capacity: { id: 'fixture', version: 1, established_by: 'operator-test', binding: 'binding-local',
+      permits: ['reclaim-eligible-feedback'], 'parameter-bounds': { routineDays: { min: 7 },
+        resolvedDays: { min: 30 }, controlBytes: { min: 65536 }, recentReceipts: { min: 1, max: 32 } },
+      why: 'Integration fixture with ample admission capacity and zero reclaim target',
+      scope: { path: '.eprfs/status/feedback' },
+      measure: { totalBytes: 3000000, activeBytes: 1000000, replacementBytes: 1000000,
+        controlBytes: 1000000, recordBytes: 65536, triggerPercent: 100, resetPercent: 0,
+        routineDays: 7, resolvedDays: 30, recentReceipts: 1, dwellSeconds: 0 },
+      'permitted-local-parameters': ['routineDays', 'resolvedDays', 'recentReceipts'] },
+    driven: [], partlyDriven: [], notDriven: [],
+  };
+  for (const life of lives) {
+    let s = start(), stop;
+    const clocks = [...new Set(life.steps.filter(s => s.act.type === 'reclaim').map(s => s.act.at))];
+    if (clocks.length > 1) {
+      fixture.notDriven.push({ name: life.name, drivenSteps: 0,
+        notDriven: { step: 1, reason: `Different reclaim clocks (${clocks.join(', ')}); the real clock cannot move between them.` } });
+      continue;
+    }
+    const reclaimDay = clocks[0] ?? 0;
+    const ordinals = new Map(), steps = [];
+    const ref = value => ordinals.has(value) ? { ordinal: ordinals.get(value) } : { external: value };
+    const record = r => {
+      const out = copy(r);
+      if ('observed_at' in out) { out.observedAt = out.observed_at; delete out.observed_at; }
+      if ('duration_ms' in out) { out.durationMs = out.duration_ms; delete out.duration_ms; }
+      for (const key of ['occurrence', 'evidence', 'commitment']) if (key in out) out[key] = ref(out[key]);
+      if (out.occurrences) out.occurrences = out.occurrences.map(ref);
+      out.kind = { 'evidence-link': 'evidenceLink', 'commitment-link': 'commitmentLink' }[out.kind] ?? out.kind;
+      return out;
+    };
+    for (const [i, step] of life.steps.entries()) {
+      const a = step.act, e = a.entry, r = e?.record;
+      let reason;
+      if (step.by !== 'code') reason = `The first ${step.by} step is outside the code-fixed prefix.`;
+      else if (a.type === 'drain') reason = 'The model supplies an admitted record and a removal switch, but native drain parses a 64-hex session note and owns file removal.';
+      else if (e?.automatic && r.message != null) reason = 'Native append refuses automatic narrative capture before the admitted-record model runs.';
+      else if (e) {
+        const actualRefs = ['occurrence', 'evidence', 'commitment'].filter(k => k in r).map(k => r[k]);
+        actualRefs.push(...(r.occurrences ?? []));
+        if (canonical([...new Set(actualRefs)].sort()) !== canonical([...new Set(e.refs ?? [])].sort()))
+          reason = 'Explicit model refs differ from the addresses present in the serialized native record.';
+      }
+      if (!reason && a.type === 'reclaim') {
+        if (a.target !== 0 || a.reservedBytes || a.incoming?.length)
+          reason = 'Fixture byte targets or append-only incoming/reserve inputs cannot drive explicit native reclaim.';
+        else if (a.flowRefs?.length)
+          reason = 'Model flowRefs are bare addresses rather than authenticated native flow records.';
+        else {
+          const selection = at => {
+            const probe = copy(s); probe.clock = at;
+            reclaim(probe, { ...a, at });
+            return canonical(probe.records.map(e => e.address));
+          };
+          const boundaries = [['routine', a.routineDays], ['resolved', a.resolvedDays]]
+            .filter(([, days]) => s.records.some(e => {
+              const time = e.record.observed_at ?? e.record.at;
+              return time != null && Math.abs(a.at - time - days) <= 1;
+            }));
+          if (boundaries.length && [-1.000001, 1.000001].some(delta => selection(a.at + delta) !== selection(a.at)))
+            reason = `Within one day of an outcome-sensitive ${boundaries.map(([kind, days]) => `${kind} ${days}-day`).join(' or ')} age boundary; reclaim day ${a.at}.`;
+        }
+      }
+      if (reason) { stop = { step: i + 1, reason }; break; }
+      assert.ok(['append', 'link', 'reclaim', 'read'].includes(a.type), `${life.name}: unsupported projection act`);
+      const before = s.records.map(e => e.address);
+      let result;
+      if (step.error) assert.throws(() => apply(s, a), { message: step.error });
+      else { const next = apply(s, a); s = next.store; result = next.result; }
+      assert.deepEqual(read(s), step.holds, `${life.name} step ${i + 1}: projected oracle`);
+      let returned = null;
+      if (e && !step.error) {
+        const isNew = !before.includes(result);
+        if (!ordinals.has(result)) ordinals.set(result, ordinals.size + 1);
+        returned = { ordinal: ordinals.get(result), new: isNew };
+      }
+      const act = e ? { type: a.type, entry: { policy: { ...copy(fixture.policy), id: e.policy },
+        record: record(r), automatic: e.automatic, protected: !!e.protected } }
+        : a.type === 'reclaim' ? copy(a) : { type: a.type };
+      const ordinal = address => { assert.ok(ordinals.has(address), life.name); return ordinals.get(address); };
+      steps.push({ step: i + 1, act, expected: { returned,
+        refusal: step.error ? `invalid feedback: ${step.error}` : null,
+        held: s.records.map(e => ordinal(e.address)), links: s.links.length, receipts: s.receipts.length,
+        ...(a.type === 'reclaim' ? { selected: before.filter(id => !s.records.some(e => e.address === id)).map(ordinal) } : {}) } });
+    }
+    const row = { name: life.name, reclaimDay, drivenSteps: steps.length, steps };
+    if (!stop) fixture.driven.push(row);
+    else if (steps.some(s => s.act.type !== 'append' || s.expected.refusal || s.expected.returned?.new === false)) fixture.partlyDriven.push({ ...row, notDriven: stop });
+    else fixture.notDriven.push({ name: life.name, drivenSteps: 0, notDriven: { ...stop, reason: `${stop.reason} Omitted prefix contains only plain first-time appends (or is empty).` } });
+  }
+  const accounted = [...fixture.driven, ...fixture.partlyDriven, ...fixture.notDriven].map(l => l.name);
+  assert.equal(new Set(accounted).size, lives.length, 'each life appears exactly once');
+  assert.deepEqual(accounted.sort(), lives.map(l => l.name).sort(), 'coverage is total');
+  assert.ok(!JSON.stringify(fixture).includes('address:'), 'no symbolic addresses escape the projection');
+  return fixture;
+}
+test('native store fixture equals the code-fixed projection and accounts for every life', () => {
+  const expected = `${JSON.stringify(projectStoreLives(), null, 2)}\n`;
+  const path = resolve(root, fixturePath);
+  // A run that writes the fixture is never a passing run, so a setting left on cannot turn this
+  // check into a repair.
+  if (process.env.WRITE_FEEDBACK_STORE_FIXTURE === '1') {
+    writeFileSync(path, expected);
+    assert.fail('the fixture was written; run again without WRITE_FEEDBACK_STORE_FIXTURE to check it');
+  }
+  let committed;
+  try { committed = readFileSync(path, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  assert.equal(committed, expected,
+    'the Rust fixture is not the projection of the lives: regenerate with WRITE_FEEDBACK_STORE_FIXTURE=1 node --test --test-isolation=none genesis/orchestrator/feedback-store-model.test.mjs');
 });
 
 test('lives.json is in its one short form', () => {

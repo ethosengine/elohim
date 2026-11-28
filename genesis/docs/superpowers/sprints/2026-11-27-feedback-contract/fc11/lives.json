@@ -6032,13 +6032,13 @@
       {
        "path": "elohim/epr-rea/src/feedback_store/generation.rs",
        "line": 417,
-       "quote": "retry cannot change retained protection"
+       "quote": "return invalid(\"retry cannot change retained protection; author a protection evidence link\");"
       }
      ],
      "oracle": {
       "$": "d10"
      },
-     "error": "retry cannot change retained protection"
+     "error": "retry cannot change retained protection; author a protection evidence link"
     }
    ]
   },
