@@ -23,6 +23,13 @@ const copy = structuredClone;
 // an explicit act to pin the rule they feed, not the trigger.
 // A natural retirement's recovery links point at aggregates, which the model keeps outside
 // `records`, so the checks that `link` applies to held records are not applied to them.
+// A step is fixed by code, by the spec, or `by: designer`: a rule the designer decided in these
+// lives that the spec does not yet say. Such a step names the spec words it changes in `amends`.
+// One rule is decided so far (2026-11-28): a compaction's `source.item` ends with a batch part,
+// the address of the sorted addresses of the records it replaces. A later batch then appends
+// its own aggregate, and the same batch compacted again is the one already held
+// (generation.rs:406-421 unchanged). The guard for a move to another cure reads the cure out of
+// the symbolic address, which the real store cannot do: how it would know is part of that question.
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const address = value => `address:${canonical(value)}`;
@@ -41,8 +48,8 @@ const unresolved = id => { throw new Error(`undecided: ${id}`); };
 export const undecidedActs = {
   'select-session': 'session-selection', 'attribute-authored': 'authored-session',
   'compact-linked-neighbor': 'linked-neighbor', 'reconstruct': 'read-back',
-  'move': 'aggregate-collision', 'condition-instance': 'condition-instance',
-  'summary-cure': 'summary-cure', 'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
+  'move': 'aggregate-move', 'condition-instance': 'condition-instance',
+  'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
   'old-declaration': 'old-declaration', 'fulfil': 'fulfilled-link', 'close-kept': 'kept-closure',
 };
 function append(s, input, fault) {
@@ -111,12 +118,16 @@ function reclaim(s, a, fault) {
 }
 function compact(s, a, fault) {
   if (a.cure.kind !== 'release') unresolved('condition-instance');
-  if (s.aggregates.some(g => g.subject === a.claim)) unresolved('aggregate-collision');
+  // Symbolic addresses expose the tuple; no invented mutable cure column is stored.
+  if (s.aggregates.some(g => g.subject === a.claim &&
+      JSON.parse(g.source.item.slice('compacted:address:'.length))[4] !== a.cure.name))
+    unresolved('aggregate-move');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
   // Decision 10's current default, not a ruling on author closure.
   if (unit.some(e => !e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address))) return;
   const covered = unit.filter(e => fault === 'compact-pass' || e.record.outcome !== 'passed');
   if (covered.some(e => e.protected)) unresolved('protected-compaction');
+  if (!covered.length) return; // A repeated act has nothing left to replace or write.
   const runs = covered.map(e => e.record.source.run);
   if (new Set(runs).size !== runs.length ||
       runs.some(r => r.startsWith('spool-')) && runs.some(r => !r.startsWith('spool-')))
@@ -129,12 +140,30 @@ function compact(s, a, fault) {
   }
   for (const group of groups.values()) {
     const r = group[0].record, times = group.map(e => e.record.observed_at);
-    s.aggregates.push({ source: { producer: r.source.producer, run: 'compacted',
-      item: `compacted:${address([a.claim, r.outcome, r.participant, r.detail.emitter, a.cure.name])}` },
+    const batch = address(group.map(e => e.address).sort());
+    const tuple = [a.claim, r.outcome, r.participant, r.detail.emitter, a.cure.name];
+    if (fault !== 'omit-batch') tuple.push(batch);
+    const aggregate = { source: { producer: r.source.producer, run: 'compacted',
+      item: `compacted:${address(tuple)}` },
     subject: a.claim, outcome: r.outcome, participant: r.participant, observed_at: Math.max(...times),
     count: group.length, duration_ms: null,
     detail: { emitter: r.detail.emitter, sessions: fault === 'wrong-sessions' ? 1 : new Set(group.map(e => e.record.source.run)).size,
-      'first-day': Math.min(...times), 'last-day': Math.max(...times), bytes: bytes(group) }, protected: false });
+      'first-day': Math.min(...times), 'last-day': Math.max(...times), bytes: bytes(group) }, protected: false };
+    // generation.rs:406-421: held sources return time-normalized equal evidence,
+    // and refuse different evidence. The batch discriminator needs no store change.
+    const held = s.aggregates.find(g => canonical(g.source) === canonical(aggregate.source));
+    if (held) {
+      if (canonical(held) !== canonical({ ...aggregate, observed_at: held.observed_at }))
+        throw new Error('source identity already retained with different evidence');
+    } else if (fault === 'merge-batches' && s.aggregates.some(g => g.subject === a.claim)) {
+      const previous = s.aggregates.find(g => g.subject === a.claim);
+      previous.count += aggregate.count;
+      previous.detail.sessions += aggregate.detail.sessions;
+      previous.detail.bytes += aggregate.detail.bytes;
+      previous.detail['first-day'] = Math.min(previous.detail['first-day'], aggregate.detail['first-day']);
+      previous.detail['last-day'] = Math.max(previous.detail['last-day'], aggregate.detail['last-day']);
+      previous.observed_at = Math.max(previous.observed_at, aggregate.observed_at);
+    } else s.aggregates.push(aggregate);
   }
   if (fault !== 'retain-covered') s.records = s.records.filter(e => !covered.includes(e));
   s.interpretations.push({ claim: a.claim, summary: a.cure.sentence });
@@ -258,7 +287,14 @@ test('every cite quotes words its source still holds, and every row of the decay
       : `${c.path}: quote is gone (was line ${c.line}): ${c.quote}`);
   };
   for (const life of lives) for (const step of life.steps) {
-    assert.ok(['code', 'spec'].includes(step.by));
+    assert.ok(['code', 'spec', 'designer'].includes(step.by));
+    if (step.by === 'designer') {
+      assert.ok(step.amends, 'designer step needs amends');
+      assert.equal(step.amends.path, SPEC);
+      verifyQuote(step.amends);
+      assert.ok(step.cite.some(c => c.path === SPEC && c.quote === step.amends.quote));
+      assert.ok(life.about.includes('new rule, 2026-11-28'));
+    }
     for (const c of step.cite) {
       verifyQuote(c);
       if (c.table === 'decay-fields') tableQuotes.push(c.quote);
@@ -310,7 +346,7 @@ test('unresolved acts stop at registered questions', () => {
   }
   // Also exercise context-dependent guards, not just explicit question acts.
   const s = replay(lives.find(l => l.name === 'release-compaction'));
-  assert.throws(() => apply(s, { type: 'compact', claim: 'claim', cure: { kind: 'release' } }), /undecided: aggregate-collision/);
+  assert.throws(() => apply(s, { type: 'compact', claim: 'claim', cure: { kind: 'release' } }), /undecided: aggregate-move/);
   assert.throws(() => apply(start(), { type: 'compact', cure: { kind: 'condition' } }), /undecided: condition-instance/);
   assert.throws(() => apply(s, { type: 'retire', claim: 'claim' }), /undecided: read-back/);
   const thrown = [...readFileSync(new URL(import.meta.url), 'utf8').matchAll(/unresolved\('([^']+)'\)/g)].map(m => m[1]);
@@ -324,6 +360,7 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 export const faults = [
+  ['omit-batch', 'late-batch-appends'], ['merge-batches', 'late-batch-appends'],
   ['duplicate-retry', 'held-retry'], ['accept-conflict', 'conflicting-evidence'],
   ['remove-protected', 'protected-record'], ['read-reclaimed', 'forgotten-address'],
   ['one-aggregate', 'release-compaction'], ['remove-before-append', 'spool-refusal'],
@@ -340,7 +377,20 @@ export const faults = [
   ['accept-earlier-recovery', 'earlier-recovery-refused'], ['newest-includes-routine', 'routine-link-not-newest'],
 ];
 for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, () => {
-  assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);
+  if (fault === 'omit-batch') {
+    // Run both batches, rather than letting the first wrong item end the fault test.
+    let s = start();
+    const steps = lives.find(l => l.name === name).steps;
+    for (const step of steps.slice(0, -1)) s = apply(s, step.act, fault).store;
+    const before = read(s);
+    assert.throws(() => apply(s, steps.at(-1).act, fault),
+      { message: 'source identity already retained with different evidence' });
+    assert.deepEqual(read(s), before);
+  } else assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);
+});
+
+test('designer step count', t => {
+  t.diagnostic(`designer steps: ${lives.flatMap(l => l.steps).filter(s => s.by === 'designer').length}`);
 });
 
 test('lives.json is in its one short form', () => {

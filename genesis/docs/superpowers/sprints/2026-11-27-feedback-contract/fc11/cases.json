@@ -62,7 +62,7 @@
     },
     "surveyWords": "“merges, replaces or appends”; “Moving an aggregate to another cure”",
     "undecided": [
-      "aggregate-collision"
+      "aggregate-move"
     ]
   },
   {
@@ -135,16 +135,14 @@
   },
   {
     "id": "C12",
-    "kind": "b",
+    "kind": "d",
     "spec": {
       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
       "line": 528,
       "quote": "Smaller things: the day a validity horizon is counted from; when `path:<p>` and `bound:<measure@v>` hold; which cure a `reopened` summary names when the observation counts against two, and what `cure` holds for a condition that names a release; how the command knows a ruling given with `--as` is a person's and not the session's (section 16, decision 3, states the intent); the instant a watch period is measured from when several participants pass at different times or one passes twice; what the judge does with a claim of `positive` polarity; where a summary's `class` is read from; how a head whose `cures` entries have only the three fields of brit 0.3.10 is read; and a session that fails, passes and fails again, where brit's marker skips the second failure (section 12), so the newest observation the device holds is the pass and `observed` holds."
     },
     "surveyWords": "“counts against two”; “condition that names a release”",
-    "undecided": [
-      "summary-cure"
-    ]
+    "outside": "Which cure a summary names belongs to the projection of section 5.5; the store holds the same records, aggregates and notes either way. The replay found no stopping life and no life of the judge pins a summary’s cure. The design’s own list in section 6 (line 506) already says nothing checks which numbers a summary carries."
   },
   {
     "id": "C13",
@@ -335,7 +333,10 @@
       "resolved-commitment-holds",
       "earlier-recovery-refused",
       "equal-time-recovery-accepted",
-      "routine-link-not-newest"
+      "routine-link-not-newest",
+      "batch-compaction-retry",
+      "late-batch-appends",
+      "same-batch-held-aggregate"
     ]
   },
   {
@@ -363,7 +364,9 @@
     "lives": [
       "archival-note",
       "natural-retirement",
-      "retirement-needs-read-back"
+      "retirement-needs-read-back",
+      "two-batch-natural-retirement",
+      "late-batch-after-note"
     ]
   },
   {
@@ -489,7 +492,8 @@
     "surveyWords": "“records replaced” / “records dropped in all”",
     "lives": [
       "release-compaction",
-      "archival-note"
+      "archival-note",
+      "two-batch-natural-retirement"
     ]
   },
   {
@@ -517,7 +521,8 @@
     "surveyWords": "“`emitter`, `sessions`, `first-day`, `last-day`, `bytes`”; note adds “`cure`”",
     "lives": [
       "release-compaction",
-      "archival-note"
+      "archival-note",
+      "two-batch-natural-retirement"
     ]
   },
   {

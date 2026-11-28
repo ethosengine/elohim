@@ -97,27 +97,23 @@
     "note": "The store/judge reconstruction contract needs a recommendation, including the absent compaction-time boundary."
   },
   {
-    "id": "aggregate-collision",
+    "id": "aggregate-move",
     "cases": [
       "C5"
     ],
-    "question": "Does a late failure compacting to an existing aggregate source merge, replace or append, and how is a move addressed?",
+    "question": "How is an aggregate moved to another cure when its cure is part of its source and the store cannot update it in place?",
     "options": [
       {
-        "name": "merge",
-        "holds": "One recomputed aggregate replaces the previous totals under a newly defined write contract."
+        "name": "successor",
+        "holds": "Append a successor addressed under the new cure and define when the old aggregate can be reclaimed."
       },
       {
-        "name": "replace",
-        "holds": "One new aggregate holds the late batch; earlier aggregate is removed."
-      },
-      {
-        "name": "append",
-        "holds": "Both batches remain under a newly distinguished source; old addresses remain."
+        "name": "retain",
+        "holds": "Keep the old aggregate and record its relationship to the new cure separately."
       }
     ],
     "whoDecides": "designer, in lives",
-    "note": "Readings do not depend on it; the same-source rule constrains it. Remains undecided, to be decided in lives next."
+    "note": "Collision decided on 2026-11-28: append each batch with the address of its sorted replaced-record addresses in source.item. Only moving an aggregate to another cure remains undecided."
   },
   {
     "id": "condition-instance",
@@ -139,31 +135,8 @@
         "holds": "One declared condition is selected; its instance key identifies each note."
       }
     ],
-    "whoDecides": "designer, in lives",
-    "note": "R4 already makes each instance distinct; simultaneous clears need a recommendation. Remains undecided, to be decided in lives next."
-  },
-  {
-    "id": "summary-cure",
-    "cases": [
-      "C12"
-    ],
-    "question": "Which cure is exposed when a reopening counts against two cures or a condition names a release?",
-    "options": [
-      {
-        "name": "latest",
-        "holds": "Read projection names latest applicable release cure."
-      },
-      {
-        "name": "all",
-        "holds": "Read projection carries both cure references."
-      },
-      {
-        "name": "condition",
-        "holds": "Read projection retains condition identity separately from its release."
-      }
-    ],
-    "whoDecides": "designer, in lives",
-    "note": "A projection detail; section 7 fixes the condition-names-a-release case. Remains undecided, to be decided in lives next."
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "The designer leans toward naming an instance by the condition as written and the time the device first saw that instance hold. This cannot be written as a life until the design says how a device observes a condition coming to hold (C11, outside the store today). Two clears holding at once remains a choice the design’s words do not favour either way. Not decided in this round."
   },
   {
     "id": "summary-class",
