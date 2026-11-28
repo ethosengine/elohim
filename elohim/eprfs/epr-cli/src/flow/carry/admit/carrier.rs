@@ -6,6 +6,9 @@
 //! observed, a time the carrier observed it at, and the machinery that ran. It is NOT a boundary
 //! against code that runs with the device user's rights: such code can append a record of this
 //! shape too. That boundary is the recipe's envelope, not this command.
+//! The record's `agentId` is recorded, not checked: until a verdict carries one, nothing ties a
+//! carried verdict to the attestation's signer, which adds nothing to what code with the device
+//! user's rights can already forge.
 //!
 //! **The producer contract (nothing writes it today).** After the recipe exits, the carrier appends
 //! one `Cite` on the carry claim's Commitment through the landing module's one event builder, as
