@@ -766,6 +766,74 @@ pub fn observe_dated(
     measures_path: &Path,
     dated_by: Option<&str>,
 ) -> FlowResult<NoteOutcome> {
+    observe_dated_inner(
+        root,
+        kind,
+        measure_raw,
+        subject,
+        value,
+        unit,
+        env,
+        reason,
+        actor,
+        measures_path,
+        dated_by,
+        None,
+    )
+}
+
+/// Append a structured observation as a sessionless machine act. The runner is descriptive
+/// environment, never the actor; the device's standing human remains in the steward slot.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The runner observation is the existing observation wire plus one explicit device identity"
+)]
+pub(crate) fn observe_as_runner(
+    root: &Path,
+    kind: &str,
+    measure_raw: &str,
+    subject: &str,
+    value: f64,
+    unit: Option<&str>,
+    env: &BTreeMap<String, String>,
+    reason: Option<&str>,
+    runner: &str,
+    measures_path: &Path,
+) -> FlowResult<NoteOutcome> {
+    observe_dated_inner(
+        root,
+        kind,
+        measure_raw,
+        subject,
+        value,
+        unit,
+        env,
+        reason,
+        &NoteActor::default(),
+        measures_path,
+        None,
+        Some(runner),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Private observation adapter keeps the existing wire fields and adds only optional clock and runner sources"
+)]
+fn observe_dated_inner(
+    root: &Path,
+    kind: &str,
+    measure_raw: &str,
+    subject: &str,
+    value: f64,
+    unit: Option<&str>,
+    env: &BTreeMap<String, String>,
+    reason: Option<&str>,
+    actor: &NoteActor,
+    measures_path: &Path,
+    dated_by: Option<&str>,
+    runner: Option<&str>,
+) -> FlowResult<NoteOutcome> {
     // Argument shape first, before the registry is read and long before the store is opened.
     let kind_parsed = NoteKind::parse(kind)?;
     if kind_parsed != NoteKind::Observation {
@@ -824,7 +892,7 @@ pub fn observe_dated(
         None => observation.derived_reason(),
     };
 
-    note_with_options_guard(
+    note_with_options_guard_with_runner(
         root,
         subject,
         kind_parsed,
@@ -836,6 +904,7 @@ pub fn observe_dated(
         &super::acceptance::AcceptanceOptions::default(),
         Some(&observation),
         dated_by,
+        runner,
         |_| Ok(()),
     )
 }
@@ -860,7 +929,7 @@ fn note_with_options_guard(
     dated_by: Option<&str>,
     guard: impl FnOnce(&Attribution) -> FlowResult<()>,
 ) -> FlowResult<NoteOutcome> {
-    note_with_claim_guard(
+    note_with_options_guard_with_runner(
         root,
         on,
         kind,
@@ -873,6 +942,43 @@ fn note_with_options_guard(
         observation,
         dated_by,
         None,
+        guard,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Private forwarder adds one optional runner to the existing locked note append path"
+)]
+fn note_with_options_guard_with_runner(
+    root: &Path,
+    on: &str,
+    kind: NoteKind,
+    reason: &str,
+    switched_to: Option<&str>,
+    closes: Option<&str>,
+    verdict: Option<&str>,
+    actor: &NoteActor,
+    options: &super::acceptance::AcceptanceOptions,
+    observation: Option<&Observation>,
+    dated_by: Option<&str>,
+    runner: Option<&str>,
+    guard: impl FnOnce(&Attribution) -> FlowResult<()>,
+) -> FlowResult<NoteOutcome> {
+    note_with_claim_guard_with_runner(
+        root,
+        on,
+        kind,
+        reason,
+        switched_to,
+        closes,
+        verdict,
+        actor,
+        options,
+        observation,
+        dated_by,
+        None,
+        runner,
         guard,
     )
 }
@@ -898,6 +1004,44 @@ fn note_with_claim_guard(
     observation: Option<&Observation>,
     dated_by: Option<&str>,
     as_of: Option<(Cid, String)>,
+    guard: impl FnOnce(&Attribution) -> FlowResult<()>,
+) -> FlowResult<NoteOutcome> {
+    note_with_claim_guard_with_runner(
+        root,
+        on,
+        kind,
+        reason,
+        switched_to,
+        closes,
+        verdict,
+        actor,
+        options,
+        observation,
+        dated_by,
+        as_of,
+        None,
+        guard,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The single locked append path carries every persisted note field plus optional claim and runner attribution"
+)]
+fn note_with_claim_guard_with_runner(
+    root: &Path,
+    on: &str,
+    kind: NoteKind,
+    reason: &str,
+    switched_to: Option<&str>,
+    closes: Option<&str>,
+    verdict: Option<&str>,
+    actor: &NoteActor,
+    options: &super::acceptance::AcceptanceOptions,
+    observation: Option<&Observation>,
+    dated_by: Option<&str>,
+    as_of: Option<(Cid, String)>,
+    runner: Option<&str>,
     guard: impl FnOnce(&Attribution) -> FlowResult<()>,
 ) -> FlowResult<NoteOutcome> {
     // ── Phase 1: resolve. Nothing below this line touches the sidecar until Phase 2. ──
@@ -1002,7 +1146,14 @@ fn note_with_claim_guard(
         .is_none()
         .then_some(actor.session.as_deref())
         .flatten();
-    let mut attribution = resolve_attribution(root, named, current_session, &author);
+    let mut attribution = resolve_attribution_on(
+        root,
+        named,
+        current_session,
+        runner,
+        &author,
+        crate::actor::standing_here(root),
+    );
     if let Some((cid, identity)) = as_of {
         // The caller validated this exact historical claim. A successor need not have
         // a current claim to attribute an earlier act to its original author. Rebuild the
@@ -1410,6 +1561,19 @@ pub(crate) fn resolve_attribution(
         named,
         session,
         None,
+        author,
+        crate::actor::standing_here(root),
+    )
+}
+
+/// Resolve the sessionless machine arm: no actor claim, this device's standing human in the
+/// steward slot, and the runner carried separately by the caller's environment slots.
+pub(crate) fn resolve_runner_attribution(root: &Path, runner: &str, author: &str) -> Attribution {
+    resolve_attribution_on(
+        root,
+        None,
+        None,
+        Some(runner),
         author,
         crate::actor::standing_here(root),
     )

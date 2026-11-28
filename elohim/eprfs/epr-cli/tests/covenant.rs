@@ -16,6 +16,7 @@ use elohim_epr_rea::{
     decode_flow_records, CommitmentState, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const SESSION: &str = "covenant-session";
@@ -36,7 +37,7 @@ if args == ["signer", "--json"]:
     if os.environ.get("COVENANT_STUB_SIGNER_FAIL"):
         print("fixture signer read failed", file=sys.stderr)
         sys.exit(1)
-    print(json.dumps({"agentId": agent_id}))
+    print(json.dumps({"agentId": None if os.environ.get("COVENANT_STUB_NO_AGENT_KEY") else agent_id}))
     sys.exit(0)
 assert args[0] == "covenant", args
 verb, rest = args[1], args[2:]
@@ -1520,7 +1521,7 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
     assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
 
     let void = || {
-        f.flow(&[
+        f.flow_cmd(&[
             "carry",
             "verify-grant",
             commitment,
@@ -1531,8 +1532,13 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
             f.root().to_str().unwrap(),
             "--json",
         ])
+        .env("EPR_BIN_RECORD", "bafyreleaserecord")
+        .output()
+        .unwrap()
     };
+    let void_started = Utc::now();
     let out = void();
+    let void_finished = Utc::now();
     assert!(
         !out.status.success(),
         "a voided grant remains failed: {}{}",
@@ -1584,8 +1590,22 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
         [
             "void=projects match as sets",
             &format!("voided_by={SESSION}"),
+            &format!("runner={}", f.did),
         ]
     );
+    assert_eq!(voids[0].provider.0, "author@example.test");
+    assert!(voids[0]
+        .classified_as
+        .iter()
+        .any(|slot| slot.starts_with("steward:")));
+    assert!(!voids[0]
+        .classified_as
+        .iter()
+        .any(|slot| slot.starts_with("actor-claim:")));
+    assert!(!voids[0].classified_as.iter().any(String::is_empty));
+    let void_time = chrono::DateTime::parse_from_rfc3339(&voids[0].occurred_at).unwrap();
+    assert!(void_time >= void_started.fixed_offset());
+    assert!(void_time <= void_finished.fixed_offset());
     let observations = records
         .iter()
         .filter_map(|(_, record)| match record {
@@ -1605,12 +1625,22 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
     for slot in [
         "env:check=projects match as sets",
         &format!("env:clause_session={SESSION}"),
+        &format!("env:runner={}", f.did),
     ] {
         assert!(observations[0]
             .classified_as
             .iter()
             .any(|actual| actual == slot));
     }
+    assert_eq!(observations[0].provider.0, "author@example.test");
+    assert!(observations[0]
+        .classified_as
+        .iter()
+        .any(|slot| slot.starts_with("steward:")));
+    assert!(!observations[0]
+        .classified_as
+        .iter()
+        .any(|slot| slot.starts_with("actor-claim:")));
 
     let feedback = std::fs::read_to_string(f.root().join(".eprfs/status/feedback.jsonl")).unwrap();
     let entries = feedback
@@ -1619,6 +1649,24 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
         .collect::<Vec<_>>();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["record"]["participant"], MATTHEW);
+    assert_eq!(
+        entries[0]["record"]["subject"],
+        "epr/carry-grant-unverified"
+    );
+    assert_eq!(
+        entries[0]["record"]["source"]["item"],
+        format!("carry-grant-unverified:{commitment}")
+    );
+    assert_eq!(
+        entries[0]["record"]["detail"]["emitter"],
+        "bafyreleaserecord"
+    );
+    let mut session_hasher = Sha256::new();
+    session_hasher.update(SESSION.as_bytes());
+    assert_eq!(
+        entries[0]["record"]["source"]["run"],
+        format!("session-{:x}", session_hasher.finalize())
+    );
     assert_eq!(entries[0]["record"]["detail"]["grant"], clause);
     assert_eq!(
         entries[0]["record"]["detail"]["check"],
@@ -1651,6 +1699,19 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
             .count(),
         1,
         "a retry leaves exactly one void"
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|(_, record)| matches!(
+                record,
+                FlowRecord::Event(event)
+                    if event.resource.to_string() == commitment
+                        && event.classified_as.iter().any(|slot| slot == "measure:carry-grant-unverified@1")
+            ))
+            .count(),
+        1,
+        "a retry leaves exactly one observation"
     );
     assert_eq!(
         std::fs::read_to_string(f.root().join(".eprfs/status/feedback.jsonl"))
@@ -1700,6 +1761,141 @@ fn verify_grant_does_not_void_when_brit_is_missing() {
         .output()
         .unwrap();
     assert_unreadable_void_is_effect_free(&f, &before, &out, "clause exists");
+}
+
+#[test]
+fn verify_grant_void_refuses_when_the_verifier_has_no_session_store() {
+    let (f, commitment) = grant_verification_fixture("a verifier without sessions cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    std::fs::remove_dir_all(f.tools.path().join("config/elohim/device/sessions")).unwrap();
+
+    let out = void_grant_command(&f, &commitment).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("--void-on-failure requires --session to name a live envelope on this device"));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+}
+
+#[test]
+fn verify_grant_void_refuses_a_made_up_verifying_session() {
+    let (f, commitment) = grant_verification_fixture("a made-up verifier cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        &commitment,
+        "--void-on-failure",
+        "--session",
+        "made-up-session",
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("session-envelope-absent"));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+}
+
+#[test]
+fn verify_grant_does_not_void_when_brit_reports_no_agent_key() {
+    let (f, commitment) = grant_verification_fixture("a missing Brit key cannot void");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .env("COVENANT_STUB_NO_AGENT_KEY", "1")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["passed"] == false)
+        .unwrap();
+    assert_eq!(
+        failed["check"],
+        "clause is signed by this device's brit key"
+    );
+    assert_eq!(failed["basis"], "content");
+    assert_eq!(failed["voids"], false);
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("is not a failure internal to the grant's own records"));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+}
+
+#[test]
+fn verify_grant_void_flag_reports_a_non_voiding_first_failure() {
+    let (f, _) = grant_verification_fixture("a fails-only result is still reported");
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    let clause = records
+        .iter()
+        .find_map(|(_, record)| match record {
+            FlowRecord::Commitment(commitment) => commitment
+                .resource_spec
+                .classified_as
+                .iter()
+                .find_map(|slot| slot.strip_prefix("words:")),
+            _ => None,
+        })
+        .unwrap()
+        .to_string();
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+
+    let out = void_grant_command(&f, &clause).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["checks"][0]["check"], "commitment exists");
+    assert_eq!(report["checks"][0]["passed"], false);
+    assert_eq!(report["checks"][0]["voids"], false);
+    assert!(String::from_utf8_lossy(&out.stderr).contains(
+        "did not void: `commitment exists` is not a failure internal to the grant's own records"
+    ));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+
+    let text = f.flow(&[
+        "carry",
+        "verify-grant",
+        &clause,
+        "--void-on-failure",
+        "--session",
+        SESSION,
+        "--root",
+        f.root().to_str().unwrap(),
+    ]);
+    assert_eq!(text.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&text.stdout),
+        "failed: commitment exists\n"
+    );
+    assert!(String::from_utf8_lossy(&text.stderr).contains(
+        "did not void: `commitment exists` is not a failure internal to the grant's own records"
+    ));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
 }
 
 #[test]

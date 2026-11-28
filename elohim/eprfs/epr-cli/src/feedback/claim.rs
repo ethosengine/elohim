@@ -6,12 +6,13 @@ use super::{now, required, Result};
 use elohim_epr_rea::feedback::{Occurrence, Outcome, Policy, Source};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Read};
 
 /// The environment variable that selects the claim path.
 pub(crate) const CLAIM_VAR: &str = "EPR_FEEDBACK_CLAIM";
 /// The environment variable naming the emitting tool's release.
 pub(crate) const EMITTER_VAR: &str = "EPR_FEEDBACK_EMITTER";
+const BIN_RECORD_VAR: &str = "EPR_BIN_RECORD";
 /// The session variables, in the order brit's `gap_notice_key()` reads them.
 const SESSION_VARS: [&str; 5] = [
     "ELOHIM_SESSION_ID",
@@ -97,6 +98,45 @@ pub(crate) fn session_key(env: &dyn Fn(&str) -> Option<String>, unix_seconds: u6
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("{prefix}-{hex}")
+}
+
+/// Hash an explicit verifying session exactly as the automatic claim path hashes its session.
+pub(crate) fn explicit_session_key(session: &str) -> String {
+    session_key(
+        &|name| (name == "ELOHIM_SESSION_ID").then(|| session.to_string()),
+        0,
+    )
+}
+
+/// Identity of this recorder release: the launcher's release record when present, otherwise the
+/// running executable's SHA-256 prefix. This is the same wire shape automatic capture validates.
+pub(crate) fn current_emitter() -> Result<String> {
+    if let Some(record) = std::env::var_os(BIN_RECORD_VAR) {
+        let record = record
+            .into_string()
+            .map_err(|_| "EPR_BIN_RECORD is not Unicode")?;
+        if valid_emitter(Some(&record)).is_some() {
+            return Ok(record);
+        }
+        return Err("EPR_BIN_RECORD is not a valid emitter identity".into());
+    }
+    let executable = std::env::current_exe()?;
+    let mut file = std::fs::File::open(executable)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let hash = format!("{:x}", hasher.finalize());
+    Ok(format!(
+        "unrecorded:{}+exe.{}",
+        env!("CARGO_PKG_VERSION"),
+        &hash[..12]
+    ))
 }
 
 /// Build the occurrence for a claim. The operation word is accepted and not stored; the

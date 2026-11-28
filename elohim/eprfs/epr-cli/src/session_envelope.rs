@@ -430,6 +430,37 @@ pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>
         .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
 }
 
+/// Require an explicit live envelope on this device without creating or taking over any state.
+/// Returns the device DID so a machine-authored effect can name its runner without claiming the
+/// session's actor identity.
+pub(crate) fn require_live_on_this_device(id: &str) -> Result<String> {
+    let id = covenant_envelope_id(id).ok_or_else(|| format!("session-invalid: {id}"))?;
+    let key_path = home()?;
+    if !key_path
+        .parent()
+        .is_some_and(|parent| parent.join("sessions").is_dir())
+    {
+        return Err(format!(
+            "session-envelope-absent: {id}: no sessions directory"
+        ));
+    }
+    let device = device_key::DeviceKey::load(&key_path)
+        .map_err(err)?
+        .did_key();
+    let store = Store::shared(&key_path).map_err(err)?;
+    let record = store
+        .read(id)
+        .map_err(err)?
+        .ok_or_else(|| format!("session-envelope-absent: {id}"))?;
+    Store::require_live(&record).map_err(err)?;
+    if record.device != device {
+        return Err(format!(
+            "session-conflict: {id}: bound to another device key"
+        ));
+    }
+    Ok(device)
+}
+
 /// The envelope id behind a covenant namespace. Successor generations store clauses under
 /// `<id>/generations/N`, while the durable envelope remains keyed by `<id>`.
 pub(crate) fn covenant_envelope_id(scope: &str) -> Option<&str> {

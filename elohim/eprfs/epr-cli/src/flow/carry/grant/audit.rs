@@ -6,8 +6,8 @@ use chrono::DateTime;
 use elohim_epr_rea::Commitment;
 
 use super::{
-    one_slot, GrantCheck, GrantCheckBasis, GrantVerification, PROJECT_PREFIX, REF_PREFIX,
-    RUNNER_PREFIX,
+    check_voids, one_slot, GrantCheck, GrantCheckBasis, GrantVerification, PROJECT_PREFIX,
+    REF_PREFIX, RUNNER_PREFIX,
 };
 use crate::covenant::{grant::GrantRule, GrantClauseStatus};
 
@@ -31,6 +31,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
             check,
             passed,
             basis,
+            voids: check_voids(check),
             detail,
         });
     };
@@ -390,6 +391,7 @@ fn validation_rule(
         check: name,
         passed: rule.is_some_and(|rule| rule.passed),
         basis: rule.map(rule_basis).unwrap_or(unavailable_basis),
+        voids: check_voids(name),
         detail: rule.map_or_else(
             || "verified grantsCarry clause is unavailable".into(),
             |rule| rule.detail.clone(),
@@ -427,6 +429,7 @@ fn set_check(
         } else {
             unavailable_basis
         },
+        voids: check_voids(name),
         detail: match (actual, expected) {
             (Some(actual), Some(expected)) => format!("commitment={actual:?} clause={expected:?}"),
             _ => "commitment or verified grantsCarry clause is unavailable".into(),

@@ -344,15 +344,16 @@ pub(crate) fn capture_carry_grant_unverified(
 ) -> Result<Cid> {
     let policy = load_policy(root)?;
     let store = FeedbackStore::new(root, policy)?;
+    let emitter = claim::current_emitter()?;
     let occurrence = Occurrence {
         source: Source {
             producer: "epr".into(),
-            run: verifying_session.into(),
+            run: claim::explicit_session_key(verifying_session),
             item: format!("carry-grant-unverified:{commitment}"),
         },
         observed_at: now(),
         participant: Some(steward.into()),
-        subject: "carry-grant-unverified@1".into(),
+        subject: "epr/carry-grant-unverified".into(),
         outcome: Outcome::Failed,
         count: 1,
         duration_ms: None,
@@ -363,6 +364,7 @@ pub(crate) fn capture_carry_grant_unverified(
             "commitment": commitment,
             "check": check,
             "clauseSession": clause_session,
+            "emitter": emitter,
         }),
     };
     Ok(store.append(Feedback::Occurrence(occurrence), false)?)
