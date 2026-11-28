@@ -349,7 +349,9 @@ struct Clause {
     payload: Value,
     valid_from: DateTime<FixedOffset>,
     valid_until: Option<DateTime<FixedOffset>>,
-    agent_id: String,
+    /// The signer brit names in the clause body. Optional at parse: only the grant validator reads
+    /// it, and a clause without it must not make every other covenant read on the device fail.
+    agent_id: Option<String>,
 }
 
 impl Clause {
@@ -381,7 +383,10 @@ impl Clause {
             payload: clause.get("payload").cloned().unwrap_or(Value::Null),
             valid_from: time("validFrom")?,
             valid_until,
-            agent_id: text(clause, "agentId")?,
+            agent_id: clause
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 

@@ -24,7 +24,9 @@ pub(crate) struct GrantClause {
     pub refs: Vec<String>,
     pub valid_from: DateTime<FixedOffset>,
     pub valid_until: DateTime<FixedOffset>,
-    pub agent_id: String,
+    /// None when the stored clause carries no `agentId`: the signer check then fails (without
+    /// voiding, like any signer failure).
+    pub agent_id: Option<String>,
     pub(crate) payload: Value,
 }
 
@@ -185,7 +187,7 @@ pub(super) fn payload(
         refs: args.refs.clone(),
         valid_from: now.fixed_offset(),
         valid_until,
-        agent_id,
+        agent_id: Some(agent_id),
         payload: json!({
             "runner": runner.clone(),
             "projects": args.projects,
@@ -320,16 +322,15 @@ fn validate_grant_clause(
     now: DateTime<Utc>,
 ) -> CovResult<GrantValidation> {
     let repository_signer = brit.repository_signer()?;
-    let signer = GrantRule::from_result(match repository_signer {
-        Some(ref signer) if signer == &clause.agent_id => Ok(format!(
-            "agentId={} repositorySigner={signer}",
-            clause.agent_id
+    let signer = GrantRule::from_result(match (repository_signer, clause.agent_id.as_deref()) {
+        (_, None) => Err("clause signer: the clause carries no agentId".into()),
+        (Some(signer), Some(agent)) if signer == agent => {
+            Ok(format!("agentId={agent} repositorySigner={signer}"))
+        }
+        (Some(signer), Some(agent)) => Err(format!(
+            "clause signer: agentId={agent} repositorySigner={signer}"
         )),
-        Some(signer) => Err(format!(
-            "clause signer: agentId={} repositorySigner={signer}",
-            clause.agent_id
-        )),
-        None => Err("clause signer: this repository has no Brit agent key".into()),
+        (None, Some(_)) => Err("clause signer: this repository has no Brit agent key".into()),
     });
     let payload = GrantRule::from_result(validate_brit_payload(clause));
     let shared_refs = GrantRule::from_result(
