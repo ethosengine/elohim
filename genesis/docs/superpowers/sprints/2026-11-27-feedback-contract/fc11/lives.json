@@ -11653,7 +11653,7 @@
   },
   {
     "name": "routine-message-stays",
-    "about": "Loaded-record retention excludes narrative even when automatic is set. This is an already-held record, not a claim that current append admits automatic narrative (feedback_store.rs refuses that admission).",
+    "about": "Defence against data no writer of this code produces: retention does not reclaim a record with a message as routine even when it is marked automatic. Append refuses an automatic record with a message, ingest writes none and migration leaves the mark absent, so such a line exists only if something else wrote it; the store would still decode it.",
     "cases": [
       "H1"
     ],

@@ -17,6 +17,11 @@ const copy = structuredClone;
 // plain JS code-unit order, not localeCompare. Rust fails reclaim if the flow log cannot be
 // read (generation.rs:232-236); this model assumes readable flowRefs. Append-triggered
 // reclaim is not modelled. Drain models only the producer-policy admission refusal.
+// Two inputs of the `reclaim` act, `incoming` and `reservedBytes`, exist in Rust only when an
+// append triggers the reclaim (an explicit reclaim passes none and zero). The lives hand them to
+// an explicit act to pin the rule they feed, not the trigger.
+// A natural retirement's recovery links point at aggregates, which the model keeps outside
+// `records`, so the checks that `link` applies to held records are not applied to them.
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const address = value => `address:${canonical(value)}`;
