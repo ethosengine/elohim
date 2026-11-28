@@ -3475,3 +3475,10 @@ So a valid signed attestation can be placed against a different commit without b
 - Today's mitigation (the integrator's ruling of 2026-11-28): a lander that admits a carried verdict matches the verdict's commit and `attestationId` against a record written by the trusted carrier, and never takes the commit from the signature.
 - Wanted from the brit lane: a body version whose signed fields include the attested commit, and a verify that checks it against the note's placement. Old notes keep their frozen format.
 - Cost: a new note format version (`brit.build@3`) and a brit release before the monorepo's pin moves.
+
+## Row 139 — gate governance does not look inside a submodule's own build manifest when its pin moves (OPEN; low risk)
+
+Found on 2026-11-28 by the integrator's reader of the manifest-governance change (`self/ethosengine-carrier-manifest-governance`). `siblingGovernanceChange` compares the gate projects and their steps across the superproject's build manifests. A submodule's own `build-manifest.json` is not examined. The superproject's diff shows only the gitlink, so a pin move that changes a submodule's own `gate.projects` is not compared.
+
+- Why the risk is low: a pin names the submodule's own reviewed commit, and the submodule gates are `attested`, which read the pinned commit's upstream CI rather than running a local recipe.
+- Wanted: when a gitlink moves, compare the submodule's manifests at the old and the new commit, as the superproject's are compared. Fail closed when the objects are absent locally.
