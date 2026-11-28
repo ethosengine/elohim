@@ -268,8 +268,10 @@ it reuses a carried verdict.
 On the recording device it checks that the clause exists in the covenant notes, is signed, names the steward,
 names a session that has an envelope on this device and was moored here as `claude-code` (the most the
 device records, and a declaration; nothing records "main conversation"), and matches the Commitment (runner, coverage, expiry); a
-lander elsewhere checks the `Cite` event's signature, the recording device's standing for the steward, the expiry
-and the coverage. A grant that fails is carried under by nobody.
+lander elsewhere is to check the `Cite` event's signature, the recording device's standing for the steward, the
+expiry and the coverage (slice 2b, not built). The grant `Cite` is not the grant: a receiver cannot recompute the
+Commitment's CID from it (its receiver, scope and provider are not all in the env slots), so 2b must not treat the
+Cite's fields as the grant itself. A grant that fails is carried under by nobody.
 
 What it checks, as built (slice 1a, with its review's fixes): 22 named checks in a fixed order, each with a
 result, a detail and a basis (`content` or `unreadable`); plain output is `verified`, `orphan` or `failed: <first
@@ -280,6 +282,10 @@ the party's standing, at most 24 hours after `validFrom`, unexpired) runs at rec
 `revokesClause` names the clause; and no void names the Commitment. What the signer check does not close: the key
 file is readable by any process of the same user, so this raises the bar against a planted clause and does not
 remove it.
+
+What reading costs: `verify-grant` writes no record, but on a checkout with no actor log it creates
+`.eprfs/status/` and an empty `actors.jsonl` (epr-rea's `open_log`, a create-if-absent), which a pre-push caller in
+a clean checkout (slice 2b) should expect.
 
 What its callers must do (slices 2b and 3): call `verify-grant` with a brit path they resolve themselves and a
 cleaned environment, since `verify-grant` takes brit from `BRIT_BUILD_REF_BIN` or `PATH` like `covenant show`; and
@@ -296,20 +302,37 @@ device. It fails closed.
 **The void (slice 1b), not a revocation.** A verifier revoked nothing, so it writes no clause in the steward's name
 (this replaces the earlier wording "voids the grant with a revocation"). A void is the grant's own record: a second
 `grant` Cite on the Commitment carrying `env:void=<first failing check>` and `env:voided_by=<verifying session>`,
-written only by `verify-grant <cid> --void-on-failure --session <S>`, and only when the first failing check's
-basis is content. With it the verifier records one `carry-grant-unverified@1` observation naming that check and the
-clause's recording session, and captures one feedback item to the clause's party with the clause in its detail.
+written only by `verify-grant <cid> --void-on-failure --session <S>`. Who may write one: a live session on the
+recording device that carries an actor claim; any other `--session` is refused before a check runs. The void and
+its observation name no actor: they are attributed through the sessionless-runner arm (actor empty, the steward in
+the steward slot, `env:runner` this device), so a machine verifier's void never reads as his own act. When it newly
+writes the void, and only then, it records one `carry-grant-unverified@1` observation naming that check and the
+clause's recording session, and captures one feedback item addressed to the clause's party: subject
+`epr/carry-grant-unverified`, the grant in its detail, the emitter's release record or `unrecorded:` form, and
+the verifying session's hashed key. The participant is the steward on purpose (only he can link a recovery), and
+there is one record per Commitment per verifying session, also on purpose. Nothing yet declares `epr`'s claims to
+the feedback loop: that is this repository's `.epr-meta/feedback-claims.json`, which does not exist and belongs to
+the feedback lane.
+
+What voids: only a failure internal to the grant's own records, that is check 7 (provider matches the clause's
+party), 10 (the clause's runner matches the Commitment's), 12 and 13 (projects and refs as sets), 14 (validUntil),
+15 (at most 24 hours after validFrom), 19 (payload shape) and 20 (refs exclude dev and main). Every other failure
+fails the verification and writes nothing, whatever its cause: a verifier that cannot read (brit missing, a signer
+read error, an unverifiable or held clause, an unreadable flow log, device key, envelope store or actor log), a
+verifier whose environment differs (no session store, no brit agent key, another human's standing), and a grant's
+lawful end (expired, or revoked). The verification output carries each check's `voids` flag.
+
 Three rules, agreed with the integrator:
 
 - Any void fails the grant, wherever it came from: the check counts every `grant` Cite carrying `env:void`, written
-  here or folded from a sibling. So any process of the same user, or any sibling whose void crosses, can void a good
-  grant. That is a denial, never a grant; he grants again with new words.
+  here or folded from a sibling. A sibling's void is seen only where the device fold appends into the flow log that
+  `verify-grant` reads, the served root's `.eprfs/status/flows.jsonl`; a worktree's own log does not receive them.
+  So a sibling whose void crosses can void a good grant: a denial, never a grant; he grants again with new words.
 - A void is final: nothing removes or supersedes one, and repairing the fault that caused it does not restore the
   grant.
-- A verifier that cannot read voids nothing: brit missing, a signer read error, a clause brit reports unverifiable
-  or held, an unreadable flow log, device key, envelope store or actor log each fail the verification and write
-  nothing. Nor does a grant's lawful end: an expired grant, or one its party revoked, fails and writes no void, no
-  observation and no breach feedback.
+- A revocation ends a grant silently: any verified `revokesClause` naming the clause, from any party or signer, fails
+  the grant without a void or feedback. That fails closed, and it also means a revocation he did not make is not
+  reported to him; making a stranger's revocation a reported failure is left to a later slice.
 
 An older epr reading a flow log that holds a `grant` Cite decodes it as an ordinary event and ignores the kind it
 does not know in its intent, carry, misses and landing projections; an older peer fold counts an offered `grant`
