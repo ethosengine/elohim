@@ -2345,6 +2345,30 @@ fn a_grant_clause_without_agent_id_fails_the_signer_check_at_record_repair_and_v
         before,
         "no void is written"
     );
+
+    // Neither side names a signer: the clause carries no agentId AND this repository has no brit
+    // agent key. Two absences must never match.
+    let out = f
+        .flow_cmd(&[
+            "carry",
+            "verify-grant",
+            &commitment,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ])
+        .env("COVENANT_STUB_NO_AGENT_KEY", "1")
+        .output()
+        .expect("epr flow runs");
+    assert_eq!(out.status.code(), Some(1), "None never matches None");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let signer = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "clause is signed by this device's brit key")
+        .expect("the signer check is reported");
+    assert_eq!(signer["passed"], false, "{report}");
 }
 
 #[test]
