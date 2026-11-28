@@ -35,7 +35,8 @@ tried in this order: `reopened`, `stale-emitter`, `cure-available`, `on-watch`, 
 section 6 (rules R1 to R18). Today it exists only as a model in JavaScript, in
 `genesis/orchestrator/reading-and-summary-schema.test.mjs`, pinned by 139 scripted **lives** of
 one claim (954 steps) in `fc4/lives.json`. A **fact** is one of sixteen yes-or-no statements
-about a unit (`fc4/facts.json`); the reading is a function of the facts, and
+about a unit (`fc4/facts.json`); what the model holds about one unit is its stock, and this
+plan's Rust type for that is `Stock`. The reading is a function of the facts, and
 `fc4/precedence-cases.json` holds 73 separate cases of that function alone: a set of facts and
 the reading it must give. `fc4/reading-to-state.json` maps each reading to the summary state
 it sends and the words a person is shown, and `fc4/term-reading.draft.schema.json` is the draft
@@ -52,7 +53,7 @@ posture, and a life can be scripted under either value of the switch.
 
 - **The store holds records and nothing else the judge needs.** Its record kinds are
   `Occurrence`, `Interpretation`, `CommitmentLink` and `EvidenceLink`
-  (`elohim/epr-rea/src/feedback.rs:73-86`, read by Codex). An occurrence carries the claim, the
+  (`elohim/epr-rea/src/feedback.rs:72-95`, read by Codex and opened by the integrator's reader). An occurrence carries the claim, the
   outcome, the time, the participant, the session key and the emitter
   (`elohim/eprfs/epr-cli/src/feedback/claim.rs:120-147`). It holds no aggregate, no note, no
   declaration, no cure, no validity horizon and no landing time. An older record's `automatic`
@@ -64,9 +65,9 @@ posture, and a life can be scripted under either value of the switch.
   today is the fixture brit's branch produced (`brit-0.3.10-a99143327.claims.json`, 72 claims,
   no cures) and any file written by hand.
 - **The bin store knows what a device runs.** `elohim/eprfs/device-runtime/src/bin_store/`
-  holds the followed tools, each one's releases and its `current` head (`lifecycle.rs:56-83`,
-  `mod.rs:123`), and a landing time (`landing.rs:448`). Read by Codex; not opened by this
-  session.
+  holds a registry of the tools the device follows (`mod.rs:125`), each tool's `current` head
+  (`lifecycle.rs:56`) and a landing time (`landing.rs:448`). Read by Codex and opened by the
+  integrator's reader; not opened by this session.
 - **Without compaction, seven of the nine readings can occur.** `on-watch` and `retired` need
   aggregates, which only the retire command makes (stations FB-5 and FB-6, behind FC-11).
   Twenty-five of the 139 lives use no retire event (twenty-one of them under the default
@@ -76,7 +77,10 @@ posture, and a life can be scripted under either value of the switch.
 - **Where a change lands matters.** A change under `elohim/eprfs/epr-cli/` selects the eprfs
   pipeline and no Edge build. A change under `elohim/epr-rea/` selects the Edge build and six
   more pipelines, so it restarts the fleet (graph-walker, run by Codex for both paths). **This
-  slice changes no file outside `elohim/eprfs/epr-cli/` and the orchestrator's suite.**
+  slice changes files under `elohim/eprfs/epr-cli/`, in the orchestrator's suite, and one word
+  of the root `justfile`** (the list of test targets the `eprfs-live-corpus` gate runs; see
+  FB-2a). A change to the `justfile` selects no pipeline and seven gate projects, eprfs not
+  among them (graph-walker, run by this session).
 
 ## The shape
 
@@ -103,25 +107,33 @@ in the model, then here: this plan adds no rule.
 
 - [ ] **FB-2a — the judge's reading is one pure Rust function that agrees with the model on every case** (serves private-feedback-loop)
 
-State: not built; not claimable for code until the steward has seen this plan. `Reading`, `Facts`, `read` and `summary_state` in `epr-cli/src/feedback/judge.rs`. The crate keeps a register of its decision points, `elohim/eprfs/epr-cli/seam-registry.yaml`, in which each function that gives a verdict names its answer to the sixteen concern classes of the table below and the test that pins each; `read` and `Reading` gain a row there.
+State: not built; not claimable for code until the steward has seen this plan. `Reading`, `Facts`, `read` and `summary_state` in `epr-cli/src/feedback/judge.rs`, public so that a test target can call them. The crate keeps a register of its decision points, `elohim/eprfs/epr-cli/seam-registry.yaml`, in which each function that gives a verdict names its answer to the sixteen concern classes of the table below and the test that pins each; `read` and `Reading` gain a row there.
 
-Verify: a test named `live_corpus_…` (so that it keys the `eprfs-live-corpus` gate and not the eprfs workspace) reads `fc4/precedence-cases.json` and `fc4/reading-to-state.json` and finds the Rust reading and summary state equal to the stated ones for all 73 cases; a case with a fact the Rust type does not know fails the test instead of being skipped.
+Verify: a new test target, `elohim/eprfs/epr-cli/tests/feedback_judge.rs`, whose tests are named `live_corpus_…`, reads `fc4/precedence-cases.json` and `fc4/reading-to-state.json` and finds the Rust reading and summary state equal to the stated ones for all 73 cases; a case with a fact the Rust type does not know fails the test instead of being skipped. Two things make that test run, and without both it would pass the gate by never running: the eprfs workspace gate skips every `live_corpus_` test (`justfile:831`), and the `eprfs-live-corpus` gate runs only the test targets its recipe names (`justfile:845`, today `flow_cites flow_scope live_manifest_integrity`), so `feedback_judge` is added to that list; and the test file carries a `// gate-reads(eprfs-live-corpus): genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4` line, as `tests/flow_cites.rs:257-263` does, so that a change to a life keys that gate and not the eprfs workspace. The recipe already fails a named target in which no `live_corpus_` test ran.
 
 - [ ] **FB-2b — the facts of a unit are one pure Rust function that agrees with the model at every step of every life** (serves private-feedback-loop)
 
-State: not built; depends on FB-2a. The model's event handlers are not ported. A script in the orchestrator's suite replays the lives through the model and writes, for each of the 954 steps, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The Rust test reads the generated file.
+State: not built; depends on FB-2a. The model's event handlers are not ported. The model lives inside a test file today, and importing that file runs its whole suite, so the model first moves, bytes unchanged, to a module of its own (`genesis/orchestrator/reading-and-summary-model.mjs`) that the test imports; the test's table of deliberate faults then reads the module's text. A script in the orchestrator's suite imports the module, replays the lives and writes, for each step, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The file carries the 954 steps of `lives.json`, each life under its own posture, and, labelled apart, the extra runs the model's test makes of a few lives under both postures (`f-only-kept` and the lives whose names begin `a-commitment-`; the test's lines 394 to 429). The Rust test, in the same target as FB-2a's, reads the generated file.
 
-Verify: a `live_corpus_…` test finds `facts(stock)` and `read(facts(stock))` equal to the model's at all 954 steps of all 139 lives, both postures of decision 10 included; the generated file's freshness test runs in the orchestrator's gate. That gate runs each test in a copy of the tree that holds only the files the test is declared to read, so the test and its reads are added to the list of them, `genesis/orchestrator/suite-reads.json`.
+What this proves and what it does not: that Rust's `facts` equals the model's `facts` on stock the model produced. It does not prove that real records become that stock; that is FB-2c's, and only in part.
+
+Verify: a `live_corpus_…` test finds `facts(stock)` and `read(facts(stock))` equal to the model's at all 954 steps of all 139 lives and at every step of the extra both-posture runs; the model's own test still passes with the model in its module, its fault table killing the same faults; the generated file's freshness test runs in the orchestrator's gate. That gate runs each test in a copy of the tree that holds only the files the test is declared to read, so the test and its reads are added to the list of them, `genesis/orchestrator/suite-reads.json`.
 
 - [ ] **FB-2c — `epr feedback triage --readings` gives each unit in the device's store one reading from the declarations it can read, and says what it could not judge** (serves private-feedback-loop)
 
-State: not built; depends on FB-2b. The gatherer reads a declaration from `.epr-meta/feedback-claims.json` in the directory that holds the feedback policy (the nearest directory at or above the working directory with `.epr-meta/feedback-policy.json`, which every `epr feedback` verb already finds) and from any file named with `--declaration`. Reading brit's declaration out of the head release in the bin store is a fourth station, FB-2d, because no brit release this device runs carries one yet.
+State: not built; depends on FB-2b. `--readings` is a second output of the `triage` verb and does not share its grouping: `triage` today groups records into experiences (`response.rs:89`), and a reading is of a unit, which is a claim and the first release that reported it failing.
 
-Verify: the twenty-five lives that use no retire event, each turned into records in a fixture store and a declaration file by a test helper, read as the life states at every step through the binary; an occurrence from a release behind the head reads `stale-emitter`, and `cure-available` once the store holds a later observation from the head and the head's declaration lists the claim in `cures` (the station's own probe in the stations plan); a unit whose emitter no declaration knows reads `unrecorded`; a declaration that its JSON Schema refuses (the producer-declaration schema of station FC-2) is reported with the schema rule that refused it, for example `additionalProperties` or `enum`, and the place in the file, and its units read `unrecorded`, said apart from "no declaration"; a unit the model refuses as not modelled is listed under its own heading with the reason and a count, and is not dropped; the store's bytes are the same before and after the command.
+The judge needs more about a producer than its declaration: which release is the device's head for that producer, when that head landed, and which releases are known. A declaration file carries none of the three. In this station they come from one hand-written file, a **producer view** (`{"producer", "declaration", "head", "landedAt", "knownReleases"}`), named with `--producer-view`; the test helper writes one, and a person may. `.epr-meta/feedback-claims.json`, in the directory that holds the feedback policy (the nearest directory at or above the working directory with `.epr-meta/feedback-policy.json`, which every `epr feedback` verb already finds), is read as a declaration with no head: its units cannot read `stale-emitter`, and a cure in it counts whatever its release. Filling the producer view from the bin store is FB-2d.
+
+How a stored record becomes the model's observation is designed in this station and is its least-proved part. The rules, each from a field the record has: the model's tick is the order of `observed_at`, ties broken by the log's order; its session number is the record's session key, numbered in order of first appearance; `afterHead` is `observed_at` later than the producer view's `landedAt`; a record is `kept` when a person wrote it (`automatic` is false) or a `CommitmentLink` names it, `covered` when capture wrote it (`automatic` is true) and no link names it, and question 1 below when `automatic` is absent. The model's `condition`, `horizon` and `watch` events have no source on a device yet (the spec leaves open when a `path:` or `bound:` condition holds and what day a horizon is counted from), so no unit read by this station has a condition cure or a passed horizon.
+
+Verify: each of the twenty lives that use no retire, condition, horizon or watch event (twenty of the twenty-five with no retire event; 68 steps), turned into records in a fixture store and a producer view by a test helper, reads as the life states at every step through the binary; with a producer view that names a head and its landing time, an occurrence from a release behind the head, observed after the head landed, reads `stale-emitter`, and `cure-available` once the store holds a later observation from the head and the view's declaration lists the claim in `cures` (the stations plan's own probe for FB-2, here against a hand-written view; against the bin store it is FB-2d's); a unit whose emitter no declaration knows reads `unrecorded`; a declaration that its JSON Schema refuses (the producer-declaration schema of station FC-2) is reported with the schema rule that refused it, for example `additionalProperties` or `enum`, and the place in the file, and its units read `unrecorded`, said apart from "no declaration"; a unit the model refuses as not modelled is listed under its own heading with the reason and a count, and is not dropped; the store's bytes are the same before and after the command.
+
+Not covered by this station, said so that nobody reads it as proved: the 119 lives outside those twenty are checked natively only through FB-2b's generated stock, never from records (the twenty are 68 of the 954 steps and reach six of the nine readings: `reopened`, `stale-emitter`, `cure-available`, `superseded`, `unrecorded` and `open`); the helper that turns a life into records is written by hand and is itself unchecked; no reading here rests on a condition, a horizon or a watch; and no declaration is read from a release.
 
 - [ ] **FB-2d — the declaration of a producer the device runs is read from that producer's head release in the bin store** (serves private-feedback-loop)
 
-State: not built, and not startable: it waits on a brit release that ships `claims.json` or prints it (`brit feedback claims --json`), and on a reading of the bin store's interface that this plan has not made.
+State: not built, and not startable: it waits on a brit release that ships `claims.json` or prints it (`brit feedback claims --json`), and on a reading of the bin store's interface that this plan has not made. It fills the producer view of FB-2c (the declaration, the head, its landing time, the known releases) from the bin store.
 
 Verify: with a brit release that carries a declaration as the bin store's `current`, `epr feedback triage --readings` reads it with no `--declaration` argument, names the release it read it from, and an older release's unit reads `stale-emitter`.
 
@@ -133,12 +145,16 @@ Decided here, as engineering, each reversible:
 - The lives reach Rust through a generated file in the sprint directory and `live_corpus_…`
   tests. The other way, copying fixtures into the crate, would make every change to a life pay
   the eprfs gate (about 45 minutes on this device).
-- `Stock` has the model's shape, aggregates and notes included. Station FC-11 (the store's
-  contract) decides how a store holds them; it does not change what the judge is given.
+- `Stock` has the shape of the model's unit as it is today, aggregates and notes included.
+  That is the judge's current input and not a ruling on the store. The model remembers every
+  observation; a store that has compacted records holds counts in their place, and nothing yet
+  says how each rule is computed from a count. Station FC-11 (the store's contract, which the
+  steward ruled gets its own station, lives first) may change what the judge is given. If it
+  does, the model changes, FB-2b's file is generated again and `Stock` follows.
 
 Taken from the designs as working postures, none of them decided here:
 
-- **Decision 10** (can a claim close while a kept record of it stands). The Rust judge carries
+- **Decision 10** (described above). The Rust judge carries
   the same named switch as the model, `true` until the steward rules, and the conformance test
   runs both values.
 - **The ten things the model does not handle** (lifecycle spec, end of section 6). Rust does
@@ -150,13 +166,20 @@ Taken from the designs as working postures, none of them decided here:
 
 For the steward, before FB-2c starts:
 
-1. Is a record whose provenance is unknown a kept record (the cautious reading: it can hold a
-   claim open) or a covered one (it can be compacted)? Cost of the first: old records keep
-   their claims `open` until a person looks. Cost of the second: a person's old report could be
-   counted away. Recommendation: kept.
-2. May FB-2c ship reading only `.epr-meta/feedback-claims.json` and a named file, with brit's
-   own declaration waiting on a brit release (FB-2d)? Until then every brit claim on this
-   device reads `unrecorded`. Recommendation: yes, and say so in the command's output.
+1. Is a record whose provenance is unknown a kept record (it can hold a claim open) or a
+   covered one (it can be compacted)? This meets decision 10. Under its default nothing in the
+   design releases a hold (lifecycle spec, section 6, "Nothing in this design releases the
+   hold"; section 7a, node 8), so "kept" means every claim with such an old record reads `open`
+   for good, until decision 10 is ruled or a way to release a hold is designed. Cost of
+   "covered": if one of those records was a person's report, it can be counted away with the
+   rest. Recommendation: kept, because the first cost is visible and reversible and the second
+   is neither.
+2. May FB-2c ship reading only hand-written producer views and `.epr-meta/feedback-claims.json`,
+   with brit's own declaration waiting on a brit release (FB-2d)? Cost of yes: until FB-2d,
+   every brit claim on this device reads `unrecorded` unless a person writes a view, and the
+   command must say so. Cost of no: nothing on a device gives a reading until a brit release
+   ships a declaration and the bin store's interface has been read, and FB-2c's mapping from
+   records, its least-proved part, waits untested behind both. Recommendation: yes.
 
 ## Design gate (run 2026-11-28, before this plan was written)
 
@@ -193,7 +216,7 @@ test named, and each a row in the crate's seam registry when the code is written
 | C0 plane location | answered | the device's private store and local files; no network call in the command (FB-2c) |
 | C1 anti-self-election | answered | a producer's cure entry yields `cure-available` and not `retired`; only the device's own later observations and the retire command close a claim (lives, FB-2b) |
 | C2 monotonic authority | partial | the command changes no record; nothing yet refuses an older declaration replacing a newer (the spec's own gap) |
-| C3 liveness | answered | `read` is total: every set of facts gives one reading or none (73 cases, FB-2a) |
+| C3 liveness | answered | `read` is total by construction: its match ends in `open` or none for every set of facts; the 73 cases check it against the model, they do not prove totality (FB-2a) |
 | C4 honest absence | answered | no declaration, a refused declaration, an unreadable store and a unit not modelled are four different answers (FB-2c) |
 | C5 evidence, not authority | answered | a declaration is the producer's claim; the reading is re-derived from the device's own records (FB-2b) |
 | C6a bounded work | partial | one pass over a store whose size its policy bounds; the command has no deadline of its own |
@@ -210,7 +233,8 @@ test named, and each a row in the crate's seam registry when the code is written
 ## What it costs to land
 
 Each of FB-2a, FB-2b and FB-2c is a change to `epr-cli` and pays the eprfs gate once (about 45
-minutes on this device, one cargo seat). None selects an Edge build. The published eprfs crates
+minutes on this device, one cargo seat). None selects an Edge build. FB-2a also changes one word
+of the root `justfile`, which re-keys the seven gate projects that read it. The published eprfs crates
 do not change, so no version moves (`scripts/ci/publish_eprfs.py` does not publish `epr-cli`).
 FB-2b also adds one script and one generated file to the orchestrator's suite.
 
