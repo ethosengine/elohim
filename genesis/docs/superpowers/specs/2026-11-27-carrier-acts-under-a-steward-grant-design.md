@@ -382,7 +382,7 @@ record; a recipient that has folded no head of the issuer within berth's `freshn
 |---|---|---|
 | carry claim (crosses) | actor empty; steward = human:matthew; signer = the device did; `env:runner=<did>`, `env:grant=<commitment cid>`, `env:carry=<id>`, the miss, commit, closure | the grant clause names the steward and the session that recorded it |
 | gate verdict (`gate-verdict@1`, crosses) | the device signer, the closure, `env:grant` | same |
-| feedback item (device-local) | `participant` = the steward; detail key `grant` = the clause CID (the feedback lifecycle spec adds it); `EPR_FEEDBACK_INVOCATION` = the carry id | its closing rule reads `participant` |
+| feedback item (device-local) | `participant` = the steward; detail key `grant` = `clause:<cid>`, the clause CID with its kind prefixed (the feedback contract rule of 2026-11-28: a CID that is neither a feedback nor a flow record is written `<kind>:<cid>`, because retention reads any bare CID as a reference the store must hold), and `commitment` = the Commitment CID, bare, since it is a flow record; `EPR_FEEDBACK_INVOCATION` = the carry id | its closing rule reads `participant` |
 | algedonic observation | `carry-unanswered@1`, `carry-grant-expired@1`, `carry-grant-unverified@1` (the clause and the Commitment disagree) | each needs a declaration in the measure registry, a bound and a named reader, and a slot in the headline, which today renders a closed set (report.rs:100-140, 2367-2385): both are in the carry-watch slice. A measure with no reader is not declared (proposed, below) |
 
 The readers and bounds proposed for the two measures slice 3 declares (`carry-grant-unverified@1` is declared
