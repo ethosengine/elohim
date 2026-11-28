@@ -1,26 +1,38 @@
 //! `epr flow carry admit-verdict`: may a lander reuse a gate verdict some device recorded for
-//! (project, closure, commit)? One closed answer, and nothing written under any outcome.
+//! (project, closure, commit)? One closed answer, and nothing written under any outcome. It exits 0
+//! only when it admits, 1 on a decided refusal (the JSON answer still prints), and 2 on a usage
+//! error or an unreadable flow log, so a caller that reads only the exit status admits nothing it
+//! should not.
 //!
-//! A verdict that names no grant is admitted as today's reuse admits it: this device's own, or a
+//! A verdict that is not carried is admitted as today's reuse admits it: this device's own, or a
 //! device the roster admits as the steward's (the same `DeviceFold` admission `epr peer verdicts`
-//! and the carry claim read). A verdict that names a grant (`env:grant=<commitment cid>`, the
-//! producer contract slice 3 writes) is admitted only when that grant covers the runner, the
-//! project and the miss's ref, and held **when the verdict was recorded** (`env:observedAt`), so
-//! an expiry or a revocation after the verdict is a lawful end and leaves it admissible, while any
-//! void refuses every verdict under the grant, before or after it.
+//! and the carry claim read). Whether a verdict is carried is decided from records the verdict's
+//! recorder did not write as well as from its own slots: a carry claim, or a carrier record, from
+//! that device naming this commit and closure makes it carried even when the verdict names no
+//! grant, so a recorder that omits `env:grant` does not escape the grant path.
 //!
-//! A verdict's own `grant=` slot authenticates nothing: a carried run's recorder is code the
-//! candidate supplied, which can write any slot. So a granted verdict is admitted only beside a
-//! [`CarrierRecord`] from the same device, written by the trusted carrier after the recipe exits,
-//! that agrees with it field for field. Nothing writes that record yet (the producer slice does),
-//! so today every verdict that names a grant refuses `no-carrier-record`, by design.
+//! A carried verdict is judged under its grant (`env:grant`, or the one grant its carrier records
+//! name) only beside a [`carrier::CarrierRecord`] from the same device that agrees with it, says
+//! the trusted machinery ran and saw a zero exit. The grant is judged **as of the record's
+//! `exitedAt`**, the carrier's own clock, never the verdict's self-stated `observedAt`, which must
+//! not be later than it. An expiry or a revocation after that time is a lawful end and leaves the
+//! verdict admissible; any void refuses every verdict under the grant, before or after it.
+//!
+//! The carrier record is a statement by the runner device's trusted carrier, written to the same
+//! log the recipe's user can append to. It binds a verdict to an observed exit and a recomputed
+//! closure; it is NOT a boundary against code that runs with the device user's rights. That
+//! boundary is the recipe's envelope, not this command. Nothing writes the record yet (the producer
+//! slice does), so today every carried verdict refuses `no-carrier-record` (or
+//! `carried-without-grant`), by design.
 //!
 //! Two grant readings. On the device whose flow log holds the grant Commitment, the full local
-//! audit runs with its time set to the verdict's (`verify_commitment_as_of`). On any other device
-//! the Commitment and its clause are absent by design, so the reading is the grant `Cite` folded
-//! from the verdict's own device. The Cite is not the grant (its CID cannot be recomputed from it):
-//! it is read as that device's fold-authenticated statement of the grant's coverage and window,
-//! never as the Commitment.
+//! audit runs as of `exitedAt` (`verify_commitment_as_of`). On any other device the Commitment and
+//! its clause are absent by design, so the reading is the grant `Cite` folded from the verdict's
+//! own device. The Cite is not the grant (its CID cannot be recomputed from it): it is read as
+//! that device's fold-authenticated statement of the grant's coverage, window and, when it carries
+//! one, its revocation time (`env:revoked_at`), never as the Commitment.
+
+mod carrier;
 
 use std::path::Path;
 
@@ -30,8 +42,8 @@ use elohim_epr_rea::{FlowEvent, FlowRecord, ReaVerb};
 use serde::Serialize;
 
 use super::grant::{
-    grant_is_voided, one_slot, verify_commitment_as_of, GRANT_KIND, PROJECT_PREFIX, REF_PREFIX,
-    RUNNER_PREFIX,
+    grant_is_voided, one_slot, verify_commitment_as_of, GrantCheckBasis, GRANT_KIND,
+    PROJECT_PREFIX, REF_PREFIX, RUNNER_PREFIX,
 };
 use crate::covenant::glob_matches;
 use crate::flow::misses;
@@ -50,7 +62,7 @@ pub(crate) enum AdmitReason {
     OwnDevice,
     /// A device the roster admits as the steward's, its verdict naming no grant.
     StewardDevice,
-    /// The verdict names a grant that covers it and held when it was recorded.
+    /// A carried verdict whose grant covers it and held when its carrier saw the run exit.
     Granted,
     /// No verdict from that device matches the project, closure and commit.
     NoVerdict,
@@ -60,11 +72,11 @@ pub(crate) enum AdmitReason {
     UnknownDevice,
     /// A carried verdict names no grant, or names one this device can read no record of.
     NoGrant,
-    /// The verdict names a grant but carries no readable `observedAt` to judge it at.
+    /// A carried verdict carries no readable `observedAt` to hold against the carrier's exit.
     NoRecordedTime,
     /// The grant's records fail a check (named in `checks`).
     GrantNotVerified,
-    /// The verdict was recorded before the grant's `validFrom` or at or after its `validUntil`.
+    /// The carrier's `exitedAt` is before the grant's `validFrom` or at or after its `validUntil`.
     OutsideWindow,
     /// A void names the grant: no verdict under it is admitted, before or after the void.
     Voided,
@@ -72,9 +84,9 @@ pub(crate) enum AdmitReason {
     TargetRefused,
     /// No miss this device can read names the commit, so the ref the grant must cover is unknown.
     NoTarget,
-    /// The verdict names a grant but no carrier record from its device names that grant and commit:
-    /// a verdict's own `grant=` slot is a claim the candidate's code could have written, so only the
-    /// trusted carrier's record, written after the recipe exits, makes it a carried verdict.
+    /// A carried verdict but no carrier record from its device names this commit and closure: a
+    /// verdict's own slots are claims the candidate's code could have written, so only the trusted
+    /// carrier's record, written after the recipe exits, makes it admissible under a grant.
     NoCarrierRecord,
     /// A carrier record names the grant and commit but disagrees with the verdict on a field.
     CarrierRecordMismatch,
@@ -83,6 +95,18 @@ pub(crate) enum AdmitReason {
     CandidateMachinery,
     /// The carrier observed a non-zero exit from the run the verdict answers.
     CarrierExitNonzero,
+    /// A carrier record from that device names this commit and closure but a slot is missing,
+    /// repeated or malformed.
+    CarrierRecordMalformed,
+    /// The verdict's `observedAt` is later than the carrier's `exitedAt`: a verdict cannot be
+    /// recorded after the run that produced it ended. Equal times are allowed; no skew is.
+    VerdictAfterCarrierExit,
+    /// Trusted records say the verdict was carried, but neither it nor its carrier records name a
+    /// grant.
+    CarriedWithoutGrant,
+    /// The grant was revoked at or before the carrier's `exitedAt` (on a sibling, from the grant
+    /// Cite's `env:revoked_at`; on the recording device, from its revocation clauses).
+    GrantRevoked,
 }
 
 impl AdmitReason {
@@ -238,58 +262,86 @@ fn decide(
     source: VerdictSource<'_>,
     verdict: &FlowEvent,
 ) -> FlowResult<AdmitDecision> {
-    let as_of = match env_values(verdict, "observedAt").as_slice() {
+    let observed = match env_values(verdict, "observedAt").as_slice() {
         [one] => DateTime::parse_from_rfc3339(one)
             .ok()
             .map(|time| time.with_timezone(&Utc)),
         _ => None,
     };
-    let stamp = |mut decision: AdmitDecision| {
-        decision.as_of = as_of.map(|time| time.to_rfc3339_opts(SecondsFormat::AutoSi, true));
-        decision
-    };
-    let grants = env_values(verdict, "grant");
     let refuse = |reason, checks: &[&str]| {
         let mut decision = AdmitDecision::new(reason);
         decision.checks = checks.iter().map(|check| (*check).to_string()).collect();
         decision
     };
-    let raw = match grants.as_slice() {
-        [] if env_values(verdict, "carry").is_empty() => {
-            return Ok(stamp(AdmitDecision::new(match source {
-                VerdictSource::Own => AdmitReason::OwnDevice,
-                VerdictSource::Device(_) => AdmitReason::StewardDevice,
-            })));
-        }
+    let scan = carrier::scan(records, request, source);
+    let claimed = super::carried_by(
+        records,
+        request.admits,
+        request.me,
+        match source {
+            VerdictSource::Own => None,
+            VerdictSource::Device(device) => Some(device),
+        },
+        request.project,
+        request.closure,
+        request.commit,
+    );
+    let trusted_carried = claimed || !scan.records.is_empty() || !scan.malformed.is_empty();
+    let grant = match env_values(verdict, "grant").as_slice() {
         [] => {
-            return Ok(stamp(refuse(
-                AdmitReason::NoGrant,
-                &["carried verdict names its grant"],
-            )))
+            let says_carried = !env_values(verdict, "carry").is_empty();
+            if !trusted_carried && !says_carried {
+                let mut decision = AdmitDecision::new(match source {
+                    VerdictSource::Own => AdmitReason::OwnDevice,
+                    VerdictSource::Device(_) => AdmitReason::StewardDevice,
+                });
+                decision.as_of = observed.map(stamp);
+                return Ok(decision);
+            }
+            if !trusted_carried {
+                return Ok(refuse(
+                    AdmitReason::NoGrant,
+                    &["carried verdict names its grant"],
+                ));
+            }
+            if let Some(why) = scan.malformed.first() {
+                return Ok(refuse(AdmitReason::CarrierRecordMalformed, &[why]));
+            }
+            match carrier::record_grant(&scan) {
+                Ok(Some(grant)) => grant,
+                Ok(None) => {
+                    return Ok(refuse(
+                        AdmitReason::CarriedWithoutGrant,
+                        &["a carried verdict, or its carrier record, names its grant"],
+                    ))
+                }
+                Err(()) => {
+                    return Ok(refuse(
+                        AdmitReason::CarrierRecordMismatch,
+                        &["carrier records name one grant"],
+                    ))
+                }
+            }
         }
-        [one] => *one,
+        [one] => match one.parse::<Cid>() {
+            Ok(grant) => grant,
+            Err(_) => {
+                return Ok(refuse(
+                    AdmitReason::GrantNotVerified,
+                    &["verdict's grant is a content identifier"],
+                ))
+            }
+        },
         _ => {
-            return Ok(stamp(refuse(
+            return Ok(refuse(
                 AdmitReason::GrantNotVerified,
                 &["verdict names one grant"],
-            )))
+            ))
         }
-    };
-    let Ok(grant) = raw.parse::<Cid>() else {
-        return Ok(stamp(refuse(
-            AdmitReason::GrantNotVerified,
-            &["verdict's grant is a content identifier"],
-        )));
     };
     let named = |mut decision: AdmitDecision| {
         decision.grant = Some(grant.to_string());
-        stamp(decision)
-    };
-    let Some(as_of) = as_of else {
-        return Ok(named(AdmitDecision::refused(
-            AdmitReason::NoRecordedTime,
-            "verdict carries one RFC3339 observedAt",
-        )));
+        decision
     };
     if grant_is_voided(records, &grant) {
         return Ok(named(refuse(
@@ -300,53 +352,97 @@ fn decide(
     let local = records
         .iter()
         .any(|(cid, record)| cid == &grant && matches!(record, FlowRecord::Commitment(_)));
-    let folded = match source {
-        VerdictSource::Device(device) if !local => folded_reading(records, &grant, device, as_of),
-        _ => None,
-    };
-    if !local && folded.is_none() {
+    if !local && !has_grant_cite(records, &grant, source) {
         return Ok(named(AdmitDecision::refused(
             AdmitReason::NoGrant,
             "the grant has a Commitment here or a Cite folded from the verdict's device",
         )));
     }
-    match carrier_record_for(records, request, source, &grant, verdict) {
-        CarrierMatch::Matches => {}
-        CarrierMatch::None => {
+    if scan.records.is_empty() && scan.malformed.is_empty() {
+        return Ok(named(refuse(
+            AdmitReason::NoCarrierRecord,
+            &["a carrier record names the commit and closure"],
+        )));
+    }
+    if let Some(why) = scan.malformed.first() {
+        return Ok(named(refuse(AdmitReason::CarrierRecordMalformed, &[why])));
+    }
+    let exited_at = match carrier::judge(&scan, &grant, verdict) {
+        carrier::Judgement::Agrees(exited_at) => exited_at,
+        carrier::Judgement::None => {
             return Ok(named(refuse(
                 AdmitReason::NoCarrierRecord,
-                &["a carrier record names the grant and commit"],
+                &["a carrier record names the commit and closure"],
             )))
         }
-        CarrierMatch::Mismatch(fields) => {
+        carrier::Judgement::Mismatch(fields) => {
             let mut decision = AdmitDecision::new(AdmitReason::CarrierRecordMismatch);
             decision.checks = fields;
             return Ok(named(decision));
         }
-        CarrierMatch::CandidateMachinery => {
+        carrier::Judgement::CandidateMachinery => {
             return Ok(named(refuse(
                 AdmitReason::CandidateMachinery,
                 &["the carried gate ran the execution root's machinery"],
             )))
         }
-        CarrierMatch::ExitNonzero(status) => {
+        carrier::Judgement::ExitNonzero(status) => {
             let mut decision = AdmitDecision::new(AdmitReason::CarrierExitNonzero);
             decision.checks = vec![format!(
                 "the carrier observed a zero exit (it observed {status})"
             )];
             return Ok(named(decision));
         }
+    };
+    let as_of = exited_at;
+    let dated = |mut decision: AdmitDecision| {
+        decision.as_of = Some(stamp(as_of));
+        named(decision)
+    };
+    let Some(observed) = observed else {
+        return Ok(dated(AdmitDecision::refused(
+            AdmitReason::NoRecordedTime,
+            "verdict carries one RFC3339 observedAt",
+        )));
+    };
+    if observed > exited_at {
+        return Ok(dated(AdmitDecision::refused(
+            AdmitReason::VerdictAfterCarrierExit,
+            "the verdict's observedAt is not later than the carrier's exitedAt",
+        )));
     }
+    let folded = match (local, source) {
+        (false, VerdictSource::Device(device)) => folded_reading(records, &grant, device, as_of),
+        _ => None,
+    };
     let reading = match folded {
         Some(reading) => reading,
-        None => local_reading(root, records, &grant, as_of, source)?,
+        None if local => local_reading(root, records, &grant, as_of, source)?,
+        None => {
+            return Ok(dated(AdmitDecision::refused(
+                AdmitReason::NoGrant,
+                "the grant has a Commitment here or a Cite folded from the verdict's device",
+            )))
+        }
     };
     let mut failures = reading.failures;
     coverage(records, request, &reading.covered, &mut failures);
     let mut decision = AdmitDecision::new(failures.reason());
     decision.clause = reading.clause;
     decision.checks = failures.names();
-    Ok(named(decision))
+    Ok(dated(decision))
+}
+
+fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+/// Whether the verdict's device folded any grant Cite stating this grant.
+fn has_grant_cite(records: &[(Cid, FlowRecord)], grant: &Cid, source: VerdictSource<'_>) -> bool {
+    let VerdictSource::Device(device) = source else {
+        return false;
+    };
+    !statement_cites(records, grant, device).is_empty()
 }
 
 /// What a grant reading established: its failed checks and the coverage it states.
@@ -371,6 +467,7 @@ struct Failures(Vec<(String, Class)>);
 enum Class {
     Target,
     Verify,
+    Revoked,
     NoTarget,
     Window,
 }
@@ -386,6 +483,8 @@ impl Failures {
             AdmitReason::TargetRefused
         } else if has(Class::Verify) {
             AdmitReason::GrantNotVerified
+        } else if has(Class::Revoked) {
+            AdmitReason::GrantRevoked
         } else if has(Class::NoTarget) {
             AdmitReason::NoTarget
         } else if has(Class::Window) {
@@ -400,9 +499,18 @@ impl Failures {
     }
 }
 
-const WINDOW_CHECK: &str = "verdict was recorded inside the grant's window";
+const ACTOR_LOG: &str = ".eprfs/status/actors.jsonl";
+const WINDOW_CHECK: &str = "the carrier saw the run exit inside the grant's window";
+const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
 
-/// The full local audit, as of the verdict's recorded time.
+/// The full local audit, as of the carrier's `exitedAt`.
+///
+/// What this reading touches beyond reads: the audit takes the device session store's shared lock
+/// (device-runtime `envelope::Store::shared`), which creates an empty `sessions/.lock` beside the
+/// device key and sets that directory's mode to 0700 when they are not already so. That is a
+/// lock, not a record; any device that has opened a session already has it. The audit's standing
+/// read would also create an empty actor log on a checkout with none, so the reading refuses
+/// before the audit instead.
 fn local_reading(
     root: &Path,
     records: &[(Cid, FlowRecord)],
@@ -410,15 +518,27 @@ fn local_reading(
     as_of: DateTime<Utc>,
     source: VerdictSource<'_>,
 ) -> FlowResult<Reading> {
-    let verification = verify_commitment_as_of(root, records, grant, as_of)?;
     let mut failures = Failures::default();
+    if !root.join(ACTOR_LOG).is_file() {
+        failures.push("this checkout has an actor log", Class::Verify);
+        return Ok(Reading {
+            failures,
+            covered: Coverage::default(),
+            clause: None,
+        });
+    }
+    let verification = verify_commitment_as_of(root, records, grant, as_of)?;
     for check in verification.checks.iter().filter(|check| !check.passed) {
-        let class = match check.check {
-            "clause refs exclude dev and main" => Class::Target,
-            "grant has not expired" => Class::Window,
-            _ => Class::Verify,
+        let readable = check.basis == GrantCheckBasis::Content;
+        let (name, class) = match check.check {
+            "clause refs exclude dev and main" => (check.check, Class::Target),
+            "grant has not expired" => (WINDOW_CHECK, Class::Window),
+            "no revokesClause names the grant clause" if readable => {
+                (REVOKED_CHECK, Class::Revoked)
+            }
+            name => (name, Class::Verify),
         };
-        failures.push(check.check, class);
+        failures.push(name, class);
     }
     let commitment = records.iter().find_map(|(cid, record)| match record {
         FlowRecord::Commitment(commitment) if cid == grant => Some(commitment),
@@ -471,16 +591,14 @@ fn cite_statement(event: &FlowEvent) -> CiteStatement<'_> {
     ]
 }
 
-/// The grant `Cite` folded from the verdict's own device, read where the Commitment is absent.
-/// `None` when that device's fold carries no grant Cite for this Commitment.
-fn folded_reading(
-    records: &[(Cid, FlowRecord)],
+/// Every non-void grant Cite on this Commitment folded from `device`.
+fn grant_cites<'a>(
+    records: &'a [(Cid, FlowRecord)],
     grant: &Cid,
     device: &str,
-    as_of: DateTime<Utc>,
-) -> Option<Reading> {
+) -> Vec<&'a FlowEvent> {
     let kind = format!("{REASON_SLOT_PREFIX}{GRANT_KIND}");
-    let cites: Vec<&FlowEvent> = records
+    records
         .iter()
         .filter_map(|(_, record)| match record {
             FlowRecord::Event(event) => Some(event),
@@ -493,9 +611,49 @@ fn folded_reading(
                 && via_device(event) == Some(device)
                 && env_values(event, "void").is_empty()
         })
-        .collect();
+        .collect()
+}
+
+/// The grant Cites that state the grant (they carry `env:grant`); a Cite carrying only a
+/// revocation time is read for that time alone.
+fn statement_cites<'a>(
+    records: &'a [(Cid, FlowRecord)],
+    grant: &Cid,
+    device: &str,
+) -> Vec<&'a FlowEvent> {
+    grant_cites(records, grant, device)
+        .into_iter()
+        .filter(|cite| !env_values(cite, "grant").is_empty())
+        .collect()
+}
+
+/// The grant `Cite` folded from the verdict's own device, read where the Commitment is absent.
+/// `None` when that device's fold carries no grant Cite for this Commitment.
+fn folded_reading(
+    records: &[(Cid, FlowRecord)],
+    grant: &Cid,
+    device: &str,
+    as_of: DateTime<Utc>,
+) -> Option<Reading> {
+    let cites = statement_cites(records, grant, device);
     let first = *cites.first()?;
     let mut failures = Failures::default();
+    let mut revoked = None;
+    for raw in grant_cites(records, grant, device)
+        .into_iter()
+        .flat_map(|cite| env_values(cite, "revoked_at"))
+    {
+        match DateTime::parse_from_rfc3339(raw) {
+            Ok(at) => {
+                let at = at.with_timezone(&Utc);
+                revoked = Some(revoked.map_or(at, |earliest: DateTime<Utc>| earliest.min(at)));
+            }
+            Err(_) => failures.push("the grant's revoked_at is RFC3339", Class::Verify),
+        }
+    }
+    if revoked.is_some_and(|at| as_of >= at) {
+        failures.push(REVOKED_CHECK, Class::Revoked);
+    }
     if cites
         .iter()
         .any(|cite| cite_statement(cite) != cite_statement(first))
@@ -609,190 +767,4 @@ fn prefixed(slots: &[String], prefix: &str) -> Vec<String> {
         .iter()
         .filter_map(|slot| slot.strip_prefix(prefix).map(str::to_string))
         .collect()
-}
-
-/// The carrier's own record of one carried run: the record a lander requires before it admits a
-/// verdict under a grant, since everything the verdict says was written by code the candidate
-/// supplied.
-///
-/// **The producer contract (slice 3 writes it; nothing writes it today).** After the recipe
-/// exits, the trusted carrier appends one `Cite` on the carry claim's Commitment through the
-/// landing module's one event builder, as the carry claim and the grant `Cite` are written:
-/// classified `dev-landing:carried`, `reason:carried`, `measure:dev-landing@1`, and exactly one
-/// each of `env:grant=<grant commitment cid>`, `env:project=`, `env:closure=`, `env:commit=`,
-/// `env:attestationId=` (the attestation the verdict names; the commit is matched from the record
-/// itself, never inferred from the attestation, whose signed body does not carry it),
-/// `env:machinery=exec-root|candidate` (whose tree's gate machinery ran), `env:execRootCommit=`
-/// (the trusted tree's commit, required when the machinery is `exec-root`) and `env:exitStatus=`
-/// (the exit the carrier itself observed). It crosses as kind `carried` under `dev-landing@1`, so
-/// a sibling reads it with the fold's `via:<runner>`, beside the verdict it vouches for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CarrierRecord {
-    /// The carry claim's Commitment: the record's resource.
-    pub carry: Cid,
-    pub grant: String,
-    pub project: String,
-    pub closure: String,
-    pub commit: String,
-    pub attestation_id: String,
-    pub machinery: Machinery,
-    /// The recipe's exit as the carrier observed it, not as the candidate's recorder reported it.
-    pub exit_status: i32,
-    /// The fold's `via:` device; `None` for this device's own record.
-    pub device: Option<String>,
-}
-
-pub(crate) const CARRIER_KIND: &str = "carried";
-
-/// Whose gate machinery ran a carried gate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Machinery {
-    /// The trusted execution root at this commit.
-    ExecRoot(String),
-    /// The candidate's own tree.
-    Candidate,
-}
-
-impl CarrierRecord {
-    /// One carrier record, or `None` when the event is not one or is inconsistent with itself (a
-    /// slot missing or given twice never lets one value stand).
-    pub(crate) fn parse(event: &FlowEvent) -> Option<Self> {
-        let slots = &event.classified_as;
-        if event.action != ReaVerb::Cite
-            || one_slot(slots, MEASURE_SLOT_PREFIX).as_deref() != Some("dev-landing@1")
-            || one_slot(slots, REASON_SLOT_PREFIX).as_deref() != Some(CARRIER_KIND)
-        {
-            return None;
-        }
-        let once = |name: &str| match env_values(event, name).as_slice() {
-            [one] if !one.is_empty() => Some((*one).to_string()),
-            _ => None,
-        };
-        Some(Self {
-            carry: event.resource,
-            grant: once("grant")?,
-            project: once("project")?,
-            closure: once("closure")?,
-            commit: once("commit")?,
-            attestation_id: once("attestationId")?,
-            machinery: match (
-                once("machinery")?.as_str(),
-                env_values(event, "execRootCommit").as_slice(),
-            ) {
-                ("exec-root", [commit]) if is_commit_id(commit) => {
-                    Machinery::ExecRoot((*commit).to_string())
-                }
-                ("candidate", []) => Machinery::Candidate,
-                ("candidate", [commit]) if is_commit_id(commit) => Machinery::Candidate,
-                _ => return None,
-            },
-            exit_status: once("exitStatus")?.parse().ok()?,
-            device: via_device(event).map(str::to_string),
-        })
-    }
-}
-
-/// Every carrier record in the fold, in flow order.
-pub(crate) fn carrier_records(records: &[(Cid, FlowRecord)]) -> Vec<CarrierRecord> {
-    records
-        .iter()
-        .filter_map(|(_, record)| match record {
-            FlowRecord::Event(event) => CarrierRecord::parse(event),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A full Git object id (SHA-1 or SHA-256), lowercase hex.
-fn is_commit_id(raw: &str) -> bool {
-    matches!(raw.len(), 40 | 64)
-        && raw
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-enum CarrierMatch {
-    Matches,
-    None,
-    /// The fields the closest record disagrees on.
-    Mismatch(Vec<String>),
-    CandidateMachinery,
-    ExitNonzero(i32),
-}
-
-/// The verdict's device's carrier records naming this grant and commit, and whether one agrees
-/// with the verdict on every field it states.
-fn carrier_record_for(
-    records: &[(Cid, FlowRecord)],
-    request: &AdmitRequest<'_>,
-    source: VerdictSource<'_>,
-    grant: &Cid,
-    verdict: &FlowEvent,
-) -> CarrierMatch {
-    let grant = grant.to_string();
-    let candidates: Vec<CarrierRecord> = carrier_records(records)
-        .into_iter()
-        .filter(|record| match (source, record.device.as_deref()) {
-            (VerdictSource::Own, None) => true,
-            (VerdictSource::Own, Some(via)) => Some(via) == request.me,
-            (VerdictSource::Device(device), Some(via)) => via == device,
-            (VerdictSource::Device(_), None) => false,
-        })
-        .filter(|record| record.grant == grant && record.commit == request.commit)
-        .collect();
-    if candidates.is_empty() {
-        return CarrierMatch::None;
-    }
-    let stated = |name: &str| match env_values(verdict, name).as_slice() {
-        [one] => Some((*one).to_string()),
-        _ => None,
-    };
-    let carry = stated("carry");
-    let attestation = stated("attestationId");
-    let success = stated("success");
-    let mut closest: Option<Vec<String>> = None;
-    let mut agreeing = None;
-    for record in &candidates {
-        let mut differs = Vec::new();
-        if record.project != request.project {
-            differs.push("carrier record names the verdict's project".to_string());
-        }
-        if record.closure != request.closure {
-            differs.push("carrier record names the verdict's closure".to_string());
-        }
-        if attestation.as_deref() != Some(record.attestation_id.as_str()) {
-            differs.push("carrier record names the verdict's attestationId".to_string());
-        }
-        if carry
-            .as_deref()
-            .is_some_and(|carry| carry != record.carry.to_string())
-        {
-            differs.push("carrier record is on the verdict's carry claim".to_string());
-        }
-        if differs.is_empty() {
-            agreeing = Some(record);
-            break;
-        }
-        if closest
-            .as_ref()
-            .is_none_or(|best| differs.len() < best.len())
-        {
-            closest = Some(differs);
-        }
-    }
-    let Some(record) = agreeing else {
-        return CarrierMatch::Mismatch(closest.unwrap_or_default());
-    };
-    if record.machinery == Machinery::Candidate {
-        return CarrierMatch::CandidateMachinery;
-    }
-    if record.exit_status != 0 {
-        return CarrierMatch::ExitNonzero(record.exit_status);
-    }
-    if success.as_deref() != Some("true") {
-        return CarrierMatch::Mismatch(vec![
-            "the verdict's success agrees with the carrier's zero exit".to_string(),
-        ]);
-    }
-    CarrierMatch::Matches
 }

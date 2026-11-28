@@ -750,8 +750,9 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
 }
 
 /// `epr flow carry admit-verdict`: read-only, so it opens no store and writes no record under any
-/// outcome. A decided refusal exits 0 with `admit: false`; only usage errors and an unreadable
-/// flow log exit non-zero.
+/// outcome. Exit 0 only when it admits; 1 on a decided refusal (its answer still prints, with
+/// `admit: false`), as `verify-grant` exits 1 when a grant fails; 2 on a usage error or an
+/// unreadable flow log (every `epr flow` error exits 2).
 fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let mut i = 0;
@@ -829,7 +830,11 @@ fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
     } else {
         decision.render();
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(if decision.admit {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// `epr flow intend` — author one landing-queue act.
@@ -2689,8 +2694,9 @@ fn usage() -> String {
      coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
      [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
-     or granted, the grant judged as of the verdict's observedAt; else a closed refusal reason; \
-     writes nothing)\n  \
+     or granted, a carried verdict's grant judged as of its carrier record's exitedAt; else a \
+     closed refusal reason; writes nothing; exit 0 admitted, 1 refused, 2 usage or unreadable \
+     flow log)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \

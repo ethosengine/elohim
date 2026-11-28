@@ -981,6 +981,45 @@ fn claim_from_event(
     })
 }
 
+/// Whether `carrier` (`None`: this device) ever claimed a carry, live or lapsed, of `project` at
+/// `closure` whose miss event names `commit`. Read by `admit-verdict` so that a verdict whose own
+/// recorder omits its grant is still judged as a carried one.
+pub(crate) fn carried_by(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    carrier: Option<&str>,
+    project: &str,
+    closure: &str,
+    commit: &str,
+) -> bool {
+    let commit_slot = format!("{ENV_SLOT_PREFIX}commit={commit}");
+    let miss_names_commit = |miss: &str| {
+        records.iter().any(|(cid, record)| match record {
+            FlowRecord::Event(event) => {
+                cid.to_string() == miss
+                    && event
+                        .classified_as
+                        .iter()
+                        .filter(|slot| slot.starts_with(&format!("{ENV_SLOT_PREFIX}commit=")))
+                        .eq([&commit_slot])
+            }
+            _ => false,
+        })
+    };
+    records.iter().any(|(cid, record)| match record {
+        FlowRecord::Event(event) => {
+            claim_from_event(*cid, event, admits, me).is_some_and(|claim| {
+                claim.carrier.as_deref() == carrier
+                    && claim.project == project
+                    && claim.closure == closure
+                    && miss_names_commit(&claim.miss)
+            })
+        }
+        _ => false,
+    })
+}
+
 /// One crossing release event, admitted under the same writer rule as its claim.
 fn release_from_event(
     cid: Cid,

@@ -221,43 +221,79 @@ fn miss(git_ref: &str) -> FlowEvent {
     )
 }
 
-/// The trusted carrier's record of the run the verdict answers (the producer contract
-/// `CarrierRecord` documents), on the carry claim, agreeing with `verdict` on every field.
-fn carrier(grant: &str, via: Option<&str>) -> FlowEvent {
-    carrier_with(grant, "bafyattestation", via)
+/// One carrier record (the producer contract `CarrierRecord` documents), on the carry claim. By
+/// default it agrees with `verdict`: exec-root machinery, exit 0, the same attestation.
+#[derive(Clone)]
+struct Carried {
+    grant: Option<String>,
+    attestation: String,
+    machinery: String,
+    exit: String,
+    exited_at: String,
+    via: Option<String>,
 }
 
-fn carrier_with(grant: &str, attestation: &str, via: Option<&str>) -> FlowEvent {
-    carrier_ran(grant, attestation, "exec-root", 0, via)
-}
-
-fn carrier_ran(
-    grant: &str,
-    attestation: &str,
-    machinery: &str,
-    exit_status: i32,
-    via: Option<&str>,
-) -> FlowEvent {
-    let mut slots = vec![
-        "dev-landing:carried".into(),
-        "reason:carried".into(),
-        "measure:dev-landing@1".into(),
-        format!("env:grant={grant}"),
-        format!("env:project={PROJECT}"),
-        format!("env:closure={CLOSURE}"),
-        format!("env:commit={COMMIT}"),
-        format!("env:attestationId={attestation}"),
-        format!("env:machinery={machinery}"),
-        "env:execRootCommit=1123456789abcdef0123456789abcdef01234567".into(),
-        format!("env:exitStatus={exit_status}"),
-    ];
-    if let Some(device) = via {
-        slots.push(format!("via:{device}"));
+impl Carried {
+    fn new(grant: Option<&str>, exited_at: DateTime<Utc>, via: Option<&str>) -> Self {
+        Self {
+            grant: grant.map(str::to_string),
+            attestation: "bafyattestation".into(),
+            machinery: "exec-root".into(),
+            exit: "0".into(),
+            exited_at: rfc3339(exited_at),
+            via: via.map(str::to_string),
+        }
     }
+
+    fn event(&self) -> FlowEvent {
+        let mut slots = vec![
+            "dev-landing:carried".into(),
+            "reason:carried".into(),
+            "measure:dev-landing@1".into(),
+        ];
+        if let Some(grant) = &self.grant {
+            slots.push(format!("env:grant={grant}"));
+        }
+        slots.extend([
+            format!("env:project={PROJECT}"),
+            format!("env:closure={CLOSURE}"),
+            format!("env:commit={COMMIT}"),
+            format!("env:attestationId={}", self.attestation),
+            format!("env:machinery={}", self.machinery),
+            "env:execRootCommit=1123456789abcdef0123456789abcdef01234567".into(),
+            format!("env:exitStatus={}", self.exit),
+            format!("env:exitedAt={}", self.exited_at),
+        ]);
+        if let Some(device) = &self.via {
+            slots.push(format!("via:{device}"));
+        }
+        event(
+            atom_cid(&"the carry claim Commitment".to_string()).unwrap(),
+            "2026-11-20T00:00:00Z",
+            slots,
+        )
+    }
+}
+
+/// A carry claim (`epr flow intend --carry`'s crossing Cite) on the miss event `miss`.
+fn carry_claim(miss: Cid, via: &str) -> FlowEvent {
     event(
-        atom_cid(&"the carry claim Commitment".to_string()).unwrap(),
+        atom_cid(&"the landing intent".to_string()).unwrap(),
         "2026-11-20T00:00:00Z",
-        slots,
+        vec![
+            "dev-landing:carry".into(),
+            "reason:carry".into(),
+            "measure:dev-landing@1".into(),
+            format!("env:project={PROJECT}"),
+            format!("env:closure={CLOSURE}"),
+            format!("env:miss={miss}"),
+            format!(
+                "env:commitment={}",
+                atom_cid(&"the carry claim Commitment".to_string()).unwrap()
+            ),
+            "env:valid_until=1".into(),
+            format!("via:{via}"),
+        ],
     )
 }
 
@@ -324,6 +360,28 @@ fn append(root: &Path, events: impl IntoIterator<Item = FlowEvent>) {
     }
 }
 
+fn append_one(root: &Path, event: FlowEvent) -> Cid {
+    SidecarFlowStore::open(root)
+        .unwrap()
+        .append(FlowRecord::Event(event))
+        .unwrap()
+}
+
+/// A grant Cite that carries only the grant's revocation time, as a crossing revocation would.
+fn grant_revocation(grant: Cid, at: DateTime<Utc>, via: &str) -> FlowEvent {
+    event(
+        grant,
+        &rfc3339(at),
+        vec![
+            "dev-landing:grant".into(),
+            "reason:grant".into(),
+            "measure:dev-landing@1".into(),
+            format!("env:revoked_at={}", rfc3339(at)),
+            format!("via:{via}"),
+        ],
+    )
+}
+
 // ---------------------------------------------------------------------------------------------
 // the read-only contract
 // ---------------------------------------------------------------------------------------------
@@ -353,19 +411,27 @@ fn snapshot(dirs: &[&Path]) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// Run one admit-verdict, assert it exited 0 and wrote nothing, and return its JSON answer.
+/// Run one admit-verdict, assert it wrote nothing and exited 0 when it admits and 1 when it
+/// refuses, and return its JSON answer.
 fn answer(mut command: Command, watched: &[&Path]) -> Value {
     let before = snapshot(watched);
     let out: Output = command.output().expect("epr runs");
     let after = snapshot(watched);
-    assert!(
-        out.status.success(),
-        "a decided answer exits 0: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
     assert_eq!(before, after, "admit-verdict wrote nothing");
-    serde_json::from_slice(&out.stdout).expect("one JSON answer")
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "one JSON answer: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let expected = if answer["admit"] == true { 0 } else { 1 };
+    assert_eq!(
+        out.status.code(),
+        Some(expected),
+        "exit 0 only on admit, 1 on a decided refusal: {answer:#}"
+    );
+    answer
 }
 
 fn assert_reason(answer: &Value, admit: bool, reason: &str) {
@@ -556,6 +622,9 @@ impl Local {
             serde_json::to_vec(&envelope).unwrap(),
         )
         .unwrap();
+        // A device that has opened a session holds the store's lock file; the test that a fixture
+        // without it gains exactly that file is below.
+        std::fs::write(sessions.join(".lock"), b"").unwrap();
     }
 
     fn admit(&self, source: &[&str]) -> Value {
@@ -574,181 +643,12 @@ impl Local {
         args.extend(source);
         args.extend(["--root", &root, "--json"]);
         let store = self.tools.path().join("store");
-        answer(self.command(&args), &[&self.root().join(".eprfs"), &store])
-    }
-}
-
-#[test]
-fn own_device_admits_this_devices_own_verdict_and_writes_nothing() {
-    let f = Local::new();
-    append(
-        f.root(),
-        [verdict(None, Some("2026-11-28T10:00:00Z"), None)],
-    );
-    let answer = f.admit(&["--own"]);
-    assert_reason(&answer, true, "own-device");
-    assert_eq!(answer["grant"], Value::Null);
-    assert_eq!(answer["asOf"], "2026-11-28T10:00:00Z");
-}
-
-#[test]
-fn own_verdict_under_a_local_grant_is_granted_as_of_its_recorded_time() {
-    let f = Local::new();
-    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
-    let observed = rfc3339(Utc::now());
-    append(
-        f.root(),
-        [
-            miss(MISS_REF),
-            verdict(Some(&commitment), Some(&observed), None),
-            carrier(&commitment, None),
-        ],
-    );
-    let answer = f.admit(&["--own"]);
-    assert_reason(&answer, true, "granted");
-    assert_eq!(answer["grant"], commitment.as_str());
-    assert!(answer["clause"].is_string(), "{answer:#}");
-}
-
-#[test]
-fn a_verdict_recorded_inside_the_window_is_admitted_after_the_grant_expires() {
-    let f = Local::new();
-    let commitment = f.grant(Utc::now() + TimeDelta::seconds(3));
-    let observed = rfc3339(Utc::now());
-    append(
-        f.root(),
-        [
-            miss(MISS_REF),
-            verdict(Some(&commitment), Some(&observed), None),
-            carrier(&commitment, None),
-        ],
-    );
-    std::thread::sleep(std::time::Duration::from_secs(4));
-    // The grant itself has ended now: the plain verifier says so.
-    let root = f.root().to_str().unwrap().to_string();
-    let now = f
-        .command(&[
-            "flow",
-            "carry",
-            "verify-grant",
-            &commitment,
-            "--root",
-            &root,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        !now.status.success(),
-        "an expired grant does not verify now"
-    );
-    assert!(
-        String::from_utf8_lossy(&now.stdout).contains("grant has not expired"),
-        "{}",
-        String::from_utf8_lossy(&now.stdout)
-    );
-    // The verdict was recorded while it held: expiry is a lawful end, not a void.
-    let answer = f.admit(&["--own"]);
-    assert_reason(&answer, true, "granted");
-}
-
-#[test]
-fn a_clause_with_no_agent_id_is_refused_as_grant_not_verified() {
-    let f = Local::new();
-    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
-    let store = f.tools.path().join("store").join(format!("{SESSION}.json"));
-    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-    for row in &mut rows {
-        row["clause"].as_object_mut().unwrap().remove("agentId");
-    }
-    std::fs::write(&store, serde_json::to_vec(&rows).unwrap()).unwrap();
-    append(
-        f.root(),
-        [
-            miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(Utc::now())), None),
-            carrier(&commitment, None),
-        ],
-    );
-    let answer = f.admit(&["--own"]);
-    assert_reason(&answer, false, "grant-not-verified");
-    assert!(
-        checks(&answer).contains(&"clause is signed by this device's brit key".to_string()),
-        "{answer:#}"
-    );
-}
-
-#[test]
-fn a_locally_voided_grant_admits_no_verdict() {
-    let f = Local::new();
-    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
-    let grant: Cid = commitment.parse().unwrap();
-    append(
-        f.root(),
-        [
-            miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(Utc::now())), None),
-            grant_void(grant, &f.did, Utc::now(), None),
-        ],
-    );
-    let answer = f.admit(&["--own"]);
-    assert_reason(&answer, false, "voided");
-}
-
-#[test]
-fn device_answers_not_a_device_on_a_workspace_with_no_roster() {
-    let f = Local::new();
-    append(
-        f.root(),
-        [verdict(
-            None,
-            Some("2026-11-28T10:00:00Z"),
-            Some("did:key:zSomewhere"),
-        )],
-    );
-    let answer = f.admit(&["--device", "did:key:zSomewhere"]);
-    assert_reason(&answer, false, "not-a-device");
-}
-
-#[test]
-fn usage_errors_exit_non_zero() {
-    let f = Local::new();
-    let root = f.root().to_str().unwrap().to_string();
-    for tail in [
-        vec![
-            "--project",
-            PROJECT,
-            "--closure",
-            CLOSURE,
-            "--commit",
-            COMMIT,
-        ],
-        vec![
-            "--project",
-            PROJECT,
-            "--closure",
-            CLOSURE,
-            "--commit",
-            COMMIT,
-            "--own",
-            "--device",
-            "did:key:z",
-        ],
-        vec!["--closure", CLOSURE, "--commit", COMMIT, "--own"],
-        vec![
-            "--project",
-            PROJECT,
-            "--closure",
-            CLOSURE,
-            "--commit",
-            COMMIT,
-            "--bogus",
-        ],
-    ] {
-        let mut args = vec!["flow", "carry", "admit-verdict"];
-        args.extend(tail.iter().copied());
-        args.extend(["--root", &root, "--json"]);
-        let out = f.command(&args).output().unwrap();
-        assert!(!out.status.success(), "{tail:?} is a usage error");
+        let cache = self.tools.path().join("cache-home");
+        let config = self.tools.path().join("config");
+        answer(
+            self.command(&args),
+            &[&self.root().join(".eprfs"), &store, &cache, &config],
+        )
     }
 }
 
@@ -839,7 +739,7 @@ impl Device {
                 "--root",
             ])
             .arg(self.root());
-        answer(command, &[&self.root().join(".eprfs")])
+        answer(command, &[&self.root().join(".eprfs"), self.config.path()])
     }
 }
 
@@ -881,60 +781,310 @@ fn grant_cid() -> Cid {
     atom_cid(&"a grant Commitment on device A".to_string()).unwrap()
 }
 
-/// B holds its own miss on `self/carry-test`, A's grant Cite (eprfs, `self/*`, valid an hour
-/// either side of now) and A's verdict naming that grant, recorded at `observed`.
-fn granted_household(observed: DateTime<Utc>) -> (TempDir, Device, Device) {
-    let (keys, a, b) = household();
+fn grant_text() -> String {
+    grant_cid().to_string()
+}
+
+/// B's own miss on `self/carry-test`, then A's grant Cite (eprfs, `self/*`, `from..until`), A's
+/// verdict naming the grant (recorded at `observed`), and the given carrier records, all as B's
+/// fold holds them.
+fn scene(
+    a: &Device,
+    b: &Device,
+    window: (DateTime<Utc>, DateTime<Utc>),
+    observed: DateTime<Utc>,
+    carried: &[Carried],
+) {
+    let mut events = vec![
+        miss(MISS_REF),
+        grant_cite(
+            grant_cid(),
+            &a.did(),
+            &[PROJECT],
+            &["self/*"],
+            window.0,
+            window.1,
+            &a.did(),
+        ),
+        verdict(
+            Some(&grant_text()),
+            Some(&rfc3339(observed)),
+            Some(&a.did()),
+        ),
+    ];
+    events.extend(carried.iter().map(Carried::event));
+    append(b.root(), events);
+}
+
+/// A window an hour either side of now, and a carrier record agreeing with a verdict at `at`.
+fn around_now() -> (DateTime<Utc>, DateTime<Utc>) {
     let now = Utc::now();
+    (now - TimeDelta::hours(1), now + TimeDelta::hours(1))
+}
+
+fn agreeing(a: &Device, exited_at: DateTime<Utc>) -> Carried {
+    Carried::new(Some(&grant_text()), exited_at, Some(&a.did()))
+}
+
+// --- local: this device's own verdicts ------------------------------------------------------
+
+#[test]
+fn own_device_admits_this_devices_own_verdict_and_writes_nothing() {
+    let f = Local::new();
     append(
-        b.root(),
-        [
-            miss(MISS_REF),
-            grant_cite(
-                grant_cid(),
-                &a.did(),
-                &[PROJECT],
-                &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
-                &a.did(),
-            ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(observed)),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
-        ],
+        f.root(),
+        [verdict(None, Some("2026-11-28T10:00:00Z"), None)],
     );
-    (keys, a, b)
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, true, "own-device");
+    assert_eq!(answer["grant"], Value::Null);
+    assert_eq!(answer["asOf"], "2026-11-28T10:00:00Z");
 }
 
 #[test]
-fn steward_device_admits_an_admitted_siblings_verdict_naming_no_grant() {
+fn own_verdict_under_a_local_grant_is_granted_as_of_the_carriers_exit() {
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let now = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            Carried::new(Some(&commitment), now + TimeDelta::seconds(2), None).event(),
+        ],
+    );
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, true, "granted");
+    assert_eq!(answer["grant"], commitment.as_str());
+    assert!(answer["clause"].is_string(), "{answer:#}");
+    assert_eq!(
+        answer["asOf"],
+        rfc3339(now + TimeDelta::seconds(2))
+            .parse::<DateTime<Utc>>()
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    );
+}
+
+#[test]
+fn a_run_that_exited_inside_the_window_is_admitted_after_the_local_grant_expires() {
+    let f = Local::new();
+    // Wide enough that a loaded host cannot expire the grant before it is recorded.
+    let until = Utc::now() + TimeDelta::seconds(15);
+    let commitment = f.grant(until);
+    let exited = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            Carried::new(Some(&commitment), exited, None).event(),
+        ],
+    );
+    if let Ok(wait) = (until - Utc::now() + TimeDelta::seconds(1)).to_std() {
+        std::thread::sleep(wait);
+    }
+    let root = f.root().to_str().unwrap().to_string();
+    let now = f
+        .command(&[
+            "flow",
+            "carry",
+            "verify-grant",
+            &commitment,
+            "--root",
+            &root,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&now.stdout).contains("grant has not expired"),
+        "the grant has ended now: {}",
+        String::from_utf8_lossy(&now.stdout)
+    );
+    assert_reason(&f.admit(&["--own"]), true, "granted");
+}
+
+#[test]
+fn a_clause_with_no_agent_id_is_refused_as_grant_not_verified() {
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let store = f.tools.path().join("store").join(format!("{SESSION}.json"));
+    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    for row in &mut rows {
+        row["clause"].as_object_mut().unwrap().remove("agentId");
+    }
+    std::fs::write(&store, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let now = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            Carried::new(Some(&commitment), now, None).event(),
+        ],
+    );
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "grant-not-verified");
+    assert!(
+        checks(&answer).contains(&"clause is signed by this device's brit key".to_string()),
+        "{answer:#}"
+    );
+}
+
+#[test]
+fn a_checkout_without_an_actor_log_answers_without_creating_one() {
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let actors = f.root().join(".eprfs/status/actors.jsonl");
+    assert!(actors.is_file(), "the fixture's claim wrote the actor log");
+    std::fs::remove_file(&actors).unwrap();
+    let now = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            Carried::new(Some(&commitment), now, None).event(),
+        ],
+    );
+    let answer = f.admit(&["--own"]);
+    assert_eq!(answer["admit"], false, "{answer:#}");
+    assert!(!actors.exists(), "admit-verdict created no actor log");
+}
+
+#[test]
+fn a_locally_voided_grant_admits_no_verdict() {
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let grant: Cid = commitment.parse().unwrap();
+    let now = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            Carried::new(Some(&commitment), now, None).event(),
+            grant_void(grant, &f.did, now, None),
+        ],
+    );
+    assert_reason(&f.admit(&["--own"]), false, "voided");
+}
+
+#[test]
+fn device_answers_not_a_device_on_a_workspace_with_no_roster() {
+    let f = Local::new();
+    append(
+        f.root(),
+        [verdict(
+            None,
+            Some("2026-11-28T10:00:00Z"),
+            Some("did:key:zSomewhere"),
+        )],
+    );
+    assert_reason(
+        &f.admit(&["--device", "did:key:zSomewhere"]),
+        false,
+        "not-a-device",
+    );
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    let f = Local::new();
+    let root = f.root().to_str().unwrap().to_string();
+    for tail in [
+        vec![
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+        ],
+        vec![
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--own",
+            "--device",
+            "did:key:z",
+        ],
+        vec!["--closure", CLOSURE, "--commit", COMMIT, "--own"],
+        vec![
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--bogus",
+        ],
+    ] {
+        let mut args = vec!["flow", "carry", "admit-verdict"];
+        args.extend(tail.iter().copied());
+        args.extend(["--root", &root, "--json"]);
+        let out = f.command(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{tail:?} is a usage error");
+    }
+}
+
+#[test]
+fn an_unreadable_flow_log_exits_2() {
+    let f = Local::new();
+    write(f.root(), ".eprfs/status/flows.jsonl", "not a flow record\n");
+    let root = f.root().to_str().unwrap().to_string();
+    let out = f
+        .command(&[
+            "flow",
+            "carry",
+            "admit-verdict",
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--own",
+            "--root",
+            &root,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+// --- household: the lander reads what it folded from the runner -----------------------------
+
+#[test]
+fn steward_device_admits_an_admitted_siblings_uncarried_verdict() {
     let (_keys, a, b) = household();
     append(
         b.root(),
         [verdict(None, Some("2026-11-28T10:00:00Z"), Some(&a.did()))],
     );
-    let answer = b.admit(&a.did());
-    assert_reason(&answer, true, "steward-device");
+    assert_reason(&b.admit(&a.did()), true, "steward-device");
 }
 
 #[test]
-fn granted_admits_a_folded_verdict_its_folded_grant_covers() {
-    let (_keys, a, b) = granted_household(Utc::now());
+fn granted_admits_a_folded_verdict_its_grant_and_carrier_vouch_for() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(&a, &b, around_now(), now, &[agreeing(&a, now)]);
     let answer = b.admit(&a.did());
     assert_reason(&answer, true, "granted");
-    assert_eq!(answer["grant"], grant_cid().to_string());
+    assert_eq!(answer["grant"], grant_text());
     assert_eq!(answer["clause"], words());
 }
 
 #[test]
 fn no_verdict_when_the_device_recorded_none_for_this_commit() {
     let (_keys, a, b) = household();
-    let answer = b.admit(&a.did());
-    assert_reason(&answer, false, "no-verdict");
+    assert_reason(&b.admit(&a.did()), false, "no-verdict");
 }
 
 #[test]
@@ -945,22 +1095,19 @@ fn unknown_device_when_the_roster_does_not_admit_the_verdicts_device() {
         b.root(),
         [verdict(None, Some("2026-11-28T10:00:00Z"), Some(&stranger))],
     );
-    let answer = b.admit(&stranger);
-    assert_reason(&answer, false, "unknown-device");
+    assert_reason(&b.admit(&stranger), false, "unknown-device");
 }
 
 #[test]
-fn no_grant_when_the_named_grant_has_no_record_here_or_a_carry_names_none() {
+fn no_grant_when_the_named_grant_has_no_record_here_or_a_verdict_claims_a_carry_alone() {
     let (_keys, a, b) = household();
+    let now = Utc::now();
     append(
         b.root(),
         [
             miss(MISS_REF),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(Utc::now())),
-                Some(&a.did()),
-            ),
+            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
     assert_reason(&b.admit(&a.did()), false, "no-grant");
@@ -977,7 +1124,7 @@ fn no_grant_when_the_named_grant_has_no_record_here_or_a_carry_names_none() {
 }
 
 #[test]
-fn no_recorded_time_when_a_granted_verdict_carries_no_observed_at() {
+fn no_recorded_time_when_a_carried_verdict_carries_no_observed_at() {
     let (_keys, a, b) = household();
     let now = Utc::now();
     append(
@@ -989,22 +1136,22 @@ fn no_recorded_time_when_a_granted_verdict_carries_no_observed_at() {
                 &a.did(),
                 &[PROJECT],
                 &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                around_now().0,
+                around_now().1,
                 &a.did(),
             ),
-            verdict(Some(&grant_cid().to_string()), None, Some(&a.did())),
+            verdict(Some(&grant_text()), None, Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
-    let answer = b.admit(&a.did());
-    assert_reason(&answer, false, "no-recorded-time");
-    assert_eq!(answer["asOf"], Value::Null);
+    assert_reason(&b.admit(&a.did()), false, "no-recorded-time");
 }
 
 #[test]
 fn grant_not_verified_when_the_grant_does_not_cover_the_project_or_names_another_runner() {
     let (_keys, a, b) = household();
     let now = Utc::now();
+    let (from, until) = around_now();
     append(
         b.root(),
         [
@@ -1014,16 +1161,12 @@ fn grant_not_verified_when_the_grant_does_not_cover_the_project_or_names_another
                 "did:key:zAnotherRunner",
                 &["orchestrator"],
                 &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                from,
+                until,
                 &a.did(),
             ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
+            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
     let answer = b.admit(&a.did());
@@ -1040,57 +1183,73 @@ fn grant_not_verified_when_the_grant_does_not_cover_the_project_or_names_another
 }
 
 #[test]
-fn outside_window_when_the_verdict_was_recorded_before_or_after_the_grant() {
-    let after = Utc::now() + TimeDelta::hours(2);
-    let (_keys, a, b) = granted_household(after);
-    assert_reason(&b.admit(&a.did()), false, "outside-window");
-    let before = Utc::now() - TimeDelta::hours(2);
-    let (_keys, a, b) = granted_household(before);
+fn outside_window_is_judged_by_the_carriers_exit_not_the_verdicts_own_time() {
+    // A back-dated observedAt inside the window does not help: the carrier saw the run exit after
+    // the grant expired.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let window = (now - TimeDelta::hours(3), now - TimeDelta::hours(2));
+    scene(
+        &a,
+        &b,
+        window,
+        now - TimeDelta::minutes(150),
+        &[agreeing(&a, now - TimeDelta::hours(1))],
+    );
     let answer = b.admit(&a.did());
     assert_reason(&answer, false, "outside-window");
     assert_eq!(
         checks(&answer),
-        ["verdict was recorded inside the grant's window"]
+        ["the carrier saw the run exit inside the grant's window"]
     );
 }
 
 #[test]
-fn a_folded_grant_that_has_expired_still_admits_a_verdict_recorded_inside_it() {
+fn a_run_that_exited_inside_an_expired_folded_grant_is_still_admitted() {
     let (_keys, a, b) = household();
     let now = Utc::now();
-    append(
-        b.root(),
-        [
-            miss(MISS_REF),
-            grant_cite(
-                grant_cid(),
-                &a.did(),
-                &["*"],
-                &["self/*"],
-                now - TimeDelta::hours(3),
-                now - TimeDelta::hours(2),
-                &a.did(),
-            ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now - TimeDelta::minutes(150))),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
-        ],
+    let window = (now - TimeDelta::hours(3), now - TimeDelta::hours(2));
+    let exited = now - TimeDelta::minutes(150);
+    scene(
+        &a,
+        &b,
+        window,
+        exited - TimeDelta::seconds(5),
+        &[agreeing(&a, exited)],
     );
     assert_reason(&b.admit(&a.did()), true, "granted");
 }
 
 #[test]
+fn a_verdict_may_not_be_recorded_after_the_carrier_saw_the_run_exit() {
+    let (_keys, a, b) = household();
+    let exited = Utc::now();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        exited + TimeDelta::milliseconds(1),
+        &[agreeing(&a, exited)],
+    );
+    assert_reason(&b.admit(&a.did()), false, "verdict-after-carrier-exit");
+
+    // Equal times are allowed.
+    let (_keys, a, b) = household();
+    scene(&a, &b, around_now(), exited, &[agreeing(&a, exited)]);
+    assert_reason(&b.admit(&a.did()), true, "granted");
+}
+
+#[test]
 fn a_verdict_recorded_after_a_void_is_refused() {
-    let (_keys, a, b) = granted_household(Utc::now());
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(&a, &b, around_now(), now, &[agreeing(&a, now)]);
     append(
         b.root(),
         [grant_void(
             grant_cid(),
             &a.did(),
-            Utc::now() - TimeDelta::minutes(10),
+            now - TimeDelta::minutes(10),
             Some(&a.did()),
         )],
     );
@@ -1099,7 +1258,9 @@ fn a_verdict_recorded_after_a_void_is_refused() {
 
 #[test]
 fn a_verdict_recorded_before_a_void_is_also_refused() {
-    let (_keys, a, b) = granted_household(Utc::now() - TimeDelta::minutes(30));
+    let (_keys, a, b) = household();
+    let then = Utc::now() - TimeDelta::minutes(30);
+    scene(&a, &b, around_now(), then, &[agreeing(&a, then)]);
     // The void is B's own record, written after the verdict: any void, from anywhere, refuses.
     append(
         b.root(),
@@ -1109,9 +1270,39 @@ fn a_verdict_recorded_before_a_void_is_also_refused() {
 }
 
 #[test]
+fn grant_revoked_on_a_sibling_when_the_run_exited_at_or_after_the_crossed_revocation() {
+    // A back-dated observedAt before the revocation does not help either.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let revoked = now - TimeDelta::minutes(30);
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now - TimeDelta::minutes(60),
+        &[agreeing(&a, now - TimeDelta::minutes(10))],
+    );
+    append(b.root(), [grant_revocation(grant_cid(), revoked, &a.did())]);
+    assert_reason(&b.admit(&a.did()), false, "grant-revoked");
+
+    // A run that exited before the revocation stays admissible: a revocation is a lawful end.
+    let (_keys, a, b) = household();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now - TimeDelta::minutes(50),
+        &[agreeing(&a, now - TimeDelta::minutes(45))],
+    );
+    append(b.root(), [grant_revocation(grant_cid(), revoked, &a.did())]);
+    assert_reason(&b.admit(&a.did()), true, "granted");
+}
+
+#[test]
 fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
     let (_keys, a, b) = household();
     let now = Utc::now();
+    let (from, until) = around_now();
     append(
         b.root(),
         [
@@ -1121,16 +1312,12 @@ fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
                 &a.did(),
                 &[PROJECT],
                 &["*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                from,
+                until,
                 &a.did(),
             ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
+            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
     let answer = b.admit(&a.did());
@@ -1147,16 +1334,12 @@ fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
                 &a.did(),
                 &[PROJECT],
                 &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                from,
+                until,
                 &a.did(),
             ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
+            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
     let answer = b.admit(&a.did());
@@ -1168,6 +1351,7 @@ fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
 fn no_target_when_no_miss_names_the_commit() {
     let (_keys, a, b) = household();
     let now = Utc::now();
+    let (from, until) = around_now();
     append(
         b.root(),
         [
@@ -1176,16 +1360,12 @@ fn no_target_when_no_miss_names_the_commit() {
                 &a.did(),
                 &[PROJECT],
                 &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                from,
+                until,
                 &a.did(),
             ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier(&grant_cid().to_string(), Some(&a.did())),
+            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
     assert_reason(&b.admit(&a.did()), false, "no-target");
@@ -1195,74 +1375,146 @@ fn no_target_when_no_miss_names_the_commit() {
 fn no_carrier_record_when_only_the_verdict_claims_its_grant() {
     let (_keys, a, b) = household();
     let now = Utc::now();
-    append(
-        b.root(),
-        [
-            miss(MISS_REF),
-            grant_cite(
-                grant_cid(),
-                &a.did(),
-                &[PROJECT],
-                &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
-                &a.did(),
-            ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            // B's own carrier record does not vouch for A's verdict.
-            carrier(&grant_cid().to_string(), None),
-        ],
+    // B's own carrier record does not vouch for A's verdict.
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[Carried::new(Some(&grant_text()), now, None)],
     );
     let answer = b.admit(&a.did());
     assert_reason(&answer, false, "no-carrier-record");
-    assert_eq!(answer["grant"], grant_cid().to_string());
+    assert_eq!(answer["grant"], grant_text());
 }
 
 #[test]
-fn carrier_record_mismatch_when_the_carrier_names_another_attestation() {
+fn carrier_record_mismatch_on_another_attestation_or_a_record_naming_no_grant() {
     let (_keys, a, b) = household();
     let now = Utc::now();
-    append(
-        b.root(),
-        [
-            miss(MISS_REF),
-            grant_cite(
-                grant_cid(),
-                &a.did(),
-                &[PROJECT],
-                &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
-                &a.did(),
-            ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier_with(
-                &grant_cid().to_string(),
-                "bafyanotherattestation",
-                Some(&a.did()),
-            ),
-        ],
-    );
+    let mut other = agreeing(&a, now);
+    other.attestation = "bafyanotherattestation".into();
+    scene(&a, &b, around_now(), now, &[other]);
     let answer = b.admit(&a.did());
     assert_reason(&answer, false, "carrier-record-mismatch");
     assert_eq!(
         checks(&answer),
         ["carrier record names the verdict's attestationId"]
     );
+
+    // An ungranted carrier's record (no grant slot) beside a verdict that names a grant.
+    let (_keys, a, b) = household();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[Carried::new(None, now, Some(&a.did()))],
+    );
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        ["carrier record names the verdict's grant"]
+    );
 }
 
-/// B's own miss, A's covering grant Cite and A's green verdict under it, beside `carrier`.
-fn carried_household(carrier: impl Fn(&str) -> FlowEvent) -> (TempDir, Device, Device) {
-    let (keys, a, b) = household();
+#[test]
+fn any_candidate_machinery_record_refuses_in_either_order() {
     let now = Utc::now();
+    for candidate_first in [true, false] {
+        let (_keys, a, b) = household();
+        let good = agreeing(&a, now);
+        let mut candidate = agreeing(&a, now);
+        candidate.machinery = "candidate".into();
+        let records = if candidate_first {
+            [candidate, good]
+        } else {
+            [good, candidate]
+        };
+        scene(&a, &b, around_now(), now, &records);
+        assert_reason(&b.admit(&a.did()), false, "candidate-machinery");
+    }
+}
+
+#[test]
+fn any_nonzero_exit_record_refuses_a_verdict_claiming_success_in_either_order() {
+    let now = Utc::now();
+    for nonzero_first in [true, false] {
+        let (_keys, a, b) = household();
+        let good = agreeing(&a, now);
+        let mut failed = agreeing(&a, now);
+        failed.exit = "101".into();
+        let records = if nonzero_first {
+            [failed, good]
+        } else {
+            [good, failed]
+        };
+        scene(&a, &b, around_now(), now, &records);
+        let answer = b.admit(&a.did());
+        assert_reason(&answer, false, "carrier-exit-nonzero");
+        assert_eq!(
+            checks(&answer),
+            ["the carrier observed a zero exit (it observed 101)"]
+        );
+    }
+}
+
+#[test]
+fn a_malformed_carrier_record_refuses_in_either_order() {
+    let now = Utc::now();
+    for malformed_first in [true, false] {
+        let (_keys, a, b) = household();
+        let good = agreeing(&a, now).event();
+        let mut malformed = agreeing(&a, now).event();
+        malformed.classified_as.push("env:exitStatus=0".into());
+        let records = if malformed_first {
+            vec![malformed, good]
+        } else {
+            vec![good, malformed]
+        };
+        scene(&a, &b, around_now(), now, &[]);
+        append(b.root(), records);
+        let answer = b.admit(&a.did());
+        assert_reason(&answer, false, "carrier-record-malformed");
+        assert_eq!(checks(&answer), ["carrier record names one exitStatus"]);
+    }
+}
+
+#[test]
+fn an_exec_root_record_without_its_commit_is_malformed() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(&a, &b, around_now(), now, &[]);
+    let mut record = agreeing(&a, now).event();
+    record
+        .classified_as
+        .retain(|slot| !slot.starts_with("env:execRootCommit="));
+    append(b.root(), [record]);
+    assert_reason(&b.admit(&a.did()), false, "carrier-record-malformed");
+}
+
+#[test]
+fn a_carrier_record_for_another_commit_does_not_vouch_for_the_verdict() {
+    // The commit is matched from the record, never inferred from the attestation it names.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(&a, &b, around_now(), now, &[]);
+    let mut record = agreeing(&a, now).event();
+    for slot in &mut record.classified_as {
+        if slot.starts_with("env:commit=") {
+            *slot = "env:commit=fedcba9876543210fedcba9876543210fedcba98".into();
+        }
+    }
+    append(b.root(), [record]);
+    assert_reason(&b.admit(&a.did()), false, "no-carrier-record");
+}
+
+#[test]
+fn a_verdict_omitting_its_grant_is_judged_under_its_carrier_records_grant() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let (from, until) = around_now();
     append(
         b.root(),
         [
@@ -1272,77 +1524,128 @@ fn carried_household(carrier: impl Fn(&str) -> FlowEvent) -> (TempDir, Device, D
                 &a.did(),
                 &[PROJECT],
                 &["self/*"],
-                now - TimeDelta::hours(1),
-                now + TimeDelta::hours(1),
+                from,
+                until,
                 &a.did(),
             ),
-            verdict(
-                Some(&grant_cid().to_string()),
-                Some(&rfc3339(now)),
-                Some(&a.did()),
-            ),
-            carrier(&a.did()),
+            // No env:grant, no env:carry: the recorder omitted them.
+            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
         ],
     );
-    (keys, a, b)
-}
-
-#[test]
-fn candidate_machinery_when_the_carrier_ran_the_candidates_own_gate_machinery() {
-    let (_keys, a, b) = carried_household(|a| {
-        carrier_ran(
-            &grant_cid().to_string(),
-            "bafyattestation",
-            "candidate",
-            0,
-            Some(a),
-        )
-    });
-    assert_reason(&b.admit(&a.did()), false, "candidate-machinery");
-}
-
-#[test]
-fn carrier_exit_nonzero_refuses_a_verdict_claiming_success() {
-    let (_keys, a, b) = carried_household(|a| {
-        carrier_ran(
-            &grant_cid().to_string(),
-            "bafyattestation",
-            "exec-root",
-            101,
-            Some(a),
-        )
-    });
     let answer = b.admit(&a.did());
-    assert_reason(&answer, false, "carrier-exit-nonzero");
-    assert_eq!(
-        checks(&answer),
-        ["the carrier observed a zero exit (it observed 101)"]
+    assert_reason(&answer, true, "granted");
+    assert_eq!(answer["grant"], grant_text());
+
+    // Under a grant that does not cover it, the same omission is refused, not waved through.
+    let (_keys, a, b) = household();
+    append(
+        b.root(),
+        [
+            miss(MISS_REF),
+            grant_cite(
+                grant_cid(),
+                &a.did(),
+                &[PROJECT],
+                &["self/*"],
+                now - TimeDelta::hours(3),
+                now - TimeDelta::hours(2),
+                &a.did(),
+            ),
+            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+            agreeing(&a, now).event(),
+        ],
     );
+    assert_reason(&b.admit(&a.did()), false, "outside-window");
 }
 
 #[test]
-fn a_carrier_record_naming_another_commit_does_not_vouch_for_the_verdict() {
-    // The commit is matched from the record, never inferred from the attestation it names.
-    let (_keys, a, b) = carried_household(|a| {
-        let mut record = carrier(&grant_cid().to_string(), Some(a));
-        for slot in &mut record.classified_as {
-            if slot.starts_with("env:commit=") {
-                *slot = "env:commit=fedcba9876543210fedcba9876543210fedcba98".into();
-            }
-        }
-        record
-    });
-    assert_reason(&b.admit(&a.did()), false, "no-carrier-record");
+fn carried_without_grant_when_trusted_records_say_carried_and_none_names_a_grant() {
+    // A carrier record with no grant slot (today's ungranted carrier).
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    append(
+        b.root(),
+        [
+            miss(MISS_REF),
+            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+            Carried::new(None, now, Some(&a.did())).event(),
+        ],
+    );
+    assert_reason(&b.admit(&a.did()), false, "carried-without-grant");
+
+    // Only a carry claim from A on a miss naming this commit, and no carrier record.
+    let (_keys, a, b) = household();
+    let miss_cid = append_one(b.root(), miss(MISS_REF));
+    append(
+        b.root(),
+        [
+            carry_claim(miss_cid, &a.did()),
+            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+        ],
+    );
+    assert_reason(&b.admit(&a.did()), false, "carried-without-grant");
 }
 
 #[test]
-fn an_exec_root_record_without_its_commit_is_not_a_carrier_record() {
-    let (_keys, a, b) = carried_household(|a| {
-        let mut record = carrier(&grant_cid().to_string(), Some(a));
-        record
-            .classified_as
-            .retain(|slot| !slot.starts_with("env:execRootCommit="));
-        record
-    });
-    assert_reason(&b.admit(&a.did()), false, "no-carrier-record");
+fn the_local_reading_creates_only_the_session_store_lock_when_a_device_has_none() {
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let now = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            Carried::new(Some(&commitment), now, None).event(),
+        ],
+    );
+    let lock = f.tools.path().join("config/elohim/device/sessions/.lock");
+    std::fs::remove_file(&lock).unwrap();
+    let watched = [
+        f.root().join(".eprfs"),
+        f.tools.path().join("store"),
+        f.tools.path().join("cache-home"),
+        f.tools.path().join("config"),
+    ];
+    let dirs: Vec<&Path> = watched.iter().map(PathBuf::as_path).collect();
+    let before = snapshot(&dirs);
+    let root = f.root().to_str().unwrap().to_string();
+    let out = f
+        .command(&[
+            "flow",
+            "carry",
+            "admit-verdict",
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--own",
+            "--root",
+            &root,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let after = snapshot(&dirs);
+    let created: Vec<&PathBuf> = after
+        .keys()
+        .filter(|path| !before.contains_key(*path))
+        .collect();
+    assert_eq!(created, [&lock], "only the empty lock file is created");
+    assert_eq!(after[&lock], b"");
+    assert!(
+        before
+            .iter()
+            .all(|(path, bytes)| after.get(path) == Some(bytes)),
+        "nothing that existed changed"
+    );
 }
