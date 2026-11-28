@@ -3475,6 +3475,7 @@ So a valid signed attestation can be placed against a different commit without b
 - Today's mitigation (the integrator's ruling of 2026-11-28, as corrected the same day): a lander that admits a carried verdict matches the verdict's commit, and the attestation's signed fields (`inputsHash`, `builtAt`, and `agentId` when the verdict carries one), against a record written by the trusted carrier. It never takes the commit from the signature, and it does not match by `attestationId` (see row 140).
 - Wanted from the brit lane: a body version whose signed fields include the attested commit, and a verify that checks it against the note's placement. Old notes keep their frozen format.
 - Cost: a new note format version (`brit.build@3`) and a brit release before the monorepo's pin moves.
+- Taken by the brit lane (2026-11-28), after row 140's 0.3.15: a new envelope epoch `brit.build@3` with the commit in `BuildBody`, and readers verifying it matches the commit the note sits on. Older readers hold `@3` notes, and `@2` stays readable. The version will be named when it is tagged. Until the pin reaches it, the match against the carrier record stands.
 - Row 138 is reserved for the integrator's retention row, which lands beside this one.
 
 ## Row 139 — gate governance does not look inside a submodule's own build manifest when its pin moves (OPEN; low risk)
@@ -3492,3 +3493,7 @@ Found on 2026-11-28 on the author's device, on a real attestation (`gate:orchest
 - Today's answer (the integrator's ruling of 2026-11-28, as corrected the same day): the carrier record matches the attestation by its signed body's own fields (`inputsHash`, `builtAt`, and `agentId` when the verdict carries one), not by CID.
 - Wanted from the brit lane: `build get` and `build find` also print the note's CID, so a CID can be matched as well. A reader would then hold the exact attestation a verdict names, not only the latest for its step.
 - Cost: a brit release and a pin move.
+- Taken by the brit lane in brit 0.3.15 (2026-11-28):
+  - `build get` and `build find` add a `cid` field to the printed view.
+  - `build put` keeps its bare-CID stdout line by default, which `brit-attest.mjs` and its test double read. It gains `--json`, printing `{cid, agentId, builtAt, step, commit}`.
+  - So the producer work "`emitGateVerdict` writes `agentId`" becomes: switch the gate's put call to `--json` once the pin reaches 0.3.15, with no parsing of the bare line.
