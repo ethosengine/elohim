@@ -214,6 +214,8 @@ The seven verbs are the protocol. Each domain fills in what they mean. The follo
 
 ## The SDK Contract
 
+The [feedback lifecycle](../../genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md) and [one loop for every producer](../../genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md) designs take their first shape in the SDK as the [producer-declaration schema](schemas/v1/manifest/producer-declaration.schema.json).
+
 When you build a domain on the protocol, you declare your half. The protocol provides its half. The pipeline is the seam between them.
 
 ### What you declare (in your domain manifest)

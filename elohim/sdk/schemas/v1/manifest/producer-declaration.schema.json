@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "epr:schema:manifest:producer-declaration-draft",
-  "title": "ProducerDeclarationDraft",
-  "description": "Draft producer release declaration for station FC-2; placement in the SDK awaits the steward ruling.",
+  "$id": "epr:schema:manifest:producer-declaration",
+  "title": "ProducerDeclaration",
+  "description": "Producer release declaration.",
   "type": "object",
   "additionalProperties": false,
   "required": [
