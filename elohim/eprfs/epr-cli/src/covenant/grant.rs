@@ -6,6 +6,8 @@
 use std::path::Path;
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use cid::Cid;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{Args, Brit, Clause, CovResult, GRANTS, REVOKES};
@@ -22,6 +24,8 @@ pub(crate) struct GrantClause {
     pub refs: Vec<String>,
     pub valid_from: DateTime<FixedOffset>,
     pub valid_until: DateTime<FixedOffset>,
+    pub agent_id: String,
+    pub(crate) payload: Value,
 }
 
 impl TryFrom<Clause> for GrantClause {
@@ -52,14 +56,85 @@ impl TryFrom<Clause> for GrantClause {
             refs,
             valid_from: clause.valid_from,
             valid_until,
+            agent_id: clause.agent_id,
+            payload: clause.payload,
         })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct GrantRule {
+    pub passed: bool,
+    pub detail: String,
+}
+
+impl GrantRule {
+    fn from_result(result: CovResult<String>) -> Self {
+        match result {
+            Ok(detail) => Self {
+                passed: true,
+                detail,
+            },
+            Err(detail) => Self {
+                passed: false,
+                detail,
+            },
+        }
+    }
+}
+
+/// One reading of every signed-body admission rule. The same validator is used before recording,
+/// while repairing, and whenever `verify-grant` reads a clause.
+#[derive(Debug, Clone)]
+pub(crate) struct GrantValidation {
+    pub signer: GrantRule,
+    pub payload: GrantRule,
+    pub shared_refs: GrantRule,
+    pub standing: GrantRule,
+    pub validity: GrantRule,
+    pub unexpired: GrantRule,
+}
+
+impl GrantValidation {
+    pub(crate) fn admitted(&self) -> bool {
+        [
+            &self.signer,
+            &self.payload,
+            &self.shared_refs,
+            &self.standing,
+            &self.validity,
+            &self.unexpired,
+        ]
+        .into_iter()
+        .all(|rule| rule.passed)
+    }
+
+    fn require(&self) -> CovResult<()> {
+        [
+            &self.signer,
+            &self.payload,
+            &self.shared_refs,
+            &self.standing,
+            &self.validity,
+            &self.unexpired,
+        ]
+        .into_iter()
+        .find(|rule| !rule.passed)
+        .map_or(Ok(()), |rule| Err(rule.detail.clone()))
     }
 }
 
 /// What Brit could establish about a clause CID, preserving absence vs unverifiability.
 #[derive(Debug, Clone)]
 pub(crate) enum GrantClauseStatus {
-    Verified(GrantClause),
+    Verified {
+        clause: GrantClause,
+        validation: GrantValidation,
+    },
+    Rejected {
+        clause: GrantClause,
+        validation: GrantValidation,
+    },
     VerifiedOther {
         kind: String,
         party: String,
@@ -73,6 +148,7 @@ pub(crate) enum GrantClauseStatus {
 pub(super) fn payload(
     root: &Path,
     session: &str,
+    facet_session: &str,
     brit: &Brit,
     party: &str,
     quote: &str,
@@ -85,23 +161,27 @@ pub(super) fn payload(
     let valid_until = DateTime::parse_from_rfc3339(valid_until)
         .map_err(|error| format!("--valid-until is not RFC3339: {error}"))?;
     let now = Utc::now();
-    let until_utc = valid_until.with_timezone(&Utc);
-    if until_utc <= now || until_utc > now + TimeDelta::hours(24) {
-        return Err(
-            "too long: grantsCarry --valid-until must be in the future and no more than 24 hours from now"
-                .into(),
-        );
-    }
-    if args
-        .refs
-        .iter()
-        .any(|pattern| glob_matches(pattern, "dev") || glob_matches(pattern, "main"))
-    {
-        return Err(
-            "shared branch: a grantsCarry --ref may not match dev or main under '*' matching"
-                .into(),
-        );
-    }
+    let runner = current_device()?;
+    let agent_id = brit
+        .repository_signer()?
+        .ok_or("clause signer: this repository has no Brit agent key")?;
+    let candidate = GrantClause {
+        cid: "pending grantsCarry clause".into(),
+        session: facet_session.into(),
+        party: party.into(),
+        runner: runner.clone(),
+        projects: args.projects.clone(),
+        refs: args.refs.clone(),
+        valid_from: now.fixed_offset(),
+        valid_until,
+        agent_id,
+        payload: json!({
+            "runner": runner.clone(),
+            "projects": args.projects,
+            "refs": args.refs,
+        }),
+    };
+    validate_grant_clause(root, brit, &candidate, now)?.require()?;
     let earlier = brit.list_kind(GRANTS).map_err(|reason| {
         format!("same words: earlier grantsCarry clauses could not be read: {reason}")
     })?;
@@ -123,14 +203,8 @@ pub(super) fn payload(
             runtime.as_deref().unwrap_or("none")
         ));
     }
-    if args.projects.is_empty() {
-        return Err("grantsCarry needs at least one --project".into());
-    }
-    if args.refs.is_empty() {
-        return Err("grantsCarry needs at least one --ref".into());
-    }
     Ok(json!({
-        "runner": current_device()?,
+        "runner": runner,
         "projects": args.projects,
         "refs": args.refs,
     }))
@@ -138,6 +212,8 @@ pub(super) fn payload(
 
 pub(super) fn recorded(root: &Path, stored: &Value) -> CovResult<Value> {
     let clause = GrantClause::try_from(Clause::parse(stored)?)?;
+    let brit = Brit::resolve(root, &clause.session)?;
+    validate_grant_clause(root, &brit, &clause, Utc::now())?.require()?;
     let commitment = flow::carry::grant::write_commitment_once(root, &clause).map_err(|error| {
         format!(
             "stored grantsCarry clause {} but its Commitment write failed: {error}",
@@ -153,7 +229,9 @@ pub(super) fn recorded(root: &Path, stored: &Value) -> CovResult<Value> {
 }
 
 pub(super) fn repair(root: &Path, brit: &Brit, cid: &str) -> CovResult<Value> {
+    parse_clause_cid(cid)?;
     let clause = GrantClause::try_from(brit.show(cid)?)?;
+    validate_grant_clause(root, brit, &clause, Utc::now())?.require()?;
     if clause.runner != current_device()? {
         return Err(format!(
             "clause {cid} is not a grantsCarry clause of this device: runner is {}",
@@ -179,13 +257,22 @@ pub(super) fn repair(root: &Path, brit: &Brit, cid: &str) -> CovResult<Value> {
 
 /// Read one signed clause through Brit's verified/unverifiable boundary.
 pub(crate) fn grant_clause_status(root: &Path, cid: &str) -> GrantClauseStatus {
+    if let Err(error) = parse_clause_cid(cid) {
+        return GrantClauseStatus::Unverifiable(error);
+    }
     let brit = match Brit::resolve(root, "") {
         Ok(brit) => brit,
         Err(error) => return GrantClauseStatus::Unavailable(error),
     };
     match brit.show(cid) {
         Ok(clause) if clause.kind == GRANTS => match GrantClause::try_from(clause) {
-            Ok(clause) => GrantClauseStatus::Verified(clause),
+            Ok(clause) => match validate_grant_clause(root, &brit, &clause, Utc::now()) {
+                Ok(validation) if validation.admitted() => {
+                    GrantClauseStatus::Verified { clause, validation }
+                }
+                Ok(validation) => GrantClauseStatus::Rejected { clause, validation },
+                Err(error) => GrantClauseStatus::Unavailable(error),
+            },
             Err(error) => GrantClauseStatus::Unverifiable(error),
         },
         Ok(clause) => GrantClauseStatus::VerifiedOther {
@@ -201,6 +288,138 @@ pub(crate) fn grant_clause_status(root: &Path, cid: &str) -> GrantClauseStatus {
         }
         Err(error) => GrantClauseStatus::Unavailable(error),
     }
+}
+
+fn parse_clause_cid(cid: &str) -> CovResult<Cid> {
+    cid.parse()
+        .map_err(|_| format!("clause `{cid}` is not a content identifier"))
+}
+
+fn validate_grant_clause(
+    root: &Path,
+    brit: &Brit,
+    clause: &GrantClause,
+    now: DateTime<Utc>,
+) -> CovResult<GrantValidation> {
+    let repository_signer = brit.repository_signer()?;
+    let signer = GrantRule::from_result(match repository_signer {
+        Some(ref signer) if signer == &clause.agent_id => Ok(format!(
+            "agentId={} repositorySigner={signer}",
+            clause.agent_id
+        )),
+        Some(signer) => Err(format!(
+            "clause signer: agentId={} repositorySigner={signer}",
+            clause.agent_id
+        )),
+        None => Err("clause signer: this repository has no Brit agent key".into()),
+    });
+    let payload = GrantRule::from_result(validate_brit_payload(clause));
+    let shared_refs = GrantRule::from_result(
+        if clause
+            .refs
+            .iter()
+            .any(|pattern| glob_matches(pattern, "dev") || glob_matches(pattern, "main"))
+        {
+            Err(
+                "shared branch: a grantsCarry ref may not match dev or main under '*' matching"
+                    .into(),
+            )
+        } else {
+            Ok("no ref glob matches dev or main".into())
+        },
+    );
+    let standing = GrantRule::from_result(
+        super::steward_standing(root, &clause.session)
+            .map_err(|error| format!("cannot read standing: {error}"))
+            .and_then(|standing| match standing {
+                Some(standing) if standing == clause.party => {
+                    Ok(format!("standing={standing} party={}", clause.party))
+                }
+                standing => Err(format!(
+                    "{} has no standing on this device (standing: {})",
+                    clause.party,
+                    standing.as_deref().unwrap_or("none")
+                )),
+            }),
+    );
+    let duration = clause.valid_until - clause.valid_from;
+    let validity = GrantRule::from_result(
+        (duration >= TimeDelta::zero() && duration <= TimeDelta::hours(24))
+            .then(|| {
+                format!(
+                    "validFrom={} validUntil={}",
+                    clause.valid_from.to_rfc3339(),
+                    clause.valid_until.to_rfc3339()
+                )
+            })
+            .ok_or_else(|| {
+                "too long: grantsCarry validUntil must be at most 24 hours after validFrom".into()
+            }),
+    );
+    let unexpired = GrantRule::from_result(
+        (clause.valid_until.with_timezone(&Utc) > now)
+            .then(|| format!("validUntil={}", clause.valid_until.to_rfc3339()))
+            .ok_or_else(|| "expired: grantsCarry validUntil is not in the future".into()),
+    );
+    Ok(GrantValidation {
+        signer,
+        payload,
+        shared_refs,
+        standing,
+        validity,
+        unexpired,
+    })
+}
+
+/// Mirror of Brit's `validate_grants_carry` because epr-cli deliberately does not depend on the
+/// Brit submodule crate. Keep the closed payload contract byte-for-byte aligned with that source.
+fn validate_brit_payload(clause: &GrantClause) -> CovResult<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct GrantsCarryPayload {
+        runner: String,
+        projects: Vec<String>,
+        refs: Vec<String>,
+    }
+
+    if !clause.payload.is_object() {
+        return Err("invalid grantsCarry payload: expected an object".into());
+    }
+    let payload: GrantsCarryPayload = serde_json::from_value(clause.payload.clone())
+        .map_err(|error| format!("invalid grantsCarry payload: {error}"))?;
+    if did_bridge::codec::did_key_to_core32(&payload.runner).is_err() {
+        return Err(
+            "invalid grantsCarry payload: runner must be an Ed25519 did:key:z with 32 key bytes"
+                .into(),
+        );
+    }
+    for (field, entries) in [("projects", &payload.projects), ("refs", &payload.refs)] {
+        if entries.is_empty()
+            || entries
+                .iter()
+                .any(|entry| entry.is_empty() || entry.contains(char::is_whitespace))
+        {
+            return Err(format!(
+                "invalid grantsCarry payload: {field} must have at least one non-empty, whitespace-free entry"
+            ));
+        }
+    }
+    if payload.projects != ["*"] && payload.projects.iter().any(|project| project.contains('*')) {
+        return Err(
+            "invalid grantsCarry payload: projects may contain '*' only as the sole entry".into(),
+        );
+    }
+    for pattern in &payload.refs {
+        if pattern.starts_with("refs/") {
+            return Err("invalid grantsCarry payload: refs must omit the refs/ prefix".into());
+        }
+        if pattern.contains(['?', '[', ']', '{', '}', '\\']) {
+            return Err(
+                "invalid grantsCarry payload: refs may use only '*' as a glob metacharacter".into(),
+            );
+        }
+    }
+    Ok("payload matches Brit grantsCarry shape".into())
 }
 
 /// Whether any verified revocation clause on this device names `cid`.

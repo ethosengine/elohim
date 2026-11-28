@@ -410,9 +410,9 @@ pub fn covenant_scope(id: &str) -> Result<(String, Option<Store>)> {
 /// existence and device identity without applying [`Store::require_live`], and preserves the
 /// recording runtime after berth no longer lists the ended session.
 pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>> {
-    if !envelope::is_envelope_id(id) {
+    let Some(id) = covenant_envelope_id(id) else {
         return Ok(None);
-    }
+    };
     let key_path = home()?;
     if !key_path
         .parent()
@@ -428,6 +428,20 @@ pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>
         .read(id)
         .map_err(err)?
         .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
+}
+
+/// The envelope id behind a covenant namespace. Successor generations store clauses under
+/// `<id>/generations/N`, while the durable envelope remains keyed by `<id>`.
+pub(crate) fn covenant_envelope_id(scope: &str) -> Option<&str> {
+    if envelope::is_envelope_id(scope) {
+        return Some(scope);
+    }
+    let (id, generation) = scope.rsplit_once("/generations/")?;
+    (envelope::is_envelope_id(id)
+        && generation
+            .parse::<u32>()
+            .is_ok_and(|generation| generation >= 2))
+    .then_some(id)
 }
 
 /// Resolve once, validate that destination, and retain it for the facet writer.
@@ -1099,6 +1113,17 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::ffi::OsString;
+
+    #[test]
+    fn successor_covenant_scope_resolves_to_its_envelope() {
+        assert_eq!(covenant_envelope_id("session-a"), Some("session-a"));
+        assert_eq!(
+            covenant_envelope_id("session-a/generations/2"),
+            Some("session-a")
+        );
+        assert_eq!(covenant_envelope_id("session-a/generations/1"), None);
+        assert_eq!(covenant_envelope_id("session-a/generations/nope"), None);
+    }
 
     fn env(pairs: &[(&str, &Path)]) -> impl Fn(&str) -> Option<OsString> {
         let map: HashMap<String, OsString> = pairs

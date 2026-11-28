@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{actor, device_key, flow::memory, git};
 
-mod grant;
+pub(crate) mod grant;
 
 pub(crate) use grant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
 
@@ -187,14 +187,14 @@ impl Brit {
         })
     }
 
-    fn output(&self, args: &[&str]) -> CovResult<Output> {
+    fn output(&self, subcommand: &str, args: &[&str]) -> CovResult<Output> {
         // brit runs git itself, so it gets the device's declared trust as config variables, and
         // never a hook's GIT_DIR pointing it at another repository than `--repo`.
         let mut command = Command::new(&self.bin);
         command
             .arg("--repo")
             .arg(&self.repo)
-            .arg("covenant")
+            .arg(subcommand)
             .args(args);
         for key in crate::process::GIT_LOCATION_ENV {
             command.env_remove(key);
@@ -206,7 +206,7 @@ impl Brit {
     }
 
     fn call(&self, args: &[&str]) -> CovResult<Value> {
-        let output = self.output(args)?;
+        let output = self.output("covenant", args)?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let first = stderr.lines().next().unwrap_or("").trim();
@@ -226,7 +226,7 @@ impl Brit {
     }
 
     fn strict_call(&self, args: &[&str]) -> CovResult<Value> {
-        let output = self.output(args)?;
+        let output = self.output("covenant", args)?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
@@ -281,6 +281,29 @@ impl Brit {
         Clause::parse(&self.call(&["show", "--cid", cid, "--output-json"])?)
     }
 
+    /// Brit's own read-only projection of `<git-common-dir>/brit/agent-key`.
+    fn repository_signer(&self) -> CovResult<Option<String>> {
+        let output = self.output("signer", &["--json"])?;
+        if !output.status.success() {
+            return Err(format!(
+                "brit-build-ref signer failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+            ));
+        }
+        let value: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("brit-build-ref signer output is not JSON: {e}"))?;
+        match value.get("agentId") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(agent)) => Ok(Some(agent.clone())),
+            Some(_) => Err("brit-build-ref signer agentId is not a string".into()),
+        }
+    }
+
     fn put(&self, put: &Put) -> CovResult<Value> {
         let payload = put.payload.to_string();
         let mut args = vec![
@@ -326,6 +349,7 @@ struct Clause {
     payload: Value,
     valid_from: DateTime<FixedOffset>,
     valid_until: Option<DateTime<FixedOffset>>,
+    agent_id: String,
 }
 
 impl Clause {
@@ -357,6 +381,7 @@ impl Clause {
             payload: clause.get("payload").cloned().unwrap_or(Value::Null),
             valid_from: time("validFrom")?,
             valid_until,
+            agent_id: text(clause, "agentId")?,
         })
     }
 
@@ -1123,8 +1148,8 @@ fn record(root: &Path, session: &str, facet_session: &str, args: &Args) -> CovRe
                 json!({ "purpose": purpose, "writeSet": args.write_set })
             }
             VARIES => varies_payload(root, args)?,
-            REVOKES => revokes_payload(&covenant, &party, args)?,
-            GRANTS => grant::payload(root, session, &brit, &party, &quote, args)?,
+            REVOKES => revokes_payload(&covenant, &brit, &party, args)?,
+            GRANTS => grant::payload(root, session, facet_session, &brit, &party, &quote, args)?,
             _ => unreachable!("the closed kind list was matched above"),
         }
     };
@@ -1151,18 +1176,30 @@ fn record(root: &Path, session: &str, facet_session: &str, args: &Args) -> CovRe
     }))
 }
 
-fn revokes_payload(covenant: &Covenant, party: &str, args: &Args) -> CovResult<Value> {
+fn revokes_payload(covenant: &Covenant, brit: &Brit, party: &str, args: &Args) -> CovResult<Value> {
     let target = args
         .revokes
         .as_deref()
         .ok_or("revokesClause needs --revokes CID")?;
-    let index = covenant
+    let local = covenant
         .position(target)
-        .ok_or_else(|| format!("clause {target} is not in this session"))?;
-    if covenant.clauses[index].party != party {
+        .map(|index| &covenant.clauses[index]);
+    let cross_session_grants;
+    let clause = if let Some(clause) = local {
+        clause
+    } else {
+        cross_session_grants = brit.list_kind(GRANTS)?;
+        cross_session_grants
+            .iter()
+            .find(|clause| clause.cid == target)
+            .ok_or_else(|| {
+                format!("clause {target} is not in this session or a grantsCarry clause")
+            })?
+    };
+    if clause.party != party {
         return Err(format!(
             "clause {target} belongs to {}, not {party}; only its own party revokes a clause",
-            covenant.clauses[index].party
+            clause.party
         ));
     }
     Ok(json!({ "revokes": target }))
