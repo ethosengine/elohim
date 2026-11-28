@@ -261,7 +261,7 @@ this for now ("quoted words suffice, because as long as the words are traceable.
 acconutability.. back to my own act"; the residual "Acceptable, bounded"; "go with option 2 then"). Station
 F4-portal-consent removes it.
 
-**Who audits the grant, and when.** The verifier is one read, `epr flow carry verify-grant <cid>` (slice 1, not built), run (1) by the
+**Who audits the grant, and when.** The verifier is one read, `epr flow carry verify-grant <cid>` (slice 1a, built; its void in 1b), run (1) by the
 answering session before it acknowledges the first claim under a grant (the carrier's claim note names the
 grant's CID, so a grant the session has not verified is how it learns of a new one) and (2) by the lander before
 it reuses a carried verdict.
@@ -269,8 +269,52 @@ On the recording device it checks that the clause exists in the covenant notes, 
 names a session that has an envelope on this device and was moored here as `claude-code` (the most the
 device records, and a declaration; nothing records "main conversation"), and matches the Commitment (runner, coverage, expiry); a
 lander elsewhere checks the `Cite` event's signature, the recording device's standing for the steward, the expiry
-and the coverage. A grant that fails is carried under by nobody: the verifier emits `carry-grant-unverified@1`
-naming the session that recorded it, captures feedback naming the steward, and voids the grant with a revocation.
+and the coverage. A grant that fails is carried under by nobody.
+
+What it checks, as built (slice 1a, with its review's fixes): 22 named checks in a fixed order, each with a
+result, a detail and a basis (`content` or `unreadable`); plain output is `verified`, `orphan` or `failed: <first
+failing check>`, and the exit is 0 only for `verified`. Among them: the clause's signer must be this repository's
+brit key (brit verifies a signature against the key the record itself names and leaves "which agent signed" to its
+reader); one validator over the signed clause body (brit's closed payload shape, no ref matching `dev` or `main`,
+the party's standing, at most 24 hours after `validFrom`, unexpired) runs at record time, on repair and here; no
+`revokesClause` names the clause; and no void names the Commitment. What the signer check does not close: the key
+file is readable by any process of the same user, so this raises the bar against a planted clause and does not
+remove it.
+
+What its callers must do (slices 2b and 3): call `verify-grant` with a brit path they resolve themselves and a
+cleaned environment, since `verify-grant` takes brit from `BRIT_BUILD_REF_BIN` or `PATH` like `covenant show`; and
+re-check a revocation or void recorded after their verification and before a carry starts, which is theirs to
+catch. Slice 3's matcher for a miss's branch must be the same exact-byte `glob_matches` the record-time check uses.
+
+What "standing" means here: the recording session's claimed human if it has one, else the device's roster-bound
+standing; so check 21 passes for any human the recording session claimed, not only the steward of record.
+
+A cheap denial, stated: one unverifiable covenant note of any kind under `refs/notes/brit/covenant/` fails brit's
+strict listing, which blocks every grant record, every cross-session revocation and every verification on that
+device. It fails closed.
+
+**The void (slice 1b), not a revocation.** A verifier revoked nothing, so it writes no clause in the steward's name
+(this replaces the earlier wording "voids the grant with a revocation"). A void is the grant's own record: a second
+`grant` Cite on the Commitment carrying `env:void=<first failing check>` and `env:voided_by=<verifying session>`,
+written only by `verify-grant <cid> --void-on-failure --session <S>`, and only when the first failing check's
+basis is content. With it the verifier records one `carry-grant-unverified@1` observation naming that check and the
+clause's recording session, and captures one feedback item to the clause's party with the clause in its detail.
+Three rules, agreed with the integrator:
+
+- Any void fails the grant, wherever it came from: the check counts every `grant` Cite carrying `env:void`, written
+  here or folded from a sibling. So any process of the same user, or any sibling whose void crosses, can void a good
+  grant. That is a denial, never a grant; he grants again with new words.
+- A void is final: nothing removes or supersedes one, and repairing the fault that caused it does not restore the
+  grant.
+- A verifier that cannot read voids nothing: brit missing, a signer read error, a clause brit reports unverifiable
+  or held, an unreadable flow log, device key, envelope store or actor log each fail the verification and write
+  nothing. Nor does a grant's lawful end: an expired grant, or one its party revoked, fails and writes no void, no
+  observation and no breach feedback.
+
+An older epr reading a flow log that holds a `grant` Cite decodes it as an ordinary event and ignores the kind it
+does not know in its intent, carry, misses and landing projections; an older peer fold counts an offered `grant`
+event as refused and goes on with the batch. A test pins that a grant Cite leaves the carry and misses answers
+unchanged.
 
 **Station F4-portal-consent (the upgrade, its own work).** A grant is then witnessed by his approval in the
 consent portal (`crates/consent-grant`'s ceremony), which needs, per the integrator's sixth read: a presence factor
@@ -582,7 +626,9 @@ Each slice is its own commit. What each needs first, and what it costs to land:
    fails closed. Built in two parts: **1a**, `covenant record --kind grantsCarry` with bound 0's checks, the
    Commitment and its orphan repair, and a read-only `carry verify-grant`; **1b**, the signed `Cite` of kind
    `grant` (with `KINDS` and the policy's `berth.channel.crosses` entry), the attribution case, and verify-grant's
-   void, measure and feedback. Status: 1a in progress. Rolls nothing.
+   void, measure and feedback. Status: 1a read and cleared, landing after the Edge roll of 2026-11-28; 1b built and
+handed over for its read. Selects the eprfs and orchestrator gates (epr-cli, the policy's crossing list); rolls
+nothing.
 2. **The lander.** **2a**, the lander's intent and the carrier's yields: LANDED in 59725bf2c. **2b**, the lander's
    grant check: the lander calls `verify-grant` before reusing a carried verdict, in the lander's reuse code that
    the integrator owns (`gate-carry.mjs`). Needs slice 1. Status: not built; the integrator's change.
