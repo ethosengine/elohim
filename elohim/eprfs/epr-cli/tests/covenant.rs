@@ -1402,27 +1402,106 @@ fn verify_grant_refuses_a_non_cid_words_slot_before_brit() {
 }
 
 #[test]
+fn a_grant_recorded_under_one_signer_fails_verification_under_another() {
+    // N1: the signer comparison exercised everywhere (CI has no real brit). The stub signs the
+    // clause with COVENANT_STUB_AGENT_ID at put time and answers `signer --json` with it at verify
+    // time; give the two different values.
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let recorded = f.json(
+        "record",
+        &[
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "signer words",
+            "--valid-until",
+            &until,
+            "--project",
+            "eprfs",
+            "--ref",
+            "self/*",
+        ],
+    );
+    let commitment = recorded["commitment"].as_str().unwrap().to_string();
+    // The carrier audit also needs the recording session's envelope on this device; supply it
+    // after recording, as the real-brit test does.
+    f.bind_envelope(SESSION, MATTHEW);
+    let root = f.root().to_str().unwrap().to_string();
+    let same = f
+        .flow_cmd(&["carry", "verify-grant", &commitment, "--root", &root])
+        .output()
+        .expect("epr flow runs");
+    assert!(
+        same.status.success(),
+        "the recording signer verifies: {}",
+        String::from_utf8_lossy(&same.stdout)
+    );
+    let other = f
+        .flow_cmd(&[
+            "carry",
+            "verify-grant",
+            &commitment,
+            "--root",
+            &root,
+            "--json",
+        ])
+        .env("COVENANT_STUB_AGENT_ID", "22".repeat(32))
+        .output()
+        .expect("epr flow runs");
+    assert_eq!(
+        other.status.code(),
+        Some(1),
+        "a different repository signer fails verification"
+    );
+    let report: Value = serde_json::from_slice(&other.stdout).unwrap();
+    let signer = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check"] == "clause is signed by this device's brit key")
+        .expect("the signer check is reported");
+    assert_eq!(signer["passed"], false, "{report}");
+}
+
+#[test]
 fn real_brit_grant_requires_this_repositories_signing_key() {
+    // A skip must be seen: libtest captures eprintln!, so write to the stderr handle itself.
+    let skip = |why: String| {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIP real_brit_grant_requires_this_repositories_signing_key: {why}"
+        );
+    };
     let Some(brit) = brit_build_ref() else {
-        eprintln!("SKIP: no real brit-build-ref on BRIT_BUILD_REF_BIN or PATH");
+        skip("no real brit-build-ref on BRIT_BUILD_REF_BIN or PATH".into());
         return;
     };
     // grantsCarry needs brit 0.3.13's cross-session `covenant list --kind`. A device whose installed
     // brit predates it cannot record a grant at all; say so instead of failing on brit's usage error.
-    let help = std::process::Command::new(&brit)
+    // A brit that cannot even start is a failure, not a skip.
+    let out = std::process::Command::new(&brit)
         .args(["covenant", "list", "--help"])
         .output()
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr)
-        })
-        .unwrap_or_default();
+        .unwrap_or_else(|error| {
+            panic!(
+                "the found brit-build-ref {} does not start: {error}",
+                brit.display()
+            )
+        });
+    let help =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     if !help.contains("--kind") {
-        eprintln!(
-            "SKIP: {} predates brit 0.3.13 (no `covenant list --kind`), so this test did not run; \
+        skip(format!(
+            "{} predates brit 0.3.13 (no `covenant list --kind`), so this test did not run; \
              set BRIT_BUILD_REF_BIN to a build of the pinned elohim/brit, or let this device follow its brit pin",
             brit.display()
-        );
+        ));
         return;
     }
     let f = Fixture::new();

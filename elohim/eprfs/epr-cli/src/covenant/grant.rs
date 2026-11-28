@@ -213,7 +213,14 @@ pub(super) fn payload(
 pub(super) fn recorded(root: &Path, stored: &Value) -> CovResult<Value> {
     let clause = GrantClause::try_from(Clause::parse(stored)?)?;
     let brit = Brit::resolve(root, &clause.session)?;
-    validate_grant_clause(root, &brit, &clause, Utc::now())?.require()?;
+    validate_grant_clause(root, &brit, &clause, Utc::now())?
+        .require()
+        .map_err(|error| {
+            format!(
+                "stored grantsCarry clause {} failed its after-record check, so it has no Commitment: {error}",
+                clause.cid
+            )
+        })?;
     let commitment = flow::carry::grant::write_commitment_once(root, &clause).map_err(|error| {
         format!(
             "stored grantsCarry clause {} but its Commitment write failed: {error}",
