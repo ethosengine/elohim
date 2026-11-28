@@ -48,7 +48,6 @@
     "cite": [
       {
         "path": "elohim/epr-rea/src/feedback_store.rs",
-        "line": 239,
         "quote": "|| recovered.source.producer != original.source.producer"
       }
     ]
@@ -255,27 +254,22 @@
     "cite": [
       {
         "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-        "line": 406,
         "quote": "if old.cid == entry.cid {\n            return Ok(old.cid);\n        }"
       },
       {
         "path": "elohim/epr-rea/src/feedback_store.rs",
-        "line": 195,
         "quote": "if occurrences.is_empty() || author.is_empty() || summary.is_empty() {"
       },
       {
         "path": "elohim/epr-rea/src/feedback_store/retention.rs",
-        "line": 81,
         "quote": "} else if !flow_refs.contains(&cid) {"
       },
       {
         "path": "elohim/epr-rea/src/feedback_store/retention.rs",
-        "line": 102,
         "quote": "|| unknown.contains(i)"
       },
       {
         "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-        "line": 589,
         "section": "7",
         "quote": "That holds only while no record of the group names an address the store does not hold (section 5.2)."
       }

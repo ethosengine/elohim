@@ -7,7 +7,7 @@ import { expand, write } from './feedback-store-lives-form.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const directory = 'genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11';
 const load = name => JSON.parse(readFileSync(resolve(root, directory, name), 'utf8'));
-// lives.json is kept in a short form that is not meant to be read by eye. To read one life written
+// lives.json stores explicit changes between steps for review. To read one life written
 // out in full:  node genesis/orchestrator/feedback-store-lives-form.mjs show <life name>
 // After adding or changing a life:  node genesis/orchestrator/feedback-store-lives-form.mjs write
 const lives = expand(load('lives.json')), undecided = load('undecided.json'), cases = load('cases.json');
@@ -319,7 +319,7 @@ function replay(life, fault = null) {
 }
 for (const life of lives) test(`store life: ${life.name}`, () => replay(life));
 // A cite is pinned by its quoted words, not by its line: a line that only moved is not a change
-// of behaviour, and a quote that is gone is one somebody must look at. `line` is where it was.
+// of behaviour, and a quote that is gone is one somebody must look at. Line numbers are derived from the current source.
 const text = path => readFileSync(resolve(root, path), 'utf8');
 const SPEC = 'genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md';
 test('every cite quotes words its source still holds, and every row of the decay table is cited', () => {
@@ -328,13 +328,13 @@ test('every cite quotes words its source still holds, and every row of the decay
     assert.ok(c.quote.length > 0);
     const source = text(c.path);
     // Where the words are found now, as line numbers, so a quote that has gained a second
-    // occurrence names both places and one that is gone says where it was.
+    // occurrence names both places and one that is gone says so.
     const found = [];
     for (let at = source.indexOf(c.quote); at >= 0; at = source.indexOf(c.quote, at + 1))
       found.push(source.slice(0, at).split('\n').length);
     assert.equal(found.length, 1, found.length
-      ? `${c.path}: quote occurs ${found.length} times, at lines ${found.join(' and ')} (cited at line ${c.line}): ${c.quote}`
-      : `${c.path}: quote is gone (was line ${c.line}): ${c.quote}`);
+      ? `${c.path}: quote occurs ${found.length} times, at lines ${found.join(' and ')}: ${c.quote}`
+      : `${c.path}: quote is gone: ${c.quote}`);
   };
   for (const life of lives) for (const step of life.steps) {
     assert.ok(['code', 'spec', 'designer'].includes(step.by));
