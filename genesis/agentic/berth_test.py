@@ -873,6 +873,177 @@ class FakeObservation:
         return True
 
 
+class GrantHolderTest(unittest.TestCase):
+    CID = "b" + "a" * 39
+    OTHER_CID = "b" + "c" * 39
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.clock = [1000.0]
+        self.alive = {10: True, 20: True}
+        self.starts = {10: 100, 20: 200}
+        self.berth = Berth(self.directory.name, now=lambda: self.clock[0],
+                           obs=FakeObservation(), policy_path=MISSING_POLICY)
+        self.berth.pid_alive = lambda pid: self.alive.get(pid, False)
+        self.berth.pid_start = lambda pid: self.starts.get(pid)
+
+    def cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(_NS["_main"].__globals__, {"Berth": lambda **_kw: self.berth}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = _NS["_main"](["berth", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def claim(self, cid=None, pid=10, ttl=60, note=None):
+        return self.berth.claim_grant("cargo", cid or self.CID, pid, ttl, note=note)
+
+    def test_a_pid_whose_start_time_is_unreadable_is_refused(self):
+        self.alive[30] = True  # alive, but no start time recorded
+        with self.assertRaisesRegex(BerthUsage, "start time is unreadable"):
+            self.claim(pid=30)
+        self.assertIsNone(self.berth.who("cargo"))
+
+    def test_claim_renew_and_live_holder_refusals(self):
+        ok, first, reason = self.claim(note="carrier")
+        self.assertTrue(ok, reason)
+        self.assertEqual(first, {
+            "resource": "cargo", "holder": f"grant:{self.CID}", "since": 1000.0,
+            "claimed_at": 1000.0, "note": "carrier", "ttl_s": 60, "class": "verify",
+            "action": "use", "kind": "grant", "commitment": self.CID, "pid": 10,
+            "pid_start": 100,
+        })
+        self.clock[0] += 10
+        ok, renewed, reason = self.claim(ttl=90)
+        self.assertTrue(ok, reason)
+        self.assertEqual((reason, renewed["claimed_at"], renewed["since"], renewed["ttl_s"]),
+                         ("renewed", 1000.0, 1010.0, 90))
+        ok, held, reason = self.claim(self.OTHER_CID, pid=20)
+        self.assertFalse(ok)
+        self.assertEqual(held["holder"], f"grant:{self.CID}")
+        self.assertIn(f"held by grant:{self.CID}", reason)
+        self.berth.moor("session-holder")
+        ok, held, reason = self.berth.claim("cargo", "session-holder", ttl_s=60)
+        self.assertFalse(ok)
+        self.assertEqual(held["kind"], "grant")
+        self.assertIn(f"held by grant:{self.CID}", reason)
+
+    def test_same_commitment_with_a_different_pid_is_a_different_holder(self):
+        self.assertTrue(self.claim()[0])
+        ok, _, reason = self.claim(pid=20)
+        self.assertFalse(ok)
+        self.assertIn(f"held by grant:{self.CID}", reason)
+
+    def test_cli_claim_and_renew_skip_session_resolution_and_the_envelope_guard(self):
+        with mock.patch.object(self.berth, "_envelope_guard",
+                               side_effect=AssertionError("grant consulted a session envelope")):
+            first = self.cli("claim", "cargo", "--grant", self.CID,
+                             "--pid", "10", "--ttl", "60")
+            self.clock[0] += 5
+            second = self.cli("claim", "cargo", "--grant", self.CID,
+                              "--pid", "10", "--ttl", "90")
+        self.assertEqual((first[0], second[0]), (0, 0))
+        self.assertIn("claimed by grant:", first[1])
+        self.assertIn("renewed by grant:", second[1])
+
+    def test_every_grant_usage_refusal_exits_two_with_a_reason(self):
+        cases = [
+            (["claim", "mesh", "--grant", self.CID, "--pid", "10", "--ttl", "60"], "only exactly cargo"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "10", "--ttl", "60",
+              "--session", "also"], "mutually exclusive"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "10"], "usage:"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "10", "--ttl", "0"], "positive integer"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "10", "--ttl", "no"], "positive integer"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "10", "--ttl", "86401"], "86400"),
+            (["claim", "cargo", "--grant", self.CID, "--ttl", "60"], "usage:"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "0", "--ttl", "60"], "positive integer"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "no", "--ttl", "60"], "positive integer"),
+            (["claim", "cargo", "--grant", self.CID, "--pid", "30", "--ttl", "60"], "not a live process"),
+            (["claim", "cargo", "--grant", "bshort", "--pid", "10", "--ttl", "60"], "plausible"),
+            (["claim", "cargo", "--grant", "b" + "A" * 39, "--pid", "10", "--ttl", "60"], "plausible"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                code, _, err = self.cli(*args)
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
+        self.berth.steward_names.add("cargo")
+        code, _, err = self.cli("claim", "cargo", "--grant", self.CID,
+                                "--pid", "10", "--ttl", "60")
+        self.assertEqual(code, 2)
+        self.assertIn("steward-scoped", err)
+
+    def test_liveness_requires_the_same_live_pid_incarnation(self):
+        self.assertTrue(self.claim()[0])
+        lease = self.berth.raw_lease("cargo")
+        self.assertTrue(self.berth.holder_is_live(lease))
+        self.alive[10] = False
+        self.assertFalse(self.berth.holder_is_live(lease))
+        self.alive[10] = True
+        self.starts[10] = 101
+        self.assertFalse(self.berth.holder_is_live(lease))
+
+    def test_reap_keeps_a_live_grant_and_removes_a_dead_one(self):
+        self.berth.capacities["cargo"] = 2
+        self.assertTrue(self.claim()[0])
+        self.assertTrue(self.claim(self.OTHER_CID, pid=20)[0])
+        self.alive[20] = False
+        removed = self.berth.reap()
+        self.assertEqual(removed["leases"], [{"resource": "cargo", "holder": f"grant:{self.OTHER_CID}"}])
+        [kept] = self.berth.who("cargo")
+        self.assertEqual(kept["commitment"], self.CID)
+        self.assertEqual(self.berth.reap(), {"moorings": [], "leases": []})
+
+    def test_release_requires_the_exact_commitment_and_pid(self):
+        self.assertTrue(self.claim()[0])
+        self.assertFalse(self.berth.release_grant("cargo", self.CID, 20))
+        self.assertFalse(self.berth.release_grant("cargo", self.OTHER_CID, 10))
+        self.assertIsNotNone(self.berth.who("cargo"))
+        code, _, err = self.cli("release", "cargo", "--grant", self.CID, "--pid", "20")
+        self.assertEqual(code, 2)
+        self.assertIn("exact grant and pid", err)
+        self.assertTrue(self.berth.release_grant("cargo", self.CID, 10))
+        self.assertIsNone(self.berth.who("cargo"))
+
+    def test_who_status_text_and_ledger_render_the_grant(self):
+        self.assertTrue(self.claim()[0])
+        holder = self.berth.who("cargo")
+        self.assertEqual((holder["kind"], holder["commitment"], holder["pid"]),
+                         ("grant", self.CID, 10))
+        # status --json stays presence only: it never reads leases.
+        self.assertNotIn("leases", _NS["status_json"](self.berth, no_peer=True))
+        with mock.patch.dict(render_status.__globals__, {"_guard_state": lambda _name: None}):
+            text = render_status(self.berth)
+        short = f"grant:{self.CID[:12]}… pid 10"
+        self.assertIn(short, text)
+        self.assertIn(short, _NS["_fmt_ledger"](self.berth.ledger(10)[-1]))
+
+    def test_session_lease_storage_shape_remains_byte_exact(self):
+        self.berth.moor("dev")
+        self.assertTrue(self.berth.claim("cargo", "dev", ttl_s=60)[0])
+        expected = {"cargo": {"resource": "cargo", "holder": "dev", "since": 1000.0,
+                              "claimed_at": 1000.0, "note": None, "ttl_s": 60,
+                              "class": "verify", "action": "use"}}
+        self.assertEqual(Path(self.berth.leases_path).read_bytes(),
+                         json.dumps(expected, indent=1, sort_keys=True).encode())
+
+    def test_capabilities_text_and_json_are_sorted_and_store_free(self):
+        missing = Path(self.directory.name) / "missing"
+        self.berth = Berth(str(missing), read_only=True, policy_path=MISSING_POLICY)
+        code, out, err = self.cli("capabilities", "--json")
+        self.assertEqual((code, err), (0, ""))
+        value = json.loads(out)
+        self.assertEqual(value["holder_kinds"], ["grant", "session"])
+        self.assertEqual(value["verbs"], sorted(value["verbs"]))
+        self.assertIn("acked", value["verbs"])
+        self.assertIn("claim-grant", value["verbs"])
+        code, out, err = self.cli("capabilities")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertTrue(out.startswith("holder_kinds: grant session\nverbs: "))
+        self.assertFalse(missing.exists())
+
+
 class TestRunnerNeverFoldsIntoThisCheckoutTest(unittest.TestCase):
     """Under the test runner a berth with the real emitter (none injected) refuses to fold into the
     checkout it lives in, so a suite run never grows this checkout's flow store; a scratch store
@@ -1719,9 +1890,9 @@ class BerthInboxTest(unittest.TestCase):
         self.berth.channel_root = str(self.checkout)
         self.berth.moor(self.SESSION)
 
-    def folded(self, cid, at, *, sender=None, to=None, text="hello", via=DEVICE_A):
+    def folded(self, cid, at, *, sender=None, to=None, text="hello", via=DEVICE_A, dseq=1):
         tags = ["run:observation", ".", "reason:note", "measure:dev-berth-events@1",
-                f"env:at={at}", "env:dseq=1", "env:kind=note",
+                f"env:at={at}", f"env:dseq={dseq}", "env:kind=note",
                 f"env:session={sender or self.SENDER}", f"env:text={text}"]
         if to is not None:
             tags.append(f"env:to={to}")
@@ -1842,7 +2013,7 @@ class BerthInboxTest(unittest.TestCase):
     def run_main(self, *args):
         main = _NS["main"]
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.dict(main.__globals__, {"Berth": lambda: self.berth}), \
+        with mock.patch.dict(main.__globals__, {"Berth": lambda **_kw: self.berth}), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = main(["berth", *args])
         return rc, out.getvalue(), err.getvalue()
@@ -1865,6 +2036,54 @@ class BerthInboxTest(unittest.TestCase):
         self.assertEqual([n["cid"] for n in self.berth.reader_inbox(self.SESSION, "agent-1")], ["r-1"])
         # The session's seen offset is untouched: `berth inbox` still shows the note.
         self.assertEqual([n["cid"] for n in self.berth.inbox(self.SESSION)], ["r-1"])
+
+    def test_acked_is_one_before_delivery_and_while_a_claim_is_only_pending(self):
+        self.append(self.folded("local-10", 1001, to=self.SESSION, via=None, dseq=10))
+        self.berth._scan_inbox()
+        before = {str(path): (path.read_bytes(), path.stat().st_mtime_ns)
+                  for path in Path(self.berth.dir).rglob("*") if path.is_file()}
+        rc, out, err = self.run_main("acked", "--session", self.SESSION, "--note", "10")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertIn("not acknowledged", out)
+        after = {str(path): (path.read_bytes(), path.stat().st_mtime_ns)
+                 for path in Path(self.berth.dir).rglob("*") if path.is_file()}
+        self.assertEqual(after, before, "acked is a pure read")
+        pending = self.claim()
+        self.assertIsNotNone(pending["claim"])
+        rc, _, err = self.run_main("acked", "--session", self.SESSION, "--note", "10")
+        self.assertEqual((rc, err), (1, ""), "pending.end is not a committed reader offset")
+        self.assertEqual(self.ack(pending), 0)
+        rc, out, err = self.run_main("acked", "--session", self.SESSION, "--note", "10")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("reader main", out)
+
+    def test_acked_is_zero_after_plain_inbox_marks_the_note_seen(self):
+        self.append(self.folded("local-11", 1001, to=self.SESSION, via=None, dseq=11))
+        self.assertEqual([note["cid"] for note in self.berth.inbox(self.SESSION)], ["local-11"])
+        rc, out, err = self.run_main("acked", "--session", self.SESSION, "--note", "11")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("session inbox", out)
+
+    def test_acked_refuses_unknown_wrong_recipient_sender_gate_live_and_duplicate(self):
+        gate = json.dumps({"kind": "gate-red@1", "run": "r-abc", "device": DEVICE_A,
+                           "ref": None, "gate": "storage", "class": "test", "fingerprint": None,
+                           "step": "test", "ordinal": 1, "atS": 40,
+                           "continuing": {"remaining": 0, "total_s": 40}})
+        self.append(
+            self.folded("wrong", 1001, to="another-session", via=None, dseq=12),
+            self.folded("self", 1002, sender=self.SESSION, to=self.SESSION, via=None, dseq=13),
+            self.folded("gate", 1003, to=self.SESSION, text=gate, via=None, dseq=14),
+            self.folded("dup-a", 1004, to=self.SESSION, via=None, dseq=15),
+            self.folded("dup-b", 1005, to=self.SESSION, via=None, dseq=15),
+        )
+        self.berth._scan_inbox()
+        for dseq, message in [(999, "no note"), (12, "not addressed"), (13, "sent by"),
+                              (14, "gate-live"), (15, "ambiguous")]:
+            with self.subTest(dseq=dseq):
+                rc, out, err = self.run_main("acked", "--session", self.SESSION,
+                                             "--note", str(dseq))
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn(message, err)
 
     def test_a_reader_skips_notes_the_session_already_read(self):
         self.append(self.folded("read-1", 1001, to=self.SESSION))
