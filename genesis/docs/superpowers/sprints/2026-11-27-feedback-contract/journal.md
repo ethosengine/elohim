@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e4758d264b9729bd | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:56278a20e927077d | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -862,3 +862,24 @@ rule. It also says which lives are performed on the real store and which are sho
 model only: every compaction and every retirement is the model's alone, because no command
 compacts or retires yet. The stations plan's FC-11 State sets the Verify line's items beside
 their answers and leaves the station unmarked until someone who did not write this reads it.
+
+### 2026-11-28, FC-11's Verify is read as met, with two limits
+
+The integrating session's reader, which did not write the station, read the committed files and
+went through FC-11's Verify line item by item, twice finding the last item unmet. The first
+time, one row of section 7's new table cited a life that showed less than the row said, and one
+statement of the section had no life and was not listed as unshown. The second time, one
+decided statement still had no life: that a record a commitment is tied to holds its whole unit
+from compaction. The designing session had narrowed the row sooner than change a life for a
+table's sake; the reader's answer was that here the life was the gap, and it was right. The life
+gained one step, a covered failure beside the tied record, and the reader then showed the step
+proves something: the same life with the commitment link taken out compacts both failures into
+one aggregate, so only the tie holds the covered one.
+
+The reading then called the Verify line satisfied, with two limits that the station's State
+line now carries: eleven of the spec's 41 cases are classed as outside the store, a class the
+Verify line does not name; and the judge's lives pass with no existing life or reading changed,
+but one life was added and one line of the judge's model was changed. The designing session
+marked the station on that reading. The mark says the station's own checks are answered. It is
+not the steward's acceptance of the model or of the two rules its author decided, and the State
+line says what stays open.
