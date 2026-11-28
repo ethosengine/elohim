@@ -1241,7 +1241,15 @@ fn note_with_claim_guard_with_runner(
         // REFERS TO one. `Produce` would make notes count as output in every fold, and `Dismiss`
         // already means regression on the a2o verdict path.
         action: ReaVerb::Cite,
-        provider: AgentRef(attribution.provider(&author)),
+        // A sessionless machine act names no commit author anywhere, not even as provider: its
+        // provider is the steward slot's human (the device's standing), else the runner itself.
+        provider: AgentRef(match runner {
+            Some(runner) => attribution
+                .steward
+                .clone()
+                .unwrap_or_else(|| runner.to_string()),
+            None => attribution.provider(&author),
+        }),
         receiver: super::repository_agent(root)?,
         resource,
         quantity: Magnitude::Count {

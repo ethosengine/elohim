@@ -1593,7 +1593,17 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
             &format!("runner={}", f.did),
         ]
     );
-    assert_eq!(voids[0].provider.0, "author@example.test");
+    // The fixture's device has no roster-bound standing, so the steward slot is the collective's
+    // declared steward; either way it is never the git author.
+    assert_eq!(
+        voids[0].provider.0, "repo:ethosengine/elohim",
+        "a void's provider is the steward slot, never the git author"
+    );
+    assert!(
+        !format!("{:?}", voids[0]).contains("author@example.test"),
+        "no commit author rides the crossing void: {:?}",
+        voids[0]
+    );
     assert!(voids[0]
         .classified_as
         .iter()
@@ -1632,7 +1642,10 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
             .iter()
             .any(|actual| actual == slot));
     }
-    assert_eq!(observations[0].provider.0, "author@example.test");
+    assert_eq!(
+        observations[0].provider.0, "repo:ethosengine/elohim",
+        "the observation's provider is the steward slot, never the git author"
+    );
     assert!(observations[0]
         .classified_as
         .iter()
@@ -1801,6 +1814,61 @@ fn verify_grant_void_refuses_a_made_up_verifying_session() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("session-envelope-absent"));
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+}
+
+#[test]
+fn verify_grant_void_refuses_a_live_envelope_whose_session_has_no_actor_claim() {
+    let (f, commitment) = grant_verification_fixture("an unclaimed verifier cannot void");
+    // A live envelope on this device, but nobody claimed the session.
+    f.bind_envelope("unclaimed-verifier", MATTHEW);
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        &commitment,
+        "--void-on-failure",
+        "--session",
+        "unclaimed-verifier",
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("carry an actor claim"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
+        before
+    );
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
+}
+
+#[test]
+fn verify_grant_void_refuses_a_session_bound_to_a_rotated_device_key() {
+    let (f, commitment) = grant_verification_fixture("a rotated key cannot void");
+    // The envelope names the device key it was opened under; replace that key.
+    let key_file = f.tools.path().join("config/elohim/device/ed25519.seed");
+    std::fs::remove_file(&key_file).unwrap();
+    let rotated = DeviceKey::load_or_generate(&key_file).unwrap().did_key();
+    assert_ne!(rotated, f.did, "the fixture must really rotate the key");
+    let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let out = void_grant_command(&f, &commitment)
+        .output()
+        .expect("epr flow runs");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("another device key"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap(),
         before

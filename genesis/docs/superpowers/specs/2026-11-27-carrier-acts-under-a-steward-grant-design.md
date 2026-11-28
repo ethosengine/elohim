@@ -303,14 +303,22 @@ device. It fails closed.
 (this replaces the earlier wording "voids the grant with a revocation"). A void is the grant's own record: a second
 `grant` Cite on the Commitment carrying `env:void=<first failing check>` and `env:voided_by=<verifying session>`,
 written only by `verify-grant <cid> --void-on-failure --session <S>`. Who may write one: a live session on the
-recording device that carries an actor claim; any other `--session` is refused before a check runs. The void and
-its observation name no actor: they are attributed through the sessionless-runner arm (actor empty, the steward in
-the steward slot, `env:runner` this device), so a machine verifier's void never reads as his own act. When it newly
+recording device that carries an actor claim; any other `--session` is refused before a check runs. Admitted
+residual: a caller can name another live, claimed session's id that it does not own, since nothing proves the
+caller is that session. The void and its observation name no actor: they are attributed through the
+sessionless-runner arm (actor empty, the steward in the steward slot, `env:runner` this device), so a machine
+verifier's void never reads as his own act. Their provider is that same steward slot, never HEAD's commit author,
+whose name and address would otherwise ride a record that crosses. The steward slot is the DEVICE's standing human
+(`actor::standing_here`), else the collective's declared steward, not the grant's party: the act is the device's,
+so the person who answers for the device is named; the two can differ, and the grant's party is in the grant. When it newly
 writes the void, and only then, it records one `carry-grant-unverified@1` observation naming that check and the
 clause's recording session, and captures one feedback item addressed to the clause's party: subject
 `epr/carry-grant-unverified`, the grant in its detail, the emitter's release record or `unrecorded:` form, and
-the verifying session's hashed key. The participant is the steward on purpose (only he can link a recovery), and
-there is one record per Commitment per verifying session, also on purpose. Nothing yet declares `epr`'s claims to
+the verifying session's hashed key. The participant is the steward on purpose (only he can link a recovery). The report is
+written at most once per Commitment on a device, on the run that newly writes the void. The cost of that: if the
+observation or the feedback write fails after the void is written, the run exits 2, the void stays, and no later
+run writes the report (the void is no longer new); and a void folded from a sibling suppresses the local report
+too. Both leave a voided grant with no local report, which is safe (the grant fails) and quiet. Nothing yet declares `epr`'s claims to
 the feedback loop: that is this repository's `.epr-meta/feedback-claims.json`, which does not exist and belongs to
 the feedback lane.
 
@@ -322,12 +330,19 @@ read error, an unverifiable or held clause, an unreadable flow log, device key, 
 verifier whose environment differs (no session store, no brit agent key, another human's standing), and a grant's
 lawful end (expired, or revoked). The verification output carries each check's `voids` flag.
 
+So these fail WITHOUT a void, by choice, and a reader should not take a void as the mark of every bad grant: a
+clause signed by a key that is not this repository's (check 18), a runner that is not this device (11), a party
+without standing here (21), and any voiding fault that an earlier non-voiding failure masks (a failure of 8, 9,
+11, 16, 17 or 18 comes first in the order and stops the void). Each of these still fails the verification, so a
+forged grant is never carried under; it just does not always leave a void behind.
+
 Three rules, agreed with the integrator:
 
 - Any void fails the grant, wherever it came from: the check counts every `grant` Cite carrying `env:void`, written
-  here or folded from a sibling. A sibling's void is seen only where the device fold appends into the flow log that
+  here or folded from a sibling. So any process of the same user, or any sibling whose void crosses, can void a
+  good grant. A sibling's void is seen only where the device fold appends into the flow log that
   `verify-grant` reads, the served root's `.eprfs/status/flows.jsonl`; a worktree's own log does not receive them.
-  So a sibling whose void crosses can void a good grant: a denial, never a grant; he grants again with new words.
+  Either way it is a denial, never a grant; he grants again with new words.
 - A void is final: nothing removes or supersedes one, and repairing the fault that caused it does not restore the
   grant.
 - A revocation ends a grant silently: any verified `revokesClause` naming the clause, from any party or signer, fails
