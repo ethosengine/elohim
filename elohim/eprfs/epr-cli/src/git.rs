@@ -607,25 +607,42 @@ impl elohim_device_runtime::bin_store::Runner for DeviceRunner {
         elohim_device_runtime::bin_store::Refusal,
     > {
         use elohim_device_runtime::bin_store::SystemRunner;
-        let mut spec = spec.clone();
-        if spec.program == "git" {
-            let cwd = spec.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
-            let command = command(&cwd);
-            let mut args: Vec<_> = command
-                .get_args()
-                .map(|s| s.to_string_lossy().into_owned())
-                .collect();
-            args.append(&mut spec.args);
-            spec.args = args;
-            for (key, value) in command.get_envs() {
-                spec.env.insert(
-                    key.to_string_lossy().into_owned(),
-                    value.map(|s| s.to_string_lossy().into_owned()),
-                );
-            }
-        }
-        SystemRunner.run(&spec)
+        SystemRunner.run(&device_command_spec(spec))
     }
+
+    fn run_with_spawn_error(
+        &self,
+        spec: &elohim_device_runtime::bin_store::CommandSpec,
+    ) -> std::result::Result<
+        elohim_device_runtime::bin_store::CommandOutput,
+        elohim_device_runtime::bin_store::CommandError,
+    > {
+        use elohim_device_runtime::bin_store::SystemRunner;
+        SystemRunner.run_with_spawn_error(&device_command_spec(spec))
+    }
+}
+
+fn device_command_spec(
+    spec: &elohim_device_runtime::bin_store::CommandSpec,
+) -> elohim_device_runtime::bin_store::CommandSpec {
+    let mut spec = spec.clone();
+    if spec.program == "git" {
+        let cwd = spec.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+        let command = command(&cwd);
+        let mut args: Vec<_> = command
+            .get_args()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        args.append(&mut spec.args);
+        spec.args = args;
+        for (key, value) in command.get_envs() {
+            spec.env.insert(
+                key.to_string_lossy().into_owned(),
+                value.map(|s| s.to_string_lossy().into_owned()),
+            );
+        }
+    }
+    spec
 }
 
 #[cfg(all(test, unix))]

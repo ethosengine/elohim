@@ -387,16 +387,45 @@ impl Store {
         _cid: &str,
         commit: &str,
     ) -> Result<Option<String>> {
+        const IDENTITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+        const ETXTBSY_BACKOFFS: [std::time::Duration; 4] = [
+            std::time::Duration::from_millis(10),
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(40),
+            std::time::Duration::from_millis(80),
+        ];
         let binary = directory.join(&self.config.bins[0]);
         let mut spec = CommandSpec::new(binary.to_string_lossy(), ["--version"]);
-        spec.timeout = std::time::Duration::from_secs(15);
-        let out = self.run(&spec).map_err(|e| {
-            if e.kind == "command-timeout" {
-                e
-            } else {
-                Refusal::new("identity-failed", e.detail)
+        let started = std::time::Instant::now();
+        let mut retries = 0;
+        let out = loop {
+            let remaining = IDENTITY_TIMEOUT.saturating_sub(started.elapsed());
+            spec.timeout = remaining;
+            match self.run_with_spawn_error(&spec) {
+                Ok(out) => break out,
+                Err(error)
+                    if error.raw_os_error() == Some(libc::ETXTBSY)
+                        && retries < ETXTBSY_BACKOFFS.len()
+                        && !remaining.is_zero() =>
+                {
+                    std::thread::sleep(ETXTBSY_BACKOFFS[retries].min(remaining));
+                    retries += 1;
+                }
+                Err(error) => {
+                    let mut refusal = error.into_refusal();
+                    if refusal.kind != "command-timeout" {
+                        refusal.kind = "identity-failed".into();
+                    }
+                    if retries > 0 {
+                        refusal.detail.push_str(&format!(
+                            " after {retries} ETXTBSY retr{}",
+                            if retries == 1 { "y" } else { "ies" }
+                        ));
+                    }
+                    return Err(refusal);
+                }
             }
-        })?;
+        };
         if !out.success {
             return Err(Refusal::new("identity-failed", "--version failed"));
         }
