@@ -277,7 +277,12 @@ impl Carried {
 
 /// A carry claim (`epr flow intend --carry`'s crossing Cite) on the miss event `miss`.
 fn carry_claim(miss: Cid, via: &str) -> FlowEvent {
-    event(
+    carry_claim_from(miss, Some(via))
+}
+
+/// A carry claim from `via`, or this device's own when `None`.
+fn carry_claim_from(miss: Cid, via: Option<&str>) -> FlowEvent {
+    let mut claim = event(
         atom_cid(&"the landing intent".to_string()).unwrap(),
         "2026-11-20T00:00:00Z",
         vec![
@@ -292,9 +297,12 @@ fn carry_claim(miss: Cid, via: &str) -> FlowEvent {
                 atom_cid(&"the carry claim Commitment".to_string()).unwrap()
             ),
             "env:valid_until=1".into(),
-            format!("via:{via}"),
         ],
-    )
+    );
+    if let Some(via) = via {
+        claim.classified_as.push(format!("via:{via}"));
+    }
+    claim
 }
 
 fn words() -> String {
@@ -546,6 +554,19 @@ impl Local {
     /// Stand as the steward, affirm, record a grant valid until `until` for eprfs on `self/*`,
     /// and bind the recording session's envelope. Returns the grant Commitment's CID.
     fn grant(&self, until: DateTime<Utc>) -> String {
+        self.grant_with_clause(until).1
+    }
+
+    /// [`Self::grant`], returning the grantsCarry clause's CID beside the Commitment's.
+    fn grant_with_clause(&self, until: DateTime<Utc>) -> (String, String) {
+        let recorded = self.grant_unbound(until);
+        self.bind_envelope();
+        recorded
+    }
+
+    /// Record the grant but leave the session's envelope unbound, so further clauses (a
+    /// revocation) can still be recorded in that session; call [`Self::bind_envelope`] after.
+    fn grant_unbound(&self, until: DateTime<Utc>) -> (String, String) {
         let root = self.root().to_str().unwrap().to_string();
         self.ok(&[
             "actor",
@@ -585,8 +606,10 @@ impl Local {
                 "self/*",
             ],
         );
-        self.bind_envelope();
-        grant["commitment"].as_str().unwrap().to_string()
+        (
+            grant["cid"].as_str().unwrap().to_string(),
+            grant["commitment"].as_str().unwrap().to_string(),
+        )
     }
 
     fn bind_envelope(&self) {
@@ -1648,4 +1671,112 @@ fn the_local_reading_creates_only_the_session_store_lock_when_a_device_has_none(
             .all(|(path, bytes)| after.get(path) == Some(bytes)),
         "nothing that existed changed"
     );
+}
+
+#[test]
+fn agreeing_carrier_records_with_different_exit_times_are_a_mismatch() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[agreeing(&a, now), agreeing(&a, now + TimeDelta::seconds(1))],
+    );
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(checks(&answer), ["carrier records agree on exitedAt"]);
+}
+
+#[test]
+fn a_local_revocation_is_judged_as_of_the_carriers_exit() {
+    // Revoked before the run exited: refused.
+    let f = Local::new();
+    let (clause, commitment) = f.grant_unbound(Utc::now() + TimeDelta::hours(1));
+    f.covenant(
+        "record",
+        &[
+            "--kind",
+            "revokesClause",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "I take that grant back",
+            "--revokes",
+            &clause,
+        ],
+    );
+    f.bind_envelope();
+    let exited = Utc::now() + TimeDelta::seconds(1);
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            Carried::new(Some(&commitment), exited, None).event(),
+        ],
+    );
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "grant-revoked");
+    assert_eq!(
+        checks(&answer),
+        ["the carrier saw the run exit before the grant was revoked"]
+    );
+
+    // Revoked after the run exited: a lawful end, still admitted.
+    let f = Local::new();
+    let (clause, commitment) = f.grant_unbound(Utc::now() + TimeDelta::hours(1));
+    let exited = Utc::now();
+    append(
+        f.root(),
+        [
+            miss(MISS_REF),
+            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            Carried::new(Some(&commitment), exited, None).event(),
+        ],
+    );
+    f.covenant(
+        "record",
+        &[
+            "--kind",
+            "revokesClause",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "I take that grant back",
+            "--revokes",
+            &clause,
+        ],
+    );
+    f.bind_envelope();
+    assert_reason(&f.admit(&["--own"]), true, "granted");
+}
+
+#[test]
+fn an_own_carry_claim_without_its_carrier_record_is_never_own_device() {
+    // The race on the carrying device: its claim is written, its carrier record not yet.
+    let f = Local::new();
+    let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+    let now = Utc::now();
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    append(
+        f.root(),
+        [
+            carry_claim_from(miss_cid, None),
+            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+        ],
+    );
+    assert_reason(&f.admit(&["--own"]), false, "no-carrier-record");
+
+    let f = Local::new();
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    append(
+        f.root(),
+        [
+            carry_claim_from(miss_cid, None),
+            verdict(None, Some(&rfc3339(now)), None),
+        ],
+    );
+    assert_reason(&f.admit(&["--own"]), false, "carried-without-grant");
 }

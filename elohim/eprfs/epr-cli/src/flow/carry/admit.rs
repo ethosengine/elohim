@@ -25,6 +25,13 @@
 //! slice does), so today every carried verdict refuses `no-carrier-record` (or
 //! `carried-without-grant`), by design.
 //!
+//! Carried-ness is per (project, closure, commit). A verdict for anything other than the carried
+//! closure (another gate at the same commit, or another commit) carries no claim and no record,
+//! so it is indistinguishable from the device's own and is admitted as `own-device` or
+//! `steward-device`: today's behaviour, and the accepted same-user residual. A void from any
+//! admitted device denies a grant, while `revoked_at` counts only from the grant's own recording
+//! device: both only deny, and the asymmetry is deliberate.
+//!
 //! Two grant readings. On the device whose flow log holds the grant Commitment, the full local
 //! audit runs as of `exitedAt` (`verify_commitment_as_of`). On any other device the Commitment and
 //! its clause are absent by design, so the reading is the grant `Cite` folded from the verdict's
