@@ -190,7 +190,7 @@ fn verdict(grant: Option<&str>, observed: Option<&str>, via: Option<&str>) -> Fl
         "env:agentId=agent-key".into(),
     ];
     if let Some(observed) = observed {
-        slots.push(format!("env:observedAt={observed}"));
+        slots.push(format!("env:observedAt={}", as_emitted(observed)));
     }
     if let Some(grant) = grant {
         slots.push(format!("env:grant={grant}"));
@@ -200,6 +200,19 @@ fn verdict(grant: Option<&str>, observed: Option<&str>, via: Option<&str>) -> Fl
     }
     let seed = format!("verdict {grant:?} {observed:?} {via:?}");
     event(atom_cid(&seed).unwrap(), "2026-11-20T00:00:00Z", slots)
+}
+
+/// `observedAt` as `emitGateVerdict` writes it: brit's `builtAt` through `toISOString()` with the
+/// milliseconds stripped, so whole seconds and a `Z`. Text that is not RFC3339 is kept as given.
+fn as_emitted(observed: &str) -> String {
+    DateTime::parse_from_rfc3339(observed).map_or_else(
+        |_| observed.to_string(),
+        |time| {
+            time.with_timezone(&Utc)
+                .format("%Y-%m-%dT%H:%M:%SZ")
+                .to_string()
+        },
+    )
 }
 
 /// The lander's own misses event for this commit, posted on `git_ref`.
@@ -222,11 +235,14 @@ fn miss(git_ref: &str) -> FlowEvent {
 }
 
 /// One carrier record (the producer contract `CarrierRecord` documents), on the carry claim. By
-/// default it agrees with `verdict`: exec-root machinery, exit 0, the same attestation.
+/// default it agrees with `verdict`: exec-root machinery, exit 0, the verdict's `agentId`, and a
+/// `builtAt` equal to its exit time (or, through [`scene`], to the verdict's `observedAt`).
 #[derive(Clone)]
 struct Carried {
     grant: Option<String>,
-    attestation: String,
+    agent_id: String,
+    inputs_hash: String,
+    built_at: Option<String>,
     machinery: String,
     exit: String,
     exited_at: String,
@@ -237,12 +253,20 @@ impl Carried {
     fn new(grant: Option<&str>, exited_at: DateTime<Utc>, via: Option<&str>) -> Self {
         Self {
             grant: grant.map(str::to_string),
-            attestation: "bafyattestation".into(),
+            agent_id: "agent-key".into(),
+            inputs_hash: CLOSURE.into(),
+            built_at: None,
             machinery: "exec-root".into(),
             exit: "0".into(),
             exited_at: rfc3339(exited_at),
             via: via.map(str::to_string),
         }
+    }
+
+    /// The attestation body's `builtAt` this record states.
+    fn built(mut self, at: DateTime<Utc>) -> Self {
+        self.built_at = Some(rfc3339(at));
+        self
     }
 
     fn event(&self) -> FlowEvent {
@@ -257,8 +281,13 @@ impl Carried {
         slots.extend([
             format!("env:project={PROJECT}"),
             format!("env:closure={CLOSURE}"),
+            format!("env:inputsHash={}", self.inputs_hash),
             format!("env:commit={COMMIT}"),
-            format!("env:attestationId={}", self.attestation),
+            format!(
+                "env:builtAt={}",
+                self.built_at.as_deref().unwrap_or(&self.exited_at)
+            ),
+            format!("env:agentId={}", self.agent_id),
             format!("env:machinery={}", self.machinery),
             "env:execRootCommit=1123456789abcdef0123456789abcdef01234567".into(),
             format!("env:exitStatus={}", self.exit),
@@ -835,7 +864,11 @@ fn scene(
             Some(&a.did()),
         ),
     ];
-    events.extend(carried.iter().map(Carried::event));
+    events.extend(carried.iter().map(|record| {
+        let mut record = record.clone();
+        record.built_at.get_or_insert_with(|| rfc3339(observed));
+        record.event()
+    }));
     append(b.root(), events);
 }
 
@@ -874,7 +907,9 @@ fn own_verdict_under_a_local_grant_is_granted_as_of_the_carriers_exit() {
         [
             miss(MISS_REF),
             verdict(Some(&commitment), Some(&rfc3339(now)), None),
-            Carried::new(Some(&commitment), now + TimeDelta::seconds(2), None).event(),
+            Carried::new(Some(&commitment), now + TimeDelta::seconds(2), None)
+                .built(now)
+                .event(),
         ],
     );
     let answer = f.admit(&["--own"]);
@@ -1251,13 +1286,14 @@ fn a_verdict_may_not_be_recorded_after_the_carrier_saw_the_run_exit() {
         &a,
         &b,
         around_now(),
-        exited + TimeDelta::milliseconds(1),
+        exited + TimeDelta::seconds(1),
         &[agreeing(&a, exited)],
     );
     assert_reason(&b.admit(&a.did()), false, "verdict-after-carrier-exit");
 
-    // Equal times are allowed.
+    // Equal times are allowed (a whole second, so observedAt as emitted is that same instant).
     let (_keys, a, b) = household();
+    let exited = DateTime::from_timestamp(exited.timestamp(), 0).unwrap();
     scene(&a, &b, around_now(), exited, &[agreeing(&a, exited)]);
     assert_reason(&b.admit(&a.did()), true, "granted");
 }
@@ -1412,17 +1448,17 @@ fn no_carrier_record_when_only_the_verdict_claims_its_grant() {
 }
 
 #[test]
-fn carrier_record_mismatch_on_another_attestation_or_a_record_naming_no_grant() {
+fn carrier_record_mismatch_on_another_signer_or_a_record_naming_no_grant() {
     let (_keys, a, b) = household();
     let now = Utc::now();
     let mut other = agreeing(&a, now);
-    other.attestation = "bafyanotherattestation".into();
+    other.agent_id = "another-agent-key".into();
     scene(&a, &b, around_now(), now, &[other]);
     let answer = b.admit(&a.did());
     assert_reason(&answer, false, "carrier-record-mismatch");
     assert_eq!(
         checks(&answer),
-        ["carrier record names the verdict's attestationId"]
+        ["carrier record names the verdict's agentId"]
     );
 
     // An ungranted carrier's record (no grant slot) beside a verdict that names a grant.
@@ -1779,4 +1815,97 @@ fn an_own_carry_claim_without_its_carrier_record_is_never_own_device() {
         ],
     );
     assert_reason(&f.admit(&["--own"]), false, "carried-without-grant");
+}
+
+#[test]
+fn carrier_record_mismatch_when_its_built_at_is_not_the_verdicts_observed_at() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let other = agreeing(&a, now).built(now - TimeDelta::seconds(5));
+    scene(&a, &b, around_now(), now, &[other]);
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        ["carrier record's builtAt is the verdict's observedAt"]
+    );
+}
+
+#[test]
+fn built_at_and_observed_at_are_compared_as_instants_at_the_verdicts_precision() {
+    // emitGateVerdict writes observedAt as an ISO string with the milliseconds dropped; brit's
+    // builtAt keeps them and may spell the offset +00:00.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let whole = DateTime::from_timestamp(now.timestamp(), 0).unwrap();
+    let observed = whole.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let built = (whole + TimeDelta::microseconds(123_456))
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, false);
+    assert_ne!(observed, built, "two spellings");
+    let mut record = agreeing(&a, whole + TimeDelta::seconds(1));
+    record.built_at = Some(built);
+    let mut events = vec![
+        miss(MISS_REF),
+        grant_cite(
+            grant_cid(),
+            &a.did(),
+            &[PROJECT],
+            &["self/*"],
+            around_now().0,
+            around_now().1,
+            &a.did(),
+        ),
+        verdict(Some(&grant_text()), Some(&observed), Some(&a.did())),
+    ];
+    events.push(record.event());
+    append(b.root(), events);
+    assert_reason(&b.admit(&a.did()), true, "granted");
+}
+
+#[test]
+fn a_verdict_with_no_agent_id_is_not_compared_on_its_signer() {
+    // A gate-verdict@1 carries no agentId today (brit `build put` prints a bare CID).
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let mut record = agreeing(&a, now);
+    record.agent_id = "the signer the carrier read".into();
+    record.built_at = Some(rfc3339(now));
+    let mut unsigned = verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did()));
+    unsigned
+        .classified_as
+        .retain(|slot| !slot.starts_with("env:agentId="));
+    append(
+        b.root(),
+        [
+            miss(MISS_REF),
+            grant_cite(
+                grant_cid(),
+                &a.did(),
+                &[PROJECT],
+                &["self/*"],
+                around_now().0,
+                around_now().1,
+                &a.did(),
+            ),
+            unsigned,
+            record.event(),
+        ],
+    );
+    assert_reason(&b.admit(&a.did()), true, "granted");
+}
+
+#[test]
+fn an_attestation_read_for_another_closure_is_a_mismatch() {
+    // Latest put wins at a commit: the attestation the carrier read is another run's.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let mut record = agreeing(&a, now);
+    record.inputs_hash = "closure-of-another-run".into();
+    scene(&a, &b, around_now(), now, &[record]);
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        ["the attestation the carrier read is for this closure (its inputsHash)"]
+    );
 }

@@ -2694,7 +2694,9 @@ fn usage() -> String {
      coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
      [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
-     or granted, a carried verdict's grant judged as of its carrier record's exitedAt; else a \
+     or granted, a carried verdict's grant judged as of its carrier record's exitedAt, the record \
+     matching the verdict's closure, observedAt (the attestation's builtAt, to the second) and \
+     agentId when it carries one; else a \
      closed refusal reason; writes nothing; exit 0 admitted, 1 refused, 2 usage or unreadable \
      flow log)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \

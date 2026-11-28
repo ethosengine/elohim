@@ -15,8 +15,12 @@
 //! | slot | | |
 //! |---|---|---|
 //! | `grant` | optional | the grant Commitment's CID; absent for an ungranted carry |
-//! | `project`, `closure`, `commit` | required | the gate, its closure key, the full commit id |
-//! | `attestationId` | required | the attestation the verdict names (matched, never inferred: the commit is the record's own slot, since the attestation's signed body does not carry it) |
+//! | `project` | required | the gate project |
+//! | `closure` | required | the closure key the carrier recomputed on the trusted side |
+//! | `inputsHash` | required | the attestation body's `inputsHash` as the carrier read it after the exit |
+//! | `commit` | required | the full commit id: the record's own slot, never inferred from the attestation, whose signed body does not carry it |
+//! | `builtAt` | required | RFC3339, the attestation body's `builtAt` as the carrier read it |
+//! | `agentId` | required | the attestation's signer key id as the carrier read it |
 //! | `machinery` | required | `exec-root` or `candidate`: whose tree's gate machinery ran |
 //! | `execRootCommit` | required for `exec-root` | the trusted tree's full commit id |
 //! | `exitStatus` | required | the exit the carrier itself observed |
@@ -24,6 +28,24 @@
 //!
 //! It crosses as kind `carried` under `dev-landing@1`, so a sibling reads it with the fold's
 //! `via:<runner>`, beside the verdict it vouches for.
+//!
+//! The record names the attestation by its signed body's own fields, not by a CID: `brit-build-ref
+//! build get` prints the note's view (body, epoch, key, signature) and no CID, so the carrier
+//! cannot read the `attestationId` that `put` printed, and the verdict's `attestationId` is
+//! compared to nothing. A verdict agrees with a record when:
+//! - the record's `closure` and its `inputsHash` both equal the requested closure (an
+//!   `inputsHash` for another closure is the latest-put-wins case: the attestation the carrier
+//!   read at that commit is another run's);
+//! - the verdict's `observedAt` equals the record's `builtAt` floored to the whole second, as
+//!   instants. `emitGateVerdict` (gate-evidence.mjs) writes `observedAt` as
+//!   `new Date(builtAt).toISOString()` with the milliseconds stripped, while brit's `builtAt`
+//!   keeps its sub-second digits;
+//! - the verdict's `agentId` equals the record's, compared only when the verdict carries one: a
+//!   `gate-verdict@1` carries none today, since `build put` prints a bare CID.
+//!
+//! A carried verdict with no `observedAt` is refused (`no-recorded-time`). That also refuses an
+//! honest run whose attestation read-back did not verify, so `emitGateVerdict` wrote none: fail
+//! closed by design.
 
 use chrono::{DateTime, Utc};
 use cid::Cid;
@@ -55,7 +77,12 @@ pub(crate) struct CarrierRecord {
     pub project: String,
     pub closure: String,
     pub commit: String,
-    pub attestation_id: String,
+    /// The attestation body's `inputsHash` as the carrier read it.
+    pub inputs_hash: String,
+    /// The attestation body's `builtAt`.
+    pub built_at: DateTime<Utc>,
+    /// The attestation's signer key id.
+    pub agent_id: String,
     pub machinery: Machinery,
     pub exit_status: i32,
     pub exited_at: DateTime<Utc>,
@@ -109,7 +136,11 @@ impl CarrierRecord {
             project: once("project")?,
             closure: once("closure")?,
             commit: once("commit")?,
-            attestation_id: once("attestationId")?,
+            inputs_hash: once("inputsHash")?,
+            built_at: DateTime::parse_from_rfc3339(&once("builtAt")?)
+                .map_err(|_| "carrier record's builtAt is RFC3339".to_string())?
+                .with_timezone(&Utc),
+            agent_id: once("agentId")?,
             machinery,
             exit_status: once("exitStatus")?
                 .parse()
@@ -119,6 +150,11 @@ impl CarrierRecord {
                 .with_timezone(&Utc),
         })
     }
+}
+
+/// `time` with its sub-second part dropped, the precision `emitGateVerdict` writes `observedAt` at.
+fn whole_second(time: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp(time.timestamp(), 0).unwrap_or(time)
 }
 
 /// A full Git object id (SHA-1 or SHA-256), lowercase hex.
@@ -224,13 +260,26 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         _ => None,
     };
     let carry = stated("carry");
-    let attestation = stated("attestationId");
+    let agents = env_values(verdict, "agentId");
+    // Unreadable here is judged by the caller (`no-recorded-time`), not as a mismatch.
+    let observed = stated("observedAt")
+        .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+        .map(|time| time.with_timezone(&Utc));
     let mut closest: Option<Vec<String>> = None;
     let mut agreeing = Vec::new();
     for record in &named {
         let mut differs = Vec::new();
-        if attestation.as_deref() != Some(record.attestation_id.as_str()) {
-            differs.push("carrier record names the verdict's attestationId".to_string());
+        if record.inputs_hash != record.closure {
+            differs.push(
+                "the attestation the carrier read is for this closure (its inputsHash)".to_string(),
+            );
+        }
+        // Compared only when the verdict states a signer; two signer slots never let one stand.
+        if !agents.is_empty() && agents.as_slice() != [record.agent_id.as_str()] {
+            differs.push("carrier record names the verdict's agentId".to_string());
+        }
+        if observed.is_some_and(|observed| observed != whole_second(record.built_at)) {
+            differs.push("carrier record's builtAt is the verdict's observedAt".to_string());
         }
         if carry
             .as_deref()

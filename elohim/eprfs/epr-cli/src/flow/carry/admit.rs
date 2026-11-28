@@ -12,8 +12,10 @@
 //! grant, so a recorder that omits `env:grant` does not escape the grant path.
 //!
 //! A carried verdict is judged under its grant (`env:grant`, or the one grant its carrier records
-//! name) only beside a [`carrier::CarrierRecord`] from the same device that agrees with it, says
-//! the trusted machinery ran and saw a zero exit. The grant is judged **as of the record's
+//! name) only beside a [`carrier::CarrierRecord`] from the same device that agrees with it (the
+//! closure and the attestation's `inputsHash`, its `observedAt` as the attestation's `builtAt` to
+//! the second, its `agentId` when it states one), says the trusted machinery ran and saw a zero
+//! exit. The grant is judged **as of the record's
 //! `exitedAt`**, the carrier's own clock, never the verdict's self-stated `observedAt`, which must
 //! not be later than it. An expiry or a revocation after that time is a lawful end and leaves the
 //! verdict admissible; any void refuses every verdict under the grant, before or after it.
