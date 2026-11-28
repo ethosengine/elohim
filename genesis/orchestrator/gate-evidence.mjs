@@ -699,11 +699,33 @@ function manifestsGovernanceChange(root, base, spawn) {
   return { changed: false };
 }
 
+// One answer per (root, HEAD, merge base) for the life of the process: the reuse decision asks once
+// per project with a sibling green, and a manifest-touching push otherwise repeats ~54 git reads each.
+// Keyed on the resolved commits, so a moved HEAD or base is a new question. Fail-closed answers are
+// not kept (a later ask may read what this one could not).
+const governanceAnswers = new Map();
+
+/** Forget remembered governance answers (tests). */
+export function clearSiblingGovernanceCache() {
+  governanceAnswers.clear();
+}
+
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
 export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync }) {
   let base = gitRead(root, ['merge-base', 'HEAD', 'origin/dev'], spawn)?.trim();
   if (!base) base = gitRead(root, ['merge-base', 'HEAD', 'dev'], spawn)?.trim();
   if (!base) return { changed: true, why: 'integration merge base unavailable' };
+  // The memo only saves work: when HEAD cannot be named, the question is answered uncached.
+  const head = gitRead(root, ['rev-parse', '--verify', 'HEAD^{commit}'], spawn)?.trim();
+  if (!head) return governanceChangeAt({ root, base, env, spawn });
+  const key = `${resolve(root)}\0${head}\0${base}`;
+  if (governanceAnswers.has(key)) return governanceAnswers.get(key);
+  const answer = governanceChangeAt({ root, base, env, spawn });
+  if (!answer.changed || answer.paths?.length) governanceAnswers.set(key, answer);
+  return answer;
+}
+
+function governanceChangeAt({ root, base, env, spawn }) {
   const names = gitRead(root, ['diff', '--name-only', base, 'HEAD'], spawn);
   if (names === null) return { changed: true, why: 'governance diff unavailable' };
   const changedNames = names.split('\n').filter(Boolean);

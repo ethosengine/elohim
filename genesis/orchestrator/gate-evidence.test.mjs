@@ -45,6 +45,7 @@ import {
   resolveBin,
   selfAgentId,
   siblingGovernanceChange,
+  clearSiblingGovernanceCache,
   siblingVerdicts,
   signerIdentity,
   stepFingerprints,
@@ -1428,6 +1429,30 @@ test('the sibling governance class is data-driven and fails closed', function si
   }
   const absent = siblingGovernanceChange({ root: '/repo', env: {}, spawn: () => ({ status: 1, stdout: '' }) });
   assert.deepEqual(absent, { changed: true, why: 'integration merge base unavailable' });
+});
+
+test('a repeated governance question for the same HEAD and base reads git twice, not again in full', () => {
+  clearSiblingGovernanceCache();
+  const calls = [];
+  const spawn = (bin, args) => {
+    calls.push(args[0]);
+    if (args[0] === 'merge-base') return { status: 0, stdout: 'base\n' };
+    if (args[0] === 'rev-parse') return { status: 0, stdout: 'head\n' };
+    if (args[0] === 'diff') return { status: 0, stdout: 'genesis/orchestrator/gate-runner.mjs\n' };
+    return { status: 1, stdout: '' };
+  };
+  const first = siblingGovernanceChange({ root: '/memo-repo', spawn });
+  const firstCalls = calls.length;
+  const second = siblingGovernanceChange({ root: '/memo-repo', spawn });
+  assert.deepEqual(second, first);
+  assert.deepEqual(calls.slice(firstCalls), ['merge-base', 'rev-parse'], 'only HEAD and the base are re-read');
+  // A fail-closed answer is not kept: a later ask may read what this one could not.
+  clearSiblingGovernanceCache();
+  const failing = (bin, args) => (args[0] === 'merge-base' ? { status: 0, stdout: 'base\n' }
+    : args[0] === 'rev-parse' ? { status: 0, stdout: 'head2\n' } : { status: 1, stdout: '' });
+  assert.equal(siblingGovernanceChange({ root: '/memo-repo', spawn: failing }).why, 'governance diff unavailable');
+  assert.deepEqual(siblingGovernanceChange({ root: '/memo-repo', spawn }), first, 'the next ask reads again');
+  clearSiblingGovernanceCache();
 });
 
 test('the sibling governance class covers every added carrier machinery path', () => {
