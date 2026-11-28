@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), orchestrating; mechanism read from the code by Codex (astra); citations opened by a Claude Haiku subagent; prose by a Claude scribe agent
 serves: [dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-8 this note answers, and whose condition it finds cannot be met with the rule vocabulary as it stands | sha256:56278a20e927077d | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-8 this note answers, and whose condition it finds cannot be met with the rule vocabulary as it stands | sha256:23a4105836b1ac0b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the design the added pointer sends a session to, and whose declared term list is where a list of failure names is found | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc7-producer-checklist | the checklist the added point in the ledger rule names as what to read before a new ledger's first row | sha256:f45cb8bde4192f4c | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc7-producer-checklist.md"
   - "epr-meta-compose-gate | the design of the edit-time resolver whose matcher, classes and cascade this note reads to say what a rule can and cannot see | sha256:6052ce071bfec509 | path: genesis/docs/superpowers/specs/2026-06-25-epr-meta-compose-gate-design.md"

@@ -10,7 +10,7 @@ author: "Claude (session 3d494616 on shem, Fable 5.2), on the steward's pick of 
 serves: [private-feedback-loop]
 refines: feedback-loop-contract-plan
 cites:
-  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:56278a20e927077d | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:23a4105836b1ac0b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc4-reading-and-summary-draft | the note that describes the model, the lives and the draft schemas the Rust judge must agree with | sha256:2e94260657b50a7c | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4-reading-and-summary-draft.md"
 ---
@@ -21,8 +21,12 @@ This is the plan for station FB-2 of the feedback loop's stations
 (`2026-11-27-feedback-loop-contract-plan.md`): "the device reads the declarations of the
 producers it runs and gives each term one reading". On 2026-11-28 the steward, choosing among
 offered options for what this work's session takes up next, picked "Plan slice FB-2". The option
-read: a plan under the designs' working postures, and no code until he has seen the plan. **No
-station below is claimable for code until he has seen this document.**
+read: a plan under the designs' working postures, and no code until he has seen the plan. Later
+on 2026-11-28, asked whether he had seen this document and whether code for it may start, he
+picked "Seen: start FB-2a and FB-2b (Recommended)" among offered options. That option
+said that neither station needs his answers to this plan's two questions, and that FB-2c still
+waits on them. **So FB-2a and FB-2b are claimable for code; FB-2c is not, until he has answered
+the two questions below; FB-2d waits on a brit release besides.**
 
 Words, for a reader who starts here. A **producer** is a tool that reports what went wrong or
 right (brit is the first). A **claim** is one declared kind of observation, named by an id the
@@ -107,13 +111,13 @@ in the model, then here: this plan adds no rule.
 
 - [ ] **FB-2a — the judge's reading is one pure Rust function that agrees with the model on every case** (serves private-feedback-loop)
 
-State: not built; not claimable for code until the steward has seen this plan. `Reading`, `Facts`, `read` and `summary_state` in `epr-cli/src/feedback/judge.rs`, public so that a test target can call them. The crate keeps a register of its decision points, `elohim/eprfs/epr-cli/seam-registry.yaml`, in which each function that gives a verdict names its answer to the sixteen concern classes of the table below and the test that pins each; `read` and `Reading` gain a row there.
+State: not built; claimable for code since the steward's pick of 2026-11-28 (above). `Reading`, `Facts`, `read` and `summary_state` in `epr-cli/src/feedback/judge.rs`, public so that a test target can call them. The crate keeps a register of its decision points, `elohim/eprfs/epr-cli/seam-registry.yaml`, in which each function that gives a verdict names its answer to the sixteen concern classes of the table below and the test that pins each; `read` and `Reading` gain a row there.
 
 Verify: a new test target, `elohim/eprfs/epr-cli/tests/feedback_judge.rs`, whose tests are named `live_corpus_…`, reads `fc4/precedence-cases.json` and `fc4/reading-to-state.json` and finds the Rust reading and summary state equal to the stated ones for all 73 cases; a case with a fact the Rust type does not know fails the test instead of being skipped. Two things make that test run, and without both it would pass the gate by never running: the eprfs workspace gate skips every `live_corpus_` test (`justfile:831`), and the `eprfs-live-corpus` gate runs only the test targets its recipe names (`justfile:845`, today `flow_cites flow_scope live_manifest_integrity`), so `feedback_judge` is added to that list; and the test file carries a `// gate-reads(eprfs-live-corpus): genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4` line, as `tests/flow_cites.rs:257-263` does, so that a change to a life keys that gate and not the eprfs workspace. The recipe already fails a named target in which no `live_corpus_` test ran.
 
 - [ ] **FB-2b — the facts of a unit are one pure Rust function that agrees with the model at every step of every life** (serves private-feedback-loop)
 
-State: not built; depends on FB-2a. The model's event handlers are not ported. The model lives inside a test file today, and importing that file runs its whole suite, so the model first moves, bytes unchanged, to a module of its own (`genesis/orchestrator/reading-and-summary-model.mjs`) that the test imports; the test's table of deliberate faults then reads the module's text. A script in the orchestrator's suite imports the module, replays the lives and writes, for each step, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The file carries the 960 steps of `lives.json`, each life under its own posture, and, labelled apart, the extra runs the model's test makes of a few lives under both postures (`f-only-kept` and the lives whose names begin `a-commitment-`; the test's lines 394 to 429). The Rust test, in the same target as FB-2a's, reads the generated file.
+State: not built; claimable for code since the steward's pick of 2026-11-28 (above); depends on FB-2a. The model's event handlers are not ported. The model lives inside a test file today, and importing that file runs its whole suite, so the model first moves, bytes unchanged, to a module of its own (`genesis/orchestrator/reading-and-summary-model.mjs`) that the test imports; the test's table of deliberate faults then reads the module's text. A script in the orchestrator's suite imports the module, replays the lives and writes, for each step, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The file carries the 960 steps of `lives.json`, each life under its own posture, and, labelled apart, the extra runs the model's test makes of a few lives under both postures (`f-only-kept` and the lives whose names begin `a-commitment-`; the test's lines 394 to 429). The Rust test, in the same target as FB-2a's, reads the generated file.
 
 What this proves and what it does not: that Rust's `facts` equals the model's `facts` on stock the model produced. It does not prove that real records become that stock; that is FB-2c's, and only in part.
 

@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:56278a20e927077d | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:23a4105836b1ac0b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -883,3 +883,18 @@ but one life was added and one line of the judge's model was changed. The design
 marked the station on that reading. The mark says the station's own checks are answered. It is
 not the steward's acceptance of the model or of the two rules its author decided, and the State
 line says what stays open.
+
+### 2026-11-28, the steward has seen the FB-2 plan, and two of its stations may start
+
+Asked whether he had seen the plan for FB-2 and whether code for it may start, the steward
+picked "Seen: start FB-2a and FB-2b (Recommended)" among four offered options. The others were
+to hold all code, to have the plan sent again, and to change it first. The option he picked
+said what it covers: FB-2a ports the judge's reading into Rust and checks it against the 73
+precedence cases; FB-2b derives the facts of a unit and checks them at every step of every
+life; neither needs his answers to the plan's two questions. It also said what it does not
+cover: FB-2c, the command, still waits on those answers. He has not been asked them again
+since, and has not answered them.
+
+The question was put alone, on the integrating session's advice, because everything else in
+FB-2 hangs on it. Until it was answered the designing session started nothing of FB-2 and did
+not read his silence as sight.
