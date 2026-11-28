@@ -275,7 +275,7 @@
       },
       {
         "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-        "line": 587,
+        "line": 589,
         "section": "7",
         "quote": "That holds only while no record of the group names an address the store does not hold (section 5.2)."
       }

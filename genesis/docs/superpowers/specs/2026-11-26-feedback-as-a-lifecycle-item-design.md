@@ -594,6 +594,68 @@ A kept record is part of none of these steps: compaction leaves it as it is. Und
 - **What may not be dropped:** a flow-log or channel record, including one that carried a summary, and protected evidence. Sending a summary does not hold back the device's own records, which never crossed.
 - **What compaction covers:** automatically captured records only. A record a person wrote, and a record tied to a commitment, are kept as they are. The detail keys `about`, `judged` and `level` are dropped with the records that held them.
 
+**Where each statement of this section is shown.** Station FC-11 of the plan that takes this
+design into a contract (`genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md`)
+gave the store a model of its own, beside the judge's: `genesis/orchestrator/feedback-store-model.test.mjs`, with scripted
+lives in the sprint directory's `fc11/lives.json`. A life is a sequence of acts on the store
+(append, link, reclaim, compact, retire) with what the store must hold after each; every step
+names the code or the words of this design that fix it, and where neither does the model stops
+at a question registered in `fc11/undecided.json`. To read one life in full:
+`node genesis/orchestrator/feedback-store-lives-form.mjs show <life name>`. The table sets each
+statement about what the store holds beside what shows it. Most are this section's; three come
+from sections 6 and 12 and are marked, because the store's lives show them too.
+
+| Statement | What shows it |
+|---|---|
+| Compaction writes one aggregate for each participant, outcome and emitter among the records it replaces, with the fields of the table's aggregate column, and writes the release's interpretation and link | `release-compaction` |
+| A captured pass is not compacted; it stays beside the failures that are. No sentence above says this in these words: it follows from R1, by which a covered record is one from a session in which the claim did not pass | `captured-pass-stays` |
+| An aggregate counts its sessions | `two-session-count` |
+| A record a person wrote holds its whole unit from compaction, under the default of decision 10: the covered record beside it stays too | `kept-holds-unit` |
+| A record a commitment is tied to is not compacted. The life holds no covered record beside the tied one, so it does not show the rest of the unit held | `commitment-holds-compaction` |
+| The batch part of `source.item` (Decided by this design's author on 2026-11-28; the steward has not ruled): a late record under the same cure becomes a second aggregate; compacting again with nothing new writes nothing; the same records appended and compacted again give the aggregate already held | `late-batch-appends`, `batch-compaction-retry`, `same-batch-held-aggregate` |
+| A move leaves the aggregates already held as they are, with and without new records, before and after a note (Decided by this design's author on 2026-11-28; the steward has not ruled). A move is section 6's word for a retire on `cure-available` by a unit that already holds aggregates: a later cure becomes its current cure | `move-with-new-batch`, `move-without-covered-record`, `move-after-note-without-covered-record` |
+| A ruling writes the protected note with the fields of the table's note column and no recovery link, and the same note asked for again is the one held | `archival-note` |
+| A natural retirement writes one recovery link for each aggregate, to the earliest qualifying pass, and then the note; over two batches the note adds them up; a second retirement under a later cure writes a second note and keeps the first (that last is section 6's statement) | `natural-retirement`, `two-batch-natural-retirement`, `second-life-retirement` |
+| A batch compacted after the note leaves that note's numbers as they were | `late-batch-after-note` |
+| A recovery must be no earlier than the failure and in a different run; one at the same instant is accepted (section 6's statement) | `earlier-recovery-refused`, `equal-time-recovery-accepted` |
+| What ordinary retention reclaims and what it never does: a routine pass after its days; a resolved group thirty days after its newest record; nothing protected, nothing a commitment is tied to, nothing a flow record refers to, nothing that names an address the store does not hold | `age-and-order`, `resolved-group`, `protected-record`, `commitment-group`, `resolved-commitment-holds`, `flow-reference-holds`, `unknown-reference-holds` |
+| An equal record appended again is the one held, and different evidence under a held source is refused (section 5.2). After a reclaim the store no longer knows it held the record, so an equal record is recorded again: no sentence above says this. It is what the store's code does as read (`generation.rs`, where a reclaimed record is said to be permanently unknown); `reclaimed-retry` is not one of the lives performed on the real store | `held-retry`, `conflicting-evidence`, `reclaimed-retry`, `forgotten-address` |
+| A gap note drained twice is one record (section 12's statement) | `spool-replay` |
+| An aggregate that carries a recovery link is reclaimed by ordinary retention with its pass and its link, as a resolved group: held at 29 days and gone at 31 under a 30-day policy. This is "From cured to archival" above | No life: the model keeps aggregates apart from its records, and its reclaim never selects them. The test `compacted_run_recovery_ages_as_a_group` in `elohim/eprfs/epr-cli/tests/feedback_store_lives.rs` shows it on the real store, for a record whose run is `compacted` |
+
+Of the 25 lives that the store's code fixes entirely, ten are also performed whole on the real
+store, and two in part, by `elohim/eprfs/epr-cli/tests/feedback_store_lives.rs`, whose fixture
+lists the others with the reason each cannot be driven. A life with a step that rests on this
+design's words and on no code yet, which is every compaction and every retirement, is shown by
+the model only: no command compacts or retires yet, so the rows above about aggregates and
+notes are designed outcomes, not implemented ones.
+
+What this section says and no life shows, because nobody has decided it; each is registered,
+with who decides it:
+
+- Which failing record stands for a session that holds several, and how a gap note's run
+  corresponds to a session (`session-selection`); what compaction does with a failing record
+  the store holds as protected (`protected-compaction`). Both bear on the "Cured, on watch"
+  row of this section's first table.
+- How one instance of a condition cure is told from the next (`condition-instance`). The
+  bullet above headed "What 'the cure' is when no release cites the claim" ends on this
+  question.
+- How "a session after the retire that made the unit's current cure current" is read once the
+  session records are gone: no stored record carries the time of a compaction or a move. The
+  life `retirement-needs-read-back` stops there, and in the lives of a natural retirement the
+  script itself says which sessions came after, where a real command would have to read it
+  from the store (`read-back`). With it, what a compaction's interpretation and
+  release link carry in the fields that give them their identity
+  (`compaction-evidence-identity`).
+- Whether fulfilment releases a group a commitment is tied to (`fulfilled-link`, node 2 of
+  section 7a), how a unit that holds only kept records closes (`kept-closure`, node 8), and
+  whether compaction may replace a covered record beside a tied one under the other outcome of
+  decision 10 (`linked-neighbor`). These three are the steward's.
+- Decision 10 itself (section 16). The two rows on kept records show its default, under which
+  a kept record holds its unit. No life shows the other outcome; it is the steward's to rule.
+- The reclaim of a retired unit's aggregates as the model would have it. The row above rests
+  on a test of the real store, and no life: the model's reclaim never selects an aggregate.
+
 Surface logs are outside the store. A runtime's log files and a client's console buffer are held
 by the surface. This design gives the surface the signal that a claim is cured and leaves the
 dropping of matching lines to a later station (section 7a, node 5).
@@ -611,7 +673,7 @@ Each is a step between two things that already have names.
 7. Chain: a development device. Between "a roster row admits a device" and "its records may be released in full". Missing node: a declaration, by the steward, that a device is a development device. Probe: `berth status` shows it, and an export from a device without it carries no open field. Present state: the roster row has no such field.
 8. Chain: a person's own report is closed. Between "a person wrote a record, or a record is tied to a commitment" and "the claim it reports is retired". Missing node: a way for a unit whose records compaction may not replace to close. Compaction leaves such records as they are (section 7), so the unit has nothing to put on watch, and by rule R16 of section 6 it reads `open` even after a cure is present. Node 2 above is the half of this for records tied to a commitment; nothing covers a record a person wrote by hand. Probe: a claim reported only by `epr feedback record`, cured by a release, reads something other than `open` after a session acts on it. Present state: no reading, no command and no retention rule reaches it; the model's life `f-only-kept` shows it. Under the default of section 16, decision 10, the same is true of every unit that holds a kept record, whatever else it holds.
 9. Chain: a fix is seen by a device that skipped the release that carried it. Between "a release lists a claim in its `cures`" and "a device that runs a later release reads the claim as cured". Cause: a device that goes from release 0 to release 2 runs the fix release 1 carried but would not see the cure unless the declaration says so. Brit chose the cumulative `cures` list and has said it will ship it in release 0.3.12 (relayed by the shem integrator from the brit lane on thinkpad, 2026-11-27). The judge reads the head's declaration (section 6, `[R4]`): because the list is cumulative, every earlier entry is present in a later release's declaration, and a device that skipped a release still reads the cure it carried. Probe: a device that takes release 2 without release 1 reads a claim release 1 cured as `cure-available`. Present state: agreed and modelled (life `skipped-release-still-sees-the-cure`), not shipped: brit 0.3.10, the release on this device, has an empty `cures` list, and no judge exists in code.
-10. Chain: a cured claim is compacted and read again. Between "the retire command compacts a unit's records" and "the judge gives the unit the reading the model gives". Missing node: the retire command's contract with the store: what it does when the address section 7 gives a record is already held (an aggregate's address does not vary with time), and how each rule is computed from aggregates and notes once the session records are gone (section 6, the closing list of what is not designed on the store side). Probe: the model's lives, replayed against a real store, give the model's reading at every step. Present state: not designed; the model remembers every observation and the store does not keep them.
+10. Chain: a cured claim is compacted and read again. Between "the retire command compacts a unit's records" and "the judge gives the unit the reading the model gives". Missing node: the retire command's contract with the store: what it does when the address section 7 gives a record is already held (an aggregate's address does not vary with time), and how each rule is computed from aggregates and notes once the session records are gone (section 6, the closing list of what is not designed on the store side). Probe: the model's lives, replayed against a real store, give the model's reading at every step. Present state (2026-11-28): the first half is designed, in lives. The store has a model of its own (section 7, "Where each statement of this section is shown"), which decides what the command writes when the address is already held: a batch part in the aggregate's source, so a later batch appends and the same batch is the one held. The second half is open and registered as `read-back`: the judge's model remembers every observation and the store does not keep them. The probe is not built, since no command compacts or retires yet; a replay of the judge's default lives against the store's model ran 80 of 104 to their end, the others stopping at `read-back`'s companion question and at `condition-instance`. It was made by hand on 2026-11-28, against the store's model as it stood when the rule on moves was added and the judge's default lives of that day, and its script is not in the repository, so the count is a report and not a check anyone can rerun.
 
 ## 8. Leaving the device
 

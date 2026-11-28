@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a08c3115265c1e5b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:142d17e33bb3510d | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e4758d264b9729bd | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:c99fd8bc918b5e11 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -848,3 +848,17 @@ kept or as covered (kept is recommended; under decision 10's default those claim
 `open` for good), and whether FB-2c may ship reading hand-written producer views and the
 repository's own claims file while brit's declaration waits on a brit release (yes is
 recommended). He has not answered yet. Nothing of FB-2 is built.
+
+### 2026-11-28, section 7 names the life behind each statement
+
+The entry above on the store's model ended with what it had not done: the spec's sections 7
+and 7a did not name the life behind each statement. Section 7 now ends with a table that does,
+statement by statement, and with a list of what the section says that no life shows, because it
+is one of the eleven registered questions; each is named with who decides it. Node 10 of
+section 7a, which asked for the retire command's contract with the store, says which half is
+now designed in lives (what is written when the address is already held) and which is open
+(how the judge's facts are read back once the session records are gone). The table changes no
+rule. It also says which lives are performed on the real store and which are shown by the
+model only: every compaction and every retirement is the model's alone, because no command
+compacts or retires yet. The stations plan's FC-11 State sets the Verify line's items beside
+their answers and leaves the station unmarked until someone who did not write this reads it.

@@ -2181,24 +2181,18 @@
   "d236": [
    {
     "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-    "line": 563,
+    "line": 565,
     "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |",
     "section": "7"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -2219,13 +2213,19 @@
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:593"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:595"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:543"
    },
    {
     "$": "generation.rs:421"
@@ -2234,99 +2234,99 @@
     "$": "generation.rs:406"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:573": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:575": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 573,
+   "line": 575,
    "quote": "| How many | One for each participant, outcome and emitter among the records it replaces | One for the unit and its cure. Its failing emitter is the one the unit is named by, which is the emitter its summary carries (section 5.5) |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:574": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:576": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 574,
+   "line": 576,
    "quote": "| `source.producer` | The producer | The producer |",
-   "section": "7",
-   "table": "decay-fields"
-  },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:575": {
-   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 575,
-   "quote": "| `source.run` | `compacted` | `retired` |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:577": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 577,
-   "quote": "| `subject` | The claim id | The claim id |",
-   "section": "7",
-   "table": "decay-fields"
-  },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:578": {
-   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 578,
-   "quote": "| `outcome` | The one the replaced records shared | `passed` |",
+   "quote": "| `source.run` | `compacted` | `retired` |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:579": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 579,
-   "quote": "| `participant` | The one the replaced records shared | The participant of the retiring session |",
+   "quote": "| `subject` | The claim id | The claim id |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:580": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 580,
-   "quote": "| `observed_at` | The last replaced record's time | The time of retirement |",
+   "quote": "| `outcome` | The one the replaced records shared | `passed` |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:581": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 581,
-   "quote": "| `count` | The number of records replaced | The number of records dropped in all |",
+   "quote": "| `participant` | The one the replaced records shared | The participant of the retiring session |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:582": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 582,
-   "quote": "| `duration_ms` | Empty | Empty |",
+   "quote": "| `observed_at` | The last replaced record's time | The time of retirement |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:583": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 583,
-   "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |",
+   "quote": "| `count` | The number of records replaced | The number of records dropped in all |",
    "section": "7",
    "table": "decay-fields"
   },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:584": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 584,
+   "quote": "| `duration_ms` | Empty | Empty |",
+   "section": "7",
+   "table": "decay-fields"
+  },
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:585": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "line": 585,
+   "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |",
+   "section": "7",
+   "table": "decay-fields"
+  },
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:586": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "line": 586,
    "quote": "| Protected | No | Yes, by the store's existing protected append |",
    "section": "7",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:593": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:595": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 593,
+   "line": 595,
    "quote": "- **What compaction covers:** automatically captured records only. A record a person wrote, and a record tied to a commitment, are kept as they are. The detail keys `about`, `judged` and `level` are dropped with the records that held them.",
    "section": "7"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:576": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:578": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 576,
+   "line": 578,
    "section": "7",
    "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |",
    "table": "decay-fields"
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:541": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:543": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 541,
+   "line": 543,
    "section": "6",
    "quote": "- A second aggregate for one participant, outcome and emitter under one cure. This was open and is now decided, in the lives of the store's model (section 7) on 2026-11-28, by this design's author; the steward has not ruled on it. The command appends. The records one compaction replaces are its batch, and an aggregate's `source.item` ends with a part that names its batch (the address of the list of those records' addresses, sorted), so a late record compacted under a cure that already has an aggregate becomes a second aggregate with its own source (life `g-late-own-emitter` here; `late-batch-appends` in the store's model), and the same batch compacted again is the aggregate already held (`batch-compaction-retry`, `same-batch-held-aggregate`). Without the batch part the store would refuse the second compaction as different evidence under a source it holds (section 5.2). A move to another cure rewrites nothing, because the cure is part of the address and the store only appends: an aggregate keeps the cure its batch was compacted under (R5; `move-with-new-batch` there, `a-move-leaves-the-aggregate-as-it-was` here). Two things this leaves: `sessions` summed across two batches counts a session twice when a late record shares a session with an earlier batch and differs from it in emitter or outcome; and a note written before a late batch does not include it, as the item on a summary's numbers above says."
   },
@@ -2491,9 +2491,9 @@
     "$": "d250"
    }
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:566": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:568": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 566,
+   "line": 568,
    "quote": "A kept record is part of none of these steps: compaction leaves it as it is. Under the default of section 16, decision 10, a unit that holds one is not compacted, watched or noted while it holds it, so a unit at the first step does not leave it. A unit that was already on watch or archival when a kept record arrived keeps its aggregates and, where it has one, its note. If the record is itself a recurrence the unit reads `reopened` first, and `open` once the claim is cured again (life `reviewer5-N1b-note-then-kept-from-curing-release`). Otherwise it reads `open` from then on, or `superseded`, `review-due` or `unrecorded` when one of those holds (section 6), with no recurrence: the device sends `open` after having sent `cured` or `retired` (lives `a-persons-report-arrives-during-the-watch`, `reviewer4-N1-note-then-kept-counting-against-nothing`). Under the other outcome a kept record changes no step, and stays beside the aggregate and the note.",
    "section": "7"
   },
@@ -2551,9 +2551,9 @@
     ]
    }
   },
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:578#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 576,
+   "line": 578,
    "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |",
    "section": "7",
    "table": "decay-fields"
@@ -2770,22 +2770,16 @@
   },
   "d281": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -2806,10 +2800,16 @@
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:543"
    },
    {
     "$": "generation.rs:421"
@@ -2818,9 +2818,9 @@
     "$": "generation.rs:406"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:428": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:430": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 428,
+   "line": 430,
    "quote": "- Session records, of two kinds. A covered record is one captured automatically that no commitment is tied to: at most one per session in which the claim did not pass, however many times that session captures it. A kept record comes about in two ways. A person writes one: every such record is its own record whenever it is written, it does not change or replace the session's covered record, and it is held whether or not that covered record has already been compacted. Two in one session are two records when their author gives them different sources: the store folds an exact repeat of one source and refuses different evidence under one (section 5.2). Or a commitment is tied to a covered record: it is the same record, kept from then on. The tie is a link in the store; it adds no occurrence and no observation. The link names one occurrence, and a session at the device writes it with `epr feedback link --id <occurrence> --commitment <commitment>`; the model names the tied record by its session. Compaction (section 7) replaces covered records and touches no kept one. A record a person writes that passed is among the things not designed below. `[R1]`",
    "section": "6"
   },
@@ -3242,7 +3242,7 @@
   },
   "d328": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    }
   ],
   "d329": {
@@ -3749,25 +3749,19 @@
   ],
   "d380": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578#2"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -3786,11 +3780,17 @@
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:587": {
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:589": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 587,
+   "line": 589,
    "quote": "- **From cured to archival.** When the judge reads `retired`, the retire command writes, for each aggregate, the store's existing recovery link to the earliest `passed` occurrence of the claim by that aggregate's participant in a session after the retire that made the unit's current cure current, dated at that occurrence's time. Then it appends the note. The aggregates, the interpretation and the links are not kept on purpose: until a recovery link exists retention cannot select them, and once it does they are a resolved group past its 30 days, which ordinary retention reclaims. That holds only while no record of the group names an address the store does not hold (section 5.2). What address the release link's `evidence` carries is not designed, and neither is who the interpretation and the link name as author and observer or what time they carry: the store's model registers both as `compaction-evidence-identity`. The cure's sentence and citation are not copied into the note, because the release's own `cures` list keeps them and the note names the release. An aggregate whose participant has not seen the claim pass keeps the claim on watch; a person may rule on it.",
    "section": "7"
   },
@@ -4980,22 +4980,16 @@
   ],
   "d503": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -5016,10 +5010,16 @@
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:543"
    },
    {
     "$": "generation.rs:421"
@@ -5029,7 +5029,7 @@
    },
    {
     "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-    "line": 470,
+    "line": 472,
     "section": "6",
     "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure."
    }
@@ -5251,25 +5251,19 @@
   ],
   "d526": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578#2"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -5290,21 +5284,27 @@
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585#2"
    }
   ],
-  "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2": {
-   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "line": 581,
-   "section": "7",
-   "quote": "| `count` | The number of records replaced | The number of records dropped in all |"
-  },
   "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "line": 583,
+   "section": "7",
+   "quote": "| `count` | The number of records replaced | The number of records dropped in all |"
+  },
+  "2026-11-26-feedback-as-a-lifecycle-item-design.md:585#2": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "line": 585,
    "section": "7",
    "quote": "| `detail` | `emitter`, `sessions`, `first-day`, `last-day`, `bytes` (what the replaced records occupied) | `emitter`, `cure`, `sessions`, `first-day`, `last-day`, `bytes` (each combined across the aggregates as section 5.5 says) |"
   },
@@ -5470,22 +5470,16 @@
   },
   "d547": [
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-   },
-   {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
    },
    {
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -5506,17 +5500,23 @@
     "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
    },
    {
-    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+   },
+   {
+    "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:543"
    },
    {
     "$": "generation.rs:421"
    },
    {
     "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-    "line": 470,
+    "line": 472,
     "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure.",
     "section": "6"
    },
@@ -7766,10 +7766,10 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:566"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:568"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:593"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:595"
       },
       {
        "$": "generation.rs:406"
@@ -8008,39 +8008,33 @@
      "cite": [
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 478,
+       "line": 480,
        "quote": "ruling (`--as`) writes the note for the current cure and leaves the aggregates as they are. Without",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 479,
+       "line": 481,
        "quote": "a ruling it changes nothing on `on-watch`. A person may rule on any `on-watch` reading, not only one whose watch cannot be met. On every other reading a ruling adds nothing: the command does what it does without one. On a reading other than `cure-available`, `retired` and `on-watch`, with or without a ruling, the command changes nothing and says why. `[R8]`",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 564,
+       "line": 566,
        "quote": "| Archival | One protected occurrence: the claim, the cure as the declaration names it (the producer's release by version, or the condition as written), what was dropped and over how long | A late covered record from the unit's own emitter reads `cure-available`, and `retired` again once a session compacts it (life `g-late-own-emitter`). A recurrence reads `reopened`. Under the default of section 16, decision 10, a kept record that arrives reads `open`, or `reopened` when it is itself a recurrence (see below) |",
        "section": "7"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578#2"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -8059,6 +8053,12 @@
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
+      },
+      {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
+      },
+      {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
       }
      ],
      "oracle": {
@@ -8086,13 +8086,13 @@
      "cite": [
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 476,
+       "line": 478,
        "quote": "the current cure, it writes the note for the current cure. With a note already held for the",
        "section": "6"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 477,
+       "line": 479,
        "quote": "current cure it is refused and changes nothing: the command refuses before it writes, and the store, asked anyway for the same note, returns the one it holds. `[R7]`",
        "section": "6"
       },
@@ -8541,11 +8541,11 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
       },
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 592,
+       "line": 594,
        "quote": "- **What may not be dropped:** a flow-log or channel record, including one that carried a summary, and protected evidence. Sending a summary does not hold back the device's own records, which never crossed.",
        "section": "7"
       }
@@ -8635,10 +8635,10 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:566"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:568"
       },
       {
        "$": "generation.rs:406"
@@ -9132,7 +9132,7 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
       }
      ],
      "error": "undecided: read-back",
@@ -11727,25 +11727,19 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:587"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:589"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578#2"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -11766,14 +11760,20 @@
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:581#2"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
+      },
+      {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:583#2"
       },
       {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585#2"
+      },
+      {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "line": 528,
+       "line": 530,
        "section": "6",
        "quote": "- The numbers of a summary (section 5.5): the model gives a summary's state, and nothing checks which numbers it carries. Section 5.5 gives a rule for each state, and two cases show it is not settled. Where a unit holds an earlier note beside later aggregates under another cure (after life `withdrawn-after-note`), its rule for `reopened` matches twice, and its rule for `open` takes the note and so leaves out the sessions compacted under the later cure. Where a late record is compacted under a cure already noted (life `g-late-own-emitter`), the second `retired` summary carries the first note's numbers."
       }
@@ -12954,22 +12954,16 @@
      "by": "spec",
      "cite": [
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:428"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:573"
-      },
-      {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:574"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:430"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:575"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:577"
       },
       {
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:579"
@@ -12990,10 +12984,16 @@
        "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:584"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:576"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:585"
       },
       {
-       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:541"
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:586"
+      },
+      {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:578"
+      },
+      {
+       "$": "2026-11-26-feedback-as-a-lifecycle-item-design.md:543"
       },
       {
        "$": "generation.rs:421"
