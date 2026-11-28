@@ -3464,6 +3464,18 @@ Traced in the code and in iroh 0.92 and iroh-quinn 0.14 by an independent reader
 - Cure: the test accepts the daemon's code or a reset as "ended by the daemon" for the open connection and the two gossip refusals, and fails on any other code, a connection timeout or its own 20 s wait. On a reset it prints how many close frames and datagrams the client received, which tells the two orders apart the next time one is seen.
 - Left open: if a client is ever to tell a person their device was contested, that has to travel in the tier's refusal answer and not in the QUIC close code, which this shows is not delivered reliably. Nothing does that today.
 
+## Row 137 — a brit build attestation's signed body does not name the commit it attests (OPEN; for the brit lane)
+
+Found on 2026-11-28 while checking whether a carried gate verdict can be trusted (`genesis/docs/superpowers/sprints/2026-11-28-gate-root-coverage-findings.md`). This was read from the code and not run.
+
+`brit-build-ref build put` signs a `BuildBody` carrying the manifest CID, step, inputs hash, output CID, agent id, hardware profile, duration, `builtAt` and success (`elohim/brit/brit-build-ref/src/build_cmd.rs:96-110`). It does not carry the commit. The commit association is where the note sits in the notes tree: "the notes tree's, not the signer's" (`elohim/brit/brit-epr/src/elohim/refs.rs:481`). `put_build_ref` only resolves the commit to an object in the repository (`refs.rs:466-475`), and nothing in that path compares it to HEAD or to a working tree.
+
+So a valid signed attestation can be placed against a different commit without breaking its signature.
+
+- Today's mitigation (the integrator's ruling of 2026-11-28): a lander that admits a carried verdict matches the verdict's commit and `attestationId` against a record written by the trusted carrier, and never takes the commit from the signature.
+- Wanted from the brit lane: a body version whose signed fields include the attested commit, and a verify that checks it against the note's placement. Old notes keep their frozen format.
+- Cost: a new note format version (`brit.build@3`) and a brit release before the monorepo's pin moves.
+
 ## Row 138 — retention reads any bare address in a feedback record as a reference the store must hold (OPEN at the root; cured by contract for the two known writers)
 
 Found 2026-11-28 by an independent reader of the carrier's breach record. `references()` (`elohim/epr-rea/src/feedback_store/retention.rs:17-25`) takes every string anywhere in a feedback record that parses as a CID to be a reference. When the store holds no record at that address, and no flow record is or names it, the record's whole group is kept and never reclaimed (`retention.rs:81-83`, `100-105`).

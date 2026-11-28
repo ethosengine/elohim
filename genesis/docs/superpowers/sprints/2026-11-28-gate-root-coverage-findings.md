@@ -108,6 +108,79 @@ breaking its signature.
 A lander that admits by attestation must therefore check the commit against something signed
 elsewhere, such as the carrier record above. A signature check alone is not enough.
 
+## The integrator's rulings on this page (2026-11-28, integrator's derivation, to go to the steward with the 2b questions)
+
+1. **Machinery, not recipe under test.** These come from the exec root on a carried run:
+   `run-local-gate.sh`, `gate-steps.sh`, `cargo-lint.mjs`, `pool-lib.sh`, `gate-tap.mjs`,
+   `rust-style.sh`, `gate-runner`, `gate-evidence`, `gate-task`, the justfile gate recipes and
+   `pool-policy.json`.
+
+   A candidate that changes any of them can still be tested, but its verdict is not admissible as a
+   carried verdict: the lander runs that gate itself. Sibling reuse already has this rule, and its
+   list is reused: `SIBLING_REUSE_GOVERNANCE_PATHS` (`gate-evidence.mjs`).
+2. **The carrier-written record comes first**, written by carry-watch after the recipe exits, with
+   the exit status carry-watch observed. It carries `machinery=exec-root|candidate` and the exec
+   root's commit. The lander admits only `exec-root`.
+
+   Until the sites above are changed, every record says `candidate`, honestly, and is refused.
+   Nothing is admitted on a promise.
+3. **brit's attestation.** The lander matches the verdict's commit and `attestationId` against the
+   carrier record, and never takes the commit from the signature. That the signed body should carry
+   the commit is filed for the brit lane (backlog `steward-device-arrival-open-items`, row 137).
+4. **Data must follow the candidate.** `.ci-ignore`, the fleet-roll inputs and the changed-file list
+   are data, so they follow the candidate. `GIT_*` is scrubbed for the whole carried run, not only
+   the recipe child. Both go in the same slice.
+5. **What a carried run writes.** It writes only its own run log, the carrier record and the
+   verdict crossing. It writes nothing in another session's working files (see the table below).
+
+### What `SIBLING_REUSE_GOVERNANCE_PATHS` holds, and what it lacks
+
+It holds `COMPILER_GATE_INPUTS` (`cargo-lint.mjs`, `gate-steps.sh`, `pool-lib.sh`,
+`gate-evidence.mjs:449-453`). It also holds `gate-evidence.mjs`, `gate-runner.mjs` and the glob
+`genesis/orchestrator/gate-*.mjs`, which covers `gate-tap`, `gate-task`, `gate-live`,
+`gate-preflight`, `gate-oracle`, `gate-attest`, `gate-cycle` and the rest. The remaining entries are
+`suite-run.mjs`, `suite-reads.json`, `suite-inventory.mjs`, `suite-skips.mjs`, `pool-policy.json`,
+`elohim/eprfs/eprfs-peer/**`, `epr-cli/src/peer.rs` and `.claude/epr-meta/measures.yaml`.
+
+**Machinery this audit found that the list lacks.** Each runs or decides on a carried gate. Paths are
+under `genesis/orchestrator/` unless stated.
+
+| file | why it is machinery |
+|---|---|
+| `run-local-gate.sh` | spawns every recipe |
+| `rust-style.sh` and `rust-style/**` | the checker crate, built and run before every cargo recipe |
+| `justfile` (the root's) | holds the `gate` and `_gate-*` recipes |
+| `ci-ignore.mjs` | the selection filter's code |
+| `cargo-affected.mjs` | `cargo metadata` and rustc for selection |
+| `crate-keys.mjs` | key inputs |
+| `device-epr.mjs` | which epr writes the verdict |
+| `graph-walker.mjs`, `manifest-utils.mjs`, `pipeline-registry.mjs` | manifest loading and selection |
+| `scripts/brit-attest.mjs` | attestation reads |
+| `fleet-roll-guard.mjs`, `doc-cut-guard.mjs`, `c-baseline.mjs` | the preflight checks |
+| `enrich-sample.mjs` | runs when `GATE_ENRICH_SAMPLE=on` |
+
+**Cost of the justfile line.** The `justfile` entry is whole-file. So any change to any root recipe
+would make every gate non-carryable for that candidate. A narrower test is possible: compare only the
+gate recipes in `just --dump` of the base and the candidate, as `gate-recipe-key.mjs` already reads
+them. That narrowing is a choice for the slice.
+
+**Not machinery.** These are data and follow the candidate (ruling 4): `.ci-ignore`, the
+`build-manifest.json` files, and the step sources.
+
+### What a carried run writes today, and what it should write
+
+| write | where today | on a carried run |
+|---|---|---|
+| live-run log (`gate-live`) | the main checkout's `.eprfs/status/gate-live` (`gate-live.mjs:120`) | keep: it is this run's own log, which live failures and carry-watch's yield checks read |
+| verdict crossing (`gate-verdict@1`) | the device channel store (`gate-evidence.mjs:1148-1215`) | keep, with the carrier record beside it |
+| carrier record | (not built) | write, from carry-watch, into the device channel store |
+| brit build attestation | the repository's build notes (`gate-evidence.mjs:1089-1102`) | keep; the lander matches it to the carrier record |
+| `.claude/data/architecture-findings.jsonl` (tracked) | the main checkout (`gate-runner.mjs:602-606`) | do not write: a tracked file in another session's working tree |
+| cycle observation and readings | the candidate's `.eprfs` (`gate-cycle.mjs`, `gate-runner.mjs:1081`) | skip, or bind explicitly; they would vanish with the carry worktree |
+| ark Task state | the candidate's `.eprfs/status/ark` (`gate-task.mjs:152`) | fine: it is removed with the worktree |
+| `.gate-owner` in the cargo slot | the shared slot (`run-local-gate.sh:60-61`) | keep: slot ownership needs it |
+| enrich-sample child | runs the main checkout's code (`gate-runner.mjs:921`) | off on a carried run |
+
 ## Not checked
 
 - Whether ark's Task child sees the same `GIT_*` scrub as the direct child.
