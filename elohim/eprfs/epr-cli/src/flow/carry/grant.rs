@@ -179,7 +179,12 @@ pub(crate) fn write_void_once(
     })?;
     let occurred_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     let attribution = note::resolve_runner_attribution(root, runner, &author);
-    let provider = attribution.provider(&author);
+    // A machine's void names no commit author: its provider is the steward slot's human (the
+    // device's standing), else the runner itself; never HEAD's git author, which would cross.
+    let provider = attribution
+        .steward
+        .clone()
+        .unwrap_or_else(|| runner.to_string());
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     if grant_is_voided(&records, &commitment) {
