@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:35629b9336046c15 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e201dfd0d434c0ee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -714,3 +714,21 @@ had answered, and stopped to tell the integrator before assembling anything. So 
 the next planned roll": the move is one closed commit that the integrator holds for a roll
 already forming, and it carries no roll tag of this session's. The lesson is the cheap check
 that was skipped: run the selection for a path before asking whether to put a file there.
+
+### The declaration schema is in the SDK (lands with a fleet roll)
+
+This entry lands in the same push as the move it describes. The producer-declaration schema is
+at `elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json`, its thirty-six fixtures
+under `elohim/sdk/schemas/tests/fixtures/producer-declaration/`, and its test is an SDK script
+that the orchestrator's test imports, because no gate on a device runs the SDK's own schema
+test script. Codex (astra) made the move. The designing session caught two things in it. The
+orchestrator's gate runs each named test in a view that holds only the reads the suite
+declares, so the moved files had to be declared in `suite-reads.json` or the test would have
+passed by hand and failed in the gate; a hand run of the named suite in that view was green.
+And Codex had added the test to two scripts in the root `package.json`, one of them by
+mistake. Neither edit is kept: a change to that file selects the doorway app, the Edge image
+and the storybook by itself, and the shem integrator ruled it out of the roll, so the test
+runs in the orchestrator's gate and in no package script. The SDK README's
+one line is the fifth pointer of FC-10. The path selects the Edge storage build because the
+storage crate's schema contract test loads every schema in that directory as a possible target
+of a reference; no view refers to this one.

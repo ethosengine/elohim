@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), called the designing session below, orchestrating and checking; schema, script and hand-written fixtures by Codex (astra), the schema then changed in two places by the designing session
 serves: [private-feedback-loop]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-2 this draft answers | sha256:35629b9336046c15 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-2 this draft answers | sha256:e201dfd0d434c0ee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the design whose section 5.4 lists the declaration fields the schema closes | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion whose section 12 holds the open decision on where this schema lives | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
   - "feedback-contract-fc1-primitives-inventory | the inventory that found reach and polarity mean something else in the SDK, which is why this draft does not reference them | sha256:334e42fd83e95af4 | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc1-primitives-inventory.md"
@@ -18,33 +18,36 @@ cites:
 This is the draft deliverable of station FC-2 of the feedback loop contract plan. A producer (a
 tool, an app, a peer) that joins the feedback loop ships one file with its release that lists the
 problems and commands it can report, each under a fixed id. brit is the first producer to ship
-one. This directory holds a JSON Schema for that file and the files it was checked with.
+one. This note describes a JSON Schema for that file and the files it was checked with.
 
-It is a draft and it is not in the SDK. Where the schema lives is the steward's decision (the
-companion design, section 12, decision 2: in the SDK now, or after a second producer has used the
-call), and he has not ruled. Nothing reads this schema yet.
+The schema is in the SDK. It began as a draft in this sprint's `fc2/` directory. On 2026-11-28
+the steward, choosing among offered options, picked "Declaration now, rest later" (the question
+was the companion design's section 12, decision 2: in the SDK now, or after a second producer
+has used the call), and the schema, its fixtures and its test moved with the fleet roll that
+followed, because a file under `elohim/sdk/schemas/v1/manifest/` selects the Edge storage build.
+Nothing but its test reads this schema yet.
 
 ## What is here
 
 | File | What it is |
 |---|---|
-| `fc2/producer-declaration.draft.schema.json` | The schema: a file is `{"claims": [...], "cures": [...]}`, with no other key at any level |
-| `fc2/fixtures/accepted/` | Three small valid files written by hand, and `brit-0.3.10-a99143327.claims.json`, brit's own output |
-| `fc2/fixtures/refused/` | Thirty-two files, each wrong in exactly one way, named for it |
+| `elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json` | The schema: a file is `{"claims": [...], "cures": [...]}`, with no other key at any level |
+| `elohim/sdk/schemas/tests/fixtures/producer-declaration/accepted/` | Three small valid files written by hand, and `brit-0.3.10-a99143327.claims.json`, brit's own output |
+| `elohim/sdk/schemas/tests/fixtures/producer-declaration/refused/` | Thirty-two files, each wrong in exactly one way, named for it |
 
-The checks are a test, `genesis/orchestrator/producer-declaration-schema.test.mjs`, which the
-orchestrator's gate runs at every landing that touches the test or this `fc2/` directory. It is
-kept there, and not beside the schema, because no gate runs a script kept in a documents
-directory. It requires every accepted file to pass, brit's file to keep its recorded SHA-256, and
+The checks are a test, `elohim/sdk/schemas/scripts/test-producer-declaration-schema.mjs`, in the
+form of the SDK's other schema tests. No gate on a device runs the SDK's schema test scripts, so
+`genesis/orchestrator/producer-declaration-schema.test.mjs` imports it and the orchestrator's
+gate runs it at every landing that touches the test, the schema or the
+fixtures (`genesis/orchestrator/suite-reads.json` names all three as its reads). It requires every accepted file to pass, brit's file to keep its recorded SHA-256, and
 each refused file to be refused once, for the reason its name states. A refused fixture's file
 name is a plain description of its one fault (`severity-outside-list.json`, `duplicate-id.json`);
 the test holds a table from each file name to the schema keyword and the place in the file that
-must be what refuses it, and a fixture with no entry in that table fails. The test moves with the
-schema when the schema's home is ruled.
+must be what refuses it, and a fixture with no entry in that table fails.
 
 To check the schema without the test: any validator for JSON Schema 2020-12 accepts the four
-files in `fc2/fixtures/accepted/` and refuses twenty-eight of the thirty-two in
-`fc2/fixtures/refused/`. The other four (`duplicate-id.json`, `supersedes-undeclared-id.json`,
+files in the `accepted/` directory and refuses twenty-eight of the thirty-two in
+`refused/`. The other four (`duplicate-id.json`, `supersedes-undeclared-id.json`,
 `cure-undeclared-id.json`, `cure-duplicate-claim-release.json`) pass the schema and are refused
 only by the four rules named below,
 which the test carries.
@@ -160,7 +163,11 @@ The schema follows what brit's code serialises. These differences are recorded a
 
 ## What happens after the ruling
 
-If the steward chooses the SDK: the schema moves to `elohim/sdk/schemas/v1/manifest/`, its test
-joins the SDK's schema test step, and the SDK pipeline's README gains a one-line pointer to the feedback designs. That pointer is
-the unbuilt fifth of station FC-10 of the same plan, under which each of five documents on this
-ground names the others.
+He chose the SDK, and what this section said would follow has been done: the schema is in
+`elohim/sdk/schemas/v1/manifest/`, its test is an SDK schema test script that the orchestrator's
+gate runs (it is not in the root `manifest:test` script: a change to the root `package.json`
+selects three more pipelines, and the shem integrator ruled that out of the roll), and the SDK
+pipeline's README has a one-line pointer to the feedback designs. That pointer is the fifth of
+station FC-10 of the same plan, under which each of five documents on this ground names the
+others. Three strings changed in the schema's bytes at the move: `$id` lost `-draft`, the title
+lost "Draft", and the description became "Producer release declaration.".

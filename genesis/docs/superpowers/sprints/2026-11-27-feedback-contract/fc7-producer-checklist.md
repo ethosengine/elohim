@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), orchestrating; checklist and walk-throughs by Codex (astra); citations opened by a Claude Haiku subagent; prose by a Claude scribe agent
 serves: [private-feedback-loop]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-7 this checklist delivers, and whose condition it finds unmet | sha256:35629b9336046c15 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-7 this checklist delivers, and whose condition it finds unmet | sha256:e201dfd0d434c0ee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the design most checklist lines come from, cited in rows as L | sha256:627dc0523743df7a | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion whose sections 4 and 6 say what a producer declares and calls, cited as O | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
   - "feedback-contract-fc5-acts-and-authority | the table of acts that shows which things a producer is asked for have no command yet | sha256:f243475a0de4973a | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc5-acts-and-authority.md"
@@ -82,8 +82,8 @@ those of the commit that adds this document, in which sections 5.5, 6, 7 and 12 
 - **Store** = `elohim/epr-rea/src/feedback_store.rs`
 - **B, D, K** = brit's `brit-cli/src/{feedback.rs,feedback/claims.rs,feedback/markers.rs}`
 - **H** = `.claude/hooks/brit-first.py`
-- **Schema** = sprint `fc2/producer-declaration.draft.schema.json`
-- **Test** = `genesis/orchestrator/producer-declaration-schema.test.mjs`
+- **Schema** = `elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json` (until 2026-11-28 the draft `fc2/producer-declaration.draft.schema.json` in this sprint's directory)
+- **Test** = `elohim/sdk/schemas/scripts/test-producer-declaration-schema.mjs`, which `genesis/orchestrator/producer-declaration-schema.test.mjs` imports
 
 ## How to read a row
 
