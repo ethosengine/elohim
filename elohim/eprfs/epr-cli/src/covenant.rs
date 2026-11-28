@@ -19,7 +19,10 @@ use crate::{actor, device_key, flow::memory, git};
 
 pub(crate) mod grant;
 
-pub(crate) use grant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
+pub(crate) use grant::{
+    glob_matches, grant_clause_status, grant_clause_status_as_of, grant_is_revoked,
+    grant_is_revoked_as_of, GrantClause, GrantClauseStatus,
+};
 
 /// Environment override naming the `brit-build-ref` binary.
 pub const BRIT_BIN_ENV: &str = "BRIT_BUILD_REF_BIN";

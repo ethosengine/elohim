@@ -275,8 +275,18 @@ pub(super) fn repair(root: &Path, brit: &Brit, cid: &str) -> CovResult<Value> {
     }))
 }
 
-/// Read one signed clause through Brit's verified/unverifiable boundary.
+/// Read one signed clause through Brit's verified/unverifiable boundary, judging expiry now.
 pub(crate) fn grant_clause_status(root: &Path, cid: &str) -> GrantClauseStatus {
+    grant_clause_status_as_of(root, cid, Utc::now())
+}
+
+/// [`grant_clause_status`] with expiry judged at `as_of` instead of now: a reader asking whether a
+/// grant held when some act was recorded passes that act's own time.
+pub(crate) fn grant_clause_status_as_of(
+    root: &Path,
+    cid: &str,
+    as_of: DateTime<Utc>,
+) -> GrantClauseStatus {
     if let Err(error) = parse_clause_cid(cid) {
         return GrantClauseStatus::Unverifiable(error);
     }
@@ -286,7 +296,7 @@ pub(crate) fn grant_clause_status(root: &Path, cid: &str) -> GrantClauseStatus {
     };
     match brit.show(cid) {
         Ok(clause) if clause.kind == GRANTS => match GrantClause::try_from(clause) {
-            Ok(clause) => match validate_grant_clause(root, &brit, &clause, Utc::now()) {
+            Ok(clause) => match validate_grant_clause(root, &brit, &clause, as_of) {
                 Ok(validation) if validation.admitted() => {
                     GrantClauseStatus::Verified { clause, validation }
                 }
@@ -442,11 +452,22 @@ fn validate_brit_payload(clause: &GrantClause) -> CovResult<String> {
 
 /// Whether any verified revocation clause on this device names `cid`.
 pub(crate) fn grant_is_revoked(root: &Path, cid: &str) -> CovResult<bool> {
+    grant_is_revoked_as_of(root, cid, None)
+}
+
+/// Whether a verified revocation clause naming `cid` was recorded at or before `as_of` (any
+/// recorded revocation when `as_of` is `None`). A revocation is a lawful end, so an act recorded
+/// before it stays within the grant.
+pub(crate) fn grant_is_revoked_as_of(
+    root: &Path,
+    cid: &str,
+    as_of: Option<DateTime<Utc>>,
+) -> CovResult<bool> {
     let brit = Brit::resolve(root, "")?;
-    Ok(brit
-        .list_kind(REVOKES)?
-        .iter()
-        .any(|clause| clause.field("revokes") == Some(cid)))
+    Ok(brit.list_kind(REVOKES)?.iter().any(|clause| {
+        clause.field("revokes") == Some(cid)
+            && as_of.is_none_or(|as_of| clause.valid_from.with_timezone(&Utc) <= as_of)
+    }))
 }
 
 fn current_device() -> CovResult<String> {

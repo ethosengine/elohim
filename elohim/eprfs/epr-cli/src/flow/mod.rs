@@ -679,14 +679,19 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
+
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
-/// explicit failure-void flag and verifying session.
+/// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
+/// lander may reuse one recorded gate verdict; it writes nothing.
 fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
+    if args.first().map(String::as_str) == Some("admit-verdict") {
+        return run_carry_admit(&args[1..]);
+    }
     if args.first().map(String::as_str) != Some("verify-grant") {
-        return Err(FlowError::InvalidArguments(
-            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]"
-                .into(),
-        ));
+        return Err(FlowError::InvalidArguments(format!(
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {ADMIT_VERDICT_USAGE}"
+        )));
     }
     let (opts, rest) = parse_global(&args[1..])?;
     let void_on_failure = rest.iter().any(|arg| arg == "--void-on-failure");
@@ -742,6 +747,89 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
         result.render();
     }
     Ok(result.exit_code())
+}
+
+/// `epr flow carry admit-verdict`: read-only, so it opens no store and writes no record under any
+/// outcome. A decided refusal exits 0 with `admit: false`; only usage errors and an unreadable
+/// flow log exit non-zero.
+fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
+    let (opts, rest) = parse_global(args)?;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--project" | "--closure" | "--commit" | "--device" => {
+                if rest.get(i + 1).is_none_or(|value| value.starts_with("--")) {
+                    return Err(FlowError::InvalidArguments(format!(
+                        "{} needs a value\nusage: {ADMIT_VERDICT_USAGE}",
+                        rest[i]
+                    )));
+                }
+                i += 2;
+            }
+            "--own" => i += 1,
+            other => {
+                return Err(FlowError::InvalidArguments(format!(
+                    "unknown admit-verdict argument `{other}`{}\nusage: {ADMIT_VERDICT_USAGE}",
+                    flag_hint(
+                        other,
+                        &["--project", "--closure", "--commit", "--device", "--own"]
+                    )
+                )))
+            }
+        }
+    }
+    let need = |flag: &str| -> FlowResult<String> {
+        take_opt(&rest, flag)?
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                FlowError::InvalidArguments(format!(
+                    "admit-verdict needs {flag}\nusage: {ADMIT_VERDICT_USAGE}"
+                ))
+            })
+    };
+    let project = need("--project")?;
+    let closure = need("--closure")?;
+    let commit = need("--commit")?;
+    let device = take_opt(&rest, "--device")?;
+    let own = rest.iter().any(|arg| arg == "--own");
+    let source = match (device.as_deref(), own) {
+        (Some(device), false) if !device.trim().is_empty() => {
+            carry::admit::VerdictSource::Device(device)
+        }
+        (None, true) => carry::admit::VerdictSource::Own,
+        _ => {
+            return Err(FlowError::InvalidArguments(format!(
+                "admit-verdict needs exactly one of --device <did> or --own\nusage: {ADMIT_VERDICT_USAGE}"
+            )))
+        }
+    };
+    #[cfg(feature = "peer")]
+    let fold = carry::DeviceFold::read(&opts.root);
+    #[cfg(feature = "peer")]
+    let (root, me) = (fold.root.as_path(), fold.me.as_deref());
+    #[cfg(feature = "peer")]
+    let admits: Box<carry::Admits<'_>> = Box::new(|device: &str| fold.admits(device));
+    #[cfg(not(feature = "peer"))]
+    let (root, me): (&Path, Option<&str>) = (opts.root.as_path(), None);
+    #[cfg(not(feature = "peer"))]
+    let admits: Box<carry::Admits<'_>> = Box::new(|_: &str| false);
+    let decision = carry::admit::admit_verdict(
+        root,
+        &carry::admit::AdmitRequest {
+            project: &project,
+            closure: &closure,
+            commit: &commit,
+            source,
+            me,
+            admits: &*admits,
+        },
+    )?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&decision)?);
+    } else {
+        decision.render();
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `epr flow intend` — author one landing-queue act.
@@ -2599,6 +2687,10 @@ fn usage() -> String {
      | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
      (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \
      coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
+     | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
+     [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
+     or granted, the grant judged as of the verdict's observedAt; else a closed refusal reason; \
+     writes nothing)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \

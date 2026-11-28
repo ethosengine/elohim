@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     decode_flow_records, AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb,
@@ -17,7 +17,10 @@ use elohim_epr_rea::{
 };
 use serde::Serialize;
 
-use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
+use crate::covenant::{
+    grant_clause_status, grant_clause_status_as_of, grant_is_revoked, grant_is_revoked_as_of,
+    GrantClause, GrantClauseStatus,
+};
 use crate::{actor, device_key, session_envelope};
 
 use crate::flow::intend::EventCommon;
@@ -31,9 +34,9 @@ mod audit;
 use audit::{audit, AuditInput};
 
 const GRANT_CLASS: &str = "carry-grant@1";
-const RUNNER_PREFIX: &str = "runner:";
-const PROJECT_PREFIX: &str = "project:";
-const REF_PREFIX: &str = "ref:";
+pub(crate) const RUNNER_PREFIX: &str = "runner:";
+pub(crate) const PROJECT_PREFIX: &str = "project:";
+pub(crate) const REF_PREFIX: &str = "ref:";
 const WORDS_PREFIX: &str = "words:";
 pub(crate) const GRANT_KIND: &str = "grant";
 const VOID_ENV_PREFIX: &str = "env:void=";
@@ -221,7 +224,8 @@ pub(crate) fn write_void_once(
     Ok(true)
 }
 
-fn grant_is_voided(records: &[(Cid, FlowRecord)], commitment: &Cid) -> bool {
+/// Whether any `grant` Cite carrying `env:void` names this Commitment, written here or folded.
+pub(crate) fn grant_is_voided(records: &[(Cid, FlowRecord)], commitment: &Cid) -> bool {
     records.iter().any(|(_, record)| match record {
         FlowRecord::Event(event) => {
             event.action == ReaVerb::Cite
@@ -359,7 +363,7 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
                     _ => None,
                 })?
             });
-            verify_one(root, &records, raw, commitment.as_ref())
+            verify_one(root, &records, raw, commitment.as_ref(), None)
         }
         VerifyTarget::Clause(clause) => {
             let _: Cid = clause.parse().map_err(|_| {
@@ -385,7 +389,7 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
             }
             let results = candidates
                 .iter()
-                .map(|(cid, commitment)| verify_one(root, &records, cid, Some(commitment)))
+                .map(|(cid, commitment)| verify_one(root, &records, cid, Some(commitment), None))
                 .collect::<FlowResult<Vec<_>>>()?;
             Ok(select_clause_result(clause, results))
         }
@@ -535,11 +539,35 @@ fn select_clause_result(clause: &str, results: Vec<GrantVerification>) -> GrantV
     result
 }
 
+/// Verify one local grant Commitment with expiry and revocation judged at `as_of`, the time an act
+/// under it was recorded, not now. Read-only, like [`verify_grant`].
+pub(crate) fn verify_commitment_as_of(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    commitment_cid: &Cid,
+    as_of: DateTime<Utc>,
+) -> FlowResult<GrantVerification> {
+    let commitment = records.iter().find_map(|(candidate, record)| match record {
+        FlowRecord::Commitment(commitment) if candidate == commitment_cid => Some(commitment),
+        _ => None,
+    });
+    verify_one(
+        root,
+        records,
+        &commitment_cid.to_string(),
+        commitment,
+        Some(as_of),
+    )
+}
+
+/// `as_of` is `None` for "now" (the plain verifier) and the act's recorded time for a reader asking
+/// whether the grant held when that act was recorded.
 fn verify_one(
     root: &Path,
     records: &[(Cid, FlowRecord)],
     commitment_cid: &str,
     commitment: Option<&Commitment>,
+    as_of: Option<DateTime<Utc>>,
 ) -> FlowResult<GrantVerification> {
     let words = commitment
         .and_then(|commitment| one_slot(&commitment.resource_spec.classified_as, WORDS_PREFIX));
@@ -551,7 +579,7 @@ fn verify_one(
                     "words clause `{cid}` is not a content identifier"
                 ))
             } else {
-                grant_clause_status(root, cid)
+                grant_clause_status_as_of(root, cid, as_of.unwrap_or_else(Utc::now))
             }
         },
     );
@@ -580,7 +608,7 @@ fn verify_one(
                     .map(|runtime| runtime.is_some())
                     .map_err(Clone::clone),
                 envelope_runtime,
-                grant_is_revoked(root, &clause.cid),
+                grant_is_revoked_as_of(root, &clause.cid, as_of),
             )
         },
     );
@@ -651,7 +679,7 @@ fn verify_missing_clause_commitment(
 
 /// Read the flow log as bytes. Verification must not open the sidecar store because opening it
 /// advances its verified-prefix cache; slice 1a's verifier is intentionally side-effect free.
-fn read_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
+pub(crate) fn read_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
     let path = root.join(".eprfs/status/flows.jsonl");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -670,7 +698,7 @@ fn clause_identity(status: &GrantClauseStatus) -> Option<&GrantClause> {
     }
 }
 
-fn one_slot(slots: &[String], prefix: &str) -> Option<String> {
+pub(crate) fn one_slot(slots: &[String], prefix: &str) -> Option<String> {
     let mut values = slots.iter().filter_map(|slot| slot.strip_prefix(prefix));
     let first = values.next()?;
     values.next().is_none().then(|| first.to_string())

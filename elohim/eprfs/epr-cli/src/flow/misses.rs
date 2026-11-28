@@ -276,6 +276,42 @@ pub(crate) fn miss_settled(
         .any(|miss| miss.intent == intent && miss.project == project && miss.closure == closure)
 }
 
+/// Every ref a miss for `(project, closure)` at `commit` was posted on, read from this device's own
+/// misses events and those folded from devices `admits` admits, settled or not: the ref a carried
+/// verdict's grant must cover is the miss's, never the landing's.
+pub(crate) fn miss_refs(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    project: &str,
+    closure: &str,
+    commit: &str,
+) -> BTreeSet<String> {
+    records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event) => Some(event),
+            _ => None,
+        })
+        .filter(|event| eligible_announcer(event, admits, me).is_some())
+        .filter(|event| {
+            one_slot(event, "measure:") == Some(LANDING_MEASURE)
+                && one_slot(event, "reason:") == Some("misses")
+        })
+        .filter_map(|event| {
+            let env = event_env(event);
+            let named = env.get("commit") == Some(&commit)
+                && joined_pairs(env.get("miss")?)
+                    .get(project)
+                    .is_some_and(|value| value == closure);
+            if !named {
+                return None;
+            }
+            env.get("ref").map(|value| (*value).to_string())
+        })
+        .collect()
+}
+
 fn eligible_announcer(
     event: &FlowEvent,
     admits: &dyn Fn(&str) -> bool,

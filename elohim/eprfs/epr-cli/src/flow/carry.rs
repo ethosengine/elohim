@@ -36,6 +36,7 @@
 //! After the exchange the claim with the lowest commitment CID keeps it and the other carrier
 //! reads `AlreadyCarried`.
 
+pub(crate) mod admit;
 pub(crate) mod grant;
 
 use std::collections::BTreeMap;
