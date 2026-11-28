@@ -3498,6 +3498,6 @@ Found on 2026-11-28 by the integrator's reader of the manifest-governance change
 Found on 2026-11-28 on the author's device, on a real attestation (`gate:orchestrator` at `00dd77df`). A gate verdict's `attestationId` is the CID that the recorder's `build put` printed for the note it stored. `build get` and `build find` print the note's view: its signed body, epoch, key and signature (`elohim/brit/brit-build-ref/src/lookup_out.rs:19`). Neither prints that CID, so a reader holding a verdict cannot confirm the attestation it names by identifier.
 
 - Also observed: the note at a commit is the newest put for that step. A later run of the same project on the same commit replaces the one an earlier verdict names. On that device the note carried inputs hash `0247e494…`, while its verdicts named closures `43953985…` and `6bd34e04…`.
-- Today's answer (the integrator's ruling of 2026-11-28): the carrier record matches the attestation by its signed body's own fields (`inputsHash`, `builtAt`, `agentId`), not by CID.
+- Today's answer (the integrator's ruling of 2026-11-28, as corrected the same day): the carrier record matches the attestation by its signed body's own fields (`inputsHash`, `builtAt`, and `agentId` when the verdict carries one), not by CID.
 - Wanted from the brit lane: `build get` and `build find` also print the note's CID, so a CID can be matched as well. A reader would then hold the exact attestation a verdict names, not only the latest for its step.
 - Cost: a brit release and a pin move.
