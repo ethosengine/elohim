@@ -231,8 +231,12 @@ itself stays on the device (his ruling "Both, quote stays home"): no record that
   clause of the same party on that device, checked against those clauses only (there is no turn log); reusing an
   old quote is refused (today `covenant record` refuses only an empty quote, covenant.rs:1005-1009). A renewal is
   a new grant with its own Commitment. A **revocation** is a clause by the same route whose `revokesClause`
-  names the grant's clause CID (brit's field, which takes any clause CID); slice 1 then writes the record that
-  settles the Commitment, and the grant is void from that moment, before its expiry. In today's code no
+  names the grant's clause CID (brit's field, which takes any clause CID), and the grant fails verification from
+  that moment, before its expiry. Corrected (found while planning slice 2b, the integrator, 2026-11-28): nothing writes a record that settles the Commitment. The
+  only Commitment write sets it Active (grant.rs:93); a revocation is read from the recording device's covenant
+  notes (`grant_is_revoked`, grant.rs:583, :629), and the only records that cross are the grant Cite and a void.
+  So a REVOCATION IS INVISIBLE ON A SIBLING until something crosses it; a settling or crossing writer is open
+  work, not built. In today's code no
   path writes a `grantsCarry` successor or revocation except `covenant record` run in a session, and slice 1's
   design adds no other writer.
 - **How it crosses.** A Commitment stays on the device that wrote it, so the grant crosses as one signed `Cite`
@@ -268,8 +272,11 @@ it reuses a carried verdict.
 On the recording device it checks that the clause exists in the covenant notes, is signed, names the steward,
 names a session that has an envelope on this device and was moored here as `claude-code` (the most the
 device records, and a declaration; nothing records "main conversation"), and matches the Commitment (runner, coverage, expiry); a
-lander elsewhere is to check the `Cite` event's signature, the recording device's standing for the steward, the
-expiry and the coverage (slice 2b, not built). The grant `Cite` is not the grant: a receiver cannot recompute the
+lander elsewhere checks that the Cite was folded via a device admitted on its roster now, the recording device's
+standing for the steward, the expiry and the coverage (slice 2b, not built). Corrected (found while planning slice 2b, the integrator, 2026-11-28): a crossed event
+has no signature of its own to check. It is authenticated once, at fold time (the signed channel head, the
+CID-checked spine, the iroh node id admitted by the roster); after the fold it carries a `via:<did>` slot in a
+same-user-writable flows.jsonl that no reader re-verifies. Per-event signatures would touch epr-rea, an Edge input. The grant `Cite` is not the grant: a receiver cannot recompute the
 Commitment's CID from it (its receiver, scope and provider are not all in the env slots), so 2b must not treat the
 Cite's fields as the grant itself. A grant that fails is carried under by nobody.
 
@@ -397,6 +404,33 @@ A **lander** checks the grant before reusing a carried verdict: a verdict whose 
 not cover the project is not reused, and the lander runs the gate itself. Without that check the grant would be
 accountability only.
 
+Found while planning slice 2b (the integrator, 2026-11-28), and binding on slices 2b and 3:
+- **Where the check goes.** Not `gate-carry.mjs`, which is the second-seat carrier (its collect always answers
+  basis `computed`, gate-carry.mjs:359-370), but the reuse decision: `decideReuse` (gate-runner.mjs:211-244, one
+  call site :1742, the Task path too) and `reusableHit` (gate-evidence.mjs:734-781), on both branches.
+- **On the recording device a carried verdict is the device's OWN green.** held-tool-watch runs the carry as a
+  plain `just gate` (held-tool-watch:1230, :1477-1480), recording is on by default, the attestation is written
+  under this repository's brit key, and a later lander takes the own-green branch (gate-evidence.mjs:760-765);
+  `epr peer verdicts` drops own rows (peer.rs:2105-2107). So the check cannot rest on a verdict being a sibling's.
+- **Nothing writes `env:grant` yet: 2b defines the producer contract slice 3 writes to.** The `gate-verdict@1`
+  slots today are project, closure, commit, success, seconds, attestationId, agentId and observedAt
+  (gate-evidence.mjs:1165-1187), and the carry claim is `flow intend --carry … --valid-for` with no grant.
+  `emitGateVerdict` adds `env:grant=<commitment>` and `env:carry=<claim commitment>` when the carrier exports
+  `GATE_CARRY_GRANT` and `GATE_CARRY_COMMITMENT`; the verdict note uses the runner arm (`epr flow note --runner
+  <did>`); the carry Cite carries `env:grant`, `env:runner` and `env:exec_root`. A verdict that names its own
+  grant also closes a fold race: a verdict folded before its claim would otherwise read as no carry.
+- **The ref checked is the MISS's, not the landing's.** The landing ref is always `dev`, which no grant may
+  cover; the miss carries `env:ref=refs/heads/self/…` (misses.rs:28, :302).
+- **Valid when recorded, not when read.** `verify-grant` judges expiry at the moment it runs
+  (`validate_grant_clause(…, Utc::now())`) and gives validFrom and validUntil only inside detail strings, so
+  "was the grant valid when this verdict was recorded" cannot be read from its output. 2b adds an as-of time
+  through `validate_grant_clause`/`verify_one` and a read-only `epr flow carry admit-verdict --project P
+  --closure K --commit C (--device <did> | --own) --json` with a closed list of admit and refuse reasons.
+- **No glob port.** Coverage and timing are decided in Rust, with the one `glob_matches`; the JS side
+  (`gate-grant.mjs`, wired into `decideReuse`) calls the Rust and never filters a red; anything unreadable
+  refuses and the gate runs. The Rust must be the head epr on every lander device before the JS lands, or every
+  sibling green is refused there.
+
 ## The live agent that answers for it
 
 His "in communication with a live agent", made checkable (today proved twice that a moored session with a
@@ -473,6 +507,21 @@ independent reader). It is cited here, not fixed here.
   grant is valid and that pid is alive (berth's existing pid-liveness check). Its record (slice 3, not built):
   `{"kind": "grant", "commitment": "<cid>", "pid": <n>, "since": <time>, "ttl": <s>}`, and berth is to refuse
   that holder for any resource but `cargo` (slice 3, not built).
+- **What today's carrier inherits, and why carry-watch must not** (found on this device 2026-11-28). The
+  `held-tool-watch run` that holds today's carry pass is spawned detached by the `held-tool-ensure` hook from
+  whichever session's tool call first finds its lock free, with that session's environment minus `GIT_*`, and it
+  keeps that session's name after the session ends (on the author's device, a runner started 2026-11-26 still
+  carried the starting session's `CLAUDE_CODE_SESSION_ID`). Its cargo seat names a synthetic berth session
+  `held-tool-carry-<pid>` (held-tool-watch:1356, :1088), which berth refuses ("no P1 session"), so on that
+  device no carry has run: the one attempt declined there. carry-watch is an ark child with no session, takes
+  its seat as a grant holder, and names no session on any record it writes.
+- **Two facts checked at the berth half's review** (af390054e, read from the code). A grant claim from inside a
+  contained shift is refused, never forwarded: the shift-lease proxy admits only `--session --class --ttl --note
+  --offline-ok` on a claim (shift_lease.py:26) and requires the guardian's own session, and berth routes every
+  call there while `ELOHIM_SHIFT_BERTH_*` is set; carry-watch runs under the host's device supervisor, not as a
+  shift guest. Grant lease events never cross: a claim, renew or release folds to the device's channel store
+  only for a note or a steward-scoped resource (berth `_fold_root`), `cargo` is neither, and a grant claim on a
+  steward-scoped resource is refused. A device seat stays on its device.
 - **An older berth does not know that holder, and reads it as free.** `holder_is_live` (berth:1610-1618) ends
   in `is_live(mooring(holder))`; a grant holder has no mooring, so an older berth reads it as NOT live, takes the
   seat, and `berth reap` (berth:1351-1389) deletes the lease. The berth on PATH is the main checkout's copy, one
@@ -709,8 +758,9 @@ Each slice is its own commit. What each needs first, and what it costs to land:
 handed over for its read. Selects the eprfs and orchestrator gates (epr-cli, the policy's crossing list); rolls
 nothing.
 2. **The lander.** **2a**, the lander's intent and the carrier's yields: LANDED in 59725bf2c. **2b**, the lander's
-   grant check: the lander calls `verify-grant` before reusing a carried verdict, in the lander's reuse code that
-   the integrator owns (`gate-carry.mjs`). Needs slice 1. Status: not built; the integrator's change.
+   grant check: the lander calls `epr flow carry admit-verdict` (as of the verdict's time) before reusing a
+   carried verdict, in `decideReuse` and `reusableHit`, the reuse code the integrator owns (corrected while
+   planning 2b; it was named `gate-carry.mjs` here). Needs slice 1. Status: not built; the integrator's change.
 3. **carry-watch.** Under the supervisor, with steps 1-6, the grant-held cargo lease, the acknowledged answering
    agent and the three measures with their registry declarations and headline slot, together, so no carrier ships
    without an answering agent. Needs slice 1 (verify-grant) and, before `GATE_CARRY_WAIT` turns on, slice 2b. Its
