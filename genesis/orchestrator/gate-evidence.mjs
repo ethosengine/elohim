@@ -613,6 +613,61 @@ export function isSiblingGovernancePath(path) {
   });
 }
 
+const MANIFEST_NAME = 'build-manifest.json';
+
+/**
+ * What of one manifest decides gate governance at `rev`: its `gate.projects` and the top-level step
+ * definitions those projects name (`steps`). `{ manifest: null }` when the file is absent at `rev`,
+ * `{ why }` when it cannot be read or parsed.
+ */
+function manifestGateView(root, rev, path, spawn) {
+  const blob = gitRead(root, ['rev-parse', '--verify', '--quiet', `${rev}:${path}`], spawn)?.trim();
+  if (!blob) return { manifest: null };
+  const text = gitRead(root, ['cat-file', 'blob', blob], spawn);
+  if (text === null) return { why: `${path} unreadable at ${String(rev).slice(0, 9)}` };
+  try {
+    return { manifest: JSON.parse(text) };
+  } catch {
+    return { why: `${path} is not JSON at ${String(rev).slice(0, 9)}` };
+  }
+}
+
+function gateProjectsOf(manifest) {
+  const projects = manifest?.gate?.projects;
+  return projects && typeof projects === 'object' ? projects : null;
+}
+
+/**
+ * Whether a changed manifest changes what its gate projects run or key on: an entry of
+ * `gate.projects`, added, removed or edited, or a top-level step definition such an entry names.
+ * The rest of the manifest (pipeline, deployment, description) is not governance, so a change to
+ * it alone does not refuse reuse. Unreadable or unparsable fails closed.
+ */
+function manifestGovernanceChange(root, base, path, spawn) {
+  const before = manifestGateView(root, base, path, spawn);
+  if (before.why) return { changed: true, why: `build-manifest ${before.why}`, paths: [] };
+  const after = manifestGateView(root, 'HEAD', path, spawn);
+  if (after.why) return { changed: true, why: `build-manifest ${after.why}`, paths: [] };
+  if (before.manifest === null && after.manifest === null) {
+    return { changed: true, why: `build-manifest ${path} unreadable at both ends`, paths: [] };
+  }
+  const projectsBefore = gateProjectsOf(before.manifest);
+  const projectsAfter = gateProjectsOf(after.manifest);
+  const stepNames = new Set();
+  for (const projects of [projectsBefore, projectsAfter]) {
+    for (const entry of Object.values(projects || {})) {
+      for (const step of Array.isArray(entry?.steps) ? entry.steps : []) stepNames.add(String(step));
+    }
+  }
+  const view = (manifest, projects) => JSON.stringify(sortedObject({
+    projects,
+    steps: Object.fromEntries([...stepNames].sort().map(name => [name, manifest?.steps?.[name] ?? null])),
+  }));
+  if (view(before.manifest, projectsBefore) === view(after.manifest, projectsAfter)) return { changed: false };
+  const named = `build-manifest gate.projects ${path}`;
+  return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+}
+
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
 export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync }) {
   let base = gitRead(root, ['merge-base', 'HEAD', 'origin/dev'], spawn)?.trim();
@@ -624,6 +679,10 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
   const paths = changedNames.filter(isSiblingGovernancePath);
   if (paths.length > 0) {
     return { changed: true, why: `governance-class change: ${paths[0]}`, paths };
+  }
+  for (const path of changedNames.filter(name => name === MANIFEST_NAME || name.endsWith(`/${MANIFEST_NAME}`))) {
+    const manifest = manifestGovernanceChange(root, base, path, spawn);
+    if (manifest.changed) return manifest;
   }
   if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
 

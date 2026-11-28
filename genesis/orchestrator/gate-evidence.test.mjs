@@ -1522,6 +1522,83 @@ test('an unreadable gate recipe closure fails sibling governance closed', t => {
   assert.match(result.why, /^justfile recipe _gate-eprfs closure unavailable at HEAD:/);
 });
 
+function manifestGovernanceRepo(t, before, after) {
+  const root = mkdtempSync(join(tmpdir(), 'gate-governance-manifest-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+  };
+  const write = files => {
+    for (const [path, text] of Object.entries(files)) {
+      const file = join(root, path);
+      mkdirSync(dirname(file), { recursive: true });
+      if (text === null) rmSync(file, { force: true });
+      else writeFileSync(file, text);
+    }
+  };
+  git('init', '-q');
+  git('config', 'user.email', 'gate-test@example.test');
+  git('config', 'user.name', 'Gate Test');
+  writeFileSync(join(root, 'README'), 'base\n');
+  write(before);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  git('branch', 'dev');
+  write(after);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'candidate');
+  return root;
+}
+
+const MANIFEST = {
+  description: 'a project',
+  steps: { 'rust-build-test': { inputs: { sources: ['src/**'] } }, other: { inputs: { sources: ['x/**'] } } },
+  gate: { projects: { proj: { dir: 'proj', steps: ['rust-build-test'], run: { kind: 'root-just', recipe: '_gate-proj' } } } },
+};
+const manifestText = value => `${JSON.stringify(value, null, 2)}\n`;
+const withChange = mutate => { const copy = JSON.parse(JSON.stringify(MANIFEST)); mutate(copy); return manifestText(copy); };
+
+test('a gate project entry edited to run nothing is sibling governance, named by manifest', t => {
+  for (const [kind, mutate] of [
+    ['steps emptied', m => { m.gate.projects.proj.steps = []; }],
+    ['kind made attested', m => { m.gate.projects.proj.run.kind = 'attested'; }],
+    ['project removed', m => { delete m.gate.projects.proj; }],
+    ['project added', m => { m.gate.projects.second = { dir: 'b', steps: [], run: { kind: 'attested' } }; }],
+    ['a named step narrowed', m => { m.steps['rust-build-test'].inputs.sources = []; }],
+  ]) {
+    const root = manifestGovernanceRepo(t, { 'proj/build-manifest.json': manifestText(MANIFEST) },
+      { 'proj/build-manifest.json': withChange(mutate) });
+    assert.deepEqual(siblingGovernanceChange({ root }), {
+      changed: true,
+      why: 'governance-class change: build-manifest gate.projects proj/build-manifest.json',
+      paths: ['build-manifest gate.projects proj/build-manifest.json'],
+    }, kind);
+  }
+});
+
+test('a manifest change outside its gate projects and their steps is not sibling governance', t => {
+  for (const [kind, mutate] of [
+    ['description', m => { m.description = 'reworded'; }],
+    ['a step no gate project names', m => { m.steps.other.inputs.sources = ['y/**']; }],
+  ]) {
+    const root = manifestGovernanceRepo(t, { 'proj/build-manifest.json': manifestText(MANIFEST) },
+      { 'proj/build-manifest.json': withChange(mutate) });
+    assert.deepEqual(siblingGovernanceChange({ root }), { changed: false, paths: [] }, kind);
+  }
+});
+
+test('an added manifest with gate projects is governance, and an unparsable one fails closed', t => {
+  const added = manifestGovernanceRepo(t, {}, { 'new/build-manifest.json': manifestText(MANIFEST) });
+  assert.equal(siblingGovernanceChange({ root: added }).changed, true);
+  const broken = manifestGovernanceRepo(t, { 'proj/build-manifest.json': manifestText(MANIFEST) },
+    { 'proj/build-manifest.json': '{ not json' });
+  const result = siblingGovernanceChange({ root: broken });
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.paths, []);
+  assert.match(result.why, /^build-manifest proj\/build-manifest.json is not JSON at /);
+});
+
 test('closure key v3 includes every new piece of material and is deterministic', () => {
   const base = { project, fingerprints: [], manifestBlob: 'manifest', cargoEnv: {}, ...closureMaterial, rustc: 'compiler', gitlinks: [{ path: 'elohim/brit', sha: 'abc' }], packages: [] };
   const key = closureKey(base);
