@@ -14,6 +14,76 @@ seamLocus: 'Two loci in the `epr flow` command family, joined by one sidecar. Th
 
   '
 decisionPoints:
+- name: feedback::judge::read
+  kind: verdict-fn
+  sourceLocation:
+    file: src/feedback/judge.rs
+    modulePath: elohim_epr_cli::feedback::judge
+  summary: Reads the first matching FC4 predicate into the closed Reading vocabulary without effects.
+  notes: >
+    The FB-2 plan gives each concern a planned state. This entry marks a concern
+    `answered` only where a test of this station pins it; a concern the plan answers
+    through a later station (FB-2b's lives, FB-2c's command) is `partial` here until
+    that station is built, and its justification says which station will pin it.
+  concernIds:
+  - id: C0
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: The device's private store and local files; no network call in the command (FB-2c)"
+  - id: C1
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2b is built: A producer's cure entry yields cure-available and not retired; only the device's own later observations and the retire command close a claim (lives, FB-2b)"
+  - id: C2
+    status: partial
+    justification: "The command changes no record; nothing yet refuses an older declaration replacing a newer (the spec's own gap)."
+  - id: C3
+    status: answered
+    justification: "Read is total by construction: its match ends in open or none for every set of facts; the 73 cases check it against the model, they do not prove totality (FB-2a)."
+  - id: C4
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: No declaration, a refused declaration, an unreadable store and a unit not modelled are four different answers (FB-2c)"
+  - id: C5
+    status: partial
+    justification: "A declaration is the producer's claim and the reading is re-derived from the device's own records (FB-2b); the gap, taken knowingly: the time of a record drained from the spool is the emitter's claim, and stale-emitter rests on it (FB-2c, \"Whose clock\")"
+  - id: C6a
+    status: partial
+    justification: "One pass over a store whose size its policy bounds; the command has no deadline of its own."
+  - id: C6b
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: The store's bytes are unchanged by the command (FB-2c)"
+  - id: C7
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: The help text names the flag, and the --json output is checked against fc4/term-reading.draft.schema.json (FB-2c)"
+  - id: C8
+    status: partial
+    justification: "Each line carries its reading and deciding facts; no counter persists until FB-3's measure."
+  - id: C9
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2b is built: A claim replaced by a new id reads superseded, not orphaned (lives)."
+  - id: C10
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: A declaration with an unknown field is refused by its schema and named, not defaulted (FB-2c)"
+  - id: C11
+    status: n-a
+    justification: "A local read with no caller to push back on."
+  - id: C12
+    status: n-a
+    justification: "The device's own participant reads the device's own store; nothing crosses."
+  - id: C13
+    status: partial
+    justification: "Decision 10's switch is a scaffold that names its successor, the steward's ruling."
+  - id: C14
+    status: partial
+    justification: "Planned answer, not pinned by any test until FB-2c is built: A unit that cannot be judged is listed with its reason and counted (FB-2c)"
+  contractTests:
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_precedence_cases
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_reading_to_state
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: no_failure_and_reading_names
+    kind: integration
 - name: feedback::qualify::run
   kind: verdict-fn
   sourceLocation:

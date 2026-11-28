@@ -4,6 +4,7 @@
 mod capacity;
 mod claim;
 mod genesis;
+pub mod judge;
 mod qualify;
 mod repair;
 mod response;
