@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { expand, write } from './feedback-store-lives-form.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const directory = 'genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11';
 const load = name => JSON.parse(readFileSync(resolve(root, directory, name), 'utf8'));
-const lives = load('lives.json'), undecided = load('undecided.json'), cases = load('cases.json');
+const lives = expand(load('lives.json')), undecided = load('undecided.json'), cases = load('cases.json');
 const copy = structuredClone;
 // Injective symbolic addresses stand for atom_cid, not its binary codec. Bytes are fixture
 // measurements of serialized lines, not JS object sizes. Days abbreviate RFC3339 UTC days.
@@ -340,4 +341,11 @@ export const faults = [
 ];
 for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, () => {
   assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);
+});
+
+test('lives.json is in its one short form', () => {
+  const path = resolve(root, directory, 'lives.json');
+  if (process.env.WRITE_FEEDBACK_STORE_LIVES === '1') writeFileSync(path, write(lives));
+  assert.equal(readFileSync(path, 'utf8'), write(lives),
+    'lives.json is not in its short form: run this test once with WRITE_FEEDBACK_STORE_LIVES=1');
 });
