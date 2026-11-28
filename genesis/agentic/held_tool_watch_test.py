@@ -791,6 +791,22 @@ class CarryTest(CarryFixture):
         self.assertEqual(self.claims(), [])
         self.assertEqual(self.gates(), [])
         self.assertIn("governance read failed: invalid JSON", lines[-1])
+        said = [c for c in self.calls if "say" in c["argv"] and any("carry-decline@1" in a for a in c["argv"])]
+        self.assertTrue(said and all("invalid JSON" not in " ".join(c["argv"]) for c in said), said)
+
+    def test_a_fail_closed_governance_answer_declines_with_a_fixed_crossing_reason(self):
+        # The why can quote a tool's output; only the local carry line may carry it.
+        self.governance = {"changed": True, "paths": [],
+                           "why": "justfile recipe _gate-x closure unavailable at HEAD: SECRET-LINE"}
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.claims(), [])
+        self.assertEqual(self.gates(), [])
+        said = [c for c in self.calls if "say" in c["argv"] and any("carry-decline@1" in a for a in c["argv"])]
+        self.assertTrue(said, "the decline was told to the household")
+        self.assertTrue(all("SECRET-LINE" not in " ".join(c["argv"]) for c in said), said)
+        self.assertTrue(any("reason=governance change: read failed closed" in " ".join(c["argv"]) for c in said))
+        self.assertIn("SECRET-LINE", lines[-1], "the detail stays in the local carry line")
 
     def test_unchanged_governance_proceeds_to_the_next_step_and_gate(self):
         code, lines = self.run_carry()
