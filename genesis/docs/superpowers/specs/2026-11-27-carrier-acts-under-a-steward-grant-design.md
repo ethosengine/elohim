@@ -413,8 +413,10 @@ Found while planning slice 2b (the integrator, 2026-11-28), and binding on slice
   under this repository's brit key, and a later lander takes the own-green branch (gate-evidence.mjs:760-765);
   `epr peer verdicts` drops own rows (peer.rs:2105-2107). So the check cannot rest on a verdict being a sibling's.
 - **Nothing writes `env:grant` yet: 2b defines the producer contract slice 3 writes to.** The `gate-verdict@1`
-  slots today are project, closure, commit, success, seconds, attestationId, agentId and observedAt
-  (gate-evidence.mjs:1165-1187), and the carry claim is `flow intend --carry … --valid-for` with no grant.
+  slots today are project, closure, commit, success, seconds, attestationId and observedAt
+  (gate-evidence.mjs:1165-1187); there is no agentId at the pinned brit (build put prints a bare CID, so
+  buildPutIdentity sets none), observedAt is absent when the read-back attestation does not verify, and a
+  verdict carrying two agentId slots is a mismatch the lander refuses, and the carry claim is `flow intend --carry … --valid-for` with no grant.
   `emitGateVerdict` adds `env:grant=<commitment>` and `env:carry=<claim commitment>` when the carrier exports
   `GATE_CARRY_GRANT` and `GATE_CARRY_COMMITMENT`; the verdict note uses the runner arm (`epr flow note --runner
   <did>`); the carry Cite carries `env:grant`, `env:runner` and `env:exec_root`. A verdict that names its own
