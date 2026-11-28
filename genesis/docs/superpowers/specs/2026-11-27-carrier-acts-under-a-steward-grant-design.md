@@ -473,9 +473,10 @@ signed `inputsHash` as the carrier read it), `commit` (all required), `builtAt` 
   (the step is `gate:<project name>`, `attestationStep` in `gate-evidence.mjs`). How the lander matches them, as
   corrected by the integrator on 2026-11-28 after its reader opened the producer code:
   - `agentId` is compared ONLY when the verdict itself carries an `agentId`. Today none does: at the pinned brit
-    `build put` prints a bare CID, so `buildPutIdentity` sets only `attestationId`. Making `emitGateVerdict` write
-    `agentId` from the read-back note (`recordEvidence` already reads it) is producer work in this stack, a
-    gate-evidence change of the governance class that needs a second-device run.
+    `build put` prints a bare CID, so `buildPutIdentity` sets only `attestationId`. The comparison becomes live when the gate's put
+    call uses `build put --json` (brit 0.3.15, taken by the brit lane on 2026-11-28; it prints `{cid, agentId,
+    builtAt, step, commit}`), so the verdict carries `agentId`. Switching the call is producer work in this stack:
+    a gate-evidence change of the governance class that needs a second-device run.
   - The verdict's `observedAt` is `builtAt` truncated to whole seconds, so the lander floors the record's `builtAt`
     to the second and requires equality. A verdict has NO `observedAt` when the read-back note does not verify,
     its `inputsHash` differs from the key, or `builtAt` does not parse (`recordEvidence`; it never falls back to
