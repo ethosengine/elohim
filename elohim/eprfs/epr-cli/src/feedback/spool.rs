@@ -379,16 +379,21 @@ mod tests {
         let spool = temp.path().join(std::ffi::OsStr::from_bytes(b"sp\xffool"));
         // Some filesystems refuse a name that is not UTF-8 (ZFS with utf8only, APFS). There
         // the fixture cannot be made and the case cannot arise.
-        if std::fs::create_dir(&spool).is_err() {
-            // Written to the handle itself, which the test harness does not capture, so a
-            // skip shows in the log of a passing run.
-            use std::io::Write;
-            let _ = writeln!(
-                std::io::stderr(),
-                "skipped a_spool_path_that_is_not_utf8_is_reported_as_text: this filesystem \
-                 refuses a name that is not UTF-8"
-            );
-            return;
+        match std::fs::create_dir(&spool) {
+            Ok(()) => {}
+            // Only the refusal of the name is a reason to skip; any other error is a failure.
+            Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+                // Written to the handle itself, which the test harness does not capture, so
+                // a skip shows in the log of a passing run.
+                use std::io::Write;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "skipped a_spool_path_that_is_not_utf8_is_reported_as_text: this \
+                     filesystem refuses a name that is not UTF-8"
+                );
+                return;
+            }
+            Err(error) => panic!("fixture: {error}"),
         }
         std::fs::write(
             spool.join("note.json"),
@@ -568,6 +573,8 @@ mod tests {
         let store = FeedbackStore::new(temp.path(), policy).unwrap();
         // Which entries a walk reaches first is the filesystem's order, so the test asks only
         // that every note the read reached is drained and that the report says it stopped.
+        // Weak by design: where the walk reaches none of the ten notes it passes with none
+        // drained, and a note behind the other files waits until they are removed.
         let reached = scan(&spool).unwrap();
         assert!(reached.unwalked);
         assert!(!reached.bounded);

@@ -1083,26 +1083,37 @@ fn feedback_recorder_check(fact: &FeedbackRecorderFact) -> Check {
         detail.push_str("; ");
         detail.push_str(&unreadable);
     }
-    check(
-        State::Degraded,
-        detail,
-        Some(match shell_word(root) {
-            Some(word) => format!("epr feedback drain-spool --root {word}"),
-            None => "run epr feedback drain-spool from the repository root (its path cannot be printed safely)".into(),
-        }),
-    )
+    let mut cure = match shell_word(root) {
+        Some(word) => format!("epr feedback drain-spool --root {word}"),
+        None => "run epr feedback drain-spool from the repository root (its path cannot be printed safely)".into(),
+    };
+    // Past the walk bound a drain cures only the notes the read reached: a note behind the
+    // other files is not reached until they are gone.
+    if reading.unwalked {
+        cure.push_str(", then inspect or remove the other files in the spool directory");
+    }
+    check(State::Degraded, detail, Some(cure))
 }
+
+/// Unicode's `Bidi_Control` characters: the marks, and the embedding, override and isolate
+/// controls.
+const BIDI_CONTROLS: [std::ops::RangeInclusive<char>; 4] = [
+    '\u{061C}'..='\u{061C}',
+    '\u{200E}'..='\u{200F}',
+    '\u{202A}'..='\u{202E}',
+    '\u{2066}'..='\u{2069}',
+];
 
 /// A path as one word of a POSIX shell command, so a printed cure can be pasted: bare when
 /// every byte is plain, otherwise in single quotes with an embedded quote written `'\''`.
-/// A path that is not UTF-8, or holds a control character or a character that reorders the
-/// text around it (U+202A to U+202E, U+2066 to U+2069), cannot be printed safely: what a
-/// person reads would not be what a paste runs.
+/// A path that is not UTF-8, or holds a control character or one of Unicode's bidirectional
+/// controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), cannot be printed
+/// safely: what a person reads would not be what a paste runs.
 fn shell_word(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     if text
         .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .any(|c| c.is_control() || BIDI_CONTROLS.iter().any(|range| range.contains(&c)))
     {
         return None;
     }
@@ -3990,6 +4001,27 @@ mod tests {
     }
 
     #[test]
+    fn a_drain_cure_past_the_walk_bound_names_the_other_files_too() {
+        let check = feedback_recorder_check(&FeedbackRecorderFact::Spool {
+            root: PathBuf::from("/repo"),
+            spool: Ok(SpoolReading {
+                dir: PathBuf::from("/state/brit/feedback-spool"),
+                gaps: vec![("2026-11-27T10:00:00Z".into(), "timeout".into())],
+                invalid: 0,
+                bounded: false,
+                unwalked: true,
+            }),
+        });
+        assert_eq!(
+            check.cure.as_deref(),
+            Some(
+                "epr feedback drain-spool --root /repo, then inspect or remove the other \
+                 files in the spool directory"
+            )
+        );
+    }
+
+    #[test]
     fn a_cure_root_with_a_space_or_a_quote_is_one_shell_word() {
         assert_eq!(shell_word(Path::new("/repo")).as_deref(), Some("/repo"));
         assert_eq!(
@@ -4005,6 +4037,9 @@ mod tests {
         assert_eq!(shell_word(Path::new("/r\x1b")), None);
         assert_eq!(shell_word(Path::new("/r\u{202E}gnp.exe")), None);
         assert_eq!(shell_word(Path::new("/r\u{2066}x\u{2069}")), None);
+        for mark in ['\u{061C}', '\u{200E}', '\u{200F}'] {
+            assert_eq!(shell_word(Path::new(&format!("/r{mark}"))), None);
+        }
         use std::os::unix::ffi::OsStrExt;
         assert_eq!(
             shell_word(Path::new(std::ffi::OsStr::from_bytes(b"/r\xff"))),

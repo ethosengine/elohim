@@ -1027,16 +1027,21 @@ fn policy_prints_a_root_that_is_not_utf8_as_text() {
     let root = dir.path().join(std::ffi::OsStr::from_bytes(b"r\xffoot"));
     // Some filesystems refuse a name that is not UTF-8 (ZFS with utf8only, APFS). There the
     // fixture cannot be made and the case cannot arise.
-    if std::fs::create_dir(&root).is_err() {
-        // Written to the handle itself, which the test harness does not capture, so a skip
-        // shows in the log of a passing run.
-        use std::io::Write;
-        let _ = writeln!(
-            std::io::stderr(),
-            "skipped policy_prints_a_root_that_is_not_utf8_as_text: this filesystem refuses a \
-             name that is not UTF-8"
-        );
-        return;
+    match std::fs::create_dir(&root) {
+        Ok(()) => {}
+        // Only the refusal of the name is a reason to skip; any other error is a failure.
+        Err(error) if error.raw_os_error() == Some(libc::EILSEQ) => {
+            // Written to the handle itself, which the test harness does not capture, so a
+            // skip shows in the log of a passing run.
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipped policy_prints_a_root_that_is_not_utf8_as_text: this filesystem \
+                 refuses a name that is not UTF-8"
+            );
+            return;
+        }
+        Err(error) => panic!("fixture: {error}"),
     }
     std::fs::create_dir(root.join(".epr-meta")).expect("policy directory");
     std::fs::copy(
