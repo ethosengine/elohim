@@ -1,10 +1,11 @@
-//! Native carry-grant Commitments and their read-only verifier.
+//! Native carry-grant Commitments, crossings, and verification.
 //!
 //! Issuance appends one existing REA `Commitment`; verification derives a structured answer from
 //! the flow store, Brit's signed covenant note, and the durable session envelope.
-//! The verifier has no writer. Slice 1b can consume its result to add revocation and observations
-//! without changing any check here.
+//! Verification is read-only by default. Only the explicit `--void-on-failure` path consumes a
+//! failed result to append the observation, feedback, and crossing void.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -18,7 +19,12 @@ use serde::Serialize;
 use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
 use crate::{device_key, session_envelope};
 
-use crate::flow::{intend, repository_agent, repository_scope, FlowError, FlowResult};
+use crate::flow::intend::EventCommon;
+use crate::flow::note::{self, NoteActor, REASON_SLOT_PREFIX};
+use crate::flow::{
+    head_commit_provenance, intend, measures, repository_agent, repository_scope, FlowError,
+    FlowResult,
+};
 
 mod audit;
 use audit::{audit, AuditInput};
@@ -28,6 +34,9 @@ const RUNNER_PREFIX: &str = "runner:";
 const PROJECT_PREFIX: &str = "project:";
 const REF_PREFIX: &str = "ref:";
 const WORDS_PREFIX: &str = "words:";
+pub(crate) const GRANT_KIND: &str = "grant";
+const VOID_ENV_PREFIX: &str = "env:void=";
+const UNVERIFIED_MEASURE: &str = "carry-grant-unverified@1";
 
 /// Append the one native Commitment named by a verified grantsCarry clause.
 pub(crate) fn write_commitment_once(root: &Path, clause: &GrantClause) -> FlowResult<String> {
@@ -75,8 +84,132 @@ pub(crate) fn write_commitment_once(root: &Path, clause: &GrantClause) -> FlowRe
             clause.cid
         )));
     }
-    store.append(commitment)?;
+    let event = grant_crossing(root, clause, commitment_cid)?;
+    store.append_batch(vec![commitment, event])?;
     Ok(commitment_cid.to_string())
+}
+
+fn grant_crossing(
+    root: &Path,
+    clause: &GrantClause,
+    commitment_cid: Cid,
+) -> FlowResult<FlowRecord> {
+    let receiver = repository_agent(root)?;
+    let scope = repository_scope(root)?;
+    let attribution = note::resolve_attribution(root, None, Some(&clause.session), &clause.party);
+    let provider = attribution.provider(&clause.party);
+    let occurred_at = clause.valid_from.to_rfc3339();
+    let mut env = vec![
+        ("grant".to_string(), commitment_cid.to_string()),
+        ("runner".to_string(), clause.runner.clone()),
+    ];
+    env.extend(
+        clause
+            .projects
+            .iter()
+            .map(|project| ("project".to_string(), project.clone())),
+    );
+    env.extend(
+        clause
+            .refs
+            .iter()
+            .map(|branch| ("ref".to_string(), branch.clone())),
+    );
+    env.extend([
+        ("valid_from".to_string(), clause.valid_from.to_rfc3339()),
+        ("valid_until".to_string(), clause.valid_until.to_rfc3339()),
+        ("words".to_string(), clause.cid.clone()),
+        ("clause_session".to_string(), clause.session.clone()),
+        ("clause_at".to_string(), clause.valid_from.to_rfc3339()),
+    ]);
+    Ok(intend::event_record(
+        GRANT_KIND,
+        ReaVerb::Cite,
+        commitment_cid,
+        Vec::new(),
+        env,
+        &EventCommon {
+            provider: &provider,
+            receiver: &receiver,
+            scope: &scope,
+            occurred_at: &occurred_at,
+            unit_slot: None,
+            attribution: &attribution,
+        },
+    ))
+}
+
+/// Append at most one verifier-authored void of this grant Commitment.
+pub(crate) fn write_void_once(
+    root: &Path,
+    commitment: &str,
+    reason: &str,
+    session: &str,
+) -> FlowResult<bool> {
+    intend::served_store_guard(root)?;
+    let commitment: Cid = commitment.parse().map_err(|_| {
+        FlowError::InvalidArguments(format!(
+            "cannot void grant: `{commitment}` is not a Commitment CID"
+        ))
+    })?;
+    let receiver = repository_agent(root)?;
+    let scope = repository_scope(root)?;
+    let (author, occurred_at) = head_commit_provenance(root).ok_or_else(|| {
+        FlowError::InvalidArguments("cannot date grant void: repository has no HEAD commit".into())
+    })?;
+    let attribution = note::resolve_attribution(root, None, Some(session), &author);
+    let provider = attribution.provider(&author);
+    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
+    if grant_is_voided(&records, &commitment) {
+        return Ok(false);
+    }
+    if !records
+        .iter()
+        .any(|(cid, record)| cid == &commitment && matches!(record, FlowRecord::Commitment(_)))
+    {
+        return Err(FlowError::InvalidArguments(format!(
+            "cannot void grant Commitment {commitment}: it is absent from the local flow log"
+        )));
+    }
+    let event = intend::event_record(
+        GRANT_KIND,
+        ReaVerb::Cite,
+        commitment,
+        Vec::new(),
+        vec![
+            ("void".to_string(), reason.to_string()),
+            ("voided_by".to_string(), session.to_string()),
+        ],
+        &EventCommon {
+            provider: &provider,
+            receiver: &receiver,
+            scope: &scope,
+            occurred_at: &occurred_at,
+            unit_slot: None,
+            attribution: &attribution,
+        },
+    );
+    store.append(event)?;
+    Ok(true)
+}
+
+fn grant_is_voided(records: &[(Cid, FlowRecord)], commitment: &Cid) -> bool {
+    records.iter().any(|(_, record)| match record {
+        FlowRecord::Event(event) => {
+            event.action == ReaVerb::Cite
+                && &event.resource == commitment
+                && event
+                    .classified_as
+                    .iter()
+                    .any(|slot| slot == &format!("{REASON_SLOT_PREFIX}{GRANT_KIND}"))
+                && event
+                    .classified_as
+                    .iter()
+                    .any(|slot| slot.starts_with(VOID_ENV_PREFIX))
+        }
+        _ => false,
+    })
 }
 
 /// The Commitment, if any, whose resource classification names this clause.
@@ -105,21 +238,32 @@ fn commitments_for_clause_in(
 }
 
 /// Which identifier form selected a verification.
+#[derive(Clone, Copy)]
 pub(crate) enum VerifyTarget<'a> {
     Commitment(&'a str),
     Clause(&'a str),
 }
 
 /// One named audit result. Order is the audit order and therefore the text result's first failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GrantCheckBasis {
+    Content,
+    Unreadable,
+}
+
+/// One named audit result. `basis` says whether a failure determines the grant's content or only
+/// establishes that this verifier could not read the evidence needed for the check.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GrantCheck {
     pub check: &'static str,
     pub passed: bool,
+    pub basis: GrantCheckBasis,
     pub detail: String,
 }
 
-/// Complete read-only result; slice 1b can consume this without changing the checks.
+/// Complete audit result; the default verifier returns it without writing.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GrantVerification {
@@ -187,7 +331,7 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
                     _ => None,
                 })?
             });
-            verify_one(root, raw, commitment.as_ref())
+            verify_one(root, &records, raw, commitment.as_ref())
         }
         VerifyTarget::Clause(clause) => {
             let _: Cid = clause.parse().map_err(|_| {
@@ -213,11 +357,109 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
             }
             let results = candidates
                 .iter()
-                .map(|(cid, commitment)| verify_one(root, cid, Some(commitment)))
+                .map(|(cid, commitment)| verify_one(root, &records, cid, Some(commitment)))
                 .collect::<FlowResult<Vec<_>>>()?;
             Ok(select_clause_result(clause, results))
         }
     }
+}
+
+/// Checks whose failure is a grant's lawful end rather than a breach.
+const LAWFUL_ENDS: [&str; 2] = [
+    "grant has not expired",
+    "no revokesClause names the grant clause",
+];
+
+/// Verify and, only when explicitly requested by the caller, record the failed audit's local
+/// observation, steward feedback, and one crossing void before returning the post-void audit.
+pub(crate) fn verify_grant_voiding_failure(
+    root: &Path,
+    target: VerifyTarget<'_>,
+    session: &str,
+) -> FlowResult<GrantVerification> {
+    let result = verify_grant(root, target)?;
+    if result.verified() {
+        return Ok(result);
+    }
+    let failing_check = result
+        .checks
+        .iter()
+        .find(|check| !check.passed)
+        .ok_or_else(|| {
+            FlowError::InvalidArguments(
+                "--void-on-failure found no failed check to classify".into(),
+            )
+        })?;
+    if failing_check.basis == GrantCheckBasis::Unreadable {
+        eprintln!(
+            "did not void because the verifier could not read `{}`",
+            failing_check.check
+        );
+        return Ok(result);
+    }
+    // A grant that expired, or that its party revoked, ended lawfully. It fails like any ended
+    // grant, but it is no breach: no void, no observation, and no feedback telling the steward that
+    // a grant in his name did not check out.
+    if LAWFUL_ENDS.contains(&failing_check.check) {
+        eprintln!(
+            "did not void: the grant ended (`{}`), which is not a breach",
+            failing_check.check
+        );
+        return Ok(result);
+    }
+    let commitment = result.commitment.as_deref().ok_or_else(|| {
+        FlowError::InvalidArguments(
+            "--void-on-failure needs an existing grant Commitment; an orphan clause has no Commitment to void"
+                .into(),
+        )
+    })?;
+    let clause_cid = result.clause.as_deref().ok_or_else(|| {
+        FlowError::InvalidArguments(
+            "--void-on-failure cannot identify the grantsCarry clause named by this Commitment"
+                .into(),
+        )
+    })?;
+    let clause_status = grant_clause_status(root, clause_cid);
+    let clause = clause_identity(&clause_status).ok_or_else(|| {
+        FlowError::InvalidArguments(format!(
+            "--void-on-failure cannot address feedback: clause {clause_cid} is unavailable"
+        ))
+    })?;
+    let failing_check = failing_check.check;
+    let env = BTreeMap::from([
+        ("check".to_string(), failing_check.to_string()),
+        ("clause_session".to_string(), clause.session.clone()),
+    ]);
+    note::observe(
+        root,
+        "observation",
+        UNVERIFIED_MEASURE,
+        commitment,
+        1.0,
+        None,
+        &env,
+        Some(&format!(
+            "carry grant verification failed at `{failing_check}`; clause recorded by session {}",
+            clause.session
+        )),
+        &NoteActor {
+            as_ref: None,
+            session: Some(session.to_string()),
+        },
+        &measures::default_measures(root),
+    )?;
+    crate::feedback::capture_carry_grant_unverified(
+        root,
+        &clause.party,
+        &clause.cid,
+        commitment,
+        failing_check,
+        &clause.session,
+        session,
+    )
+    .map_err(|error| FlowError::Unavailable(format!("grant feedback capture: {error}")))?;
+    write_void_once(root, commitment, failing_check, session)?;
+    verify_grant(root, target)
 }
 
 fn select_clause_result(clause: &str, results: Vec<GrantVerification>) -> GrantVerification {
@@ -242,6 +484,7 @@ fn select_clause_result(clause: &str, results: Vec<GrantVerification>) -> GrantV
 
 fn verify_one(
     root: &Path,
+    records: &[(Cid, FlowRecord)],
     commitment_cid: &str,
     commitment: Option<&Commitment>,
 ) -> FlowResult<GrantVerification> {
@@ -259,6 +502,13 @@ fn verify_one(
             }
         },
     );
+    let clause_unreadable = words.as_deref().is_some_and(|cid| {
+        cid.parse::<Cid>().is_ok()
+            && matches!(
+                &clause_status,
+                GrantClauseStatus::Unverifiable(_) | GrantClauseStatus::Unavailable(_)
+            )
+    });
     let current_device = current_device();
     let (envelope, runtime, revoked) = clause_identity(&clause_status).map_or_else(
         || {
@@ -286,10 +536,15 @@ fn verify_one(
         commitment,
         words: words.as_deref(),
         clause_status: &clause_status,
+        clause_unreadable,
         envelope,
         runtime,
         current_device,
         revoked,
+        voided: commitment_cid
+            .parse::<Cid>()
+            .map(|cid| grant_is_voided(records, &cid))
+            .map_err(|_| format!("Commitment `{commitment_cid}` is not a content identifier")),
     });
     result.commitment = Some(commitment_cid.to_string());
     result.clause = words;
@@ -327,10 +582,15 @@ fn verify_missing_clause_commitment(
         commitment: None,
         words: Some(clause_cid),
         clause_status: &clause_status,
+        clause_unreadable: matches!(
+            &clause_status,
+            GrantClauseStatus::Unverifiable(_) | GrantClauseStatus::Unavailable(_)
+        ),
         envelope,
         runtime,
         current_device: current_device(),
         revoked,
+        voided: Ok(false),
     });
     result.clause = Some(clause_cid.to_string());
     Ok(result)

@@ -1409,6 +1409,7 @@ pub(crate) fn resolve_attribution(
         root,
         named,
         session,
+        None,
         author,
         crate::actor::standing_here(root),
     )
@@ -1420,6 +1421,7 @@ pub(crate) fn resolve_attribution_on(
     root: &Path,
     named: Option<String>,
     session: Option<&str>,
+    runner: Option<&str>,
     author: &str,
     standing: Option<crate::actor::Standing>,
 ) -> Attribution {
@@ -1438,9 +1440,9 @@ pub(crate) fn resolve_attribution_on(
         }
         None => Attribution::authored(),
     };
-    match (named, session) {
-        (Some(identity), _) => Attribution::claimed(identity, &steward),
-        (None, Some(session)) => match claimed_for_session(root, session) {
+    match (named, session, runner) {
+        (Some(identity), _, _) => Attribution::claimed(identity, &steward),
+        (None, Some(session), _) => match claimed_for_session(root, session) {
             Some((cid, identity)) => Attribution {
                 claim_cid: Some(cid),
                 source: super::session_came_from_env(session).then_some(SESSION_ENV_SOURCE),
@@ -1448,7 +1450,13 @@ pub(crate) fn resolve_attribution_on(
             },
             None => fallback(standing),
         },
-        (None, None) => fallback(standing),
+        // A sessionless machine act names its runner beside the actor slot. The existing authored
+        // arm keeps that slot empty; the device's steward of record still answers for the act.
+        (None, None, Some(_)) => Attribution {
+            steward: Some(steward),
+            ..Attribution::authored()
+        },
+        (None, None, None) => fallback(standing),
     }
 }
 
@@ -1936,11 +1944,19 @@ mod tests {
                 root,
                 Some("agent:scribe@opus-5".into()),
                 None,
+                None,
                 email,
                 standing.clone(),
             ),
-            resolve_attribution_on(root, None, Some("agent-session"), email, standing.clone()),
-            resolve_attribution_on(root, None, None, email, standing.clone()),
+            resolve_attribution_on(
+                root,
+                None,
+                Some("agent-session"),
+                None,
+                email,
+                standing.clone(),
+            ),
+            resolve_attribution_on(root, None, None, None, email, standing.clone()),
         ];
         for attribution in &arms {
             let mut slots = vec!["run:observation".to_string()];
@@ -1957,7 +1973,7 @@ mod tests {
         assert_eq!(arms[1].source, None);
 
         // Without a standing human the agent arm carries the collective, never the email.
-        let bare = resolve_attribution_on(root, None, Some("agent-session"), email, None);
+        let bare = resolve_attribution_on(root, None, Some("agent-session"), None, email, None);
         assert_eq!(bare.steward.as_deref(), Some(crate::flow::REPO_AGENT));
         assert_eq!(bare.source, None);
     }
@@ -1992,8 +2008,15 @@ mod tests {
 
         // No standing human, no collective declaration: the repository agent answers.
         for attribution in [
-            resolve_attribution_on(root, Some("agent:scribe@opus-5".into()), None, email, None),
-            resolve_attribution_on(root, None, Some("agent-session"), email, None),
+            resolve_attribution_on(
+                root,
+                Some("agent:scribe@opus-5".into()),
+                None,
+                None,
+                email,
+                None,
+            ),
+            resolve_attribution_on(root, None, Some("agent-session"), None, email, None),
         ] {
             let mut slots = vec!["run:observation".to_string()];
             attribution.append_slots(&mut slots);
@@ -2049,7 +2072,7 @@ mod tests {
         // An unclaimed session and a sessionless note both land on the standing human.
         for session in [Some("never-claimed"), None] {
             let attribution =
-                resolve_attribution_on(root, None, session, email, Some(standing.clone()));
+                resolve_attribution_on(root, None, session, None, email, Some(standing.clone()));
             assert_eq!(attribution.actor.as_deref(), Some("human:matthew"));
             assert_eq!(attribution.provider(email), "human:matthew");
             assert_eq!(attribution.source, Some("claim-signed"));
@@ -2066,10 +2089,39 @@ mod tests {
             );
         }
         // No standing: the author arm, unchanged.
-        let authored = resolve_attribution_on(root, None, None, email, None);
+        let authored = resolve_attribution_on(root, None, None, None, email, None);
         assert_eq!(authored.actor, None);
         assert_eq!(authored.steward, None);
         assert_eq!(authored.source, None);
+    }
+
+    #[test]
+    fn a_sessionless_runner_keeps_the_actor_empty_and_names_the_steward() {
+        let standing = crate::actor::Standing {
+            subject: "human:matthew".into(),
+            handle: "matthew".into(),
+            record_cid: "bafkreiattributionfixture".into(),
+            witnessed_by: Some("agent:fixture".into()),
+            claimed_at: "2026-11-28T00:00:00Z".into(),
+            device: "did:key:zRunner".into(),
+            roster: None,
+        };
+        let attribution = resolve_attribution_on(
+            Path::new("."),
+            None,
+            None,
+            Some("did:key:zRunner"),
+            "fixture@example.test",
+            Some(standing),
+        );
+
+        assert_eq!(attribution.actor, None);
+        assert_eq!(attribution.claim_cid, None);
+        assert_eq!(attribution.source, None);
+        assert_eq!(attribution.steward.as_deref(), Some("human:matthew"));
+        let mut slots = Vec::new();
+        attribution.append_slots(&mut slots);
+        assert_eq!(slots, ["steward:human:matthew"]);
     }
 
     #[test]

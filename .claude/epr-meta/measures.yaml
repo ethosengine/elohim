@@ -1511,6 +1511,21 @@ measures:
     default-authority: observation
     established_by: closure-keyed-landing-plane-2026-10-29
     why: "the queue's order, its predicted base and whether predicting paid are read from each device's own flow store, not a queue server"
+  - id: carry-grant-unverified
+    version: 1
+    family: carry
+    unit: grants
+    procedure: >
+      Emitted once per failed `epr flow carry verify-grant --void-on-failure` audit, with value 1
+      and subject = the grant Commitment CID. The environment names the ordered audit's first
+      failing check and the covenant session that recorded the clause. Read-only verification
+      emits nothing, and the carry-watch headline remains a later slice.
+    provenance: carrier-acts-under-a-steward-grant-design slice 1b
+    status: active
+    env-sensitivity: [check, clause_session]
+    default-authority: observation
+    established_by: carrier-grant-slice-1b-2026-11-28
+    why: "a grant whose local Commitment and steward clause disagree is witnessed without treating failed verification as absence"
   - id: operator-claims-unobserved
     version: 1
     family: operator-effect

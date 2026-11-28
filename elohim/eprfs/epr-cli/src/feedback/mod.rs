@@ -331,6 +331,43 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// Capture one verifier finding against a carry grant, addressed to the steward whose clause
+/// supplied the authority. Source identity makes an identical retry return the first record.
+pub(crate) fn capture_carry_grant_unverified(
+    root: &Path,
+    steward: &str,
+    clause: &str,
+    commitment: &str,
+    check: &str,
+    clause_session: &str,
+    verifying_session: &str,
+) -> Result<Cid> {
+    let policy = load_policy(root)?;
+    let store = FeedbackStore::new(root, policy)?;
+    let occurrence = Occurrence {
+        source: Source {
+            producer: "epr".into(),
+            run: verifying_session.into(),
+            item: format!("carry-grant-unverified:{commitment}"),
+        },
+        observed_at: now(),
+        participant: Some(steward.into()),
+        subject: "carry-grant-unverified@1".into(),
+        outcome: Outcome::Failed,
+        count: 1,
+        duration_ms: None,
+        impact: Some("a carry grant in this steward's name did not check out".into()),
+        message: None,
+        detail: json!({
+            "grant": clause,
+            "commitment": commitment,
+            "check": check,
+            "clauseSession": clause_session,
+        }),
+    };
+    Ok(store.append(Feedback::Occurrence(occurrence), false)?)
+}
+
 fn capture(options: &BTreeMap<String, String>, policy: &Policy) -> Result<Occurrence> {
     let producer = required(options, "producer")?;
     if !["brit", "brit-guard"].contains(&producer) {

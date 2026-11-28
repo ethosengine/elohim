@@ -14,7 +14,7 @@ use super::{
     append_carry_records, decide, live_carries, CarryDecision, CarryQuery, CarryRole, LanderBounds,
 };
 use crate::flow::intend::INTENT_TAG;
-use crate::flow::misses::{Landing, OpenMiss, SettledBy};
+use crate::flow::misses::{self, Landing, OpenMiss, SettledBy};
 
 const A: &str = "did:key:a";
 const B: &str = "did:key:b";
@@ -292,6 +292,33 @@ fn a_carry_appends_its_commitment_and_event_as_one_reader_visible_batch() {
 
     assert_eq!(store.batches.len(), 1);
     assert_eq!(store.batches[0].len(), 2);
+}
+
+#[test]
+fn a_grant_cite_is_inert_to_the_carry_and_misses_folds() {
+    let mut records = vec![misses(), carry(Some(B), "c-b", 1_000, 1_600)];
+    let carry_without_grant = carrier(&records, A, 1_010);
+    let misses_without_grant = misses::open_misses(&records, &admits, Some(A));
+    let grant_commitment = cid("grant-commitment");
+    records.push(event(
+        grant_commitment,
+        landing_slots(
+            "grant",
+            &[
+                ("grant", grant_commitment.to_string()),
+                ("runner", B.to_string()),
+                ("project", PROJECT.to_string()),
+                ("ref", "self/*".to_string()),
+            ],
+            Some(B),
+        ),
+    ));
+
+    assert_eq!(carrier(&records, A, 1_010), carry_without_grant);
+    assert_eq!(
+        misses::open_misses(&records, &admits, Some(A)),
+        misses_without_grant
+    );
 }
 
 #[test]

@@ -65,6 +65,7 @@ impl TryFrom<Clause> for GrantClause {
 #[derive(Debug, Clone)]
 pub(crate) struct GrantRule {
     pub passed: bool,
+    pub unreadable: bool,
     pub detail: String,
 }
 
@@ -73,12 +74,22 @@ impl GrantRule {
         match result {
             Ok(detail) => Self {
                 passed: true,
+                unreadable: false,
                 detail,
             },
             Err(detail) => Self {
                 passed: false,
+                unreadable: false,
                 detail,
             },
+        }
+    }
+
+    fn unreadable(detail: String) -> Self {
+        Self {
+            passed: false,
+            unreadable: true,
+            detail,
         }
     }
 }
@@ -335,20 +346,19 @@ fn validate_grant_clause(
             Ok("no ref glob matches dev or main".into())
         },
     );
-    let standing = GrantRule::from_result(
-        super::steward_standing(root, &clause.session)
-            .map_err(|error| format!("cannot read standing: {error}"))
-            .and_then(|standing| match standing {
-                Some(standing) if standing == clause.party => {
-                    Ok(format!("standing={standing} party={}", clause.party))
-                }
-                standing => Err(format!(
-                    "{} has no standing on this device (standing: {})",
-                    clause.party,
-                    standing.as_deref().unwrap_or("none")
-                )),
-            }),
-    );
+    let standing = match super::steward_standing(root, &clause.session) {
+        Ok(standing) => GrantRule::from_result(match standing {
+            Some(standing) if standing == clause.party => {
+                Ok(format!("standing={standing} party={}", clause.party))
+            }
+            standing => Err(format!(
+                "{} has no standing on this device (standing: {})",
+                clause.party,
+                standing.as_deref().unwrap_or("none")
+            )),
+        }),
+        Err(error) => GrantRule::unreadable(format!("cannot read standing: {error}")),
+    };
     let duration = clause.valid_until - clause.valid_from;
     let validity = GrantRule::from_result(
         (duration >= TimeDelta::zero() && duration <= TimeDelta::hours(24))
