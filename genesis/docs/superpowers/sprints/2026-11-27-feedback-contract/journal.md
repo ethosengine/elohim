@@ -1273,3 +1273,22 @@ selecting them" and "Brief me first". These are the integrating session's words 
 measurement and for a dialog this lane did not see. The cure is being built. Until the landing that follows it, the habit's
 ledger on dev still gives the counts it has given since 2026-11-11 and 2026-11-27. The steward
 was told so in the designing session.
+
+### 2026-11-29, FB-2c's Verify is read as met, with two limits
+
+Station FB-2c of the FB-2 plan is marked. The integrator's reader read it on 2026-11-29, found
+two defects and a rule that was wrong, read the corrections, and then found all six items of
+its Verify line met on fixtures, two with a limit: four lives are checked against their twins
+under the default posture, and an unknown emitter observed after a served landing reads
+`stale-emitter`. The landing that put the station on dev (`9cf186ff33`) ran its tests in its own gate,
+on the device shem, by a session that did not write them: "[gate] eprfs-live-corpus: --test
+feedback_readings passed 2 live leg(s)".
+
+It took three tries. The first was stopped at assembly, before any push, for two lock files;
+the second was pushed, ran most of a full gate and was refused for a test this lane had never
+run; the third landed. Both refusals were of things a whole-crate run or the whole gate preflight would have
+shown in this lane, and neither was run here until the integrator's checks named them.
+
+The mark is about the command reading records in a fixture store. It is not the steward's
+acceptance, and nobody has run the command on a real store for this station. The habit's own
+line for it is cut later, with the other habit commits that are held.
