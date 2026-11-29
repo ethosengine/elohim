@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:9407420ea3970d21 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:2550cb3c2515d7a8 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:3c38eda7925d85d4 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1217,8 +1217,8 @@ not this lane's.
 
 The integrator's reader read this batch and corrected it in four places. The account of the
 read above is now the reading agent's own, which was fuller than the first one given. Decision
-10 was called ruled in two places that still said it was not, and "ruled in part" named the
-wrong part: the third thing it asks is answered for a record a person wrote and is open for a
+10 was ruled, and two places still said it was not. And "ruled in part" named the wrong
+part: the third thing it asks is answered for a record a person wrote and is open for a
 record tied to a commitment, which has no author. That open half is registered as a twelfth
 question, `tied-hold-release`, his, and not yet put to him. The register had filed all three
 of his answers under a key that said ruling, though one of them leaves its question open; the
