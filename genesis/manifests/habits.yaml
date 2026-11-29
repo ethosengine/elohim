@@ -1780,9 +1780,9 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
       DELTA 2026-11-29 (a check added to this habit's declaration, on the steward's word; status unchanged): `cargo test -p elohim-epr-cli --test feedback_store_lives` joins `checks:`. On 2026-11-29 the steward, asked whether the Rust test that runs the store model's lives on the real store should be added to this habit's list of checks, picked "Add it (Recommended)"; the other option offered was "Leave the checks as they are". The option he picked read: "'cargo test -p elohim-epr-cli --test feedback_store_lives' joins the habit's checks. The habit's status stays green; the projection is regenerated." The test is on dev since 883c903bb8 and runs in the eprfs gate: seven tests, among them that a record naming a bare content address the store does not hold is not reclaimed and the same record with the address's kind in front is. Nothing else in the declaration changes.
-    evidence-fingerprint: sha256:02aedcf12394d23e
-    evidence-bytes: 14793
-    evidence-entries: 13
+    evidence-fingerprint: sha256:959efb18d1b4524e
+    evidence-bytes: 16358
+    evidence-entries: 14
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
