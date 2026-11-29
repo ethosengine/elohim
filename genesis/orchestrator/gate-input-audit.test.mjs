@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import picomatch from 'picomatch';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
 import { GATE_EXHAUST } from './gate-evidence.mjs';
-import { isGovernancePath, oracleFilesFor } from './gate-inputs.mjs';
+import { broadGovernancePattern, isGovernancePath, oracleFilesFor } from './gate-inputs.mjs';
 import { NAMED_READ_SET_PROJECTS } from './gate-preflight.mjs';
 import { loadManifests } from './manifest-utils.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
@@ -777,6 +777,20 @@ test('REAL every gate-reads(<project>) path is a selecting input of that gate pr
   assert.deepEqual(failures, []);
 });
 
+test('a step source with ** ahead of .epr-meta names no package and hands nothing to the oracle', () => {
+  const atom = 'elohim/epr/.epr-meta/private-feedback-loop.habit.md';
+  for (const source of ['**/.epr-meta/**', 'elohim/**/.epr-meta/*.habit.md', './**/.epr-meta']) {
+    assert.equal(broadGovernancePattern(source), true, source);
+    const manifests = [{ content: { steps: { broad: { inputs: { sources: [source] } } } } }];
+    assert.deepEqual(oracleFilesFor(manifests, [atom]), [], source);
+  }
+  for (const source of ['elohim/epr/.epr-meta/**', '.epr-meta/collective.json', 'elohim/*/.epr-meta/x.json', 'src/**']) {
+    assert.equal(broadGovernancePattern(source), false, source);
+  }
+  const named = [{ content: { steps: { named: { inputs: { sources: ['elohim/epr/.epr-meta/**'] } } } } }];
+  assert.deepEqual(oracleFilesFor(named, [atom]), [atom]);
+});
+
 test('REAL every governance step source is handed to the oracle or owned by its gate project', () => {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const manifests = loadManifests(repo);
@@ -787,6 +801,10 @@ test('REAL every governance step source is handed to the oracle or owned by its 
       for (const source of step.inputs?.sources || []) {
         if (!source.replace(/^\.\//, '').split('/').includes('.epr-meta')) continue;
         patterns += 1;
+        if (broadGovernancePattern(source)) {
+          failures.push(`${manifest.path}: ${stepName} source ${source} has ** ahead of .epr-meta; name the package, or move it to the gate project's own inputs`);
+          continue;
+        }
         const scan = picomatch.scan(source);
         const probe = scan.isGlob ? `${scan.base}/gate-read-probe` : source;
         if (!picomatch(source)(probe)) {
