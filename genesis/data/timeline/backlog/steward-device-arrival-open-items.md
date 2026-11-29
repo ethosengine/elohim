@@ -3476,7 +3476,6 @@ So a valid signed attestation can be placed against a different commit without b
 - Wanted from the brit lane: a body version whose signed fields include the attested commit, and a verify that checks it against the note's placement. Old notes keep their frozen format.
 - Cost: a new note format version (`brit.build@3`) and a brit release before the monorepo's pin moves.
 - Taken by the brit lane (2026-11-28), after row 140's 0.3.15: a new envelope epoch `brit.build@3` with the commit in `BuildBody`, and readers verifying it matches the commit the note sits on. Older readers hold `@3` notes, and `@2` stays readable. The version will be named when it is tagged. Until the pin reaches it, the match against the carrier record stands.
-- Row 138 is reserved for the integrator's retention row, which lands beside this one.
 
 ## Row 138 — retention reads any bare address in a feedback record as a reference the store must hold (OPEN at the root; cured by contract for the two known writers)
 
