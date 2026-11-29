@@ -193,7 +193,7 @@ function clocked(step) {
 }
 const refusal = { admit: false, reason: 'no-carrier-record', detail: '' };
 
-test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total, then one skipped line and no asks', () => {
+test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total, then one skipped line, no asks, and a not-asked line per later reuse', () => {
   assert.deepEqual(ADMIT_SHADOW_BUDGET, { totalMs: 2000, callMs: 1000 });
   clearAdmitShadowBudget();
   const lines = [];
@@ -208,7 +208,8 @@ test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total
   assert.deepEqual(lines, [
     '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
     '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
-    '[gate] p admit (shadow): skipped for budget (2000 ms admit budget spent); no further admit lines\n',
+    '[gate] p admit (shadow): skipped for budget (2000 ms admit budget spent); no further admit asks\n',
+    '[gate] p admit (shadow): not asked (admit budget spent earlier in this gate process)\n',
   ]);
   clearAdmitShadowBudget();
   const small = [];
@@ -219,7 +220,7 @@ test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total
   clearAdmitShadowBudget();
 });
 
-test('an epr that predates the command prints one unavailable line and asks nothing more', () => {
+test('an epr that predates the command prints one unavailable line, asks nothing more, and each later reuse says it was not asked', () => {
   clearAdmitShadowBudget();
   const lines = [];
   const seen = [];
@@ -228,7 +229,10 @@ test('an epr that predates the command prints one unavailable line and asks noth
   shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(old, seen) });
   shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(old, seen) });
   assert.equal(seen.length, 1);
-  assert.deepEqual(lines, ['[gate] p admit (shadow): unavailable (epr predates admit-verdict) [4 ms]; no further admit asks\n']);
+  assert.deepEqual(lines, [
+    '[gate] p admit (shadow): unavailable (epr predates admit-verdict) [4 ms]; no further admit asks\n',
+    '[gate] p admit (shadow, own): not asked (epr predates admit-verdict, found earlier in this gate process)\n',
+  ], 'the second reuse in the process is not silent');
   clearAdmitShadowBudget();
 });
 

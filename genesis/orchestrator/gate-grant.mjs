@@ -24,8 +24,11 @@
 // `admit (shadow): skipped for budget` line and no more asks; when the epr predates the command,
 // one `admit (shadow): unavailable (epr predates admit-verdict)` line and no more asks. Both are
 // once per gate PROCESS, not per push: the pre-push hook runs one process per project, so a push
-// may print either line once per reused project, which is accepted. Each printed line carries the
-// ask's wall time in milliseconds. An enforced ask has its own 10 s bound and no budget, and fails
+// may print either line once per reused project, which is accepted. A process can also gate
+// several projects (`just gate orchestrator` runs both halves, and `just gate` with no target
+// every changed project), so every later reuse in it still prints one `admit (shadow): not asked
+// (<why>)` line and asks nothing: no reuse is silent. Each asked line carries the ask's wall time
+// in milliseconds. An enforced ask has its own 10 s bound and no budget, and fails
 // closed on every ask. `on-own` is not the default and must wait for the carrier's record writer
 // (`epr flow carry record`) on every lander and for a second-device run: until then the Rust
 // refuses every carried verdict `no-carrier-record`, so an own green from a carried run would
@@ -189,8 +192,9 @@ export function clearAdmitShadowBudget() {
 /**
  * One print-only ask, inside the admit shadow's own per-process budget: `ask(timeoutMs)` runs
  * grantAdmission with that bound. Prints one line (ending in the ask's wall time) and returns the
- * answer, or prints at most one stop line per process (`skipped for budget`, `unavailable (epr
- * predates admit-verdict)`) and returns null. Never throws. GATE_CARRY_ADMIT_BUDGET_MS (total,
+ * answer, or prints one stop line (`skipped for budget`, `unavailable (epr predates admit-verdict)`)
+ * the first time in a process and one `not asked (<why>)` line for every later call, and returns
+ * null. Never throws. GATE_CARRY_ADMIT_BUDGET_MS (total,
  * default 2000) and GATE_CARRY_ADMIT_CALL_MS (per ask, default 1000) set the budget.
  */
 export function shadowAdmission({
@@ -200,11 +204,18 @@ export function shadowAdmission({
   try {
     const totalMs = budgetMs(env.GATE_CARRY_ADMIT_BUDGET_MS, ADMIT_SHADOW_BUDGET.totalMs);
     const callMs = budgetMs(env.GATE_CARRY_ADMIT_CALL_MS, ADMIT_SHADOW_BUDGET.callMs);
-    if (processState.unavailable) return null;
+    // A stop already said in this process: this reuse is not asked, and says so, so it is not
+    // read as a reuse the shadow never saw.
+    if (processState.unavailable) {
+      write(`${label}: not asked (epr predates admit-verdict, found earlier in this gate process)\n`);
+      return null;
+    }
     if (processState.spentMs >= totalMs) {
       if (!processState.skipped) {
         processState.skipped = true;
-        write(`${label}: skipped for budget (${totalMs} ms admit budget spent); no further admit lines\n`);
+        write(`${label}: skipped for budget (${totalMs} ms admit budget spent); no further admit asks\n`);
+      } else {
+        write(`${label}: not asked (admit budget spent earlier in this gate process)\n`);
       }
       return null;
     }

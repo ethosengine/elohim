@@ -2082,7 +2082,8 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
   ]);
   const lines = [];
   // The admit shadow's per-process budget starts fresh for each run, as each gate process does.
-  const status = runProject => (clearAdmitShadowBudget(), runProject)({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
+  // `fresh: false` gates a second project in the SAME process, as `just gate orchestrator` does for its halves.
+  const status = (runProject, { fresh = true } = {}) => (fresh && clearAdmitShadowBudget(), runProject)({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
     root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_TASK: 'on', ARK_BIN: ark, ...extraEnv }, spawn,
     write: line => lines.push(line), warn: () => {},
   });
@@ -2322,7 +2323,7 @@ test('through runProject: off asks nothing, and an exhausted shadow budget asks 
   assert.match(off.lines.join(''), /reused: green in 12 s on the sibling/);
   const spent = taskSiblingFixture(t, { admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT_BUDGET_MS: '0' } });
   assert.equal(spent.status(runProject), 0);
-  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow\): skipped for budget \(0 ms admit budget spent\); no further admit lines/);
+  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow\): skipped for budget \(0 ms admit budget spent\); no further admit asks/);
   assert.equal(spent.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
   assert.match(spent.lines.join(''), /reused: green in 12 s on the sibling/, 'a skipped shadow changes nothing');
 });
@@ -2345,6 +2346,27 @@ test('through runProject: the admit shadow keeps its own budget, so a spent read
   assert.equal(enforced.status(runProject), 0);
   assert.match(enforced.lines.join(''), /not reused: own green not admitted \(admission-unreadable\)/);
   assert.equal(enforced.taskRuns(), 1);
+});
+
+test('through runProject: a later reuse in the same gate process says it was not asked, rather than nothing', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  // Found on a second device: `GATE_EVIDENCE=reuse just gate orchestrator` asked for the first half,
+  // learnt the epr predates admit-verdict, and the second half's reuse printed no admit line at all.
+  const old = { status: 2, stdout: '', stderr: 'usage: epr flow carry verify-grant <commitment-cid>\n' };
+  const f = taskSiblingFixture(t, { rows: [greenRow], admit: old });
+  assert.equal(f.status(runProject), 0);
+  const first = f.lines.length;
+  assert.equal(f.status(runProject, { fresh: false }), 0);
+  const second = f.lines.slice(first).join('');
+  assert.match(second, /\[gate\] elohim-storage admit \(shadow, own\): not asked \(epr predates admit-verdict, found earlier in this gate process\)\n/);
+  assert.match(second, /reused: green .*signer this workspace/);
+  assert.equal(f.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 1, 'the second reuse asks nothing');
+  // The same for a spent budget.
+  const g = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT_BUDGET_MS: '0' } });
+  assert.equal(g.status(runProject), 0);
+  const g1 = g.lines.length;
+  assert.equal(g.status(runProject, { fresh: false }), 0);
+  assert.match(g.lines.slice(g1).join(''), /admit \(shadow, own\): not asked \(admit budget spent earlier in this gate process\)/);
 });
 
 test('through runProject: the own green is asked with --own, printed under shadow and on, enforced only under on-own', async t => {
@@ -2377,7 +2399,7 @@ test('through runProject: the own green is asked with --own, printed under shado
   assert.match(off.lines.join(''), /reused: green .*signer this workspace/);
   const spent = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT_BUDGET_MS: '0' } });
   assert.equal(spent.status(runProject), 0);
-  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow, own\): skipped for budget \(0 ms admit budget spent\); no further admit lines/);
+  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow, own\): skipped for budget \(0 ms admit budget spent\); no further admit asks/);
   assert.equal(ownAsks(spent).length, 0);
   assert.match(spent.lines.join(''), /reused: green .*signer this workspace/);
 });
