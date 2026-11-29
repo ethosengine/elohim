@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:2550cb3c2515d7a8 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:3c38eda7925d85d4 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:428495e018a9f351 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:207d2b6764c7e967 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1224,3 +1224,25 @@ question, `tied-hold-release`, his, and not yet put to him. The register had fil
 of his answers under a key that said ruling, though one of them leaves its question open; the
 key says answer now. And an older line of the habit's ledger still gave two figures from the
 store, which are taken out as the others were.
+
+### 2026-11-29, three more answers: the tied record, the record of the read, the report counts
+
+A third dialog was put to the steward, with the question the reader's finding had opened and
+two things that were his to see.
+
+A record tied to a commitment holds its claim and has no author; when the commitment is
+fulfilled, does the hold end? He picked "Fulfilment ends the hold (Recommended)". Also offered
+were "Held until the record is reclaimed", "The responder writes a closing record" and "Leave
+it open for now". So decision 10's third question is answered in both halves: a person's
+record is closed by its author's closing record, and a tied record's hold ends with its
+commitment's fulfilment. Neither is designed. How the store learns that a commitment was
+fulfilled is section 7a's node 2, still missing.
+
+The sentence above that records the read of his store had changed after he was first told of
+it, so its final text was shown to him whole and he was asked whether it goes in. He picked
+"Yes, as written (Recommended)"; also offered were "Shorter: only that it happened" and "Take
+it out".
+
+The lifecycle spec's section 3 still counts the sprint reports the acceptance suite left on
+this device. He was asked whether those go too and picked "Keep them (Recommended)"; the other
+option was "Remove them too". They stay.

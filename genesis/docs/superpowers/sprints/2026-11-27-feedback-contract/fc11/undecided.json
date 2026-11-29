@@ -329,6 +329,18 @@
       }
     ],
     "whoDecides": "steward",
-    "note": "Decision 10's third ask, for a captured record with no author. Item 14 answers what retention keeps after fulfilment, not this."
+    "note": "Decision 10's third ask, for a captured record with no author. Item 14 answers what retention keeps after fulfilment, not this.",
+    "answer": {
+      "by": "steward",
+      "on": "2026-11-29",
+      "option": "fulfilment",
+      "pick": "Fulfilment ends the hold (Recommended)",
+      "offered": [
+        "Fulfilment ends the hold (Recommended)",
+        "Held until the record is reclaimed",
+        "The responder writes a closing record",
+        "Leave it open for now"
+      ]
+    }
   }
 ]

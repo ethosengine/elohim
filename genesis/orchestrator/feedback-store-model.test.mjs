@@ -404,7 +404,7 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   // open by his word, which is why the key says `answer`.
   const answered = undecided.filter(u => u.answer);
   assert.ok(undecided.every(u => !('ruling' in u)));
-  assert.deepEqual(answered.map(u => u.id).sort(), ['fulfilled-link', 'kept-closure', 'linked-neighbor']);
+  assert.deepEqual(answered.map(u => u.id).sort(), ['fulfilled-link', 'kept-closure', 'linked-neighbor', 'tied-hold-release']);
   for (const u of answered) {
     assert.equal(u.whoDecides, 'steward', u.id); assert.equal(u.answer.by, 'steward', u.id);
     assert.match(u.answer.on, /^\d{4}-\d{2}-\d{2}$/);
