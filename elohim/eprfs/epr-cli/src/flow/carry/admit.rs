@@ -43,7 +43,7 @@
 //! that device's fold-authenticated statement of the grant's coverage, window and, when it carries
 //! one, its revocation time (`env:revoked_at`), never as the Commitment.
 
-mod carrier;
+pub(crate) mod carrier;
 
 use std::path::Path;
 

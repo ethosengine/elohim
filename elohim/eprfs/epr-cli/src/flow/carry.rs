@@ -993,30 +993,37 @@ pub(crate) fn carried_by(
     closure: &str,
     commit: &str,
 ) -> bool {
-    let commit_slot = format!("{ENV_SLOT_PREFIX}commit={commit}");
-    let miss_names_commit = |miss: &str| {
-        records.iter().any(|(cid, record)| match record {
-            FlowRecord::Event(event) => {
-                cid.to_string() == miss
-                    && event
-                        .classified_as
-                        .iter()
-                        .filter(|slot| slot.starts_with(&format!("{ENV_SLOT_PREFIX}commit=")))
-                        .eq([&commit_slot])
-            }
-            _ => false,
-        })
-    };
     records.iter().any(|(cid, record)| match record {
         FlowRecord::Event(event) => {
             claim_from_event(*cid, event, admits, me).is_some_and(|claim| {
                 claim.carrier.as_deref() == carrier
                     && claim.project == project
                     && claim.closure == closure
-                    && miss_names_commit(&claim.miss)
+                    && miss_event_commit(records, &claim.miss) == Some(commit)
             })
         }
         _ => false,
+    })
+}
+
+/// The one commit named by the miss event `miss`, or `None` when the event is absent or its commit
+/// slot is absent or ambiguous. Carry readers and carrier writers share this resolution so a claim
+/// cannot bind to one interpretation of its miss while admission reads another.
+pub(crate) fn miss_event_commit<'a>(
+    records: &'a [(Cid, FlowRecord)],
+    miss: &str,
+) -> Option<&'a str> {
+    records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Event(event) if cid.to_string() == miss => {
+            let prefix = format!("{ENV_SLOT_PREFIX}commit=");
+            let mut commits = event
+                .classified_as
+                .iter()
+                .filter_map(|slot| slot.strip_prefix(&prefix));
+            let commit = commits.next()?;
+            commits.next().is_none().then_some(commit)
+        }
+        _ => None,
     })
 }
 
@@ -1135,6 +1142,17 @@ fn commitment_slots(
     ];
     attribution.append_slots(&mut slots);
     slots
+}
+
+/// Whether a Commitment is one of this module's carry claims, rather than merely any
+/// Commitment that happens to be present in the local flow log.
+pub(crate) fn is_carry_claim(commitment: &Commitment) -> bool {
+    commitment.action == ReaVerb::Produce
+        && commitment
+            .resource_spec
+            .classified_as
+            .first()
+            .is_some_and(|slot| slot == CARRY_TAG)
 }
 
 fn receipt_from_live(

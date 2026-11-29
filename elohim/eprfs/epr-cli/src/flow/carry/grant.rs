@@ -704,7 +704,7 @@ pub(crate) fn one_slot(slots: &[String], prefix: &str) -> Option<String> {
     values.next().is_none().then(|| first.to_string())
 }
 
-fn current_device() -> Result<String, String> {
+pub(crate) fn current_device() -> Result<String, String> {
     let path = device_key::resolve_path()
         .map_err(|error| format!("cannot resolve device key: {error}"))?;
     device_key::DeviceKey::load(&path)

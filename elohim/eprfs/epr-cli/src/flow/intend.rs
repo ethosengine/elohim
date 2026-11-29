@@ -29,8 +29,8 @@ use super::{
 pub(crate) const LANDING_MEASURE: &str = "dev-landing@1";
 pub(crate) const INTENT_TAG: &str = "dev-landing:intent";
 #[cfg(feature = "peer")] // read only by `epr peer` (src/peer.rs)
-pub(crate) const KINDS: [&str; 7] = [
-    "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant",
+pub(crate) const KINDS: [&str; 8] = [
+    "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant", "carried",
 ];
 pub(crate) const LANDING_UNIT: &str = "dev-landing";
 pub(crate) const CLASSES_LITERAL: [&str; 5] = ["0", "low", "channel", "governance", "high"];
