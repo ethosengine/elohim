@@ -1053,3 +1053,49 @@ do; that a landing time from the bin store compares correctly with a record's ti
 anything about a store that has taken in another device's records. No reading here rests on a
 condition, a horizon or a watch, and no declaration is read from a release. The station's box
 is not flipped: nobody who did not write this has read it against its Verify line.
+
+### 2026-11-29, FB-2c read by someone else: two defects, and a rule that was wrong
+
+The integrator's reader read FB-2c's committed files. It found the station's Verify items met
+or met with a limit, and found things the build's own tests had not. They are corrected in the
+command, and the FB-2 plan's rules say what changed.
+
+The command read every outcome but `passed` as a failure, and said nothing about it. The store
+has nine outcomes and the model has two events. A claim whose only records were skipped or
+unmeasured checks got a reading where the model has no unit. The rule now: `failed`, `refused`,
+`reported`, `bridge-declared` and `fallback-declared` are observations that did not pass (the
+spec's first sentence counts a warning, a refusal and a failure, and a report a person wrote is
+the kept record the design turns on), and a line that rests on any of the last four says so
+with their counts; `skipped`, `unmeasured` and `unsupported` are no observation, enter no unit
+and are listed as not judged. That is this station's rule, no life scripts it, and it will be
+put to the steward as a question, because it decides what he first sees.
+
+The dating rule was said in one direction only. A clock that ran ahead was noted on the line;
+a clock that ran behind, which turns a `stale-emitter` into `open` or `cure-available`, was
+silent, and a test of mine asserted that silence. The note is now on any unit whose newest
+record that did not pass is from a release behind its head, with both times.
+
+One rule was wrong against the spec, and that is the author's error, not a gap. The spec says
+output no declaration covers is one claim for each producer, `<producer>/unclassified`. The
+command put every such record under `brit/unclassified`, whatever its producer. On a store
+whose records predate claim ids, that is one merged unit as the first thing anyone sees. It
+follows the spec now.
+
+Also from that reading: the command counts every occurrence into one of three places and
+reports nothing if the counts do not add up; a record whose time cannot be read is named; a
+line says how many of its records are read as kept only because they do not say who wrote
+them, and when its claim also has records listed as not judged; and the plan states three
+things it had left unsaid (how `supersedes` is read, that a unit served by the claims file can
+hold a cure no head has, and that the view's releases are checked by no schema).
+
+A first cut of this entry and of the plan's rules gave counts taken from a device's own store.
+They are removed. A device's records are its holder's; a tracked document is not the place for
+them, and the rules stand on the spec and on fixtures.
+
+Run on the building device after the corrections: `--test feedback_readings` 17 passed,
+`--test feedback_judge` 6, `--test feedback` 20. Six faults put into the new rules one at a time
+each failed a test (a skipped check read as not passing; every unclassified record under brit;
+the dating note's direction reversed; an occurrence left out of the count; the provenance note
+inverted; the listed-elsewhere note withheld), and a seventh, an outcome left with no rule, the
+compiler refused. The station's box stays unmarked
+until the same reader has read the corrections.
