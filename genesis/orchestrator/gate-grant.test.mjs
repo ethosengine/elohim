@@ -1,0 +1,147 @@
+// gate-grant.mjs: the lander's grant check reads `epr flow carry admit-verdict` and fails closed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { deviceEpr } from './device-epr.mjs';
+import {
+  ADMIT_REASONS, CARRY_ADMIT_TIMEOUT_MS, UNREADABLE, admissionShadowLine, carryAdmitMode, grantAdmission,
+} from './gate-grant.mjs';
+
+const DID = 'did:key:z6Mksibling0001';
+const ask = { root: '/device', project: 'orchestrator', closure: 'k'.repeat(64), commit: 'c'.repeat(40), device: DID, epr: 'epr' };
+
+const isAdmit = (bin, args) => bin === 'epr' && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict';
+// deviceRoot asks git for the common dir; a failed read keeps `root`, so the store is `/device`.
+const notARepo = { status: 128, stdout: '', stderr: 'fatal: not a git repository\n' };
+
+function spawnWith(reply) {
+  const calls = [];
+  const spawn = (bin, args, opts) => {
+    calls.push({ bin, args, opts });
+    if (bin === 'git') return notARepo;
+    if (isAdmit(bin, args)) return typeof reply === 'function' ? reply(bin, args, opts) : reply;
+    return { status: 127, stdout: '', stderr: `no reply for ${bin}` };
+  };
+  return { spawn, calls, admits: () => calls.filter(c => isAdmit(c.bin, c.args)) };
+}
+
+const answer = (admit, reason, extra = {}) => JSON.stringify({
+  admit, reason, grant: null, clause: null, asOf: null, checks: [], ...extra,
+}, null, 2);
+
+test('GATE_CARRY_ADMIT defaults to shadow, and an unknown value is shadow too', () => {
+  assert.equal(carryAdmitMode({}), 'shadow');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: '' }), 'shadow');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'enforce' }), 'shadow');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'on' }), 'on');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: ' off ' }), 'off');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'shadow' }), 'shadow');
+});
+
+test('an admitting answer with exit 0 admits, asked with the sibling device, project, closure and commit', () => {
+  const f = spawnWith({ status: 0, stdout: answer(true, 'granted', { grant: 'bafygrant', asOf: '2026-11-29T00:00:00Z' }) });
+  const result = grantAdmission({ ...ask, spawn: f.spawn });
+  assert.equal(result.admit, true);
+  assert.equal(result.reason, 'granted');
+  assert.equal(result.answer.grant, 'bafygrant');
+  const [call] = f.admits();
+  assert.deepEqual(call.args, [
+    'flow', 'carry', 'admit-verdict', '--project', ask.project, '--closure', ask.closure, '--commit', ask.commit,
+    '--device', DID, '--json', '--root', '/device',
+  ]);
+  assert.equal(call.opts.timeout, CARRY_ADMIT_TIMEOUT_MS);
+  assert.equal(CARRY_ADMIT_TIMEOUT_MS, 10_000);
+  assert.equal(call.opts.cwd, '/device');
+  for (const reason of ADMIT_REASONS) {
+    assert.equal(grantAdmission({ ...ask, spawn: spawnWith({ status: 0, stdout: answer(true, reason) }).spawn }).admit, true, reason);
+  }
+});
+
+test('own asks with --own and never --device', () => {
+  const f = spawnWith({ status: 0, stdout: answer(true, 'own-device') });
+  const result = grantAdmission({ ...ask, device: null, own: true, spawn: f.spawn });
+  assert.equal(result.admit, true);
+  const [call] = f.admits();
+  assert.ok(call.args.includes('--own'));
+  assert.ok(!call.args.includes('--device'));
+});
+
+test('each decided refusal (exit 1) refuses with the reason the command gave', () => {
+  for (const reason of [
+    'no-verdict', 'unknown-device', 'no-carrier-record', 'candidate-machinery', 'carrier-stopped',
+    'carrier-exit-nonzero', 'grant-revoked', 'voided', 'outside-window', 'carried-without-grant',
+  ]) {
+    const f = spawnWith({ status: 1, stdout: answer(false, reason, { checks: ['the check that failed'] }) });
+    const result = grantAdmission({ ...ask, spawn: f.spawn });
+    assert.equal(result.admit, false, reason);
+    assert.equal(result.reason, reason);
+    assert.equal(result.detail, 'the check that failed');
+  }
+});
+
+test('every unreadable answer fails closed as admission-unreadable, and nothing throws', () => {
+  const cases = {
+    'exit 2 (usage error or unreadable flow log)': { status: 2, stdout: '', stderr: 'epr flow: invalid arguments\n' },
+    'another exit status': { status: 101, stdout: answer(true, 'granted') },
+    'a spawn error': { status: null, error: Object.assign(new Error('spawn epr ENOENT'), { code: 'ENOENT' }) },
+    'the 10 s timeout': { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync epr ETIMEDOUT'), { code: 'ETIMEDOUT' }) },
+    'a signal': { status: null, signal: 'SIGKILL' },
+    'no result at all': undefined,
+    'unparsable output': { status: 0, stdout: 'admitted: granted\n' },
+    'empty output': { status: 1, stdout: '' },
+    'a JSON array': { status: 0, stdout: '[]' },
+    'JSON null': { status: 1, stdout: 'null' },
+    'no admit field': { status: 0, stdout: JSON.stringify({ reason: 'granted' }) },
+    'a non-boolean admit': { status: 0, stdout: JSON.stringify({ admit: 'true', reason: 'granted' }) },
+    'no reason': { status: 0, stdout: JSON.stringify({ admit: true }) },
+    'admit true beside exit 1': { status: 1, stdout: answer(true, 'granted') },
+    'admit false beside exit 0': { status: 0, stdout: answer(false, 'voided') },
+    'admit true with a refusing reason': { status: 0, stdout: answer(true, 'no-carrier-record') },
+  };
+  for (const [name, reply] of Object.entries(cases)) {
+    const result = grantAdmission({ ...ask, spawn: spawnWith(reply).spawn });
+    assert.equal(result.admit, false, name);
+    assert.equal(result.reason, UNREADABLE, name);
+    assert.equal(typeof result.detail, 'string', name);
+    assert.ok(result.detail.length > 0, name);
+  }
+  const thrown = grantAdmission({ ...ask, spawn: () => { throw new Error('boom'); } });
+  assert.deepEqual([thrown.admit, thrown.reason], [false, UNREADABLE]);
+  assert.match(thrown.detail, /boom/);
+  const timeout = grantAdmission({ ...ask, spawn: spawnWith({ status: null, error: { code: 'ETIMEDOUT' } }).spawn });
+  assert.match(timeout.detail, /timeout after 10 s/);
+});
+
+test('a malformed question refuses without spawning', () => {
+  for (const bad of [
+    { device: null, own: false }, { device: DID, own: true }, { project: '' }, { closure: undefined }, { commit: '  ' },
+  ]) {
+    const f = spawnWith({ status: 0, stdout: answer(true, 'granted') });
+    const result = grantAdmission({ ...ask, ...bad, spawn: f.spawn });
+    assert.deepEqual([result.admit, result.reason], [false, UNREADABLE], JSON.stringify(bad));
+    assert.equal(f.calls.length, 0, JSON.stringify(bad));
+  }
+});
+
+test('the epr asked is the device epr the verdict crossing uses, at the device served checkout', () => {
+  const env = {};
+  const calls = [];
+  const spawn = (bin, args, opts) => {
+    calls.push({ bin, args, opts });
+    if (bin === 'git') return { status: 0, stdout: '/main/.git\n' };
+    return { status: 1, stdout: answer(false, 'no-verdict') };
+  };
+  const result = grantAdmission({ ...ask, root: '/main/.worktrees/w', epr: null, env, spawn });
+  assert.equal(result.reason, 'no-verdict');
+  const asked = calls.at(-1);
+  assert.equal(asked.bin, deviceEpr({ env }));
+  assert.equal(asked.args.at(-1), '/main', 'the flow store asked is the main checkout the daemon crosses from');
+  assert.equal(asked.opts.cwd, '/main');
+});
+
+test('the shadow line says what on would have decided', () => {
+  assert.equal(admissionShadowLine('orchestrator', { admit: true, reason: 'granted', detail: '' }),
+    '[gate] orchestrator admit (shadow): admit granted');
+  assert.equal(admissionShadowLine('orchestrator', { admit: false, reason: 'no-carrier-record', detail: 'a carrier record names it' }),
+    '[gate] orchestrator admit (shadow): refuse no-carrier-record (a carrier record names it)');
+  assert.equal(admissionShadowLine('orchestrator', null), '[gate] orchestrator admit (shadow): refuse admission-unreadable');
+});

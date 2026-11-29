@@ -87,6 +87,7 @@ const isGet = (bin, args) => bin.endsWith('brit-build-ref') && args[2] === 'buil
 const isSigner = (bin, args) => bin.endsWith('brit-build-ref') && args[2] === 'signer' && args[3] === '--json';
 const isPeerVerdicts = (bin, args) => bin === 'epr' && args[0] === 'peer' && args[1] === 'verdicts';
 const isMergeBase = (bin, args) => bin === 'git' && args[0] === 'merge-base';
+const isAdmitVerdict = (bin, args) => bin === 'epr' && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict';
 const getMiss = (_bin, args) => ({ status: 0, stdout: '', stderr: `no build ref found for step=${args[5]} commit=${args[7]}\n` });
 const sources = ['elohim/elohim-storage/src/**', '.claude/data/**', 'elohim/brit'];
 const isShow = (bin, args) => bin === 'git' && args[0] === 'show';
@@ -2041,7 +2042,7 @@ test('a governance-class change refuses a sibling verdict and runs the gate', as
 
 // GATE_TASK on: the proving gate runs as an ark Task, whose own look-up reads only this
 // workspace's attestations. A local miss asks the sibling channel before the Task runs.
-function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [] } = {}) {
+function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], admit = null, extraEnv = {} } = {}) {
   const { root, env } = evidenceFixture(t);
   mkdirSync(join(root, 'genesis/agentic'), { recursive: true });
   writeFileSync(join(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: [project.name] } }));
@@ -2073,11 +2074,12 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [] } 
     [isMergeBase, { status: 0, stdout: 'base\n' }],
     [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: diff }],
     [isPut, { status: 0, stdout: 'bafyrecorded\n', stderr: '' }],
+    ...(admit ? [[isAdmitVerdict, admit]] : []),
     [(bin) => bin === 'epr', { status: 0, stdout: '' }],
   ]);
   const lines = [];
   const status = runProject => runProject({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
-    root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_TASK: 'on', ARK_BIN: ark }, spawn,
+    root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_TASK: 'on', ARK_BIN: ark, ...extraEnv }, spawn,
     write: line => lines.push(line), warn: () => {},
   });
   const taskRuns = () => calls.filter(isArkCall => isArk('run')(isArkCall.bin, isArkCall.args)).length;
@@ -2139,6 +2141,153 @@ test('own green plus a sibling red for the same closure does not reuse, on the T
     : { status: 0, stdout: '' });
   assert.deepEqual(decideReuse(project, evidence, context, { root: '/r', env: {}, spawn }), { reuse: false, why: 'sibling verdict is red' });
   assert.equal(decideReuse(project, evidence, context, { root: '/r', env: {}, spawn: () => ({ status: 0, stdout: '[]' }) }).reuse, true);
+});
+
+// The lander's grant check (GATE_CARRY_ADMIT, gate-grant.mjs), at the one reuse decision.
+const admitReply = (admit, reason, status = admit ? 0 : 1) => ({
+  status, stdout: JSON.stringify({ admit, reason, grant: null, clause: null, asOf: null, checks: admit ? [] : ['a check'] }),
+});
+const siblingReuseSpawn = (admit = null) => {
+  const calls = [];
+  const spawn = (bin, args) => {
+    calls.push({ bin, args });
+    if (isPeerVerdicts(bin, args)) return { status: 0, stdout: JSON.stringify([{ ...siblingGreen, closure: 'k' }]) };
+    if (isAdmitVerdict(bin, args)) return admit ?? { status: 127, stdout: '' };
+    if (isRevParse(bin, args) && args.includes('--verify')) return { status: 0, stdout: 'headsha\n' };
+    if (isMergeBase(bin, args)) return { status: 0, stdout: 'base\n' };
+    if (bin === 'git' && args[0] === 'diff') return { status: 0, stdout: '' };
+    return { status: 1, stdout: '' };
+  };
+  return { spawn, calls, admits: () => calls.filter(c => isAdmitVerdict(c.bin, c.args)) };
+};
+const siblingEvidence = { project: project.name, key: 'k', rows: [], dirty: false, unverifiable: [] };
+const siblingContext = { mode: 'reuse', enabled: true, selfId: publicKey, selectorCheck: () => ({ ok: true }) };
+
+test('decideReuse asks the grant check only for an accepted sibling green, and only on enforces it', async () => {
+  const { decideReuse } = await import('./gate-runner.mjs');
+  clearSiblingGovernanceCache();
+  const reused = { reuse: true, row: { source: 'sibling', ...siblingGreen, closure: 'k' }, independence: 'sibling' };
+  const decide = (carryAdmit, admitSibling, spawn = siblingReuseSpawn().spawn) =>
+    decideReuse(project, siblingEvidence, siblingContext, { root: '/r', env: {}, spawn, carryAdmit, admitSibling });
+  const asked = [];
+  const refusing = candidate => { asked.push(candidate); return { admit: false, reason: 'voided', detail: '' }; };
+  // off asks nothing; shadow asks and changes nothing; shadow with no asker asks nothing.
+  assert.deepEqual(decide('off', refusing), reused);
+  assert.equal(asked.length, 0, 'off never asks');
+  assert.deepEqual(decide('shadow', null), reused);
+  assert.deepEqual(decide('shadow', refusing), reused, 'shadow leaves the decision exactly as it was');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].device, siblingGreen.device);
+  assert.equal(asked[0].commit, siblingGreen.commit);
+  assert.deepEqual(decide('shadow', () => { throw new Error('boom'); }), reused, 'a throwing shadow is never a red');
+  // on enforces: a refusal, a throw or an answer without admit runs the gate; an admit reuses.
+  assert.deepEqual(decide('on', refusing), { reuse: false, why: 'sibling green not admitted (voided)' });
+  assert.deepEqual(decide('on', () => { throw new Error('boom'); }), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
+  assert.deepEqual(decide('on', () => null), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
+  assert.deepEqual(decide('on', () => ({ admit: true, reason: 'steward-device' })), reused);
+});
+
+test('decideReuse under on with no asker asks the command itself and fails closed on any unreadable answer', async () => {
+  const { decideReuse } = await import('./gate-runner.mjs');
+  clearSiblingGovernanceCache();
+  const decide = admit => {
+    const f = siblingReuseSpawn(admit);
+    const decision = decideReuse(project, siblingEvidence, siblingContext, { root: '/r', env: { GATE_CARRY_ADMIT: 'on' }, spawn: f.spawn });
+    return { decision, f };
+  };
+  const granted = decide(admitReply(true, 'granted'));
+  assert.equal(granted.decision.reuse, true);
+  assert.equal(granted.decision.independence, 'sibling');
+  const [call] = granted.f.admits();
+  for (const [flag, value] of [['--project', project.name], ['--closure', 'k'], ['--commit', siblingGreen.commit], ['--device', siblingGreen.device]]) {
+    assert.equal(call.args[call.args.indexOf(flag) + 1], value, flag);
+  }
+  assert.ok(!call.args.includes('--own'));
+  for (const [reply, reason] of [
+    [admitReply(false, 'no-carrier-record'), 'no-carrier-record'],
+    [admitReply(false, 'carrier-stopped'), 'carrier-stopped'],
+    [{ status: 2, stdout: '', stderr: 'usage' }, 'admission-unreadable'],
+    [admitReply(true, 'granted', 1), 'admission-unreadable'],
+    [{ status: 0, stdout: 'not json' }, 'admission-unreadable'],
+  ]) {
+    assert.deepEqual(decide(reply).decision, { reuse: false, why: `sibling green not admitted (${reason})` }, reason);
+  }
+  // The default mode is shadow: with no asker, a direct call asks nothing and decides as before.
+  const f = siblingReuseSpawn(admitReply(false, 'voided'));
+  assert.equal(decideReuse(project, siblingEvidence, siblingContext, { root: '/r', env: {}, spawn: f.spawn }).reuse, true);
+  assert.equal(f.admits().length, 0);
+});
+
+test('this workspace\'s own green never asks the grant check, under on', async () => {
+  const { decideReuse } = await import('./gate-runner.mjs');
+  const evidence = { project: project.name, key: 'k', rows: [greenRow], dirty: false, unverifiable: [], buildRefBin: '/b/brit-build-ref' };
+  const context = { mode: 'reuse', enabled: true, selfId: greenRow.attestation.agentId, selectorCheck: () => ({ ok: true }) };
+  const calls = [];
+  const spawn = (bin, args) => {
+    calls.push({ bin, args });
+    if (isPeerVerdicts(bin, args)) return { status: 0, stdout: '[]' };
+    if (isFind(bin, args)) return { status: 0, stdout: JSON.stringify([greenRow]), stderr: '' };
+    return { status: 1, stdout: '' };
+  };
+  let asked = 0;
+  const decision = decideReuse(project, evidence, context, {
+    root: '/r', env: { GATE_CARRY_ADMIT: 'on' }, spawn, carryAdmit: 'on', admitSibling: () => { asked += 1; return { admit: false, reason: 'voided' }; },
+  });
+  assert.equal(decision.reuse, true);
+  assert.equal(decision.independence, undefined);
+  assert.equal(asked, 0);
+  assert.equal(calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
+});
+
+test('through runProject: the default shadow asks, prints what on would do, and still reuses the sibling green', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const f = taskSiblingFixture(t, { admit: admitReply(false, 'no-carrier-record') });
+  assert.equal(f.status(runProject), 0);
+  const text = f.lines.join('');
+  assert.match(text, /\[gate\] elohim-storage admit \(shadow\): refuse no-carrier-record \(a check\)\n/);
+  assert.match(text, /\[gate\] elohim-storage reused: green in 12 s on the sibling/);
+  assert.equal(f.taskRuns(), 0);
+  const asked = f.calls.filter(c => isAdmitVerdict(c.bin, c.args));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].args[asked[0].args.indexOf('--device') + 1], siblingGreen.device);
+  assert.equal(asked[0].args[asked[0].args.indexOf('--commit') + 1], siblingGreen.commit);
+  assert.match(asked[0].args[asked[0].args.indexOf('--closure') + 1], /^[0-9a-f]{64}$/, 'asked by the closure key the sibling verdict names');
+});
+
+test('through runProject: on with a refusing command runs the gate; on with an admitting one reuses', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const refused = taskSiblingFixture(t, { admit: admitReply(false, 'candidate-machinery'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
+  assert.equal(refused.status(runProject), 0);
+  assert.match(refused.lines.join(''), /\[gate\] elohim-storage evidence: not reused: sibling green not admitted \(candidate-machinery\)/);
+  assert.doesNotMatch(refused.lines.join(''), /reused: green/);
+  assert.doesNotMatch(refused.lines.join(''), /admit \(shadow\)/, 'on prints no shadow line');
+  assert.equal(refused.taskRuns(), 1, 'the gate runs');
+  const unreadable = taskSiblingFixture(t, { admit: { status: 2, stdout: '' }, extraEnv: { GATE_CARRY_ADMIT: 'on' } });
+  assert.equal(unreadable.status(runProject), 0);
+  assert.match(unreadable.lines.join(''), /not reused: sibling green not admitted \(admission-unreadable\)/);
+  assert.equal(unreadable.taskRuns(), 1);
+  const granted = taskSiblingFixture(t, { admit: admitReply(true, 'granted'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
+  assert.equal(granted.status(runProject), 0);
+  assert.match(granted.lines.join(''), /reused: green in 12 s on the sibling/);
+  assert.equal(granted.taskRuns(), 0);
+});
+
+test('through runProject: off asks nothing, an exhausted shadow budget asks nothing, and an own green never asks', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const off = taskSiblingFixture(t, { admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT: 'off' } });
+  assert.equal(off.status(runProject), 0);
+  assert.equal(off.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
+  assert.doesNotMatch(off.lines.join(''), /admit \(shadow\)/);
+  assert.match(off.lines.join(''), /reused: green in 12 s on the sibling/);
+  const spent = taskSiblingFixture(t, { admit: admitReply(false, 'voided'), extraEnv: { GATE_READ_SHADOW_BUDGET_MS: '0' } });
+  assert.equal(spent.status(runProject), 0);
+  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow\): skipped for budget \(budget 0 ms exhausted in carry-admit\)/);
+  assert.equal(spent.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
+  assert.match(spent.lines.join(''), /reused: green in 12 s on the sibling/, 'a skipped shadow changes nothing');
+  const own = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
+  assert.equal(own.status(runProject), 0);
+  assert.equal(own.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0, 'the own path never asks');
+  assert.match(own.lines.join(''), /reused: green .*signer this workspace/);
 });
 
 test('a habit atom changed since the green is no selector veto only for a suite list\'s named half', async t => {
