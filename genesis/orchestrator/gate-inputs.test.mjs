@@ -546,6 +546,12 @@ function world(t, { help = CAPABLE_HELP, refuseFingerprint = false, rows = new M
     }
     if (bin === 'epr' && args[0] === 'peer' && args[1] === 'leases') return { status: 0, stdout: '{"standing":"none"}', stderr: '' };
     if (bin === 'epr' && args[0] === 'flow' && args[1] === 'note') { recorded.push(['note', ...args]); return { status: 0, stdout: '', stderr: '' }; }
+    // GATE_CARRY_ADMIT's default shadow asks the grant check about a green about to be reused (its
+    // own knob, the same in both GATE_INPUTS modes): answered as a decided own-device admit, read
+    // only, and not a record.
+    if (bin === 'epr' && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict') {
+      return { status: 0, stdout: JSON.stringify({ admit: true, reason: 'own-device', grant: null, clause: null, asOf: null, checks: [] }), stderr: '' };
+    }
     unexpected.push([bin, ...args].join(' '));
     return { status: 127, stdout: '', stderr: 'unexpected command' };
   };

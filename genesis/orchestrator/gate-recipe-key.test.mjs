@@ -482,6 +482,12 @@ async function runFixture(t, mode, { reuse }) {
       recorded.push(['note', ...args.map(arg => arg.split(repo).join('<repo>'))]);
       return { status: 0, stdout: '', stderr: '' };
     }
+    // GATE_CARRY_ADMIT's default shadow asks the grant check about a green about to be reused (its
+    // own knob, the same in both GATE_RECIPE_KEY modes): answered as a decided own-device admit,
+    // read only, and not a record.
+    if (bin === 'epr' && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict') {
+      return { status: 0, stdout: JSON.stringify({ admit: true, reason: 'own-device', grant: null, clause: null, asOf: null, checks: [] }), stderr: '' };
+    }
     unexpected.push(call.join(' '));
     return { status: 127, stdout: '', stderr: 'unexpected command' };
   };
