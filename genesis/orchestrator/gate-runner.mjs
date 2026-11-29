@@ -12,7 +12,7 @@ import { loadManifests } from './manifest-utils.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
-  LEGACY_ALL, SOURCES, anyProcessFileTouched, endShadow, inShadowBudget, processFileTouched, resolveGateInputs,
+  LEGACY_ALL, SOURCES, anyProcessFileTouched, endShadow, inShadowBudget, isGovernancePath, processFileTouched, resolveGateInputs,
   selectionShadowLine,
 } from './gate-inputs.mjs';
 import { filterChanged } from './ci-ignore.mjs';
@@ -125,6 +125,7 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
   const manifests = loadManifests(root);
   const registry = loadGateRegistry(root);
   const files = filterChanged(changedFiles);
+  const oracleFiles = files.filter(file => !isGovernancePath(file));
   const policy = opts.inputs ? null
     : (opts.policy || resolveGateInputs({ env, britBin: resolveBritBin(env), spawn, log: inputsLog }));
 
@@ -134,8 +135,8 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
     let reason = 'no reason reported';
     let refused = false;
     const ask = opts.ask
-      ? () => opts.ask(cls)
-      : () => britAffected(root, files, {
+      ? () => opts.ask(cls, oracleFiles)
+      : () => britAffected(root, oracleFiles, {
         britBin: resolveBritBin(env), spawn: run, inputs: cls,
         onUnavailable: (r, info) => { reason = r; refused = Boolean(info?.refusedFlag); },
       });

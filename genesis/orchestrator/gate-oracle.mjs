@@ -71,9 +71,9 @@ export function britAffected(root, changedFiles, { britBin, spawn = spawnSync, o
     onUnavailable?.(reason, { refusedFlag });
     return null;
   };
-  if (!britBin) return unavailable('no brit executable (BRIT_BIN or PATH)');
   const files = changedFiles.filter(Boolean);
   if (files.length === 0) return new Map();
+  if (!britBin) return unavailable('no brit executable (BRIT_BIN or PATH)');
   // A hung planner must never block selection for every push: bounded, then fall back.
   const result = spawn(britBin, ['build', 'affected', '--repo', root, '--files', files.join(','), ...(inputs?.britArgs ?? [])], { encoding: 'utf8', timeout: ORACLE_TIMEOUT_MS });
   if (result?.error?.code === 'ETIMEDOUT') return unavailable(`brit build affected timed out after ${ORACLE_TIMEOUT_MS / 1000} s`);

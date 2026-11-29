@@ -1840,6 +1840,65 @@ describe('selection oracle — shadow, rakia, path', () => {
   const withOracle = () => stale;
   const noOracle = () => null;
 
+  test('the oracle receives no governance paths', () => {
+    const governance = 'genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md';
+    const code = 'genesis/orchestrator/gate-runner.mjs';
+    let received;
+    projectsForChanges(MANIFESTS, [governance, code], {
+      oracle: 'rakia',
+      ask: (_cls, files) => {
+        received = files;
+        return new Map([['elohim-orchestrator:lint-jenkinsfiles', ['source: genesis/orchestrator/gate-runner.mjs']]]);
+      },
+      log: () => {},
+    });
+    assert.deepEqual(received, [code]);
+  });
+
+  test('governance-only changes select the same projects in rakia and path modes', () => {
+    const files = [
+      'genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md',
+      'some/crate/.epr-meta/manifest.md',
+    ];
+    const names = oracle => projectsForChanges(MANIFESTS, files, {
+      oracle,
+      ask: (_cls, oracleFiles) => {
+        assert.deepEqual(oracleFiles, []);
+        return new Map();
+      },
+      log: () => {},
+    }).map(project => project.name).sort();
+    assert.deepEqual(names('rakia'), names('path'));
+  });
+
+  test('a mixed governance and code change still selects by the code file under the oracle', () => {
+    const projects = projectsForChanges(MANIFESTS, [
+      'genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md',
+      'genesis/orchestrator/gate-runner.mjs',
+    ], {
+      oracle: 'rakia',
+      ask: (_cls, files) => {
+        assert.deepEqual(files, ['genesis/orchestrator/gate-runner.mjs']);
+        return new Map([['elohim-orchestrator:lint-jenkinsfiles', ['source: genesis/orchestrator/gate-runner.mjs']]]);
+      },
+      log: () => {},
+    });
+    assert.ok(projects.some(project => project.name === 'orchestrator'));
+  });
+
+  test('a gate project still selects when its own inputs name a governance path', () => {
+    const changed = '.epr-meta/elohim/packages/hooks/dialogue-stasis-sense.json';
+    const projects = projectsForChanges(MANIFESTS, [changed], {
+      oracle: 'rakia',
+      ask: (_cls, files) => {
+        assert.deepEqual(files, []);
+        return new Map();
+      },
+      log: () => {},
+    });
+    assert.ok(projects.some(project => project.name === 'dialogue-stasis'));
+  });
+
   test('path mode ignores the oracle entirely', () => {
     const names = projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'path', ask: withOracle, log: () => {} }).map(p => p.name);
     assert.ok(names.includes('sophia'));

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, matchesGlob, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import picomatch from 'picomatch';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
 import { GATE_EXHAUST } from './gate-evidence.mjs';
 import { NAMED_READ_SET_PROJECTS } from './gate-preflight.mjs';
@@ -724,6 +725,36 @@ test('REAL every gate-reads(<project>) scope names a registered gate project who
   };
   walk('elohim/eprfs');
   assert.ok(scopes >= 20, `only ${scopes} scoped declarations found: the live-corpus legs lost their scope`);
+  assert.deepEqual(failures, []);
+});
+
+test('REAL every gate-reads(<project>) path is a selecting input of that gate project', () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const registry = loadGateRegistry(repo);
+  const failures = [];
+  let scopes = 0;
+  for (const file of repositoryFiles(repo)) {
+    for (const { project: name, path, line } of declarationScopes(readFileSync(resolve(repo, file), 'utf8'))) {
+      scopes += 1;
+      const project = registry.get(name);
+      if (!project) continue; // The registration contract above owns this diagnostic.
+      let probe = path;
+      if (isReadPattern(path)) probe = `gate-read-probe/${path.slice(3)}`;
+      else if (existsSync(resolve(repo, path)) && statSync(resolve(repo, path)).isDirectory()) probe = `${path}/gate-read-probe`;
+      // A project-local read may be selected by the borrowed step that scans its tree. External
+      // reads must be explicit in the gate-project inputs so a change both moves the key and
+      // selects the gate.
+      const manifest = JSON.parse(readFileSync(resolve(repo, project.manifestPath), 'utf8'));
+      const localSources = globCovers(`${project.dir}/**`, path)
+        ? project.steps.flatMap(step => manifest.steps[step].inputs?.sources || [])
+        : [];
+      const sources = [...localSources, ...(project.inputs?.sources || [])];
+      if (!sources.some(source => picomatch(source)(probe))) {
+        failures.push(`${file}:${line}: ${name} input sources do not cover ${path}`);
+      }
+    }
+  }
+  assert.ok(scopes >= 20, `only ${scopes} scoped declarations found: the audit scan lost its scopes`);
   assert.deepEqual(failures, []);
 });
 
