@@ -3551,3 +3551,15 @@ Found 2026-11-29 by the feedback lane before anything was pushed. `elohim/holoch
 
 - What was done instead: the change that would have moved those locks was reshaped so they do not move (epr-cli's `jsonschema` is optional behind a default feature the bridges do not enable).
 - Left open: narrow the source to the bridges storage builds against. That edit is itself an Edge input, so it needs a landing that carries `[edge:roll]` with its reason, or to ride a roll that is happening anyway.
+
+## Row 143, delta (2026-11-29)
+
+The test was at fault, not the daemon. The daemon ticks every real 250 ms and reads an injected clock; a probe it refuses (a forged or rolled-back head) or that passes its deadline is postponed in clock time, never dropped. In the test the clock moves only when the test moves it, so a fixed number of moves could leave a retry stranded, and the assertion then ran before the head was counted. The test now keeps moving its clock, at most thirteen times per phase, until each head is counted, and prints the daemon's status when it gives up. Its conditions are the old ones: an admitted forged or rolled-back head still fails it. Test file only. Evidence on shem: the test twenty times in a row, and the whole `eprfs-peer` crate once, all green; a reviewing agent read the commit against the daemon's code and ran nothing. CI has not run it yet. Closed when two eprfs CI builds in a row pass that test.
+
+## Row 145 — other `eprfs-peer` daemon tests read an exact count within one daemon tick, and a loaded CI host can red them (OPEN; owner: ethosengine, from 2026-11-29)
+
+Found 2026-11-29 by the reviewing agent that read row 143's fix; found by reading, not reproduced. In `elohim/eprfs/eprfs-peer/tests/daemon.rs`, `topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live` asserts `resubscriptions == 1` straight after a one-tick wait. The silence probe and the resubscribe it asks for run on successive real 250 ms ticks, so a test thread that is about 150 ms late reads 2. The same shape: the assertions after the 89 s advance, the three exact counts in `lag_after_a_rung…` after advances of zero and of the first stream retry, and the two after the 510 s advance.
+
+- A cure has to do two things: wait until the count is reached, and still prove no second resubscribe happens before its window, without racing a tick. Waiting two ticks is not it: an intermediate cut of row 143's fix did that and turned `topic_wide_silence` red every time (2 where 1 was expected).
+- Build on row 143's helpers (`advance_recovery_clock_seen`, `advance_until`). Test file only.
+- Done when: each changed test passes twenty times in a row, the whole crate passes the gate's way, and a second device has run it.
