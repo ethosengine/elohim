@@ -2064,3 +2064,29 @@ fn a_stopped_record_that_exited_0_is_well_formed_and_still_refuses() {
         ["the carrier did not stop the run (it stopped: switch-off)"]
     );
 }
+
+#[test]
+fn a_stopped_record_that_read_the_clean_runs_attestation_does_not_steal_its_verdict() {
+    // Latest put wins: a stopped run that never reached its own put reads the clean run's.
+    let now = Utc::now();
+    for stopped_first in [true, false] {
+        let (_keys, a, b) = household();
+        let mut stopped = agreeing(&a, now + TimeDelta::minutes(5)).stopped("yield", "143");
+        stopped.built_at = Some(rfc3339(now));
+        let clean = agreeing(&a, now).built(now);
+        let records = if stopped_first {
+            [stopped, clean]
+        } else {
+            [clean, stopped]
+        };
+        scene(&a, &b, around_now(), now, &records);
+        assert_reason(&b.admit(&a.did()), true, "granted");
+    }
+
+    // The same stopped record alone still refuses.
+    let (_keys, a, b) = household();
+    let mut stopped = agreeing(&a, now + TimeDelta::minutes(5)).stopped("yield", "143");
+    stopped.built_at = Some(rfc3339(now));
+    scene(&a, &b, around_now(), now, &[stopped]);
+    assert_reason(&b.admit(&a.did()), false, "carrier-stopped");
+}

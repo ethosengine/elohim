@@ -62,12 +62,17 @@
 //! a stopped record never counts as agreeing with any verdict. A `stopped` record may say exit 0
 //! (a process can exit 0 as it is being stopped); it is refused like any other stopped record.
 //! Otherwise the verdict pairs:
-//! 1. with a stopped record whose `builtAt` floored to the second equals the verdict's
-//!    `observedAt`: that verdict is the stopped run's, and refuses `carrier-stopped`;
-//! 2. else with the records that ran to a zero exit and agree with it on every field above: the
+//! 1. with the records that ran to a zero exit and agree with it on every field above: the
 //!    verdict is that run's, judged as of its `exitedAt`;
+//! 2. else with a stopped record whose `builtAt` floored to the second equals the verdict's
+//!    `observedAt`: that verdict is the stopped run's, and refuses `carrier-stopped`;
 //! 3. else, when a stopped record without a `builtAt` exists, with it: `carrier-stopped`;
 //! 4. else it agrees with no record: `carrier-record-mismatch`.
+//!
+//! Clean pairing comes first because the carrier reads the attestation after every run and the
+//! latest put wins: a stopped run that never reached its own put reads the previous put, so it can
+//! carry exactly a clean run's `builtAt`, and pairing it first would refuse that clean run's
+//! honest verdict. A stopped run that did put has its own `builtAt`, which no clean record shares.
 //!
 //! A carried verdict with no `observedAt` is refused (`no-recorded-time`). That also refuses an
 //! honest run whose attestation read-back did not verify, so `emitGateVerdict` wrote none: fail
@@ -375,14 +380,7 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
     };
     let (stopped, clean): (Vec<&CarrierRecord>, Vec<&CarrierRecord>) =
         named.iter().partition(|record| record.stopped.is_some());
-    // 1. A stopped record naming this verdict's attestation second: the verdict is that run's.
-    if let Some(why) = stopped
-        .iter()
-        .find_map(|record| record.stopped.filter(|_| same_second(record)))
-    {
-        return Judgement::Stopped(why);
-    }
-    // 2. The runs that exited 0 and agree with the verdict on every field.
+    // 1. The runs that exited 0 and agree with the verdict on every field.
     let mut closest: Option<Vec<String>> = None;
     let mut agreeing = Vec::new();
     for record in clean.iter().filter(|record| record.ran_clean()) {
@@ -415,6 +413,13 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         }
     }
     let Some(first) = agreeing.first() else {
+        // 2. A stopped record naming this verdict's attestation second: the verdict is that run's.
+        if let Some(why) = stopped
+            .iter()
+            .find_map(|record| record.stopped.filter(|_| same_second(record)))
+        {
+            return Judgement::Stopped(why);
+        }
         // 3. A stopped run that read no attestation could be this verdict's run.
         if let Some(why) = stopped
             .iter()
