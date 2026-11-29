@@ -25,8 +25,8 @@ const copy = structuredClone;
 // Two inputs of the `reclaim` act, `incoming` and `reservedBytes`, exist in Rust only when an
 // append triggers the reclaim (an explicit reclaim passes none and zero). The lives hand them to
 // an explicit act to pin the rule they feed, not the trigger.
-// A natural retirement's recovery links point at aggregates, which the model keeps outside
-// `records`, so the checks that `link` applies to held records are not applied to them.
+// Aggregates and retirement notes are occurrence projections held outside `records`;
+// their symbolic addresses participate in the same occurrence-reference check.
 // A step is fixed by code, by the spec, or `by: designer`: a rule the designer decided in these
 // lives that the spec does not yet say. A designer step names its positioned question id
 // in `amends`, or the spec words it changes for a legacy RULES entry. The two rules decided on 2026-11-28 are now in the design, so their
@@ -74,7 +74,11 @@ export function start() {
   flow.set(s, []);
   return s;
 }
-export function read(s) { return { ...copy(s), addresses: s.records.map(e => e.address), count: s.records.length }; }
+export function read(s) {
+  for (const e of [...s.records, ...s.interpretations, ...s.releaseLinks, ...s.links])
+    validateLinks(s, e.record ?? e);
+  return { ...copy(s), addresses: s.records.map(e => e.address), count: s.records.length };
+}
 const unresolved = id => { throw new Error(`undecided: ${id}`); };
 export const undecidedActs = {
   'select-session': 'session-selection', 'attribute-authored': 'authored-session',
@@ -83,6 +87,33 @@ export const undecidedActs = {
   'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
   'old-declaration': 'old-declaration',
 };
+// Code citations, checked below just like the lives' `by: code` citations.
+const linkCode = [
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 198,
+    quote: 'for cid in occurrences {\n                occurrence(entries, cid)?;\n            }' },
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 206,
+    quote: '            occurrence(entries, target)?;' },
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 219,
+    quote: 'let original = occurrence(entries, target)?;' },
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 233,
+    quote: 'let recovered = occurrence(entries, evidence)?;' },
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 258,
+    quote: 'validate_links(&entries, &entry.record)?;\n        entries.push(entry);' },
+];
+function occurrenceRefs(r) {
+  if (r.kind === 'interpretation') return r.occurrences;
+  if (r.kind === 'commitment-link' || r.kind === 'evidence-link')
+    return [r.occurrence, ...(r.relation === 'experienced-recovery' ? [r.evidence] : [])];
+  return [];
+}
+function validateLinks(s, r) {
+  // Like validate_links, this does not require an external commitment/release or an
+  // arbitrary detail/refs value to be a held occurrence.
+  for (const id of occurrenceRefs(r)) if (
+    !s.records.some(e => e.address === id && e.record.kind === 'occurrence') &&
+    ![...s.aggregates, ...s.notes].some(e => address(e) === id))
+    throw new Error('occurrence reference is not retained');
+}
 function admitClose(s, r, fault) {
   if (r.kind !== 'interpretation' || r.objective !== 'close' || !r.summary || !r.occurrences.length)
     throw new Error('closing needs an Interpretation with objective close and the author’s summary');
@@ -94,11 +125,12 @@ function admitClose(s, r, fault) {
     return original.record.participant !== r.author && fault !== 'close-non-author';
   })) throw new Error('only the named participant may close every named non-captured record');
 }
-function append(s, input, fault, currentStore = false) {
+function append(s, input, fault, currentStore = false, act = currentStore ? 'append-current-store' : 'append') {
   // The proposed store admission applies to every append, before retry or mutation.
   // currentStore is solely the explicitly labelled life of today's permissive Rust store.
   if (!currentStore && input.record.kind === 'interpretation' && input.record.objective === 'close')
     admitClose(s, input.record, fault);
+  if (fault !== `unheld-${act}`) validateLinks(s, input.record);
   const e = copy(input); e.address = identity(e);
   for (const old of s.records) {
     if (old.address === e.address && !['duplicate-retry', 'duplicate-link'].includes(fault)) return old.address;
@@ -248,6 +280,8 @@ function compact(s, a, fault) {
       list.push(copy(entry));
     }
   };
+  if (fault !== 'unheld-compact-interpretation') validateLinks(s, interpretation.record ?? interpretation);
+  if (fault !== 'unheld-compact-release') validateLinks(s, releaseLink.record ?? releaseLink);
   hold(s.interpretations, interpretation);
   if (fault !== 'omit-release-link') hold(s.releaseLinks, releaseLink);
 }
@@ -274,6 +308,7 @@ function retire(s, a, fault) {
         evidence: pass.address, relation: 'experienced-recovery', observer: g.participant,
         outcome: 'passed', at: pass.record.observed_at });
     }
+    // Both addresses come from held occurrences above; no caller-supplied links.
     if (fault !== 'omit-recovery') for (const link of recoveries)
       if (!s.links.some(held => canonical(held) === canonical(link))) s.links.push(link);
   }
@@ -333,7 +368,7 @@ export function apply(store, act, fault = null) {
       try {
         if (act.producers && !act.producers.includes(act.note.record.source.producer))
           throw new Error('invalid occurrence or producer outside policy');
-        result = append(s, act.note, fault);
+        result = append(s, act.note, fault, false, 'drain');
       }
       catch (error) { return { store: s, result: { error: error.message } }; }
       if (act.remove) delete s.spool[act.file];
@@ -351,6 +386,48 @@ export function apply(store, act, fault = null) {
 // The original 47 lives predate judge replay and assert only store stock. Keep their
 // expanded bytes unchanged; every later life must explicitly state reading or readingNote.
 const storeOnlyLives = new Set(lives.slice(0, 47).map(l => l.name));
+function probeReferences(s, step, fault, label) {
+  if (step.error) return;
+  const refuse = act => {
+    const before = read(s);
+    if (act.type === 'drain') {
+      const next = apply(s, act, fault);
+      assert.deepEqual(next.result, { error: 'occurrence reference is not retained' }, label);
+      assert.deepEqual(read(next.store), { ...before, spool: { ...before.spool, [act.file]: act.note } }, label);
+    } else assert.throws(() => apply(s, act, fault), { message: 'occurrence reference is not retained' }, label);
+    assert.deepEqual(read(s), before, `${label}: refusal wrote nothing`);
+  };
+  // link already checked these targets; replay its supplied record through all three
+  // append entrances too, so none can bypass admission. External commitments stay legal.
+  if (step.act.type === 'link') {
+    const original = step.act.entry;
+    const wrongKind = s.records.find(e => e.record.kind !== 'occurrence')?.address;
+    for (const id of ['address:unheld', ...(wrongKind ? [wrongKind] : [])]) {
+      const entries = [
+        { ...copy(original), record: { ...copy(original.record), occurrence: id } },
+        { ...copy(original), record: { kind: 'interpretation',
+          occurrences: [original.record.occurrence, id], author: 'fixture-author',
+          summary: 'Reference admission probe', objective: null, at: s.clock } },
+      ];
+      if (original.record.relation === 'experienced-recovery')
+        entries.push({ ...copy(original), record: { ...copy(original.record), evidence: id } });
+      for (const entry of entries) for (const type of ['append', 'append-current-store', 'drain'])
+        refuse(type === 'drain' ? { type, file: 'reference-probe', note: entry } : { type, entry });
+    }
+  }
+  if (step.act.type === 'compact') {
+    // Only probe a compaction that actually reaches admission, not a held-unit no-op.
+    const next = apply(s, step.act).store;
+    if (next.interpretations.length === s.interpretations.length) return;
+    for (const field of ['interpretation', 'releaseLink']) {
+      const act = copy(step.act), entry = act[field];
+      if (!entry?.record) continue; // legacy projections have no occurrence address
+      if (field === 'interpretation') entry.record.occurrences = ['address:unheld'];
+      else entry.record.occurrence = 'address:unheld';
+      refuse(act);
+    }
+  }
+}
 function replay(life, fault = null) {
   let s = start(), judge = judgeStart(), judgeUnsupported = false;
   for (const [i, step] of life.steps.entries()) {
@@ -367,6 +444,7 @@ function replay(life, fault = null) {
     }
     for (const event of step.judgeEvents ?? []) judge = judgeApply(judge, event);
     if ('reading' in step) assert.equal(judgeRead(judgeFacts(judge)), step.reading, `${label}: unchanged judge`);
+    if (!fault || fault.startsWith('unheld-')) probeReferences(s, step, fault, label);
     let next;
     if (step.error) {
       assert.throws(() => apply(s, step.act, fault), { message: step.error }, label);
@@ -441,6 +519,10 @@ test('every cite quotes words its source still holds, and every row of the decay
       assert.ok(c.path === SPEC || /^elohim\/.*\.rs$/.test(c.path));
       if (c.path === SPEC) { assert.ok(c.section); quoted.push(c.quote); }
     }
+  }
+  for (const c of linkCode) {
+    verifyQuote(c);
+    assert.equal(text(c.path).slice(0, text(c.path).indexOf(c.quote)).split('\n').length, c.line);
   }
   for (const c of cases) if (c.spec) verifyQuote(c.spec);
   for (const u of undecided) for (const c of u.cite ?? []) verifyQuote(c);
@@ -531,6 +613,11 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 export const faults = [
+  ['unheld-compact-interpretation', 'fulfilled-tied-with-captured-neighbor', 'an interpretation naming an unheld address is accepted at compaction'],
+  ['unheld-compact-release', 'release-compaction', 'a release link naming an unheld occurrence is accepted at compaction'],
+  ['unheld-append', 'commitment-group', 'a record naming an unheld occurrence is accepted at append'],
+  ['unheld-append-current-store', 'commitment-group', 'a record naming an unheld occurrence is accepted at append-current-store'],
+  ['unheld-drain', 'commitment-group', 'a record naming an unheld occurrence is accepted at drain'],
   ['close-non-author', 'other-person-cannot-close'],
   ['reclaim-fulfilled-young', 'fulfil-young-then-old'],
   ['ignore-other-flow', 'fulfilled-other-flow-reference'],
@@ -556,17 +643,28 @@ export const faults = [
   ['ignore-reserve', 'byte-reserve'], ['ignore-commitment', 'resolved-commitment-holds'],
   ['accept-earlier-recovery', 'earlier-recovery-refused'], ['newest-includes-routine', 'routine-link-not-newest'],
 ];
-for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, () => {
+for (const [fault, name, description] of faults) test(`fault killed: ${fault} by ${name}`, t => {
+  // Reference-breaking mutations can now be killed by the store refusal before the
+  // expected-stock assertion. Other errors must not masquerade as a killed fault.
+  assert.throws(() => replay(lives.find(l => l.name === name), fault),
+    error => error instanceof assert.AssertionError || error.message === 'occurrence reference is not retained');
   if (fault === 'omit-batch') {
-    // Run both batches, rather than letting the first wrong item end the fault test.
+    // Also retain the original second-batch collision proof. Use the model's legacy
+    // projections here: the supplied complete entries name the correct batch and
+    // now (properly) refuse the first faulty aggregate before a second can arrive.
+    const steps = copy(lives.find(l => l.name === name).steps);
+    for (const step of steps) if (step.act.type === 'compact') {
+      delete step.act.interpretation;
+      delete step.act.releaseLink;
+    }
     let s = start();
-    const steps = lives.find(l => l.name === name).steps;
     for (const step of steps.slice(0, -1)) s = apply(s, step.act, fault).store;
     const before = read(s);
     assert.throws(() => apply(s, steps.at(-1).act, fault),
       { message: 'source identity already retained with different evidence' });
     assert.deepEqual(read(s), before);
-  } else assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);
+  }
+  if (description) t.diagnostic(description);
 });
 
 test('a judge step must state a reading or explain its absence', () => {
@@ -714,4 +812,34 @@ test('lives.json is in its one short form', () => {
   const path = resolve(root, directory, 'lives.json');
   assert.equal(readFileSync(path, 'utf8'), write(lives),
     'lives.json is not in its short form: run `node genesis/orchestrator/feedback-store-lives-form.mjs write`');
+});
+
+// A bounded prose lint, not an English parser: only an explicit record noun or
+// "K and its closing Interpretation" declares a record label here. Bare capitals
+// are ambiguous (move-with-new-batch calls cures A and B), so do not police those.
+function checkRecordLabels(life) {
+  const labels = new Set(life.steps.flatMap(s => [s.act.entry, s.act.note])
+    .filter(e => e?.record.kind === 'occurrence').map(e => e.record.source.run));
+  for (const [i, step] of [{ about: life.about }, ...life.steps].entries())
+    for (const prose of [step.about, step.readingNote].filter(Boolean))
+      for (const match of prose.matchAll(/\b(?:record|report|authored|captured|tied) ([A-Z])\b|\b([A-Z]) and its closing Interpretation\b/g)) {
+        const label = match[1] ?? match[2];
+        assert.ok(labels.has(label), `${life.name} step ${i}: record label ${label} has no source.run`);
+      }
+}
+test('explicit prose record labels name a run in their own life', () => {
+  for (const life of lives) checkRecordLabels(life);
+  const copied = copy(lives.find(l => l.name === 'fulfilled-tied-with-captured-neighbor'));
+  copied.steps[4].readingNote = 'Store compacts only C; K and its closing Interpretation remain.';
+  assert.throws(() => checkRecordLabels(copied), /record label K has no source.run/);
+});
+test('reads recheck interpretation and release-link occurrence targets', () => {
+  const held = replay(lives.find(l => l.name === 'release-compaction'));
+  for (const field of ['interpretations', 'releaseLinks']) {
+    const corrupt = copy(held);
+    const r = corrupt[field][0].record;
+    if (field === 'interpretations') r.occurrences.push('address:unheld');
+    else r.occurrence = 'address:unheld';
+    assert.throws(() => read(corrupt), { message: 'occurrence reference is not retained' });
+  }
 });

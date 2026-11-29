@@ -4335,6 +4335,57 @@
     true,
     null
    ]
+  },
+  "entry:interpretation#9": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": [
+     {
+      "@address": {
+       "count": 1,
+       "detail": {
+        "bytes": 10,
+        "emitter": "release:one",
+        "first-day": 0,
+        "last-day": 0,
+        "sessions": 1
+       },
+       "duration_ms": null,
+       "observed_at": 0,
+       "outcome": "failed",
+       "participant": "alice",
+       "protected": false,
+       "source": {
+        "item": {"$": "batch#12"},
+        "producer": "brit",
+        "run": "compacted"
+       },
+       "subject": "brit/claim"
+      }
+     }
+    ],
+    "author": "alice",
+    "at": 4,
+    "summary": "The producer fixed the claim.",
+    "objective": null
+   }
+  },
+  "batch#12": {
+   "@compacted": [
+    "brit/claim",
+    "failed",
+    "alice",
+    "release:one",
+    "release:two",
+    {
+     "@address": [
+      {"$": "address:occ:failed/alice/neighbor-session"}
+     ]
+    }
+   ]
   }
  },
  "lives": [
@@ -14948,7 +14999,7 @@
       "claim": "brit/claim",
       "at": 0,
       "cure": {"$": "release#2"},
-      "interpretation": {"$": "entry:interpretation#8"},
+      "interpretation": {"$": "entry:interpretation#9"},
       "releaseLink": {
        "claim": "brit/claim",
        "relation": "available-release",
@@ -14957,7 +15008,11 @@
      },
      "by": "designer",
      "cite": [
-      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {
+       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+       "section": "16",
+       "quote": "a compaction takes every covered failing occurrence, a spool run being its own session, and never a record a commitment link names (`session-selection`)"
+      },
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
      ],
      "holds": {
@@ -14971,20 +15026,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {
-           "@compacted": [
-            "brit/claim",
-            "failed",
-            "alice",
-            "release:one",
-            "release:two",
-            {
-             "@address": [
-              {"$": "address:occ:failed/alice/neighbor-session"}
-             ]
-            }
-           ]
-          }
+          "item": {"$": "batch#12"}
          },
          "subject": "brit/claim",
          "outcome": "failed",
@@ -15005,7 +15047,7 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#8"}
+        {"$": "entry:interpretation#9"}
        ]
       },
       "releaseLinks": {
@@ -15027,7 +15069,7 @@
      "positions": [
       "closure-note"
      ],
-     "readingNote": "Store compacts only C; K and its closing Interpretation remain. The unchanged judge keeps the authored hold and reads open; with release and compaction support it would read on-watch. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+     "readingNote": "The fulfilled tied record T and its commitment link stay in place; the captured neighbour from neighbor-session is replaced by an aggregate. The interpretation names that aggregate. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   }
