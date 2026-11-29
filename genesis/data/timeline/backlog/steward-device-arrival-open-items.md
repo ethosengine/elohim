@@ -3515,12 +3515,22 @@ Found on 2026-11-28 on the author's device, on a real attestation (`gate:orchest
   - `build put` keeps its bare-CID stdout line by default, which `brit-attest.mjs` and its test double read. It gains `--json`, printing `{cid, agentId, builtAt, step, commit}`.
   - So the producer work "`emitGateVerdict` writes `agentId`" becomes: switch the gate's put call to `--json` once the pin reaches 0.3.15, with no parsing of the bare line.
 
-## Row 141 — a gate recipe, pool-policy or selection-code change costs one full run of every gate, and adding a test target is such a change (OPEN)
+## Row 141 — a habit note under a crate directory selects about seventeen gates locally and none in CI; a gate recipe edit selects seven more (OPEN; first cure ruled)
 
-Measured on shem on 2026-11-28 and 29. Three landings each selected every gate project and ran for 9,916 s, 10,026 s and (the third, eprfs only, for comparison) 3,059 s: the first changed gate-selection code (`pipeline-registry.mjs`, `graph-walker.mjs`), the second added one test target to the `_gate-eprfs-live-corpus` recipe in the root justfile. A changed gate recipe moves the key of every gate project, because every project's key reads the recipe file, so nothing is reused and the 80-minute `elohim-storage` gate runs for a one-line edit.
+Measured on shem on 2026-11-28 and 29, and first misread. Two landings selected 22 and 26 gate projects and ran 9,916 s and 10,026 s, against 3,059 s for an eprfs-only landing. This row first said the cause was that every gate's key reads the whole recipe file. A planner re-ran selection on the two landing ranges (`brit diff --name-only A..B | GATE_INPUTS=off node genesis/orchestrator/gate-runner.mjs --changed-file-list --names`), reproduced both logged project sets, and found otherwise:
 
-- Today's rule, by agreement between the lanes and recorded in habit `push-gate-pays-once`: such changes are batched into one landing.
-- Left open, the cure: a gate's key should read its own recipe closure and not the whole recipe file (`gate-recipe-key.mjs` already computes a per-recipe closure for the governance check); and the live-corpus recipe should take its list of test targets from a place only that gate's key reads, so adding a `live_corpus_` test target stops re-keying the world. Both are gate-governance changes and need a run on a second device before they count as met.
+- About 6,326 s and 5,829 s of the two runs were selected only by an edit to a habit atom, `elohim/epr/.epr-meta/private-feedback-loop.habit.md`. The local oracle (`brit build affected`) is handed that file unfiltered (`gate-oracle.mjs:68-77`) and selects about seventeen projects for it, `elohim-storage` among them. The path walk selects none (`gate-inputs.mjs:115-122`), CI selects none (`build-graph.groovy:228-239`), and `graph-walker.test.mjs:84-93` pins "a .epr-meta file triggers nothing" as the contract.
+- About 1,401 s of the second run were selected only by the justfile: seven projects list the root justfile in their own gate inputs, and five of them have no key, so they run whenever selected.
+- "Every project's key reads the recipe file" holds only for `root-just` projects. `elohim-storage`, `doorway` and `steward-node` have their own justfiles and do not.
+
+Cures, in order:
+
+1. Oracle parity: the local gate does not hand governance paths to the oracle, so it selects what CI and the path walk select; a project whose own gate inputs name such a file is still selected. The steward ruled on 2026-11-29, picking "Yes, match CI (Recommended)" (also offered: "Yes, but shadow first", "No, keep selecting them", "Brief me first"). Being built; a gate-governance change, met only after a run on a second device. In the same change: `eprfs-live-corpus` declares reads of every `CLAUDE.md` and of named habit atoms that its gate inputs do not select it for, which is a gap in the unsafe direction.
+2. Recipe-scoped selection: a project selected only because the root justfile changed is dropped when its own recipe's closure is the same at both ends.
+3. The recipe-closure key (`GATE_RECIPE_KEY` on), which the plan and journal say waits on a steward ruling.
+4. The live-corpus recipe discovers its test targets instead of listing them, so a new target does not edit the justfile.
+
+Until the first cure is on dev, no habit-atom commit rides a landing; they are held for one habit-only landing after it.
 
 ## Row 142 — a new worktree is refused at preparation when the main checkout's submodule does not hold the pinned commit (OPEN)
 
