@@ -6,6 +6,7 @@ mod claim;
 mod genesis;
 pub mod judge;
 mod qualify;
+#[cfg(feature = "feedback-readings")]
 mod readings;
 mod repair;
 mod response;
@@ -159,11 +160,21 @@ pub fn run(args: &[String]) -> Result<()> {
                     .ok_or("feedback not found")?,
             )?
         }
+        #[cfg(feature = "feedback-readings")]
         "triage" if options.contains_key("readings") => readings::gather(
             &root,
             &store,
             options.get("producer-view").map(String::as_str),
         )?,
+        // Never the older triage output in its place: a caller that asked for readings gets
+        // readings or a refusal.
+        #[cfg(not(feature = "feedback-readings"))]
+        "triage" if options.contains_key("readings") => {
+            return Err(
+                "this build of epr has no `triage --readings`: it was built without the feedback-readings feature"
+                    .into(),
+            );
+        }
         "triage" => response::triage(&root, &store, &policy, &options)?,
         "group" => {
             let occurrences = required(&options, "ids")?
@@ -203,8 +214,15 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         _ => return Err(format!("unknown feedback command: {command}").into()),
     };
-    if !machine && options.contains_key("readings") {
+    #[cfg(feature = "feedback-readings")]
+    let printed = !machine && options.contains_key("readings") && {
         readings::print(&value);
+        true
+    };
+    #[cfg(not(feature = "feedback-readings"))]
+    let printed = false;
+    if printed {
+        // The readings were printed above, in their own form.
     } else if !machine && ["capacity", "reclaim", "migrate"].contains(&command.as_str()) {
         capacity::print(&value);
     } else if machine {

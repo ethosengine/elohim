@@ -19,7 +19,7 @@ path = "src/main.rs"
 [features]
 # `epr peer` and `epr flow fold` (the steward channel). On for the `epr` binary; the bridges that
 # reuse this crate's library take it without them, so they carry no iroh stack.
-default = ["peer", "lsp"]
+default = ["peer", "lsp", "feedback-readings"]
 # The payload opener (`src/payload.rs`) reads and claims the format marker through
 # elohim-blob-store's `marker` module, the one implementation of it, so `peer` links the crate
 # (its eprfs tier stays behind `blob-store`).
@@ -28,6 +28,11 @@ default = ["peer", "lsp"]
 peer = ["dep:eprfs-peer", "dep:tokio", "dep:elohim-blob-store", "dep:ark-supervisor", "dep:ring"]
 # `epr lsp`: one shared, session-attributed language server per toolchain per checkout root.
 lsp = ["dep:elohim-epr-lsp", "dep:tokio"]
+# `epr feedback triage --readings` checks a producer's declaration against its JSON Schema at run
+# time, which links jsonschema. On for the `epr` binary. The bridges take this crate's library
+# without it, so their own lock files do not carry jsonschema's tree: a lock under `bridges/`
+# that moves selects an Edge build.
+feedback-readings = ["dep:jsonschema"]
 # The `blob-store-v1` payload format (artifact-store E4): `src/payload.rs` creates new payload
 # directories in it and opens marked ones through elohim-blob-store's owner/shared store. Off by
 # default in this slice: without it, new directories are `directory-v1` and a `blob-store-v1`
@@ -35,7 +40,7 @@ lsp = ["dep:elohim-epr-lsp", "dep:tokio"]
 blob-store = ["peer", "elohim-blob-store/tier"]
 
 [dependencies]
-jsonschema = { version = "0.28", default-features = false }
+jsonschema = { version = "0.28", default-features = false, optional = true }
 # Declared-view wire types (`epr view`): TS derivations of the captured projection shapes.
 ts-rs = { version = "10.1", features = ["serde-json-impl"] }
 ark-core = { package = "elohim-ark-core", path = "../../ark/core" }
@@ -119,8 +124,15 @@ unicode-normalization = "0.1.25"
 tempfile = "3"
 
 [dev-dependencies]
+jsonschema = { version = "0.28", default-features = false }
 # `Bytes` for the payload-store tests (`tests/payload.rs`), which put through `EprfsStorage`.
 bytes.workspace = true
 # The index-parity harness pins the projector's expected bytes by digest, so a fixture that
 # silently changes fails loudly rather than re-baselining itself.
 sha2 = "0.10"
+
+# The readings tests drive `epr feedback triage --readings`, which exists only with the feature.
+[[test]]
+name = "feedback_readings"
+path = "tests/feedback_readings.rs"
+required-features = ["feedback-readings"]
