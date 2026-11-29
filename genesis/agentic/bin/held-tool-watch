@@ -1211,11 +1211,14 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
                           exited_at, stopped_reason, runner):
     """Best-effort producer call. Its failure is information, never the gate's outcome."""
-    attestation = _carrier_attestation(REPO_ROOT, project, commit, runner)
     try:
         stopped = _carrier_stop_kind(stopped_reason)
     except ValueError as error:
         return _one_line(error)  # an unmapped stop writes no record, never a guessed word
+    # A run the carrier stopped may never have reached its own put, and the note at that commit is the
+    # latest put for the step (latest put wins): what it would read is an earlier run's attestation,
+    # perhaps a clean one. So a stopped run states no attestation at all (integrator ruling, 2026-11-29).
+    attestation = None if stopped else _carrier_attestation(REPO_ROOT, project, commit, runner)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
                                 exited_at, attestation, stopped)
     try:

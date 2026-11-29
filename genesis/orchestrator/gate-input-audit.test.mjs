@@ -535,12 +535,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // elohim/eprfs/epr-cli/tests/fixtures/feedback-store-lives.json, from epr-cli's
   // tests/feedback_store_lives.rs (the feedback store model's lives performed on the real store);
   // the other three did not move.
+  // 2026-11-29: cargo-bridge and jenkins-bridge each gained one read,
+  // elohim/eprfs/epr-cli/tests/fixtures/carrier-record-argv.json, from epr-cli's
+  // tests/flow_carry_admit.rs (held-tool-watch's carrier argv run through the real verb); the other
+  // three did not move.
   const expected = new Map([
     ['elohim-storage', 'b47b79812e5fb519ce91be3735bb9688c50a5b603072ff429a9589440a409fb2'],
     ['steward-node', 'afb1fbf0a8c6a4978325b1154c2b1c5d54b3a1395f8df84483820f29251caa1f'],
     ['elohim-ark', 'e3039c8b077b6ccb5b7b46b03885963846841b820578c40433ee661d933070c6'],
-    ['cargo-bridge', '91567082806bee187bf37f3245619c1ee2a58eb6ebc0073cf9353f78cbac8a70'],
-    ['jenkins-bridge', '1557a99e66b5ba8d3ff2378aefcb0286761f8c739959c1f5e6864bb2c65731f0'],
+    ['cargo-bridge', '0c100efc3ddb4776c80899eca766683717b9d1535991c5c5b047f0c396e7d4a3'],
+    ['jenkins-bridge', '940b81e0ec1f1d15a59afd355849f80c28d421a776223ec6d2f1e05d91ff2138'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
