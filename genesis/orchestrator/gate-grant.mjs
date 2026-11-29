@@ -5,9 +5,22 @@
 // the answer. Design: genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md
 // ("The record a carry act leaves", "The carrier record", slice 2b).
 //
-// GATE_CARRY_ADMIT=on|shadow|off, default `shadow` (carryAdmitMode). `shadow` asks and prints what
-// it would have decided and changes nothing; `on` reuses a sibling green only when the command
-// admits it; `off` neither asks nor prints. Read once per gate run (gate-runner.mjs runProject).
+// GATE_CARRY_ADMIT=on-own|on|shadow|off, default `shadow` (carryAdmitMode), read once per gate run
+// (gate-runner.mjs runProject). Two paths are asked about: a SIBLING device's green (`--device`)
+// and this workspace's OWN green (`--own`; on a device that both carries and lands, a carried run
+// signs its attestation with the shared brit agent key, so the landing gate would otherwise reuse
+// it as its own green unasked).
+//
+//   value    sibling green                           own green
+//   off      not asked                               not asked
+//   shadow   asked, one line printed, no change      asked, one line printed, no change
+//   on       ENFORCED: reused only when admitted     asked, one line printed, no change
+//   on-own   ENFORCED                                ENFORCED: reused only when admitted
+//
+// Every print-only ask draws on the shared read-shadow budget; an enforced ask has its own 10 s
+// bound. `on-own` is not the default and must wait for the carrier's record writer (`epr flow carry
+// record`) on every lander and for a second-device run: until then the Rust refuses every carried
+// verdict `no-carrier-record`, so an own green from a carried run would never be reused.
 //
 // Fail closed: anything this module cannot read as a decided answer is `admission-unreadable`,
 // which refuses. It never throws.
@@ -19,7 +32,25 @@ import { deviceRoot } from './gate-evidence.mjs';
 /** The bound on one admission read, as for the other bounded reads beside a gate. */
 export const CARRY_ADMIT_TIMEOUT_MS = 10_000;
 
-export const CARRY_ADMIT_MODES = Object.freeze(['on', 'shadow', 'off']);
+export const CARRY_ADMIT_MODES = Object.freeze(['on-own', 'on', 'shadow', 'off']);
+
+/** Whether `mode` enforces the answer on the sibling path, and on the own path. */
+export const enforcesSibling = mode => mode === 'on' || mode === 'on-own';
+export const enforcesOwn = mode => mode === 'on-own';
+/** Whether `mode` asks, print-only, on the sibling path, and on the own path. */
+export const shadowsSibling = mode => mode === 'shadow';
+export const shadowsOwn = mode => mode === 'shadow' || mode === 'on';
+
+/**
+ * The reason a refused or unusable answer is reported under: the command's own refusing reason,
+ * else `admission-unreadable` (an answer whose `admit` is not the boolean false, or whose reason is
+ * not a string, is never quoted, so a malformed `{ admit: 'true', reason: 'granted' }` does not read
+ * as a grant).
+ */
+export function refusalReason(answer) {
+  return answer && answer.admit === false && typeof answer.reason === 'string' && answer.reason
+    && !ADMIT_REASONS.includes(answer.reason) ? answer.reason : UNREADABLE;
+}
 
 /** The three answers the Rust's closed `AdmitReason` enum admits on; every other one refuses. */
 export const ADMIT_REASONS = Object.freeze(['own-device', 'steward-device', 'granted']);
@@ -27,7 +58,7 @@ export const ADMIT_REASONS = Object.freeze(['own-device', 'steward-device', 'gra
 /** The reason this module gives for any answer it cannot read. Not one of the Rust's reasons. */
 export const UNREADABLE = 'admission-unreadable';
 
-/** GATE_CARRY_ADMIT, default `shadow`; an unknown value is `shadow` too, which changes nothing. */
+/** GATE_CARRY_ADMIT, default `shadow`; an unknown value is `shadow` too, which changes nothing. `on-own` is exact. */
 export function carryAdmitMode(env = process.env) {
   const declared = String(env?.GATE_CARRY_ADMIT ?? '').trim();
   return CARRY_ADMIT_MODES.includes(declared) ? declared : 'shadow';
@@ -100,10 +131,10 @@ export function grantAdmission({
   }
 }
 
-/** The shadow's one line: what `on` would have decided for this sibling green. */
-export function admissionShadowLine(project, result) {
-  const verdict = result?.admit === true ? 'admit' : 'refuse';
-  const reason = result?.reason || UNREADABLE;
+/** The shadow's one line: what enforcing would have decided for this green (`own` labels the own path). */
+export function admissionShadowLine(project, result, { own = false } = {}) {
+  const admitted = result?.admit === true;
+  const reason = admitted && typeof result.reason === 'string' && result.reason ? result.reason : refusalReason(result);
   const detail = result?.detail ? ` (${oneLine(result.detail)})` : '';
-  return `[gate] ${project} admit (shadow): ${verdict} ${reason}${detail}`;
+  return `[gate] ${project} admit (shadow${own ? ', own' : ''}): ${admitted ? 'admit' : 'refuse'} ${reason}${detail}`;
 }

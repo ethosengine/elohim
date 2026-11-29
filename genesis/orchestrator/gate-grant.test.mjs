@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceEpr } from './device-epr.mjs';
 import {
-  ADMIT_REASONS, CARRY_ADMIT_TIMEOUT_MS, UNREADABLE, admissionShadowLine, carryAdmitMode, grantAdmission,
+  ADMIT_REASONS, CARRY_ADMIT_TIMEOUT_MS, UNREADABLE, admissionShadowLine, carryAdmitMode, enforcesOwn, enforcesSibling,
+  grantAdmission, refusalReason, shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
 
 const DID = 'did:key:z6Mksibling0001';
@@ -35,6 +36,26 @@ test('GATE_CARRY_ADMIT defaults to shadow, and an unknown value is shadow too', 
   assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'on' }), 'on');
   assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: ' off ' }), 'off');
   assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'shadow' }), 'shadow');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'on-own' }), 'on-own');
+  assert.equal(carryAdmitMode({ GATE_CARRY_ADMIT: 'on_own' }), 'shadow');
+});
+
+test('which value enforces, and which only prints, on each path', () => {
+  const table = mode => [shadowsSibling(mode), enforcesSibling(mode), shadowsOwn(mode), enforcesOwn(mode)];
+  //                                       sibling: print  enforce   own: print  enforce
+  assert.deepEqual(table('off'), [false, false, false, false]);
+  assert.deepEqual(table('shadow'), [true, false, true, false]);
+  assert.deepEqual(table('on'), [false, true, true, false]);
+  assert.deepEqual(table('on-own'), [false, true, false, true]);
+});
+
+test('a refusal is quoted only when it is a well-formed refusal', () => {
+  assert.equal(refusalReason({ admit: false, reason: 'voided' }), 'voided');
+  assert.equal(refusalReason({ admit: 'true', reason: 'granted' }), UNREADABLE);
+  assert.equal(refusalReason({ admit: false, reason: 'granted' }), UNREADABLE);
+  assert.equal(refusalReason({ admit: false, reason: 7 }), UNREADABLE);
+  assert.equal(refusalReason({ admit: false }), UNREADABLE);
+  assert.equal(refusalReason(null), UNREADABLE);
 });
 
 test('an admitting answer with exit 0 admits, asked with the sibling device, project, closure and commit', () => {
@@ -144,4 +165,8 @@ test('the shadow line says what on would have decided', () => {
   assert.equal(admissionShadowLine('orchestrator', { admit: false, reason: 'no-carrier-record', detail: 'a carrier record names it' }),
     '[gate] orchestrator admit (shadow): refuse no-carrier-record (a carrier record names it)');
   assert.equal(admissionShadowLine('orchestrator', null), '[gate] orchestrator admit (shadow): refuse admission-unreadable');
+  assert.equal(admissionShadowLine('orchestrator', { admit: false, reason: 'no-carrier-record', detail: '' }, { own: true }),
+    '[gate] orchestrator admit (shadow, own): refuse no-carrier-record');
+  assert.equal(admissionShadowLine('orchestrator', { admit: 'true', reason: 'granted' }),
+    '[gate] orchestrator admit (shadow): refuse admission-unreadable');
 });

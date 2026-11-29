@@ -1911,7 +1911,9 @@ test('runProject reuses without executing or attesting and observes run-kind=reu
   assert.equal(status, 0);
   assert.match(lines.join(''), /\[gate\] elohim-storage reused: green .* at aaaaaaaaa \(signer this workspace\)/);
   assert.equal(calls.filter(c => c.bin === 'bash' || isPut(c.bin, c.args)).length, 0);
-  const note = calls.find(c => c.bin === 'epr' && c.args[0] !== 'peer');
+  // The own green is also put to the grant check (GATE_CARRY_ADMIT's default shadow); the note is
+  // the first epr call that is neither a peer read nor that ask.
+  const note = calls.find(c => c.bin === 'epr' && c.args[0] !== 'peer' && !isAdmitVerdict(c.bin, c.args));
   assert.ok(note.args.includes('run-kind=reused'));
   assert.ok(note.args.includes('exit=ok'));
   assert.equal(note.args[note.args.indexOf('--value') + 1], '0');
@@ -2185,6 +2187,12 @@ test('decideReuse asks the grant check only for an accepted sibling green, and o
   assert.deepEqual(decide('on', () => { throw new Error('boom'); }), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
   assert.deepEqual(decide('on', () => null), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
   assert.deepEqual(decide('on', () => ({ admit: true, reason: 'steward-device' })), reused);
+  // A malformed answer is never quoted: its own reason does not read as the refusal (or a grant).
+  assert.deepEqual(decide('on', () => ({ admit: 'true', reason: 'granted' })), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
+  assert.deepEqual(decide('on', () => ({ admit: false, reason: 'granted' })), { reuse: false, why: 'sibling green not admitted (admission-unreadable)' });
+  // on-own enforces the sibling path exactly as on does.
+  assert.deepEqual(decide('on-own', refusing), { reuse: false, why: 'sibling green not admitted (voided)' });
+  assert.deepEqual(decide('on-own', () => ({ admit: true, reason: 'granted' })), reused);
 });
 
 test('decideReuse under on with no asker asks the command itself and fails closed on any unreadable answer', async () => {
@@ -2218,25 +2226,56 @@ test('decideReuse under on with no asker asks the command itself and fails close
   assert.equal(f.admits().length, 0);
 });
 
-test('this workspace\'s own green never asks the grant check, under on', async () => {
+test('decideReuse asks about this workspace\'s own green with --own and its row\'s commit; only on-own enforces it', async () => {
   const { decideReuse } = await import('./gate-runner.mjs');
   const evidence = { project: project.name, key: 'k', rows: [greenRow], dirty: false, unverifiable: [], buildRefBin: '/b/brit-build-ref' };
   const context = { mode: 'reuse', enabled: true, selfId: greenRow.attestation.agentId, selectorCheck: () => ({ ok: true }) };
-  const calls = [];
-  const spawn = (bin, args) => {
-    calls.push({ bin, args });
-    if (isPeerVerdicts(bin, args)) return { status: 0, stdout: '[]' };
-    if (isFind(bin, args)) return { status: 0, stdout: JSON.stringify([greenRow]), stderr: '' };
-    return { status: 1, stdout: '' };
+  const ownSpawn = (admit = null) => {
+    const calls = [];
+    const spawn = (bin, args) => {
+      calls.push({ bin, args });
+      if (isPeerVerdicts(bin, args)) return { status: 0, stdout: '[]' };
+      if (isFind(bin, args)) return { status: 0, stdout: JSON.stringify([greenRow]), stderr: '' };
+      if (isAdmitVerdict(bin, args)) return admit ?? { status: 127, stdout: '' };
+      return { status: 1, stdout: '' };
+    };
+    return { spawn, admits: () => calls.filter(c => isAdmitVerdict(c.bin, c.args)) };
   };
-  let asked = 0;
-  const decision = decideReuse(project, evidence, context, {
-    root: '/r', env: { GATE_CARRY_ADMIT: 'on' }, spawn, carryAdmit: 'on', admitSibling: () => { asked += 1; return { admit: false, reason: 'voided' }; },
-  });
-  assert.equal(decision.reuse, true);
-  assert.equal(decision.independence, undefined);
-  assert.equal(asked, 0);
-  assert.equal(calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
+  const decide = (carryAdmit, admitOwn, spawn = ownSpawn().spawn) =>
+    decideReuse(project, evidence, context, { root: '/r', env: {}, spawn, carryAdmit, admitOwn });
+  const baseline = decide('off', null);
+  assert.equal(baseline.reuse, true);
+  assert.equal(baseline.independence, undefined);
+  const asked = [];
+  const refusing = row => { asked.push(row); return { admit: false, reason: 'no-carrier-record', detail: '' }; };
+  assert.deepEqual(decide('off', refusing), baseline);
+  assert.equal(asked.length, 0, 'off never asks');
+  // shadow and on: the own path is print-only, so a refusal changes nothing.
+  assert.deepEqual(decide('shadow', refusing), baseline);
+  assert.deepEqual(decide('on', refusing), baseline);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0].commit, greenRow.commit, 'the own path asks about the commit its evidence row names');
+  assert.deepEqual(decide('on', () => { throw new Error('boom'); }), baseline);
+  // on-own enforces it.
+  assert.deepEqual(decide('on-own', refusing), { reuse: false, why: 'own green not admitted (no-carrier-record)' });
+  assert.deepEqual(decide('on-own', () => { throw new Error('boom'); }), { reuse: false, why: 'own green not admitted (admission-unreadable)' });
+  assert.deepEqual(decide('on-own', () => ({ admit: true, reason: 'own-device' })), baseline);
+  // With no asker, on-own asks the command itself with --own (never --device).
+  const own = ownSpawn(admitReply(true, 'own-device'));
+  assert.deepEqual(decide('on-own', null, own.spawn), baseline);
+  const [call] = own.admits();
+  assert.ok(call.args.includes('--own'));
+  assert.ok(!call.args.includes('--device'));
+  assert.equal(call.args[call.args.indexOf('--commit') + 1], greenRow.commit);
+  assert.equal(call.args[call.args.indexOf('--closure') + 1], 'k');
+  assert.deepEqual(decide('on-own', null, ownSpawn(admitReply(false, 'carrier-stopped')).spawn),
+    { reuse: false, why: 'own green not admitted (carrier-stopped)' });
+  // With no asker, shadow and on ask nothing on the own path from a direct call.
+  for (const mode of ['shadow', 'on']) {
+    const f = ownSpawn(admitReply(false, 'voided'));
+    assert.deepEqual(decide(mode, null, f.spawn), baseline, mode);
+    assert.equal(f.admits().length, 0, mode);
+  }
 });
 
 test('through runProject: the default shadow asks, prints what on would do, and still reuses the sibling green', async t => {
@@ -2272,7 +2311,7 @@ test('through runProject: on with a refusing command runs the gate; on with an a
   assert.equal(granted.taskRuns(), 0);
 });
 
-test('through runProject: off asks nothing, an exhausted shadow budget asks nothing, and an own green never asks', async t => {
+test('through runProject: off asks nothing, and an exhausted shadow budget asks nothing', async t => {
   const { runProject } = await import('./gate-runner.mjs');
   const off = taskSiblingFixture(t, { admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT: 'off' } });
   assert.equal(off.status(runProject), 0);
@@ -2284,10 +2323,41 @@ test('through runProject: off asks nothing, an exhausted shadow budget asks noth
   assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow\): skipped for budget \(budget 0 ms exhausted in carry-admit\)/);
   assert.equal(spent.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0);
   assert.match(spent.lines.join(''), /reused: green in 12 s on the sibling/, 'a skipped shadow changes nothing');
-  const own = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
-  assert.equal(own.status(runProject), 0);
-  assert.equal(own.calls.filter(c => isAdmitVerdict(c.bin, c.args)).length, 0, 'the own path never asks');
-  assert.match(own.lines.join(''), /reused: green .*signer this workspace/);
+});
+
+test('through runProject: the own green is asked with --own, printed under shadow and on, enforced only under on-own', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const ownAsks = f => f.calls.filter(c => isAdmitVerdict(c.bin, c.args));
+  for (const mode of [null, 'shadow', 'on']) {
+    const f = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'no-carrier-record'), extraEnv: mode ? { GATE_CARRY_ADMIT: mode } : {} });
+    assert.equal(f.status(runProject), 0, String(mode));
+    const asks = ownAsks(f);
+    assert.equal(asks.length, 1, `${mode}: one ask`);
+    assert.ok(asks[0].args.includes('--own') && !asks[0].args.includes('--device'), String(mode));
+    assert.equal(asks[0].args[asks[0].args.indexOf('--commit') + 1], greenRow.commit, 'the attested commit the own row names');
+    assert.match(f.lines.join(''), /\[gate\] elohim-storage admit \(shadow, own\): refuse no-carrier-record \(a check\)\n/, String(mode));
+    assert.match(f.lines.join(''), /reused: green .*signer this workspace/, `${mode}: still reused`);
+    assert.equal(f.taskRuns(), 0, String(mode));
+  }
+  const refused = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'no-carrier-record'), extraEnv: { GATE_CARRY_ADMIT: 'on-own' } });
+  assert.equal(refused.status(runProject), 0);
+  assert.match(refused.lines.join(''), /\[gate\] elohim-storage evidence: not reused: own green not admitted \(no-carrier-record\)/);
+  assert.doesNotMatch(refused.lines.join(''), /admit \(shadow/, 'on-own prints no shadow line');
+  assert.doesNotMatch(refused.lines.join(''), /reused: green/);
+  assert.equal(refused.taskRuns(), 1, 'the gate runs');
+  const admitted = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(true, 'own-device'), extraEnv: { GATE_CARRY_ADMIT: 'on-own' } });
+  assert.equal(admitted.status(runProject), 0);
+  assert.match(admitted.lines.join(''), /reused: green .*signer this workspace/);
+  assert.equal(admitted.taskRuns(), 0);
+  const off = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_CARRY_ADMIT: 'off' } });
+  assert.equal(off.status(runProject), 0);
+  assert.equal(ownAsks(off).length, 0);
+  assert.match(off.lines.join(''), /reused: green .*signer this workspace/);
+  const spent = taskSiblingFixture(t, { rows: [greenRow], admit: admitReply(false, 'voided'), extraEnv: { GATE_READ_SHADOW_BUDGET_MS: '0' } });
+  assert.equal(spent.status(runProject), 0);
+  assert.match(spent.lines.join(''), /\[gate\] elohim-storage admit \(shadow, own\): skipped for budget \(budget 0 ms exhausted in carry-admit\)/);
+  assert.equal(ownAsks(spent).length, 0);
+  assert.match(spent.lines.join(''), /reused: green .*signer this workspace/);
 });
 
 test('a habit atom changed since the green is no selector veto only for a suite list\'s named half', async t => {

@@ -452,12 +452,13 @@ test('read-shadow knob off performs no ledger I/O', () => {
   assert.equal(off, null);
   assert.equal(ledgerReads, 0);
   assert.equal(ledgerWrites, 0);
-  // GATE_CARRY_ADMIT's shadow (its default) draws on the same budget; `on` is a decision, not a
-  // shadow, and keeps no budget of its own.
+  // GATE_CARRY_ADMIT's print-only asks draw on the same budget: `shadow` (its default) on both
+  // paths and `on` on the own path; `on-own` enforces both and prints neither, so it keeps none.
   const knobsOff = { GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off' };
   assert.notEqual(readShadowPushBudget(knobsOff, () => 0n), null);
   assert.notEqual(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'shadow' }, () => 0n), null);
-  assert.equal(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'on' }, () => 0n), null);
+  assert.notEqual(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'on' }, () => 0n), null);
+  assert.equal(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'on-own' }, () => 0n), null);
 });
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
