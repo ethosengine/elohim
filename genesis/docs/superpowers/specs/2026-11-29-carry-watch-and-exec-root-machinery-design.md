@@ -60,11 +60,24 @@ carried run execute machinery the candidate changed. Ruling 1 already refuses th
 buys no admission, and the machinery line can be met by equality:
 
 > A carried run may write `machinery=exec-root` and `execRootCommit=<E>` exactly when the candidate's
-> governance paths are byte-identical to those at commit E, and E is the exec root's commit.
+> governance paths are byte-identical to those at commit E at the start of the run, are still identical
+> in the worktree when the run ends, and E is the exec root's commit.
 
-The record then says the machinery that ran is the exec root's at E. It ran from the candidate's
-worktree, as the same bytes. That is what the lander needs to know, and it is checkable from git objects
-alone.
+**Equal at the start, rechecked at the end.** The start check compares commits, not the working tree
+that runs. The candidate's recipe and tests run with the device user's rights in a writable worktree, so
+they can rewrite anything the machinery spawns or reads later in the run: `run-local-gate.sh` is spawned
+per recipe after rust-style, `gate-steps.sh` and `cargo-lint.mjs` run inside it, `measures.yaml` is read
+after the recipe, and a dropped-in `node_modules` would be resolved. So before it writes `exec-root`, the
+carrier rechecks the worktree's bytes of every governance path against E's blobs (`git diff --quiet E --
+<list>`, and no untracked file under those paths, as `dirtyAfterRun` already does for the suite view). A
+difference writes `candidate`, which `judge` refuses. This is accountability, not containment: ark runs
+the recipe with `Isolation::None` (task.rs:666), so the recheck shows a rewrite that was left in place,
+and code that restores the bytes before it exits is not seen. Relocation would do no better, because the
+trusted root is as writable by the same user. The carrier page's non-boundary holds here unchanged: code
+with the device user's rights can forge this record too.
+
+The record then says the machinery that ran is the exec root's at E, from the candidate's worktree, as
+the same bytes at the start and at the end.
 
 **Why the decline does not already give this.** `siblingGovernanceChange` (`gate-evidence.mjs`) compares
 the candidate HEAD with its merge base with `origin/dev`, not with a chosen exec root. A candidate based
@@ -75,24 +88,46 @@ base, head, env, spawn })` (`gate-evidence.mjs:730`), private today. Its diff is
 or not E is the candidate's ancestor. It also compares every manifest's gate entries and trigger steps and
 each gate recipe's closure in the justfile (`:737-774`). Exporting it and calling it with `base = E` gives
 the equality test. Any difference declines, reason `governance change vs exec root`, so
-a run that proceeds writes `exec-root`. A record that says `candidate` is refused by `judge` (carrier.rs),
-so running such a candidate would only spend the device.
+a run that proceeds writes `exec-root` unless the end-of-run recheck finds a difference. A record that
+says `candidate` is refused by `judge` (carrier.rs), so running such a candidate would only spend the
+device.
+
+**The cost of declining.** A candidate based on a dev older than the latest machinery change is declined
+even when it touched no machinery itself. Machinery changes often (this week, about daily), so a carried
+run needs a candidate rebased onto the dev the carrier fetched. Such a candidate runs its own gates on the
+landing device, as every candidate does today; nothing is lost against today, only the carry's saving.
+
+**The lander checks E itself.** E is the runner's word: carry-watch resolves it from its own fetch and
+writes it to `execRootCommit`, which the parser checks for format only. Before it admits an `exec-root`
+record, the lander (slice 2b's `admit-verdict`, or the JS half beside it) requires E to be in its own dev
+history (`merge-base --is-ancestor E origin/dev`) and recomputes `governanceChangeAt(base = E, head =
+<the verdict's commit>)` with its own trusted code. It admits `exec-root` only when that reads unchanged.
+So a runner that names a wrong E, or that skipped the start check, is refused at the lander. The
+end-of-run recheck cannot be repeated there, since the lander does not have the carry's worktree.
 
 **What equality rests on: the list must be complete.** The equality is only as good as
 `SIBLING_REUSE_GOVERNANCE_PATHS`. A read-only walk of `gate-runner.mjs`'s relative imports at 684bf4b268
 (32 files) finds two real imports outside the list. A third hit, `source-state.js`, is a JSDoc type
-reference, not an import.
+reference, not an import. The integrator's reader found more, and each was checked against the list at
+dev 9cf186ff3 (`isSiblingGovernancePath`): all are outside it.
 
 | file | imported by | why it is machinery |
 |---|---|---|
 | `genesis/orchestrator/attested-list.mjs` | `gate-preflight.mjs:16` | resolves which submodules are attested in the preflight |
 | `genesis/orchestrator/file-lock.mjs` | `gate-cycle.mjs:14`, `gate-live.mjs:23` | the locks under the cycle ledger and the live-run log |
+| `scripts/ci/publish_eprfs.py`, `genesis/orchestrator/eprfs-produce.sh` | spawned by path from the eprfs recipes (`_gate-eprfs`; `_eprfs-ingest-around`, justfile:901) | the spawn closure: a recipe calls them by path, so neither an import walk nor `recipeClosureAt` (the recipe text) reaches them |
+| `.epr-meta/rust-style-policy.json`, `.epr-meta/rust-style/**` | the rust-style checker (`rust-style/src/repository.rs:15`) | the rust-style policy that decides the style check before every cargo recipe |
+| `genesis/agentic/bin/held-tool-ensure` | the session hook | starts the carrier |
+| a submodule's own `build-manifest.json` | the registry, when a pin moves | backlog row 139: a pin move is not compared inside the submodule |
 
 The GATE_ROOT page also named `enrich-sample.mjs`, spawned when `GATE_ENRICH_SAMPLE=on`; it is still
 outside the list. Sibling reuse has the same gap today, since it reads the same list. The import walk is
 not a test anyone runs yet. The cure is a test, not a one-off fix: the governance list covers the import
-and spawn closure of `gate-runner.mjs`, `gate-task.mjs` and `run-local-gate.sh`, so the next new module
-cannot fall outside it unnoticed.
+and spawn closure of `gate-runner.mjs`, `gate-task.mjs`, `run-local-gate.sh` and every gate recipe (the
+files a recipe names by path included), plus the policy files above. Passing that test is a
+PRECONDITION of this slice: until it passes, no record says `exec-root`. The same closure is what row 141
+needs for a recipe-scoped gate key (which files a gate's machinery is), so it is walked once, by one
+function, for both the key and the governance list.
 
 **What equality does not cover, and where each goes.**
 
@@ -168,8 +203,9 @@ What carry-watch adds to the pass:
 4. *Recording a stop once* (the 2a review's gap): a stopped or declined carry writes its declined carry
    claim once, so the next pass reads the miss as settled for this grant and does not retry it into the
    same stop.
-5. *No inherited session.* The child's environment is built from nothing, plus the cargo and toolchain
-   variables the gate needs. No `CLAUDE_*`, no `GIT_*`, and no record it writes names a session.
+5. *No inherited session.* The child's environment drops the session's variables (`CLAUDE_*` and the
+   berth session) and every `GIT_*`, and keeps the rest, `HOME`, `PATH` and `XDG_*` among them: without
+   `XDG_CONFIG_HOME` the device key is unreadable. No record it writes names a session.
 
 **Turning off the old carrier.** While carry-watch runs, the hook-spawned carry pass does not. The pass
 takes the same lock carry-watch holds, and `held-tool-ensure` skips the carry when carry-watch's
@@ -184,8 +220,9 @@ governance paths, so the slice batches them into as few landings as it can.
 
 | step | what | files | gate | rolls |
 |---|---|---|---|---|
-| X1 | the governance list gains `attested-list.mjs`, `file-lock.mjs`, `enrich-sample.mjs`, and a test that it covers the runner's import and spawn closure | `gate-evidence.mjs`, its test | orchestrator | nothing |
-| X2 | export `governanceChangeAt`; the exec root as a resolved commit and a private worktree; the decline against E; the record writes `machinery=exec-root` and `execRootCommit=E` | held-tool-watch, `gate-evidence.mjs`, held_tool_watch_test.py | agentic-tools, orchestrator | nothing |
+| X1 | one closure walk (imports, spawns, files a recipe names by path, the policy files) shared with row 141's recipe key; the governance list gains everything it finds outside the list (the table above); a test that the list covers it, a precondition for any `exec-root` record | `gate-evidence.mjs`, the walk's module, their tests | orchestrator | nothing |
+| X2 | export `governanceChangeAt`; the exec root as a resolved commit and a private worktree; the decline against E at the start; the end-of-run recheck of the worktree against E; the record writes `machinery=exec-root` and `execRootCommit=E` only when both hold | held-tool-watch, `gate-evidence.mjs`, held_tool_watch_test.py | agentic-tools, orchestrator | nothing |
+| X2b | the lander's own check of E (in its dev history, `governanceChangeAt(E, commit)` unchanged) before it admits `exec-root` | the integrator's slice 2b code | orchestrator, eprfs | nothing |
 | X3 | the carried-run switch that skips the tracked findings write and the cycle and reading writes | `gate-runner.mjs`, its test | orchestrator | nothing |
 | C1 | `held-tool-watch carry-watch --grant`: bounds 1 to 3, the grant seat with the capability probe, the acknowledgement to every live session, a stop recorded once, an empty inherited environment, and the hook-spawned carry skipped while it runs | held-tool-watch, held-tool-ensure, their tests | agentic-tools | nothing |
 | C2 | the three measures' registry declarations and headline slots (`carry-unanswered@1`, `carry-grant-expired@1`; `carry-grant-unverified@1` is slice 1b's) | `measures.yaml`, epr-cli report | eprfs, orchestrator | nothing |
