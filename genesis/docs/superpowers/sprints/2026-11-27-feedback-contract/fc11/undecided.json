@@ -70,7 +70,7 @@
     ],
     "whoDecides": "steward",
     "note": "A new retention policy is the steward’s decision 1.",
-    "ruling": {
+    "answer": {
       "by": "steward",
       "on": "2026-11-29",
       "option": null,
@@ -197,7 +197,7 @@
     ],
     "whoDecides": "steward",
     "note": "Releasing commitment protection is a retention policy decision.",
-    "ruling": {
+    "answer": {
       "by": "steward",
       "on": "2026-11-29",
       "option": "resolved",
@@ -231,7 +231,7 @@
     ],
     "whoDecides": "steward",
     "note": "Decision 10’s third ask belongs to the steward.",
-    "ruling": {
+    "answer": {
       "by": "steward",
       "on": "2026-11-29",
       "option": "author-close",
@@ -307,5 +307,28 @@
         "quote": "That holds only while no record of the group names an address the store does not hold (section 5.2)."
       }
     ]
+  },
+  {
+    "id": "tied-hold-release",
+    "cases": [
+      "N2"
+    ],
+    "question": "Does a commitment's fulfilment release the hold that a record tied to it has on its claim's reading?",
+    "options": [
+      {
+        "name": "fulfilment",
+        "holds": "Once the commitment is fulfilled the tied record holds nothing; the claim can be compacted, watched and closed."
+      },
+      {
+        "name": "until-reclaimed",
+        "holds": "The tied record holds its claim until its group is reclaimed after its age."
+      },
+      {
+        "name": "responder-closes",
+        "holds": "The responder writes a closing record, as the author of a kept record does."
+      }
+    ],
+    "whoDecides": "steward",
+    "note": "Decision 10's third ask, for a captured record with no author. Item 14 answers what retention keeps after fulfilment, not this."
   }
 ]

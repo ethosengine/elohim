@@ -399,17 +399,19 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
     assert.ok(cases.some(c => c.undecided?.includes(u.id)), u.id);
   }
   // A question the steward has answered carries his pick as he made it. An answer is not a life:
-  // the act still stops at the question until lives script it, so "ruled" and "designed" stay
-  // apart. A pick that names no option leaves the question open by his word.
-  const ruled = undecided.filter(u => u.ruling);
-  assert.deepEqual(ruled.map(u => u.id).sort(), ['fulfilled-link', 'kept-closure', 'linked-neighbor']);
-  for (const u of ruled) {
-    assert.equal(u.whoDecides, 'steward', u.id); assert.equal(u.ruling.by, 'steward', u.id);
-    assert.match(u.ruling.on, /^\d{4}-\d{2}-\d{2}$/);
-    assert.ok(u.ruling.offered.length >= 2 && u.ruling.offered.includes(u.ruling.pick), u.id);
-    assert.ok(u.ruling.option === null || u.options.some(o => o.name === u.ruling.option), u.id);
+  // the act still stops at the question until lives script it, so "answered" and "designed" stay
+  // apart. And an answer is not always a ruling: a pick that names no option leaves the question
+  // open by his word, which is why the key says `answer`.
+  const answered = undecided.filter(u => u.answer);
+  assert.ok(undecided.every(u => !('ruling' in u)));
+  assert.deepEqual(answered.map(u => u.id).sort(), ['fulfilled-link', 'kept-closure', 'linked-neighbor']);
+  for (const u of answered) {
+    assert.equal(u.whoDecides, 'steward', u.id); assert.equal(u.answer.by, 'steward', u.id);
+    assert.match(u.answer.on, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(u.answer.offered.length >= 2 && u.answer.offered.includes(u.answer.pick), u.id);
+    assert.ok(u.answer.option === null || u.options.some(o => o.name === u.answer.option), u.id);
   }
-  assert.deepEqual(ruled.filter(u => u.ruling.option === null).map(u => u.id), ['linked-neighbor']);
+  assert.deepEqual(answered.filter(u => u.answer.option === null).map(u => u.id), ['linked-neighbor']);
 });
 test('unresolved acts stop at registered questions', () => {
   for (const [type, id] of Object.entries(undecidedActs)) {

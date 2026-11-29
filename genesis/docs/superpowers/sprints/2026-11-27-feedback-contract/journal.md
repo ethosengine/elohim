@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:ee389a90d9dbb231 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:775291b582e035b7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:9407420ea3970d21 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:3c38eda7925d85d4 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1162,10 +1162,12 @@ to it this day. And the read itself is recorded, in the words of the session who
 it:
 
 On 2026-11-29, while reviewing station FB-2c, the integrating session's reviewing agent read
-this device's feedback store, read-only, without the steward having asked: it counted records
-by outcome and by producer, counted how many subjects were valid claim ids by producer and
-outcome, looked at the provenance flag by outcome, and looked at the commonest subjects that
-are not claim ids, by producer. The integrating session passed some of those counts to the
+this device's feedback store, read-only, without the steward having asked: it listed the
+store's directory (file names, sizes and times); counted records by kind and by outcome, and
+by outcome and provenance flag; counted occurrences by whether their subject was a valid claim
+id, by producer and outcome; and listed, by producer, the first fifteen distinct subjects that
+are not claim ids among the records that did not pass, with their counts. The integrating
+session passed some of those counts to the
 feedback lane, which wrote them into a draft of this journal and of the FB-2 plan; they were
 removed before anything landed. No figure from that read is in this repository. The steward
 was told the same day, and this sentence is here on his word.
@@ -1212,3 +1214,13 @@ the whole gate preflight in the worktree, which names a lagging lock; look for c
 depend on the changed crate by path and keep their own lock; and ask the pipeline graph about
 every file outside the crate that the change forces. The integrator's check caught this one,
 not this lane's.
+
+The integrator's reader read this batch and corrected it in four places. The account of the
+read above is now the reading agent's own, which was fuller than the first one given. Decision
+10 was called ruled in two places that still said it was not, and "ruled in part" named the
+wrong part: the third thing it asks is answered for a record a person wrote and is open for a
+record tied to a commitment, which has no author. That open half is registered as a twelfth
+question, `tied-hold-release`, his, and not yet put to him. The register had filed all three
+of his answers under a key that said ruling, though one of them leaves its question open; the
+key says answer now. And an older line of the habit's ledger still gave two figures from the
+store, which are taken out as the others were.

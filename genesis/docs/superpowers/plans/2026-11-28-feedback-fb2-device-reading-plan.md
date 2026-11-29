@@ -10,8 +10,8 @@ author: "Claude (session 3d494616 on shem, Fable 5.2), on the steward's pick of 
 serves: [private-feedback-loop]
 refines: feedback-loop-contract-plan
 cites:
-  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:ee389a90d9dbb231 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:775291b582e035b7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:9407420ea3970d21 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:3c38eda7925d85d4 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc4-reading-and-summary-draft | the note that describes the model, the lives and the draft schemas the Rust judge must agree with | sha256:2e94260657b50a7c | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4-reading-and-summary-draft.md"
 ---
 
@@ -50,9 +50,11 @@ JSON Schema of one printed reading. Paths that begin `fc4/` are under the sprint
 
 Two of the steward's open decisions shape the judge. The one that matters here is decision 10
 of the lifecycle spec: whether a claim can close while a **kept** record of it stands (a record
-a person wrote, or one a commitment was tied to), without that record's author. He has not
-ruled. The model answers no until he does, behind one named switch; that default is called its
-posture, and a life can be scripted under either value of the switch.
+a person wrote, or one a commitment was tied to), without that record's author. When this plan
+was written he had not ruled, and the model answered no behind one named switch; that default
+was called its posture, and a life can be scripted under either value of the switch. On
+2026-11-29 he ruled that it cannot (lifecycle spec, section 16, item 13), so the switch's
+default is his ruling now, and the lives under its other value show what he turned down.
 
 ## What is true today (checked 2026-11-28, on dev `4199f94d9d`)
 
