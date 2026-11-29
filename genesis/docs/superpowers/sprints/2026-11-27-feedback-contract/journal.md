@@ -1153,8 +1153,9 @@ touches no Rust.
 
 About his store. He was asked what to do about figures taken from this device's feedback
 store, and picked three things. The counts an earlier survey had put into the lifecycle spec's
-section 3, and that the stations plan, two of the spec's later sentences and two lines of the
-habit's ledger repeated, are taken out; the shape they showed is kept, since the design rests
+section 3, and that the stations plan and two of the spec's later sentences repeated, are taken
+out; three lines of the habit's ledger repeat them too, and their correction is cut and held
+(the note below says why); the shape they showed is kept, since the design rests
 on the shape. Another design, `2026-11-27-one-loop-for-every-producer-design.md`, repeats one
 of them in a table and is not this lane's document; it is named here so that its author can
 decide. The designing session's local notes on this device are scrubbed of the figures passed
@@ -1223,7 +1224,7 @@ record tied to a commitment, which has no author. That open half is registered a
 question, `tied-hold-release`, his, and not yet put to him. The register had filed all three
 of his answers under a key that said ruling, though one of them leaves its question open; the
 key says answer now. And an older line of the habit's ledger still gave two figures from the
-store, which are taken out as the others were.
+store; its correction is cut and held with the others.
 
 ### 2026-11-29, three more answers: the tied record, the record of the read, the report counts
 
@@ -1252,3 +1253,16 @@ left one judgement to the designer: how the store learns that a commitment was f
 said in prose and registered nowhere. It is registered now as `fulfilment-evidence`, a
 thirteenth question, the designer's to bring to the steward with a recommendation. Both of his
 answers about fulfilment rest on it.
+
+### 2026-11-29, the habit's ledger is corrected in a landing of its own, later
+
+Three commits of this lane change the habit's own file: the delta for FB-2a and FB-2b, and two
+that take the store's counts out of three older lines. None of them is on dev with this entry.
+The integrator measured why a landing earlier this day took as long as it did: an edit to a
+habit's file under a crate directory is handed to the local gate's selector as if it were that
+crate's source, and it selected about seventeen gate projects, the slowest among them, for a
+change no pipeline in CI builds anything for. So no habit file rides a landing until the
+selector treats such a file as CI does. The steward was asked in the integrating session and
+answered that it may; the cure is being built. Until the landing that follows it, the habit's
+ledger on dev still gives the counts it has given since 2026-11-11 and 2026-11-27. The steward
+was told so in the designing session.
