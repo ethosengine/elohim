@@ -1137,6 +1137,17 @@ fn commitment_slots(
     slots
 }
 
+/// Whether a Commitment is one of this module's carry claims, rather than merely any
+/// Commitment that happens to be present in the local flow log.
+pub(crate) fn is_carry_claim(commitment: &Commitment) -> bool {
+    commitment.action == ReaVerb::Produce
+        && commitment
+            .resource_spec
+            .classified_as
+            .first()
+            .is_some_and(|slot| slot == CARRY_TAG)
+}
+
 fn receipt_from_live(
     root: &Path,
     carry: &LiveCarry,
