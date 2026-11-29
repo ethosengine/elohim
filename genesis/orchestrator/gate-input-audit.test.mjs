@@ -539,12 +539,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json, which epr-cli's
   // src/feedback/readings.rs embeds (the command checks a declaration against it before it reads
   // a release from one); the other three did not move.
+  // 2026-11-29, the same landing: cargo-bridge and jenkins-bridge each gained one more read,
+  // elohim/eprfs/epr-cli/tests/fixtures/carrier-record-argv.json, which epr-cli's carrier-record test
+  // embeds (the carrier's exact arguments, run through the real verb). The two digests below are of the
+  // combined tree: both reads, nothing removed, checked by diffing each read set against dev's.
   const expected = new Map([
     ['elohim-storage', 'b47b79812e5fb519ce91be3735bb9688c50a5b603072ff429a9589440a409fb2'],
     ['steward-node', 'afb1fbf0a8c6a4978325b1154c2b1c5d54b3a1395f8df84483820f29251caa1f'],
     ['elohim-ark', 'e3039c8b077b6ccb5b7b46b03885963846841b820578c40433ee661d933070c6'],
-    ['cargo-bridge', '60842f8e1e425c1ef27e542e88a8daf48cbf2c2d730c8efb5a6367ac109cdd24'],
-    ['jenkins-bridge', '9fbdcefe6403ccc12e5295e6a4fae26aedc7eb3a066efa30da085ac9558f5721'],
+    ['cargo-bridge', 'b00ce179a8c210a19f33e9947b7e82c87e8836e656b853cd0ef9abdc956077c2'],
+    ['jenkins-bridge', '5490e6fd9f9df089bf8920000417e6d4339fef7767b1ecfd9a5fc1e422004d24'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

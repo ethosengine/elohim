@@ -3534,3 +3534,10 @@ Seen twice on 2026-11-29, by the integrator and by the feedback lane, after brit
 `elohim-eprfs` build 274, on `684bf4b268`: `eprfs-peer/tests/daemon.rs:106`, "the rollback probe head is counted within 20s", the one failure of 3,165. The same commit ran green as build 275 (3,165 passed) an hour later with no change. Not diagnosed. It is the third test of that file to go red in CI under load this week (rows 133's stall test and 136's contested close are the others), and the publish stages are skipped whenever one does, so each such red holds the eprfs crates back by a build.
 
 - Left open: read build 274's console for what the probe counted instead; decide whether 20 s is the product's promise or the test's patience.
+
+## Row 144 — the Edge storage build lists all of `bridges/**` as a source, so a dev-tool bridge's lock file would roll the fleet (OPEN)
+
+Found 2026-11-29 by the feedback lane before anything was pushed. `elohim/holochain/build-manifest.json:116` gives the storage build step the source `bridges/**`. The fleet-roll preflight therefore refused a change to `bridges/cargo/Cargo.lock`: "CI would select an Edge build and its deploy step … from bridges/cargo/Cargo.lock". Storage consumes the protocol bridges (`valueflows`); `bridges/cargo` and `bridges/jenkins` are development tools that the fleet never runs.
+
+- What was done instead: the change that would have moved those locks was reshaped so they do not move (epr-cli's `jsonschema` is optional behind a default feature the bridges do not enable).
+- Left open: narrow the source to the bridges storage builds against. That edit is itself an Edge input, so it needs a landing that carries `[edge:roll]` with its reason, or to ride a roll that is happening anyway.
