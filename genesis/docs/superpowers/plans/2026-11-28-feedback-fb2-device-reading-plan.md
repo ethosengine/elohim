@@ -10,8 +10,8 @@ author: "Claude (session 3d494616 on shem, Fable 5.2), on the steward's pick of 
 serves: [private-feedback-loop]
 refines: feedback-loop-contract-plan
 cites:
-  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:23a4105836b1ac0b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:f1e542f97205b2d1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:6b03cbb7ac931566 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc4-reading-and-summary-draft | the note that describes the model, the lives and the draft schemas the Rust judge must agree with | sha256:2e94260657b50a7c | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4-reading-and-summary-draft.md"
 ---
 
@@ -25,8 +25,9 @@ read: a plan under the designs' working postures, and no code until he has seen 
 on 2026-11-28, asked whether he had seen this document and whether code for it may start, he
 picked "Seen: start FB-2a and FB-2b (Recommended)" among offered options. That option
 said that neither station needs his answers to this plan's two questions, and that FB-2c still
-waits on them. **So FB-2a and FB-2b are claimable for code; FB-2c is not, until he has answered
-the two questions below; FB-2d waits on a brit release besides.**
+waits on them. On 2026-11-29 he answered both, each by a pick among offered options (they are
+told where the questions are asked, below). **So FB-2a, FB-2b and FB-2c are claimable for code;
+FB-2d waits on a brit release.**
 
 Words, for a reader who starts here. A **producer** is a tool that reports what went wrong or
 right (brit is the first). A **claim** is one declared kind of observation, named by an id the
@@ -125,7 +126,7 @@ Verify: a `live_corpus_…` test finds `facts(stock)` and `read(facts(stock))` e
 
 - [ ] **FB-2c — `epr feedback triage --readings` gives each unit in the device's store one reading from the declarations it can read, and says what it could not judge** (serves private-feedback-loop)
 
-State: not built; depends on FB-2b. `--readings` is a second output of the `triage` verb and does not share its grouping: `triage` today groups records into experiences (`response.rs:89`), and a reading is of a unit, which is a claim and the first release that reported it failing.
+State: not built; claimable for code since the steward's two answers of 2026-11-29 (below); depends on FB-2b. `--readings` is a second output of the `triage` verb and does not share its grouping: `triage` today groups records into experiences (`response.rs:89`), and a reading is of a unit, which is a claim and the first release that reported it failing.
 
 The judge needs more about a producer than its declaration: which release is the device's head for that producer, when that head landed, and which releases are known. A declaration file carries none of the three. In this station they come from one hand-written file, a **producer view** (`{"producer", "declaration", "head", "landedAt", "knownReleases"}`), named with `--producer-view`; the test helper writes one, and a person may. `.epr-meta/feedback-claims.json`, in the directory that holds the feedback policy (the nearest directory at or above the working directory with `.epr-meta/feedback-policy.json`, which every `epr feedback` verb already finds), is read as a declaration with no head: its units cannot read `stale-emitter`, and a cure in it counts whatever its release. Filling the producer view from the bin store is FB-2d.
 
@@ -176,11 +177,13 @@ Taken from the designs as working postures, none of them decided here:
 - **The ten things the model does not handle** (lifecycle spec, end of section 6). Rust does
   what the model does for each; where the model refuses an input as not modelled, the command
   reports the unit as not judged.
-- **A record with unknown provenance** (`automatic` absent). Proposed: read as `kept`, which
-  under the default holds its unit open. The spec does not say; this is a question for the
-  steward before FB-2c, listed below.
+- **A record with unknown provenance** (`automatic` absent). Read as `kept`, which under the
+  default holds its unit open. The spec does not say; it was the first question for the steward
+  below, and on 2026-11-29 he picked "Kept (Recommended)".
 
-For the steward, before FB-2c starts:
+For the steward, before FB-2c starts. Both were put to him on 2026-11-29 and he answered each
+by a pick among offered options; the question is kept as it was asked here, with his pick after
+it.
 
 1. Is a record whose provenance is unknown a kept record (it can hold a claim open) or a
    covered one (it can be compacted)? This meets decision 10. Under its default nothing in the
@@ -189,13 +192,18 @@ For the steward, before FB-2c starts:
    for good, until decision 10 is ruled or a way to release a hold is designed. Cost of
    "covered": if one of those records was a person's report, it can be counted away with the
    rest. Recommendation: kept, because the first cost is visible and reversible and the second
-   is neither.
+   is neither. **His pick: "Kept (Recommended)"; the other option offered was "Covered".** The
+   option he picked said that such a record is treated like a person's report, never compacted
+   or closed by the machine, and that it may leave old claims open for good.
 2. May FB-2c ship reading only hand-written producer views and `.epr-meta/feedback-claims.json`,
    with brit's own declaration waiting on a brit release (FB-2d)? Cost of yes: until FB-2d,
    every brit claim on this device reads `unrecorded` unless a person writes a view, and the
    command must say so. Cost of no: nothing on a device gives a reading until a brit release
    ships a declaration and the bin store's interface has been read, and FB-2c's mapping from
-   records, its least-proved part, waits untested behind both. Recommendation: yes.
+   records, its least-proved part, waits untested behind both. Recommendation: yes. **His pick:
+   "Yes, ship on hand-written views (Recommended)"; the other option offered was "No, wait for
+   brit's release".** The option he picked said that the command says plainly where each
+   declaration came from, and that reading brit's own declaration follows the brit release.
 
 Not a question, and his to overrule: the clock rule in the list of things decided above. It
 stands unless he says otherwise.

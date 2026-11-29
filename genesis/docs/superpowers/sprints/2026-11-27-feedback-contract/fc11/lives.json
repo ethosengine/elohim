@@ -1477,7 +1477,7 @@
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- A second aggregate for": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "section": "6",
-   "quote": "- A second aggregate for one participant, outcome and emitter under one cure. This was open and is now decided, in the lives of the store's model (section 7) on 2026-11-28, by this design's author; the steward has not ruled on it. The command appends. The records one compaction replaces are its batch, and an aggregate's `source.item` ends with a part that names its batch (the address of the list of those records' addresses, sorted), so a late record compacted under a cure that already has an aggregate becomes a second aggregate with its own source (life `g-late-own-emitter` here; `late-batch-appends` in the store's model), and the same batch compacted again is the aggregate already held (`batch-compaction-retry`, `same-batch-held-aggregate`). Without the batch part the store would refuse the second compaction as different evidence under a source it holds (section 5.2). A move to another cure rewrites nothing, because the cure is part of the address and the store only appends: an aggregate keeps the cure its batch was compacted under (R5; `move-with-new-batch` there, `a-move-leaves-the-aggregate-as-it-was` here). Two things this leaves: `sessions` summed across two batches counts a session twice when a late record shares a session with an earlier batch and differs from it in emitter or outcome; and a note written before a late batch does not include it, as the item on a summary's numbers above says."
+   "quote": "- A second aggregate for one participant, outcome and emitter under one cure. This was open and is now decided, in the lives of the store's model (section 7) on 2026-11-28, by this design's author, and on 2026-11-29 the steward ruled that it stands (section 16, item 12). The command appends. The records one compaction replaces are its batch, and an aggregate's `source.item` ends with a part that names its batch (the address of the list of those records' addresses, sorted), so a late record compacted under a cure that already has an aggregate becomes a second aggregate with its own source (life `g-late-own-emitter` here; `late-batch-appends` in the store's model), and the same batch compacted again is the aggregate already held (`batch-compaction-retry`, `same-batch-held-aggregate`). Without the batch part the store would refuse the second compaction as different evidence under a source it holds (section 5.2). A move to another cure rewrites nothing, because the cure is part of the address and the store only appends: an aggregate keeps the cure its batch was compacted under (R5; `move-with-new-batch` there, `a-move-leaves-the-aggregate-as-it-was` here). Two things this leaves: `sessions` summed across two batches counts a session twice when a late record shares a session with an earlier batch and differs from it in emitter or outcome; and a note written before a late batch does not include it, as the item on a summary's numbers above says."
   },
   "cite:generation.rs:return invalid(\"source identity already retained": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
@@ -5295,8 +5295,7 @@
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"},
       {"$": "cite:generation.rs:if old.cid == entry.cid {"}
      ],
-     "oracle": {"$": "object#22"},
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "oracle": {"$": "object#22"}
     }
    ]
   },
@@ -5679,8 +5678,7 @@
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"},
       {"$": "cite:generation.rs:if old.cid == entry.cid {"}
      ],
-     "oracle": {"$": "object#22"},
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "oracle": {"$": "object#22"}
     },
     {
      "act": {
@@ -5894,8 +5892,7 @@
       ],
       "count": 1
      },
-     "result": null,
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "result": null
     }
    ]
   },
@@ -6019,8 +6016,7 @@
       "addresses": [],
       "count": 0
      },
-     "result": null,
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "result": null
     }
    ]
   },
@@ -6585,8 +6581,7 @@
       "addresses": [],
       "count": 0
      },
-     "result": null,
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "result": null
     },
     {
      "act": {
@@ -6871,8 +6866,7 @@
       "addresses": [],
       "count": 0
      },
-     "result": null,
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     "result": null
     },
     {
      "act": {
@@ -8628,8 +8622,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -8665,8 +8658,7 @@
      ],
      "holds": {
       "@unchanged": true
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -8789,8 +8781,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -8864,8 +8855,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -8990,8 +8980,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9065,8 +9054,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9297,8 +9285,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9493,8 +9480,7 @@
        {"$": "address:occ:passed/alice/session-pass#2"}
       ],
       "count": 1
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9658,8 +9644,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9759,8 +9744,7 @@
       "records": [],
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -9883,8 +9867,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -9993,8 +9976,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -10117,8 +10099,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -10159,8 +10140,7 @@
         {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3"}
        ]
       }
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -10283,8 +10263,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -10470,8 +10449,7 @@
        {"$": "address:occ:passed/alice/session-pass"}
       ],
       "count": 1
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -10715,8 +10693,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -10832,8 +10809,7 @@
         {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2"}
        ]
       }
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     }
    ]
   },
@@ -10958,8 +10934,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {
@@ -11101,8 +11076,7 @@
       },
       "addresses": [],
       "count": 0
-     },
-     "decidedBy": "the design's author, 2026-11-28; the steward has not ruled"
+     }
     },
     {
      "act": {

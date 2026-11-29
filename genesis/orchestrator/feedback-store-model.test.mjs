@@ -29,8 +29,9 @@ const copy = structuredClone;
 // A step is fixed by code, by the spec, or `by: designer`: a rule the designer decided in these
 // lives that the spec does not yet say. A designer step, when there is one, names the spec words
 // it changes in `amends`. The two rules decided on 2026-11-28 are now in the design, so their
-// steps are `by: spec`; but the design states them on its author's decision and the steward has
-// not ruled on either, so each such step still says so in `decidedBy` (see UNRULED below).
+// steps are `by: spec`. Until 2026-11-29 the design stated them on its author's decision alone and
+// each such step said so in `decidedBy`; the steward then ruled that they stand, and the marks
+// came off (see UNRULED below, which is how a rule is marked again).
 // The batch rule (2026-11-28): a compaction's `source.item` ends with a batch part,
 // the address of the sorted addresses of the records it replaces. A later batch then appends
 // its own aggregate, and the same batch compacted again is the one already held
@@ -41,17 +42,16 @@ const copy = structuredClone;
 // Rules decided in these lives that the design does not say yet: the design words each one
 // changes. A `by: designer` step amends one of these and nothing else. None today.
 const RULES = {};
-// Rules the design states on its author's decision, which the steward has not ruled on, each
-// with the design's words for it. A step that rests on one carries `decidedBy`, so a reader of a
-// life can tell it from a step that the steward's design fixes. When he rules on one, its entry
-// here goes and its steps lose the mark: one edit and one run of the form's `write`.
-const DECIDED_BY = "the design's author, 2026-11-28; the steward has not ruled";
-const UNRULED = {
-  // A compaction's source ends with its batch (section 7's field table).
-  batch: '| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |',
-  // An aggregate already held is never rewritten (section 6, R5).
-  retain: 'The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure.',
-};
+// Rules the design states on its author's decision, which the steward has not ruled on: each
+// entry gives the design's words for the rule (`quote`) and, where only one kind of act rests
+// on it, that act (`onlyAct`). A step that rests on one carries `decidedBy`, so a reader of a
+// life can tell it from a step that the steward's design fixes; the check below requires the
+// mark on exactly those steps. None today. Two stood here until the steward ruled on
+// 2026-11-29 that they stand (the design's section 16, item 12): the batch part of a
+// compaction's `source.item` (section 7's field table, for a `compact` act) and the sentence of
+// R5 by which a held aggregate is never rewritten. To mark a rule again, put its entry back.
+const DECIDED_BY = "the design's author; the steward has not ruled";
+const UNRULED = [];
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 export const address = value => `address:${canonical(value)}`;
@@ -348,10 +348,10 @@ test('every cite quotes words its source still holds, and every row of the decay
       assert.ok(life.about.includes(rule.says),
         `${life.name}: its about states the rule its designer step rests on`);
     }
-    // The batch rule's row also holds the note's cell, which a retire step cites: only a
-    // compaction rests on the batch rule. The retain sentence is cited by nothing else.
+    // A step rests on an unruled rule when it cites that rule's words (and, where the entry names
+    // one, is that kind of act: a table row can hold another act's cell as well).
     const cites = quote => step.cite.some(c => c.path === SPEC && c.quote === quote);
-    const unruled = (step.act.type === 'compact' && cites(UNRULED.batch)) || cites(UNRULED.retain);
+    const unruled = UNRULED.some(r => (!r.onlyAct || step.act.type === r.onlyAct) && cites(r.quote));
     assert.equal(step.decidedBy, unruled ? DECIDED_BY : undefined,
       `${life.name}: a step that rests on a rule the steward has not ruled on says so, and no other step does`);
     if (unruled) assert.equal(step.by, 'spec');
@@ -452,7 +452,7 @@ for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, ()
 });
 
 test('designer step count', t => {
-  for (const quote of Object.values(UNRULED)) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
+  for (const { quote } of UNRULED) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
   t.diagnostic(`steps resting on a rule the steward has not ruled on: ${lives.flatMap(l => l.steps).filter(s => s.decidedBy).length}`);
   t.diagnostic(`designer steps: ${lives.flatMap(l => l.steps).filter(s => s.by === 'designer').length}`);
 });

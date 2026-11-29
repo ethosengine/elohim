@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:23a4105836b1ac0b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:cdc2b56036f446a7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:f1e542f97205b2d1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:6b03cbb7ac931566 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -921,3 +921,34 @@ author and the integrator's reader both missed that sentence. It now says what t
 
 Not built: the facts of a unit in Rust (the rest of FB-2b), and the command (FB-2c), which waits
 on the steward's answers to the plan's two questions. Nothing on a device calls the judge yet.
+
+### 2026-11-29, four answers from the steward: three rules stand, and FB-2c may be built
+
+Four questions were put to the steward in one dialog, each with its options and what each
+would mean, and he answered each by a pick. They are recorded as picked.
+
+The three rules the designing session had decided as the spec's author (a second compaction of
+a claim appends its own count; a stored count is never rewritten when its claim moves to a later
+fix; an address in a feedback record carries its kind in front): he picked "Let all three stand
+(Recommended)". The other options were "Leave them unruled for now" and "I want a brief first".
+The spec's section 16 now has an item for what he has ruled, and the three passages point to it;
+the 26 steps of the store's lives that carried the mark of an unruled rule have lost it, and
+nothing else about them changed. That pick is his ruling on the rules. It is not his acceptance
+of the store's model or of station FC-11, and the stations plan says so.
+
+A record that does not say whether a tool captured it or a person wrote it: he picked "Kept
+(Recommended)"; the other option was "Covered". The option said what it costs: such a record is
+never compacted or closed by the machine, and may leave old claims open for good.
+
+Whether FB-2c may ship reading hand-written producer views and this repository's own claims
+file until brit releases its declaration: he picked "Yes, ship on hand-written views
+(Recommended)"; the other option was "No, wait for brit's release". So FB-2c is claimable for
+code, and FB-2d still waits on brit.
+
+Whether the Rust test that performs the store's lives on the real store joins the checks of
+habit `private-feedback-loop`: he picked "Add it (Recommended)"; the other option was "Leave
+the checks as they are". The habit's declaration is changed in its own commit, on that word.
+
+What he was not asked, and is still his: the three questions about the store that are
+registered as his (`linked-neighbor`, `fulfilled-link`, `kept-closure`) with decision 10, and
+the eight the designing session is to bring him with a recommendation.
