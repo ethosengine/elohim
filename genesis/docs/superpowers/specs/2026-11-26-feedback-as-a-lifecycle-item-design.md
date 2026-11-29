@@ -636,33 +636,66 @@ design's words and on no code yet, which is every compaction and every retiremen
 the model only: no command compacts or retires yet, so the rows above about aggregates and
 notes are designed outcomes, not implemented ones.
 
-What this section says and no life shows, because nobody has decided it or because what was decided is not yet designed; each is registered,
-with who decides it:
+**Two acts scripted in lives on 2026-11-29: the author's closing record, and fulfilment.** The
+steward ruled both that day (section 16, items 13 and 14) and neither was designed. They are
+designed now as lives of the store's model, before this paragraph was written, on the
+designer's working positions (item 16). Neither is built in the store or in a command.
+
+- *The closing record* is a record kind the store already has: an interpretation that names
+  the kept record, written deliberately, whose `objective` is the reserved word `close` and
+  whose summary is its author's own words. No new kind is added, because every type refuses a
+  field or kind it does not know and an older epr could then not read the store. The store
+  itself only requires an author; that the author is the participant the record names is the
+  command's check, made before anything is written, and it checks a reported name, not an
+  authenticated person (lives `kept-only-author-closes`, `other-person-cannot-close`,
+  `closing-interpretation-store-carrier`). The closing record is itself the note of closure,
+  for the records it names and no others: a failure recorded afterwards is not closed by it
+  (`closed-claim-fails-again`). It resolves nothing for retention: the report "stays stored as
+  it was" and its group is reclaimed only as the existing rule allows. A unit that also holds
+  captured records is compacted around the closed one once a cure lands
+  (`kept-and-covered-close-cure-compact`).
+- *A limit of that act, which follows from the rulings and is not softened here.* A kept record
+  that names no participant has no author who can close it, and stays held
+  (`anonymous-kept`). A record that does not say whether a tool or a person wrote it, but names
+  a participant, can be closed by that participant (`unknown-provenance-named-participant`).
+- *Fulfilment* writes nothing in the feedback store. The store learns of it from the flow log,
+  where the commitment was made: an event whose `fulfills` names the commitment. So a
+  commitment with no bound is fulfilled by any such event. After it, the tied occurrence is
+  resolved and its group is reclaimable once it is old enough, its age counted from the later
+  of the fulfilment and the group's newest record (`fulfil-young-then-old`,
+  `fulfil-already-old`). Another occurrence in the same group needs its own resolution
+  (`fulfilled-second-unresolved`). References to the group from the fulfilled commitment and
+  from the events that fulfil it stop protecting it; any other flow record that names it still
+  does (`fulfilled-own-flow-references`, `fulfilled-other-flow-reference`). The tied record
+  stays in place, holds nothing and is not compacted, so the link that names it stays valid
+  (`released-record-is-not-compacted`); a later failure of the claim is read on its own
+  (`fulfilled-claim-fails-again`).
+- *What these lives do not show.* The judge's model does not yet know a record that has been
+  closed or released, so every reading in these lives is the unchanged judge's, and a note on
+  the step says where it will differ. Teaching the judge is a later station; a replay of the
+  smallest change found it alters none of its 960 steps. Nothing here authenticates an author
+  or a responder: the flow log does not check who appends a fulfilling event.
+
+
+What this section says and no life shows; each is registered, with who decides it and, where
+the designer has taken a working position (section 16, item 16), with that position:
 
 - Which failing record stands for a session that holds several, and how a gap note's run
-  corresponds to a session (`session-selection`); what compaction does with a failing record
-  the store holds as protected (`protected-compaction`). Both bear on the "Cured, on watch"
-  row of this section's first table.
-- How one instance of a condition cure is told from the next (`condition-instance`). The
-  bullet above headed "What 'the cure' is when no release cites the claim" ends on this
-  question.
+  corresponds to a session (`session-selection`). Position: a compaction takes every covered
+  failing occurrence of the unit, and a spool run is its own session. What compaction does with
+  a failing record the store holds as protected (`protected-compaction`). Position: it is left
+  in place and the rest is compacted. Both bear on the "Cured, on watch" row of this section's
+  first table, and no life uses either yet: the model still stops at both acts.
+- How one instance of a condition cure is told from the next (`condition-instance`). Open, with
+  no position: nothing on a device observes a condition coming to hold. The bullet above headed
+  "What 'the cure' is when no release cites the claim" ends on this question.
 - How "a session after the retire that made the unit's current cure current" is read once the
-  session records are gone: no stored record carries the time of a compaction or a move. The
-  life `retirement-needs-read-back` stops there, and in the lives of a natural retirement the
-  script itself says which sessions came after, where a real command would have to read it
-  from the store (`read-back`). With it, what a compaction's interpretation and
-  release link carry in the fields that give them their identity
-  (`compaction-evidence-identity`).
-- Whether fulfilment releases a group a commitment is tied to (`fulfilled-link`, node 2 of
-  section 7a), and how a unit that holds only kept records closes (`kept-closure`, node 8).
-  The steward answered both on 2026-11-29 (section 16, items 13 and 14). They are ruled and
-  not designed: no life scripts either, and the model still stops at each.
-- Whether fulfilment also releases the hold that a record tied to a commitment has on its
-  claim's reading (`tied-hold-release`). The steward answered it on 2026-11-29, after the other
-  two: it does (section 16, item 13). Ruled and not designed, like them.
-- How the store learns that a commitment was fulfilled (`fulfilment-evidence`, node 2 of
-  section 7a). Both of the steward's answers about fulfilment rest on it, and neither says
-  it. It is the designer's to bring to him with a recommendation.
+  session records are gone (`read-back`), and what a compaction's interpretation and release
+  link carry in the fields that give them their identity (`compaction-evidence-identity`).
+  Position on both: each act that compacts or moves writes its own interpretation, dated at
+  the act and naming what that act wrote, and that date is the boundary a later reading uses,
+  for a release cure. For a condition cure it stays open with `condition-instance`. The life
+  `retirement-needs-read-back` still stops there: no life reads back yet.
 - Whether compaction may replace a covered record beside a tied one under the other outcome of
   decision 10 (`linked-neighbor`). Open, by the steward's pick, for as long as item 13 stands.
 - Decision 10 itself (section 16). The steward ruled on 2026-11-29 that a kept record holds
@@ -680,13 +713,13 @@ dropping of matching lines to a later station (section 7a, node 5).
 Each is a step between two things that already have names.
 
 1. Chain: a problem is closed. Between "an occurrence is captured automatically" and "an experienced recovery can be linked to it". Missing node: capture stamps the participant the act was for. Under it lies a second missing node, found when the first slice was built (2026-11-27): a read that answers "for whom does this act, and under what authority" from a file, without the session store's lock. The session envelope names a steward and no participant, and its one lookup takes a lock that can wait five seconds, while brit allows the recorder two. The same read serves a service that runs unattended under a steward's grant (the carrier being designed on ethosengine): a session resolves through its envelope, a carrier through its grant. Capture treats an unresolved answer as no participant and still stores the record. Probe: a failing brit command in an attributed session, followed by a passing one in a later session, yields a recovery link. Present state: almost no occurrence on the surveyed device names a participant; the first slice leaves that as it is.
-2. Chain: a problem is answered. Between "a responder's commitment is linked to an occurrence" and "its group may be reclaimed". Missing node: retention reads whether the linked commitment was fulfilled. Probe: a group whose commitment is fulfilled and whose claim is retired is selected for reclaim. Present state: `retention.rs:175-178` protects every linked group. Under the default of section 16, decision 10, a claim with a linked record does not reach `retired`, so this probe waits on that decision or on fulfilment being what releases the hold. Since 2026-11-29: the decision is made (section 16, item 13), fulfilment makes the group reclaimable after its age (item 14), and it also releases the hold on the reading (`tied-hold-release`, item 13), which is ruled and not designed. What is still missing here is how the store learns of a fulfilment at all, registered as `fulfilment-evidence`.
+2. Chain: a problem is answered. Between "a responder's commitment is linked to an occurrence" and "its group may be reclaimed". Missing node: retention reads whether the linked commitment was fulfilled. Probe: a group whose commitment is fulfilled and whose claim is retired is selected for reclaim. Present state: `retention.rs:175-178` protects every linked group. Under the default of section 16, decision 10, a claim with a linked record does not reach `retired`, so this probe waits on that decision or on fulfilment being what releases the hold. Since 2026-11-29: the decision is made (section 16, item 13); fulfilment makes the group reclaimable after its age (item 14) and releases the hold on the reading (item 13); and the store learns of a fulfilment from the flow log, which is the designer's working position (`fulfilment-evidence`, item 16). All of it is scripted as lives in section 7 and none of it is built.
 3. Chain: the recorder is itself sensed. Between "the recorder cannot be reached" and "the device's steward is told". Missing node: a device-status condition for the feedback recorder, with a cure per cause. Probe: `just status device` on a device whose recorder could not be reached names how many gap notes wait, since when, and the command that catches up. Present state: the first slice adds that line; the existing `epr binary` line already says when a session's epr is behind the device's.
 4. Chain: one session is one run. Between "a tool reports a claim" and "the store counts sessions". Missing node: the session key passed as the invocation. Probe: twenty brit commands in one session leave one record per claim. Present state: nearly every occurrence is its own run.
 5. Chain: the surface cleans itself. Between "a claim is cured on this device" and "the surface's own log lines for it are dropped". Missing node: an adapter call by which a surface drops what a cure covers. Probe: after a retirement, the runtime's stored lines for that claim count zero. Present state: nothing. The acceptance suite is the nearest case to hand: 1.4 GB of raw results, traces and screenshots on this device, whose findings the store would hold in a few kilobytes.
 6. Chain: a claim on the application plane. Between "a claim declaration" and "an observation kind". Missing node: a closed-vocabulary field type in the observation-kind schema, whose types today are `Cid`, `String` and numbers. Probe: a kind whose param is an enumerated list refuses a value outside it. Present state: a `String` field is open.
 7. Chain: a development device. Between "a roster row admits a device" and "its records may be released in full". Missing node: a declaration, by the steward, that a device is a development device. Probe: `berth status` shows it, and an export from a device without it carries no open field. Present state: the roster row has no such field.
-8. Chain: a person's own report is closed. Between "a person wrote a record, or a record is tied to a commitment" and "the claim it reports is retired". Missing node: a way for a unit whose records compaction may not replace to close. Compaction leaves such records as they are (section 7), so the unit has nothing to put on watch, and by rule R16 of section 6 it reads `open` even after a cure is present. Node 2 above is the half of this for records tied to a commitment; nothing covers a record a person wrote by hand. Probe: a claim reported only by `epr feedback record`, cured by a release, reads something other than `open` after a session acts on it. Present state: no reading, no command and no retention rule reaches it; the model's life `f-only-kept` shows it. Under the default of section 16, decision 10, the same is true of every unit that holds a kept record, whatever else it holds. Since 2026-11-29 that default is the steward's ruling, and he has said how an author closes such a unit: by an authored closing record, which is not designed yet (section 16, item 13).
+8. Chain: a person's own report is closed. Between "a person wrote a record, or a record is tied to a commitment" and "the claim it reports is retired". Missing node: a way for a unit whose records compaction may not replace to close. Compaction leaves such records as they are (section 7), so the unit has nothing to put on watch, and by rule R16 of section 6 it reads `open` even after a cure is present. Node 2 above is the half of this for records tied to a commitment; nothing covers a record a person wrote by hand. Probe: a claim reported only by `epr feedback record`, cured by a release, reads something other than `open` after a session acts on it. Present state: no reading, no command and no retention rule reaches it; the model's life `f-only-kept` shows it. Under the default of section 16, decision 10, the same is true of every unit that holds a kept record, whatever else it holds. Since 2026-11-29 that default is the steward's ruling, and he has said how an author closes such a unit: by an authored closing record (section 16, item 13), which section 7 now scripts as lives and nothing yet builds.
 9. Chain: a fix is seen by a device that skipped the release that carried it. Between "a release lists a claim in its `cures`" and "a device that runs a later release reads the claim as cured". Cause: a device that goes from release 0 to release 2 runs the fix release 1 carried but would not see the cure unless the declaration says so. Brit chose the cumulative `cures` list and has said it will ship it in release 0.3.12 (relayed by the shem integrator from the brit lane on thinkpad, 2026-11-27). The judge reads the head's declaration (section 6, `[R4]`): because the list is cumulative, every earlier entry is present in a later release's declaration, and a device that skipped a release still reads the cure it carried. Probe: a device that takes release 2 without release 1 reads a claim release 1 cured as `cure-available`. Present state: agreed and modelled (life `skipped-release-still-sees-the-cure`), not shipped: brit 0.3.10, the release on this device, has an empty `cures` list, and no judge exists in code.
 10. Chain: a cured claim is compacted and read again. Between "the retire command compacts a unit's records" and "the judge gives the unit the reading the model gives". Missing node: the retire command's contract with the store: what it does when the address section 7 gives a record is already held (an aggregate's address does not vary with time), and how each rule is computed from aggregates and notes once the session records are gone (section 6, the closing list of what is not designed on the store side). Probe: the model's lives, replayed against a real store, give the model's reading at every step. Present state (2026-11-28): the first half is designed, in lives. The store has a model of its own (section 7, "Where each statement of this section is shown"), which decides what the command writes when the address is already held: a batch part in the aggregate's source, so a later batch appends and the same batch is the one held. The second half is open and registered as `read-back`: the judge's model remembers every observation and the store does not keep them. The probe is not built, since no command compacts or retires yet; a replay of the judge's default lives against the store's model ran 80 of 104 to their end, the others stopping at `read-back`'s companion question and at `condition-instance`. It was made by hand on 2026-11-28, against the store's model as it stood when the rule on moves was added and the judge's default lives of that day, and its script is not in the repository, so the count is a report and not a check anyone can rerun.
 
@@ -924,7 +957,7 @@ For the judge's readings and the summary as a message.
 
 This work extends habit `private-feedback-loop` (green), whose guard already holds the distinction
 this design depends on: "A proposal, validation attestation, available release and experienced
-recovery are distinct acts." Its checks gain the probes of FB-1, FB-2, FB-5 and FB-6. The recorder
+recovery are distinct acts." Its checks gain the probes of FB-1, FB-5 and FB-6. The first draft listed FB-2's probe here too. FB-2's tests check the judge's readings, which is beside this habit's invariant (retained experience surviving restart, a recorder failure keeping the producer's result, capture creating no commitment or recovery); one of them touches its guard, by showing a read writes nothing. So that probe is not added to this habit's checks: it belongs with the habit for the drain proposed below, when that is declared. This is the designer's working position (section 16, item 16), not the steward's ruling. The recorder
 condition serves `workspace-device-arrival`. FB-4b and the runtime surface serve `pain-is-answered`
 (red).
 
@@ -945,7 +978,7 @@ not a gate on starting FB-1.
 
 ## 16. Decisions, each with a working posture
 
-A posture is what the stations build to unless the steward corrects it. None of the eleven that follow is his ruling, except that item 10 is now ruled in part. What he has ruled is items 12 to 15, after them.
+A posture is what the stations build to unless the steward corrects it. None of the eleven that follow is his ruling, except that item 10 is now ruled. What he has ruled is items 12 to 15, after them; item 16 is not a ruling but the designer's working positions, taken at his word.
 
 1. **Compacting on a cited release.** Posture: yes, as statement 11 describes, by a second version of `feedback-local-retention` that adds this one permission and keeps every other rule. Needs from him: the establishing statement, since the policy row records an operator's authority.
 2. **Summaries between his own devices.** Posture: carried, as closed and measured fields only. Needs from him: the clause in his own words, or his word to add the kind to the channel's allow-list, which today says no other measure crosses.
@@ -968,6 +1001,10 @@ Ruled by the steward, and so no longer a posture:
 15. **Which outcomes are observations that a claim did not pass.** The store records nine outcomes and the judge knows two events. On 2026-11-29 the steward was asked which outcomes count against a claim, after the command of the FB-2 plan had been built to one answer. He picked "As built (Recommended)" among three offered options. The others were "Only 'failed' counts" and "Everything but 'passed' counts". The rule he picked: `passed` is a pass; `failed`, `refused`, `reported`, `bridge-declared` and `fallback-declared` are observations that did not pass; `skipped`, `unmeasured` and `unsupported` are not observations, enter no unit, and are listed as not judged. The option said one consequence in words: a `refused` record that does not say who wrote it reads as kept and holds its claim open until its author closes it. Where this document says "an observation that did not pass", it means the second group. The judge's lives script only `fail` and `pass`, so no life shows this rule; the command's own tests do (station FB-2c of `genesis/docs/superpowers/plans/2026-11-28-feedback-fb2-device-reading-plan.md`, the plan that breaks section 12's station FB-2 into four parts).
 
 These are his rulings on the questions as they were put to him, each by a pick among offered options. None is his acceptance of the judge, of the store's model or its lives, or of any station. The same day he was asked whether he wanted to rule on the engineering rules of the FB-2 plan (that a record's own time decides whether it was made after a release landed, what spelling counts as a release, and the rules that turn a stored record into the judge's input, with their two limits). He picked "Leave them as engineering (Recommended)"; the other option was "I want a brief first". They stay the author's decisions, which he may overrule, and that pick is not a ruling on them.
+
+Not ruled, and not postures either: working positions.
+
+16. **The designer's working positions, taken at the steward's word.** On 2026-11-29 the steward was shown the list of what was still open in this work: whether the tests of the device's reading join habit `private-feedback-loop`'s checks, three small corrections, the design of the closing record and of fulfilment with the questions that were the designer's to bring him, and a station that waits on brit. He answered in his own words: "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done". So on those the designer decides, and the decisions are recorded as working positions: the designer's, dated, and his to overrule at any time. None is his ruling, and where this document or the store model's register shows one it says position and not answer. The register (`fc11/undecided.json`) carries each with that sentence. They are: a compaction takes every covered failing occurrence, a spool run being its own session (`session-selection`); an authored record's session is its `source.run` (`authored-session`); a protected record is left in place at compaction (`protected-compaction`); each compacting or moving act writes its own interpretation, dated at the act and naming what it wrote, and that date is the boundary a later reading uses for a release cure (`compaction-evidence-identity`, `read-back`); an old-form declaration is refused and its units read `unrecorded`, as the code does (`old-declaration`); a summary's class comes from a device declaration and with none nothing is sent (`summary-class`); the store learns of a fulfilment from the flow log (`fulfilment-evidence`); the nine details of the two acts scripted in section 7 (`closure-marker`, `closure-admission`, `closure-note`, `unknown-author`, `closing-retention`, `fulfilled-age-origin`, `fulfilled-resolution`, `fulfilled-flow-reference`, `released-record-status`); and that FB-2's probe is not added to this habit's checks (section 15). Two questions have no position and stay open: `condition-instance`, and `linked-neighbor` by his own pick.
 
 The first draft carried a "Resolved" list. Its answers were the integrator's, not the steward's:
 the first draft's author records that the steward typed "resolve those answers and get back with

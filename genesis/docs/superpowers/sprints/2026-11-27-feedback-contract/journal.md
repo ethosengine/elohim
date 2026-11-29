@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:91741c89f3144a73 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:f746faedb3664627 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e1142dd30a92768e | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:0fb849ef821766b9 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1293,3 +1293,37 @@ shown in this lane, and neither was run here until the integrator's checks named
 The mark is about the command reading records in a fixture store. It is not the steward's
 acceptance, and nobody has run the command on a real store for this station. The habit's own
 line for it is cut later, with the other habit commits that are held.
+
+### 2026-11-29, the open list is the designer's, and two ruled acts are scripted as lives
+
+The steward was shown what was still open (whether the tests of the device's reading join the
+habit's checks, three small corrections, the design of the closing record and of fulfilment
+with the questions that were the designer's to bring him, and the station that waits on brit)
+and answered: "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done". So those are decided by the designer, as working positions he may overrule, and recorded as
+positions and never as his rulings. The integrator at first held that a habit's checks were
+still his to promise and withdrew that when told the item was on the list he had answered.
+
+An agent weighed the ten questions against the code and the spec, and a second, read-only,
+surveyed the two acts he had ruled and nobody had designed. The survey found that neither needs
+a new record kind, which matters because an older epr cannot read a store that holds one: the
+closing record is an interpretation the store already accepts, and a fulfilment is a flow event
+that names the commitment. It also found nine details that nothing fixed. The designer took a
+position on each and on the earlier ones (lifecycle spec, section 16, item 16).
+
+The lives came first. Fourteen were written into the store's model by Codex, to a brief that
+forbade choosing an outcome: every step rests on the store's code, the steward's ruling or a
+registered position, and none is undecided. The leg stopped twice before writing anything, both
+times rightly: the brief named input files in a place its checkout does not have, and then it
+had misdescribed two of the model's own tools. The model's test puts every life into the
+fixture the Rust store test reads, so that generated file changed too.
+
+Positions that deserve saying in plain words. A kept record that names no participant can never
+be closed under the rulings; that is the consequence his earlier pick named, and it stays. The
+closing record checks a reported name and authenticates nobody. The tests of the device's
+reading are not added to the habit's checks, because they check the judge and not what this
+habit promises. And the judge does not yet know a closed or released record: these lives say
+what the store holds, and their readings are the unchanged judge's.
+
+Not built: anything in the store, any command, the judge's part. One question stays open with
+no position (how one instance of a condition cure is told from the next), and one by the
+steward's own pick.
