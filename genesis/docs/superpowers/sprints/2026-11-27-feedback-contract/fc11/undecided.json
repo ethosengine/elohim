@@ -69,7 +69,18 @@
       }
     ],
     "whoDecides": "steward",
-    "note": "A new retention policy is the steward’s decision 1."
+    "note": "A new retention policy is the steward’s decision 1.",
+    "ruling": {
+      "by": "steward",
+      "on": "2026-11-29",
+      "option": null,
+      "pick": "Leave open unless 10 is 'Yes' (Recommended)",
+      "offered": [
+        "Leave open unless 10 is 'Yes' (Recommended)",
+        "Whole group remains",
+        "Split the group"
+      ]
+    }
   },
   {
     "id": "read-back",
@@ -185,7 +196,18 @@
       }
     ],
     "whoDecides": "steward",
-    "note": "Releasing commitment protection is a retention policy decision."
+    "note": "Releasing commitment protection is a retention policy decision.",
+    "ruling": {
+      "by": "steward",
+      "on": "2026-11-29",
+      "option": "resolved",
+      "pick": "Reclaimable after its age (Recommended)",
+      "offered": [
+        "Reclaimable after its age (Recommended)",
+        "Protected for good",
+        "Replace the tie"
+      ]
+    }
   },
   {
     "id": "kept-closure",
@@ -208,7 +230,18 @@
       }
     ],
     "whoDecides": "steward",
-    "note": "Decision 10’s third ask belongs to the steward."
+    "note": "Decision 10’s third ask belongs to the steward.",
+    "ruling": {
+      "by": "steward",
+      "on": "2026-11-29",
+      "option": "author-close",
+      "pick": "An authored closing record (Recommended)",
+      "offered": [
+        "An authored closing record (Recommended)",
+        "Author releases the evidence",
+        "No release"
+      ]
+    }
   },
   {
     "id": "protected-compaction",

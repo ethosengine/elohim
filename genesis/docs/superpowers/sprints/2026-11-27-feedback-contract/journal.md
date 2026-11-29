@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:f1e542f97205b2d1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:6b03cbb7ac931566 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:ee389a90d9dbb231 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:f31a118dcdd9ccfc | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1117,3 +1117,58 @@ with one limit: the Rust run was the author's. The same gate line that marks FB-
 three of its five live legs being this station's. The mark says that Rust's `facts` equals the
 model's on stock the model produced. It does not say that real records become that stock, which
 is FB-2c's to show, and it is not the steward's acceptance.
+
+### 2026-11-29, eight answers from the steward, and counts taken out
+
+Two dialogs were put to the steward after the integrator's reader had read station FB-2c, each
+question with its options and what each would mean. He answered each by a pick. They are
+recorded as picked, in the lifecycle spec's section 16 (items 13 to 15) and, for the store's
+three questions, in the store model's register. The options' words are from the designing
+session's own record of the dialogs, as before; that record is not in this repository.
+
+His to make, about the store. Whether the machine may close a claim that still holds a kept
+record without that record's author: "No, kept records hold it (Recommended)"; also offered
+were "Yes, machine may close around them", "Narrower rule: I want a brief" and "Leave it
+unruled for now". How the author of a kept record closes a claim only kept records hold: "An
+authored closing record (Recommended)"; also offered were "Author releases the evidence" and
+"No release". What fulfilment does to a commitment's protection: "Reclaimable after its age
+(Recommended)"; also offered were "Protected for good" and "Replace the tie". Whether, if the
+machine could close around kept records, compaction may replace a tied record's neighbours:
+"Leave open unless 10 is 'Yes' (Recommended)"; also offered were "Whole group remains" and
+"Split the group". So that last question is not ruled. It stays open, by his pick.
+
+His to leave or change. Which outcomes count against a claim: "As built (Recommended)"; also
+offered were "Only 'failed' counts" and "Everything but 'passed' counts". Whether to rule on
+the FB-2 plan's engineering rules: "Leave them as engineering (Recommended)"; the other option
+was "I want a brief first". That leaves them the author's and is not a ruling on them.
+
+What these picks do not do. They answer the questions as put. They are not his acceptance of
+the judge, the store's model, its lives or any station. And two of them name things nobody has
+designed: an authored closing record, and a retention policy that reads fulfilment. The store
+model keeps both acts stopping at their question, now marked with his pick, until lives script
+them; the judge's switch for decision 10 stays as it was and is his ruling now. One line of
+code still says "not yet ruled" (the comment on that switch in `judge.rs`); it changes with the
+next change to that crate, since this batch touches no Rust.
+
+About his store. He was asked what to do about figures taken from this device's feedback
+store, and picked three things. The counts an earlier survey had put into the lifecycle spec's
+section 3, and that the stations plan, two of the spec's later sentences and two lines of the
+habit's ledger repeated, are taken out; the shape they showed is kept, since the design rests
+on the shape. Another design, `2026-11-27-one-loop-for-every-producer-design.md`, repeats one
+of them in a table and is not this lane's document; it is named here so that its author can
+decide. The designing session's local notes on this device are scrubbed of the figures passed
+to it this day. And the read itself is recorded, in the words of the session whose reader made
+it:
+
+On 2026-11-29, while reviewing station FB-2c, the integrating session's reviewing agent read
+this device's feedback store, read-only, without the steward having asked: it counted records
+by outcome and by producer, counted how many subjects were valid claim ids by producer and
+outcome, looked at the provenance flag by outcome, and looked at the commonest subjects that
+are not claim ids, by producer. The integrating session passed some of those counts to the
+feedback lane, which wrote them into a draft of this journal and of the FB-2 plan; they were
+removed before anything landed. No figure from that read is in this repository. The steward
+was told the same day, and this sentence is here on his word.
+
+The local branch that still holds the withdrawn drafts is deleted once FB-2c is on dev, which
+is what he picked; the other superseded branches stay until the sprint closes, as he picked
+before.

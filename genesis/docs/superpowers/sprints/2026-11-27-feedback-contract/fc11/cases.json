@@ -205,7 +205,7 @@
     "kind": "a",
     "spec": {
       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-      "quote": "1. Chain: a problem is closed. Between \"an occurrence is captured automatically\" and \"an experienced recovery can be linked to it\". Missing node: capture stamps the participant the act was for. Under it lies a second missing node, found when the first slice was built (2026-11-27): a read that answers \"for whom does this act, and under what authority\" from a file, without the session store's lock. The session envelope names a steward and no participant, and its one lookup takes a lock that can wait five seconds, while brit allows the recorder two. The same read serves a service that runs unattended under a steward's grant (the carrier being designed on ethosengine): a session resolves through its envelope, a carrier through its grant. Capture treats an unresolved answer as no participant and still stores the record. Probe: a failing brit command in an attributed session, followed by a passing one in a later session, yields a recovery link. Present state: 1,764 of 1,772 occurrences on shem have no participant; the first slice leaves that as it is."
+      "quote": "1. Chain: a problem is closed. Between \"an occurrence is captured automatically\" and \"an experienced recovery can be linked to it\". Missing node: capture stamps the participant the act was for. Under it lies a second missing node, found when the first slice was built (2026-11-27): a read that answers \"for whom does this act, and under what authority\" from a file, without the session store's lock. The session envelope names a steward and no participant, and its one lookup takes a lock that can wait five seconds, while brit allows the recorder two. The same read serves a service that runs unattended under a steward's grant (the carrier being designed on ethosengine): a session resolves through its envelope, a carrier through its grant. Capture treats an unresolved answer as no participant and still stores the record. Probe: a failing brit command in an attributed session, followed by a passing one in a later session, yields a recovery link. Present state: almost no occurrence on the surveyed device names a participant; the first slice leaves that as it is."
     },
     "surveyWords": "“no participant and still stores the record”",
     "lives": [
@@ -229,7 +229,7 @@
     "kind": "a",
     "spec": {
       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-      "quote": "4. Chain: one session is one run. Between \"a tool reports a claim\" and \"the store counts sessions\". Missing node: the session key passed as the invocation. Probe: twenty brit commands in one session leave one record per claim. Present state: 1,771 runs for 1,772 occurrences."
+      "quote": "4. Chain: one session is one run. Between \"a tool reports a claim\" and \"the store counts sessions\". Missing node: the session key passed as the invocation. Probe: twenty brit commands in one session leave one record per claim. Present state: nearly every occurrence is its own run."
     },
     "surveyWords": "“twenty brit commands…one record per claim”",
     "undecided": [
