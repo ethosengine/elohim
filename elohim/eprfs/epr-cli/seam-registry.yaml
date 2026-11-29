@@ -30,8 +30,8 @@ decisionPoints:
     status: partial
     justification: "Planned answer, not pinned by any test until FB-2c is built: The device's private store and local files; no network call in the command (FB-2c)"
   - id: C1
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2b is built: A producer's cure entry yields cure-available and not retired; only the device's own later observations and the retire command close a claim (lives, FB-2b)"
+    status: answered
+    justification: "live_corpus_stock_facts_and_readings pins facts and readings at every generated life step, including both decision-10 postures: a producer cure alone does not retire the claim; the model supplies later observations and retire events (FB-2b)."
   - id: C2
     status: partial
     justification: "The command changes no record; nothing yet refuses an older declaration replacing a newer (the spec's own gap)."
@@ -57,8 +57,8 @@ decisionPoints:
     status: partial
     justification: "Each line carries its reading and deciding facts; no counter persists until FB-3's measure."
   - id: C9
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2b is built: A claim replaced by a new id reads superseded, not orphaned (lives)."
+    status: answered
+    justification: "live_corpus_stock_facts_and_readings pins the model's superseded fact and its reading at every life step, including supersession lives (FB-2b)."
   - id: C10
     status: partial
     justification: "Planned answer, not pinned by any test until FB-2c is built: A declaration with an unknown field is refused by its schema and named, not defaulted (FB-2c)"
@@ -83,6 +83,9 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
     testName: no_failure_and_reading_names
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_stock_facts_and_readings
     kind: integration
 - name: feedback::qualify::run
   kind: verdict-fn

@@ -139,3 +139,341 @@ pub fn summary_state(reading: Option<Reading>, facts: &Facts) -> Option<&'static
         Reading::StaleEmitter | Reading::Superseded | Reading::Unrecorded => None,
     }
 }
+
+/// A model release keeps its spelling/type for JS strict equality in R11.
+/// Precedence is separate: build metadata is ignored and numeric identifiers have
+/// no fixed-width integer limit (model compareRelease, R1–R4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    source: ReleaseSource,
+    core: Vec<String>,
+    pre: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum ReleaseSource {
+    Number(f64),
+    Text(String),
+}
+
+impl Release {
+    /// Compare model precedence, ignoring build metadata and original spelling.
+    #[must_use]
+    pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        compare_release(self, other)
+    }
+}
+
+impl<'de> Deserialize<'de> for Release {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let source = ReleaseSource::deserialize(deserializer)?;
+        let text = match &source {
+            // JS renders integers below 1e21 without an exponent. Other numbers
+            // cannot form the model's three BigInt core identifiers.
+            ReleaseSource::Number(n)
+                if n.is_finite() && *n >= 0.0 && *n < 1e21 && n.fract() == 0.0 =>
+            {
+                format!("{}.0.0", if *n == 0.0 { 0.0 } else { *n })
+            }
+            ReleaseSource::Number(_) => {
+                return Err(serde::de::Error::custom(
+                    "release number must abbreviate MAJOR.0.0",
+                ));
+            }
+            ReleaseSource::Text(text) => text.clone(),
+        };
+        let without_build = text.split('+').next().unwrap_or_default();
+        let (core, pre) = without_build
+            .split_once('-')
+            .map_or((without_build, None), |(c, p)| (c, Some(p)));
+        let core: Vec<String> = core.split('.').map(str::to_owned).collect();
+        if core.len() != 3 || core.iter().any(|s| !numeric_identifier(s)) {
+            return Err(serde::de::Error::custom(
+                "release needs three numeric core identifiers",
+            ));
+        }
+        let pre = pre.map(|p| p.split('.').map(str::to_owned).collect::<Vec<_>>());
+        if pre.as_ref().is_some_and(|parts| {
+            parts
+                .iter()
+                .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        }) {
+            return Err(serde::de::Error::custom(
+                "invalid release prerelease identifiers",
+            ));
+        }
+        Ok(Self { source, core, pre })
+    }
+}
+
+fn numeric_identifier(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+// Equivalent to comparing the model's nonnegative BigInts, without narrowing.
+fn compare_numeric(a: &str, b: &str) -> std::cmp::Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+fn compare_release(a: &Release, b: &Release) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    for (a, b) in a.core.iter().zip(&b.core) {
+        let order = compare_numeric(a, b);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    match (&a.pre, &b.pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(a), Some(b)) => {
+            for (a, b) in a.iter().zip(b) {
+                let order = match (numeric_identifier(a), numeric_identifier(b)) {
+                    (true, true) => compare_numeric(a, b),
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                    (false, false) => a.cmp(b),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            a.len().cmp(&b.len())
+        }
+    }
+}
+
+/// The entire model unit, including fields only its event handlers read.
+/// No field is omitted or flattened; unknown names at every level are errors.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Stock {
+    pub kept_report_holds_open: bool,
+    pub tick: u64,
+    pub session: u64,
+    pub emitter: Option<Release>,
+    pub head: Option<Release>,
+    pub landed: u64,
+    pub known: bool,
+    pub records: Vec<StockRecord>,
+    pub observations: Vec<StockObservation>,
+    pub aggregates: Vec<StockAggregate>,
+    pub cures: Vec<StockCondition>,
+    pub declaration: Vec<StockDeclaration>,
+    pub notes: Vec<StockNote>,
+    pub current: Option<String>,
+    pub current_at: u64,
+    pub current_session: u64,
+    pub condition: Option<String>,
+    pub holding: bool,
+    pub watch: u64,
+    pub superseded: bool,
+    pub horizon: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StockRecord {
+    pub session: u64,
+    pub kind: String,
+    pub participant: Option<String>,
+    pub at: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StockObservation {
+    pub at: u64,
+    pub session: u64,
+    pub release: Option<Release>,
+    pub participant: Option<String>,
+    pub record: Option<String>,
+    pub passed: bool,
+    pub after_head: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StockAggregate {
+    pub cure: String,
+    pub participant: Option<String>,
+    pub at: u64,
+    pub session: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StockCondition {
+    pub id: String,
+    pub kind: String,
+    pub at: u64,
+    pub compacted_at: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StockDeclaration {
+    pub id: String,
+    pub kind: String,
+    pub release: Release,
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StockNote {
+    pub cure: Option<String>,
+    pub at: u64,
+}
+
+// max_by returns the last equal maximum, matching stable sort(...).at(-1).
+fn latest_entry(stock: &Stock) -> Option<&StockDeclaration> {
+    stock
+        .declaration
+        .iter()
+        .max_by(|a, b| compare_release(&a.release, &b.release))
+}
+
+fn latest_cured<'a>(stock: &'a Stock, release: &Release) -> Option<&'a StockDeclaration> {
+    stock
+        .declaration
+        .iter()
+        .filter(|c| c.state == "cured" && compare_release(&c.release, release).is_le())
+        .max_by(|a, b| compare_release(&a.release, &b.release))
+}
+
+fn release_present(stock: &Stock) -> Option<&StockDeclaration> {
+    latest_entry(stock).filter(|entry| entry.state == "cured")
+}
+
+// R10 (D4), R12 (D5): release evidence takes priority, otherwise last holding edge.
+fn present(stock: &Stock) -> Option<&str> {
+    release_present(stock).map(|c| c.id.as_str()).or_else(|| {
+        stock
+            .holding
+            .then(|| stock.cures.iter().rev().find(|c| c.kind == "condition"))
+            .flatten()
+            .map(|c| c.id.as_str())
+    })
+}
+
+enum Recurrence<'a> {
+    Release(&'a StockDeclaration),
+    Condition {
+        observation: &'a StockObservation,
+        cure: &'a StockCondition,
+    },
+}
+
+impl Recurrence<'_> {
+    fn id(&self) -> &str {
+        match self {
+            Self::Release(c) => &c.id,
+            Self::Condition { cure, .. } => &cure.id,
+        }
+    }
+}
+
+fn recurrences(stock: &Stock) -> Vec<Recurrence<'_>> {
+    let mut result = Vec::new();
+    // R10 (D4): only when no release qualifies do compacted conditions count.
+    for observation in stock.observations.iter().filter(|o| !o.passed) {
+        if let Some(cure) = observation
+            .release
+            .as_ref()
+            .and_then(|release| latest_cured(stock, release))
+        {
+            result.push(Recurrence::Release(cure));
+        } else {
+            for cure in stock.cures.iter().filter(|c| {
+                c.kind == "condition" && c.compacted_at.is_some_and(|at| at < observation.at)
+            }) {
+                result.push(Recurrence::Condition { observation, cure });
+            }
+        }
+    }
+    // R18: withdrawals retain counter-evidence only for the current cure.
+    for entry in stock.declaration.iter().filter(|e| e.state == "withdrawn") {
+        if let Some(cure) = latest_cured(stock, &entry.release) {
+            if Some(cure.id.as_str()) == stock.current.as_deref() {
+                result.push(Recurrence::Release(cure));
+            }
+        }
+    }
+    result
+}
+
+/// Derive the model's sixteen facts, clause for clause, from held stock only.
+#[must_use]
+pub fn facts(stock: &Stock) -> Facts {
+    let failures: Vec<_> = stock.observations.iter().filter(|o| !o.passed).collect();
+    let last = failures.last();
+    let recurrence = recurrences(stock);
+    let cure = present(stock);
+    // R6: every aggregate participant needs a later-session pass and quiet watch.
+    let retire_met = !stock.aggregates.is_empty()
+        && stock.aggregates.iter().all(|a| {
+            a.participant.is_some()
+                && stock.observations.iter().any(|o| {
+                    o.passed
+                        && o.participant == a.participant
+                        && o.session > stock.current_session
+                        && stock.watch > o.at
+                        && !failures.iter().any(|f| f.at > o.at)
+                })
+        });
+    Facts {
+        failed: !failures.is_empty(),                                       // R9
+        covered_records: stock.records.iter().any(|r| r.kind == "covered"), // R1, R5, R12
+        cure_present: cure.is_some(),                                       // R4, R12, R18
+        different_cure: cure.is_some_and(|id| Some(id) != stock.current.as_deref()), // R12 (D5)
+        aggregates: !stock.aggregates.is_empty(),                           // R2, R5, R13
+        retire_met,                                                         // R6
+        note: stock.notes.iter().any(|n| n.cure == stock.current),          // R3, R14
+        recurred: !recurrence.is_empty(),                                   // R10, R18
+        cured_again: !recurrence.is_empty()
+            && recurrence.iter().all(|r| match r {
+                // R10 (D4): a later holding edge, or any present release cure.
+                Recurrence::Condition { observation, .. } => {
+                    release_present(stock).is_some()
+                        || stock
+                            .cures
+                            .iter()
+                            .any(|n| n.kind == "condition" && n.at > observation.at)
+                }
+                // R4, R10: a later cured release, never merely withdrawn.
+                Recurrence::Release(c) => stock
+                    .declaration
+                    .iter()
+                    .any(|n| n.state == "cured" && compare_release(&n.release, &c.release).is_gt()),
+            }),
+        current_cure_counted_against: recurrence
+            .iter()
+            .any(|r| Some(r.id()) == stock.current.as_deref()), // R10, R18
+        kept_record_holds: stock.kept_report_holds_open
+            && stock.records.iter().any(|r| r.kind == "kept"), // R1, R12–R14
+        pin_lag: last.is_some_and(|last| {
+            stock.head.as_ref().is_some_and(|head| {
+                last.release
+                    .as_ref()
+                    .is_some_and(|release| compare_release(release, head).is_lt())
+                    && last.after_head
+                    && last.at > stock.landed
+            })
+        }), // R11
+        // R11: JS === compares original release type/spelling, not precedence.
+        later_head: last.is_some_and(|last| {
+            stock.observations.iter().any(|o| {
+                o.release.as_ref().map(|r| &r.source) == stock.head.as_ref().map(|r| &r.source)
+                    && o.at > last.at
+            })
+        }),
+        unknown_release: !stock.known, // R15
+        horizon_no_cure: stock.known && stock.horizon && cure.is_none(), // R15
+        superseded: stock.superseded,  // R15
+    }
+}
