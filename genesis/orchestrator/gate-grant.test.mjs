@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { deviceEpr } from './device-epr.mjs';
 import {
   ADMIT_REASONS, CARRY_ADMIT_TIMEOUT_MS, UNREADABLE, admissionShadowLine, carryAdmitMode, enforcesOwn, enforcesSibling,
-  grantAdmission, refusalReason, shadowsOwn, shadowsSibling,
+  ADMIT_SHADOW_BUDGET, clearAdmitShadowBudget, grantAdmission, predatesAdmitVerdict, refusalReason, shadowAdmission,
+  shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
 
 const DID = 'did:key:z6Mksibling0001';
@@ -169,4 +170,72 @@ test('the shadow line says what on would have decided', () => {
     '[gate] orchestrator admit (shadow, own): refuse no-carrier-record');
   assert.equal(admissionShadowLine('orchestrator', { admit: 'true', reason: 'granted' }),
     '[gate] orchestrator admit (shadow): refuse admission-unreadable');
+});
+
+test('an epr that predates admit-verdict is told apart from a usage error of one that has it', () => {
+  const old = { status: 2, stdout: '', stderr: 'epr flow: invalid arguments: usage: epr flow carry verify-grant <commitment-cid> [--json] [--root DIR]\n' };
+  assert.equal(predatesAdmitVerdict(old), true);
+  assert.equal(predatesAdmitVerdict({ status: 2, stderr: 'unknown flow subcommand `carry`\n' }), true);
+  assert.equal(predatesAdmitVerdict({ status: 2, stderr: "error: unrecognized subcommand 'admit'\n" }), true);
+  assert.equal(predatesAdmitVerdict({ status: 2, stderr: 'admit-verdict needs --commit\nusage: epr flow carry admit-verdict --project P\n' }), false);
+  assert.equal(predatesAdmitVerdict({ status: 2, stderr: 'flow log unreadable\n' }), false);
+  assert.equal(predatesAdmitVerdict({ status: 1, stderr: 'usage: epr flow carry verify-grant' }), false);
+  // grantAdmission flags it, and still fails closed.
+  const result = grantAdmission({ ...ask, spawn: spawnWith(old).spawn });
+  assert.deepEqual([result.admit, result.reason, result.unavailable], [false, UNREADABLE, true]);
+  assert.equal(grantAdmission({ ...ask, spawn: spawnWith({ status: 2, stderr: 'flow log unreadable' }).spawn }).unavailable, undefined);
+});
+
+// A clock the test moves: each ask takes `step` ms.
+function clocked(step) {
+  let t = 0;
+  return { now: () => t, ask: (answer, seen) => timeout => { seen.push(timeout); t += step; return answer; } };
+}
+const refusal = { admit: false, reason: 'no-carrier-record', detail: '' };
+
+test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total, then one skipped line and no asks', () => {
+  assert.deepEqual(ADMIT_SHADOW_BUDGET, { totalMs: 2000, callMs: 1000 });
+  clearAdmitShadowBudget();
+  const lines = [];
+  const seen = [];
+  const c = clocked(1500);
+  const one = () => shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
+  assert.equal(one(), refusal);
+  assert.equal(one(), refusal);
+  assert.equal(one(), null);
+  assert.equal(one(), null);
+  assert.deepEqual(seen, [1000, 500], 'each ask is bounded by the per-call bound and what is left');
+  assert.deepEqual(lines, [
+    '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow): skipped for budget (2000 ms admit budget spent); no further admit lines\n',
+  ]);
+  clearAdmitShadowBudget();
+  const small = [];
+  const s = clocked(10);
+  shadowAdmission({ project: 'p', own: true, env: { GATE_CARRY_ADMIT_BUDGET_MS: '15', GATE_CARRY_ADMIT_CALL_MS: '50' }, write: () => {}, now: s.now, ask: s.ask(refusal, small) });
+  shadowAdmission({ project: 'p', own: true, env: { GATE_CARRY_ADMIT_BUDGET_MS: '15', GATE_CARRY_ADMIT_CALL_MS: '50' }, write: () => {}, now: s.now, ask: s.ask(refusal, small) });
+  assert.deepEqual(small, [15, 5], 'the env names override both bounds');
+  clearAdmitShadowBudget();
+});
+
+test('an epr that predates the command prints one unavailable line and asks nothing more', () => {
+  clearAdmitShadowBudget();
+  const lines = [];
+  const seen = [];
+  const c = clocked(4);
+  const old = { admit: false, reason: UNREADABLE, detail: 'exit 2', unavailable: true };
+  shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(old, seen) });
+  shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(old, seen) });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(lines, ['[gate] p admit (shadow): unavailable (epr predates admit-verdict) [4 ms]; no further admit asks\n']);
+  clearAdmitShadowBudget();
+});
+
+test('the admit shadow never throws', () => {
+  clearAdmitShadowBudget();
+  const lines = [];
+  assert.equal(shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), ask: () => { throw new Error('boom'); } }), null);
+  assert.match(lines[0], /admit \(shadow\): dropped \(boom\)/);
+  clearAdmitShadowBudget();
 });

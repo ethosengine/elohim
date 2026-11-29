@@ -23,6 +23,7 @@ import {
 import { staleSteps, walkGraph } from './graph-walker.mjs';
 import { britAffected } from './gate-oracle.mjs';
 import { stepFingerprints } from './gate-evidence.mjs';
+import { clearAdmitShadowBudget } from './gate-grant.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const GIT = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
@@ -561,6 +562,8 @@ function world(t, { help = CAPABLE_HELP, refuseFingerprint = false, rows = new M
 async function runGate(t, w, repo, mode, extraEnv = {}) {
   const { runProject } = await import('./gate-runner.mjs');
   clearGateInputsCache();
+  // Each call is one gate process: the admit shadow's per-process budget starts fresh.
+  clearAdmitShadowBudget();
   const lines = [];
   const status = runProject(gateProject, false, false, {
     root: repo, spawn: w.spawn, tap: false, write: text => lines.push(text), warn: () => {}, clock: w.clock,

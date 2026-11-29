@@ -17,10 +17,19 @@
 //   on       ENFORCED: reused only when admitted     asked, one line printed, no change
 //   on-own   ENFORCED                                ENFORCED: reused only when admitted
 //
-// Every print-only ask draws on the shared read-shadow budget; an enforced ask has its own 10 s
-// bound. `on-own` is not the default and must wait for the carrier's record writer (`epr flow carry
-// record`) on every lander and for a second-device run: until then the Rust refuses every carried
-// verdict `no-carrier-record`, so an own green from a carried run would never be reused.
+// Every print-only ask draws on its OWN budget (shadowAdmission), never the read-shadow budget the
+// read-shadow, grade and fence-scope share: GATE_CARRY_ADMIT_CALL_MS per ask (default 1000) and
+// GATE_CARRY_ADMIT_BUDGET_MS in total (default 2000), per gate process, as the recipe-key shadow's
+// budget is. A gate process normally asks once, so the total rarely matters. When it is spent, one
+// `admit (shadow): skipped for budget` line and no more asks; when the epr predates the command,
+// one `admit (shadow): unavailable (epr predates admit-verdict)` line and no more asks. Both are
+// once per gate PROCESS, not per push: the pre-push hook runs one process per project, so a push
+// may print either line once per reused project, which is accepted. Each printed line carries the
+// ask's wall time in milliseconds. An enforced ask has its own 10 s bound and no budget, and fails
+// closed on every ask. `on-own` is not the default and must wait for the carrier's record writer
+// (`epr flow carry record`) on every lander and for a second-device run: until then the Rust
+// refuses every carried verdict `no-carrier-record`, so an own green from a carried run would
+// never be reused.
 //
 // Fail closed: anything this module cannot read as a decided answer is `admission-unreadable`,
 // which refuses. It never throws.
@@ -69,6 +78,20 @@ function oneLine(value, fallback = '') {
   return line.length > 200 ? `${line.slice(0, 197)}...` : line;
 }
 
+/**
+ * Whether a refused call shows an epr older than `admit-verdict`: exit 2 with the usage error an
+ * epr that has `carry verify-grant` but no `admit-verdict` prints (its carry usage names no
+ * admit-verdict), `unknown flow subcommand \`carry\`` from one older still, or a clap-style
+ * `unrecognized subcommand`. A usage error from an epr that has the command names it, so it is not
+ * read as missing.
+ */
+export function predatesAdmitVerdict(r) {
+  if (r?.status !== 2) return false;
+  const text = `${r.stderr ?? ''}${r.stdout ?? ''}`;
+  if (/admit-verdict/.test(text)) return false;
+  return /unrecognized subcommand|unknown flow subcommand `carry`|usage: epr flow carry verify-grant/.test(text);
+}
+
 function unreadable(detail) {
   return { admit: false, reason: UNREADABLE, detail: oneLine(detail, 'unreadable'), answer: null };
 }
@@ -110,7 +133,9 @@ export function grantAdmission({
     if (r.status === null || r.status === undefined) return unreadable(r.signal ? `killed by ${r.signal}` : 'no exit status');
     if (r.status !== 0 && r.status !== 1) {
       const stderr = oneLine(r.stderr);
-      return unreadable(`exit ${r.status}${stderr ? `: ${stderr}` : ''}`);
+      const answer = unreadable(`exit ${r.status}${stderr ? `: ${stderr}` : ''}`);
+      // Still unreadable (an enforced ask fails closed); flagged so a print-only ask stops asking.
+      return predatesAdmitVerdict(r) ? { ...answer, unavailable: true } : answer;
     }
     let answer;
     try {
@@ -131,10 +156,71 @@ export function grantAdmission({
   }
 }
 
-/** The shadow's one line: what enforcing would have decided for this green (`own` labels the own path). */
-export function admissionShadowLine(project, result, { own = false } = {}) {
+/**
+ * The shadow's one line: what enforcing would have decided for this green (`own` labels the own
+ * path), and, when `ms` is given, the ask's wall time, so a landing shows what admit-verdict costs.
+ */
+export function admissionShadowLine(project, result, { own = false, ms = null } = {}) {
   const admitted = result?.admit === true;
   const reason = admitted && typeof result.reason === 'string' && result.reason ? result.reason : refusalReason(result);
   const detail = result?.detail ? ` (${oneLine(result.detail)})` : '';
-  return `[gate] ${project} admit (shadow${own ? ', own' : ''}): ${admitted ? 'admit' : 'refuse'} ${reason}${detail}`;
+  const took = Number.isFinite(ms) ? ` [${Math.max(0, Math.round(ms))} ms]` : '';
+  return `[gate] ${project} admit (shadow${own ? ', own' : ''}): ${admitted ? 'admit' : 'refuse'} ${reason}${detail}${took}`;
+}
+
+// The print-only asks' own budget, apart from the read-shadow budget, per gate process, in the
+// shape of the recipe-key shadow's (gate-recipe-key.mjs DEFAULT_BUDGET): a total and a per-call bound.
+export const ADMIT_SHADOW_BUDGET = Object.freeze({ totalMs: 2000, callMs: 1000 });
+
+function budgetMs(value, fallback) {
+  const declared = String(value ?? '').trim();
+  const n = declared ? Number(declared) : Number.NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+// What this gate process has spent and said.
+let processState = { spentMs: 0, skipped: false, unavailable: false };
+
+/** Forget this process's admit-shadow budget (tests; a gate process runs once). */
+export function clearAdmitShadowBudget() {
+  processState = { spentMs: 0, skipped: false, unavailable: false };
+}
+
+/**
+ * One print-only ask, inside the admit shadow's own per-process budget: `ask(timeoutMs)` runs
+ * grantAdmission with that bound. Prints one line (ending in the ask's wall time) and returns the
+ * answer, or prints at most one stop line per process (`skipped for budget`, `unavailable (epr
+ * predates admit-verdict)`) and returns null. Never throws. GATE_CARRY_ADMIT_BUDGET_MS (total,
+ * default 2000) and GATE_CARRY_ADMIT_CALL_MS (per ask, default 1000) set the budget.
+ */
+export function shadowAdmission({
+  project, own = false, ask, env = process.env, write = line => process.stdout.write(line), now = Date.now,
+}) {
+  const label = `[gate] ${project} admit (shadow${own ? ', own' : ''})`;
+  try {
+    const totalMs = budgetMs(env.GATE_CARRY_ADMIT_BUDGET_MS, ADMIT_SHADOW_BUDGET.totalMs);
+    const callMs = budgetMs(env.GATE_CARRY_ADMIT_CALL_MS, ADMIT_SHADOW_BUDGET.callMs);
+    if (processState.unavailable) return null;
+    if (processState.spentMs >= totalMs) {
+      if (!processState.skipped) {
+        processState.skipped = true;
+        write(`${label}: skipped for budget (${totalMs} ms admit budget spent); no further admit lines\n`);
+      }
+      return null;
+    }
+    const started = now();
+    const answer = ask(Math.max(1, Math.min(CARRY_ADMIT_TIMEOUT_MS, callMs, totalMs - processState.spentMs)));
+    const ms = Math.max(0, Math.round(now() - started));
+    processState.spentMs += ms;
+    if (answer?.unavailable) {
+      processState.unavailable = true;
+      write(`${label}: unavailable (epr predates admit-verdict) [${ms} ms]; no further admit asks\n`);
+      return answer;
+    }
+    write(`${admissionShadowLine(project, answer, { own, ms })}\n`);
+    return answer;
+  } catch (error) {
+    try { write(`${label}: dropped (${oneLine(error?.message ?? error, 'unknown')})\n`); } catch { /* never a red */ }
+    return null;
+  }
 }

@@ -25,7 +25,7 @@ import {
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
 import { landerWait } from './gate-carry-claim.mjs';
 import {
-  UNREADABLE, admissionShadowLine, carryAdmitMode, enforcesOwn, enforcesSibling, grantAdmission, refusalReason,
+  UNREADABLE, carryAdmitMode, enforcesOwn, enforcesSibling, grantAdmission, refusalReason, shadowAdmission,
   shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
 import { deviceEpr } from './device-epr.mjs';
@@ -217,7 +217,7 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
  * sibling green that every check above has already accepted, and for this workspace's own green
  * after its fresh read. `carryAdmit` is the mode the caller read once (default: read here);
  * `admitSibling(row)` and `admitOwn(row)` ask it and return `{ admit, reason, detail }` (runProject
- * passes askers that print the shadow line inside the shared shadow budget when the path is
+ * passes askers that print the shadow line inside the admit shadow's own budget when the path is
  * print-only). Which value enforces which path is the table in gate-grant.mjs: `on` and `on-own`
  * enforce the sibling path, only `on-own` the own path. An enforced path reuses only when the
  * answer admits; anything else, a throw included, runs the gate. A print-only path is asked only
@@ -837,18 +837,15 @@ function readShadowLedgerSpent(path, budgetMs, readFile = readFileSync) {
 }
 
 /**
- * One budget for the observational shadows beside or after a gate (fence-scope, read-shadow,
- * GATE_GRADE and GATE_CARRY_ADMIT's print-only asks), shared by this process and by a hook push
- * when its ledger is set. With all four off (GATE_CARRY_ADMIT at `off`, or at `on-own`, which
- * enforces both paths and prints neither) there is no budget and no ledger I/O. `on` still prints
- * the own path, so it keeps the budget.
+ * One budget for the observational shadows beside or after a gate (fence-scope, read-shadow and
+ * GATE_GRADE), shared by this process and by a hook push when its ledger is set. With all three
+ * knobs off there is no budget and no ledger I/O.
  */
 export function readShadowPushBudget(env, clock, {
   readFile = readFileSync, appendFile = appendFileSync, removeFile = rmSync,
 } = {}) {
   if (env.GATE_READ_SHADOW === 'off' && gradeMode(env) === 'off'
-      && fenceScopeMode(env) === 'off' && !shadowsSibling(carryAdmitMode(env))
-      && !shadowsOwn(carryAdmitMode(env))) return null;
+      && fenceScopeMode(env) === 'off') return null;
   const budgetMs = shadowBudgetMs(env.GATE_READ_SHADOW_BUDGET_MS);
   const hasLedger = Object.hasOwn(env, 'GATE_READ_SHADOW_LEDGER');
   const ledger = hasLedger ? String(env.GATE_READ_SHADOW_LEDGER) : null;
@@ -915,17 +912,6 @@ function dropGrade(project, error, state, write) {
     write(`[gate] ${project} grade (shadow): skipped for budget (${oneLine(error.message)})\n`);
   } else {
     write(`[gate] ${project} grade (shadow): dropped (${oneLine(error?.message || error)})\n`);
-  }
-}
-
-function dropCarryAdmit(project, error, state, write, own = false) {
-  if (state.dropped) return;
-  state.dropped = true;
-  const label = `admit (shadow${own ? ', own' : ''})`;
-  if (error instanceof ShadowBudgetExhausted) {
-    write(`[gate] ${project} ${label}: skipped for budget (${oneLine(error.message)})\n`);
-  } else {
-    write(`[gate] ${project} ${label}: dropped (${oneLine(error?.message || error)})\n`);
   }
 }
 
@@ -1819,11 +1805,12 @@ export function runProject(project, printOnly, namesOnly, {
   // path). It is asked only after every other check has accepted a green: a SIBLING green
   // (`--device`, the did `epr peer verdicts` named) or this workspace's OWN green (`--own`, after the
   // fresh read). A print-only ask (`shadow` on both paths; `on` on the own path) prints
-  // `[gate] <project> admit (shadow[, own]): admit|refuse <reason>` inside the shadow budget shared
-  // with the read-shadow, fence-scope and grade (an exhausted budget is one `skipped for budget` line
-  // and no read); its span is taken out of the gate's timed span, and the decision is unchanged. An
-  // enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own path) uses its own 10 s
-  // bound, not the shadow budget, since a decision is not a shadow: the green stands in only when the
+  // `[gate] <project> admit (shadow[, own]): admit|refuse <reason> [<ms> ms]` inside the admit
+  // shadow's OWN budget (2 s per gate process, 1 s per ask; gate-grant.mjs), never the budget the
+  // read-shadow, fence-scope and grade share (a spent budget, or an epr that predates the command, is
+  // one stop line per process and no more asks); its span is taken out of the gate's timed span, and the
+  // decision is unchanged. An enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own
+  // path) has its own 10 s bound and no budget: the green stands in only when the
   // command admits, and a refusal or an unreadable answer runs the gate with `evidence: not reused:
   // <sibling|own> green not admitted (<reason>)`. `off` asks nothing. `on-own` is not the default: it
   // waits for the carrier's record writer on every lander and a second-device run.
@@ -1833,34 +1820,19 @@ export function runProject(project, printOnly, namesOnly, {
     ...(own ? { own: true } : { device: row.device }), env, spawn: run,
   });
   const shadowAsk = own => row => {
+    // Print-only: the admit shadow's OWN budget (gate-grant.mjs shadowAdmission), never the shared
+    // read-shadow budget; its span is taken out of the gate's timed span.
     const spanStart = clock();
-    const state = { dropped: false };
-    let began = false;
-    let spentBefore = 0;
     try {
-      sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
-      sharedReadShadowBudget.check('carry-admit');
-      spentBefore = sharedReadShadowBudget.spentMs();
-      sharedReadShadowBudget.begin();
-      began = true;
-      const bounded = (command, args, options) =>
-        sharedReadShadowBudget.spawn(spawn, 'carry-admit', command, args, options);
-      const answer = askAdmission(row, bounded, own);
-      // grantAdmission swallows a bounded spawn's budget refusal as unreadable; ask the budget
-      // itself, so an overrun is said as one and no shadow verdict is printed for it.
-      sharedReadShadowBudget.check('carry-admit');
-      write(`${admissionShadowLine(project.name, answer, { own })}\n`);
-      return answer;
-    } catch (error) {
-      dropCarryAdmit(project.name, error, state, write, own);
-      return null;
+      return shadowAdmission({
+        // The runner's clock (hrtime in ns, injected by tests), read as milliseconds.
+        project: project.name, own, env, write, now: () => Number(clock()) / 1e6,
+        ask: timeout => grantAdmission({
+          root, project: project.name, closure: evidence.key, commit: row.commit,
+          ...(own ? { own: true } : { device: row.device }), env, spawn, timeout,
+        }),
+      });
     } finally {
-      if (began) {
-        try {
-          sharedReadShadowBudget.end();
-          sharedReadShadowBudget.recordSpent(sharedReadShadowBudget.spentMs() - spentBefore);
-        } catch { /* a shadow is never a red */ }
-      }
       started += clock() - spanStart;
     }
   };

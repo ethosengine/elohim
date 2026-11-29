@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { clearAdmitShadowBudget } from './gate-grant.mjs';
 import { dirname, join } from 'node:path';
 import {
   clearRecipeKeyCache, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow,
@@ -492,6 +493,8 @@ async function runFixture(t, mode, { reuse }) {
     return { status: 127, stdout: '', stderr: 'unexpected command' };
   };
   const lines = [];
+  // Each call is one gate process: the admit shadow's per-process budget starts fresh.
+  clearAdmitShadowBudget();
   const status = runProject(fixtureProject, false, false, {
     root: repo, spawn, tap: false, write: text => lines.push(text), warn: () => {}, clock: () => now,
     env: {

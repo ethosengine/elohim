@@ -443,7 +443,7 @@ test('read-shadow knob off performs no ledger I/O', () => {
   let ledgerReads = 0;
   let ledgerWrites = 0;
   const off = readShadowPushBudget({
-    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off', GATE_CARRY_ADMIT: 'off',
+    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off',
     GATE_READ_SHADOW_LEDGER: 'fixture',
   }, () => 0n, {
     readFile: () => { ledgerReads++; return ''; },
@@ -452,13 +452,6 @@ test('read-shadow knob off performs no ledger I/O', () => {
   assert.equal(off, null);
   assert.equal(ledgerReads, 0);
   assert.equal(ledgerWrites, 0);
-  // GATE_CARRY_ADMIT's print-only asks draw on the same budget: `shadow` (its default) on both
-  // paths and `on` on the own path; `on-own` enforces both and prints neither, so it keeps none.
-  const knobsOff = { GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off' };
-  assert.notEqual(readShadowPushBudget(knobsOff, () => 0n), null);
-  assert.notEqual(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'shadow' }, () => 0n), null);
-  assert.notEqual(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'on' }, () => 0n), null);
-  assert.equal(readShadowPushBudget({ ...knobsOff, GATE_CARRY_ADMIT: 'on-own' }, () => 0n), null);
 });
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -2740,10 +2733,10 @@ test('grade shadow: knob off adds no read, spawn or write', t => {
   assert.equal(off.calls.length, on.calls.length - on.gradeSpawns.length - on.calls.filter(call =>
     call.command === 'git' && (call.args[0] === 'merge-base' || (call.args[0] === 'diff' && call.args.includes('-z')) || call.args.includes('--git-common-dir'))).length,
   'every call the knob adds is accounted for: off makes none of them');
-  // With all four observational shadows off there is no budget object and no ledger I/O at all.
+  // With all three observational shadows off there is no budget object and no ledger I/O at all.
   let ledgerIo = 0;
   assert.equal(readShadowPushBudget({
-    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off', GATE_CARRY_ADMIT: 'off',
+    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off',
     GATE_READ_SHADOW_LEDGER: 'fixture',
   }, () => 0n, {
     readFile: () => { ledgerIo++; return ''; }, appendFile: () => { ledgerIo++; }, removeFile: () => { ledgerIo++; },
