@@ -339,6 +339,19 @@ fn absent_automatic_is_kept_and_automatic_true_is_covered() {
             if legacy { None } else { Some(true) }
         );
         assert_eq!(reading(dir.path()), expected);
+        // A record read as kept only because it does not say who wrote it is said on the line:
+        // it is what holds this unit open.
+        let unit = value(run(dir.path(), true, true))["units"][0].clone();
+        let said = unit["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| {
+                n.as_str().unwrap().contains(
+                    "1 occurrence(s) that did not pass do not say whether a tool or a person wrote them",
+                )
+            });
+        assert_eq!(said, legacy);
     }
 }
 
@@ -500,7 +513,12 @@ fn an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted() {
             .collect::<Vec<_>>(),
         ["fixture/mixed", "fixture/refusal"]
     );
-    assert_eq!(units[0]["notes"], json!([]));
+    // A claim that is both judged and listed says so on its own line.
+    assert_eq!(
+        units[0]["notes"],
+        json!(["1 more occurrence(s) of this claim are listed under Not judged"])
+    );
+    assert_eq!(units[1]["notes"].as_array().unwrap().len(), 1);
     let note = units[1]["notes"][0].as_str().unwrap();
     assert!(
         note.contains("bridge-declared 1, fallback-declared 1, refused 1, reported 1"),
@@ -544,7 +562,7 @@ fn an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted() {
     );
     let plain = String::from_utf8(run(dir.path(), true, false).stdout).unwrap();
     assert!(plain.contains(
-        "Records: 11 (in units 5, not judged 5, in claims where nothing failed to pass 1)"
+        "Occurrences: 11 (in units 5, not judged 5, in claims where nothing failed to pass 1)"
     ));
 }
 
@@ -638,6 +656,29 @@ fn a_line_says_when_its_reading_rests_on_a_rule_of_the_command() {
     assert!(notes[1].contains("record's own time"));
     let plain = String::from_utf8(run(dir.path(), true, false).stdout).unwrap();
     assert_eq!(plain.matches("  note: ").count(), 2);
+    // A refusal from an old emitter after the landing rests on two rules at once, the reading of
+    // the outcome and the dating, and the line carries both notes, in that order.
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    append(
+        &store,
+        with_outcome(
+            observation(CLAIM, "s", Some("fixture:0.0.0"), false, 101),
+            Outcome::Refused,
+        ),
+        false,
+    );
+    let unit = value(run(dir.path(), true, true))["units"][0].clone();
+    assert_eq!(unit["term"]["reading"], "stale-emitter");
+    let notes: Vec<&str> = unit["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].contains("refused 1"));
+    assert!(notes[1].contains("made after the head landed"));
 }
 
 #[test]

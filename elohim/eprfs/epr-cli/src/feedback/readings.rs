@@ -444,6 +444,26 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
                         .join(", ")
                 ));
             }
+            // A record that did not pass and carries no provenance is read as kept, like a
+            // person's record, whatever its outcome; under the default of decision 10 a kept
+            // record holds its unit open. The line says how many such records it rests on.
+            let unknown_origin = rows
+                .iter()
+                .filter(|(_, entry, o)| {
+                    met(o.outcome) == Met::NotPassed && entry.automatic.is_none()
+                })
+                .count();
+            if unknown_origin > 0 {
+                notes.push(format!(
+                    "{unknown_origin} occurrence(s) that did not pass do not say whether a tool or a person wrote them, and are read as kept"
+                ));
+            }
+            let set_aside: u64 = unobserved.values().sum();
+            if set_aside > 0 {
+                notes.push(format!(
+                    "{set_aside} more occurrence(s) of this claim are listed under Not judged"
+                ));
+            }
             // The dating rule decides in both directions, so it is said in both: a clock that
             // ran ahead makes a failure read as made after the landing, and one that ran behind
             // makes it read as made before.
@@ -526,7 +546,7 @@ pub(super) fn print(value: &Value) {
     let tally = &value["tally"];
     if tally["occurrences"].as_u64().is_some_and(|n| n > 0) {
         println!(
-            "Records: {} (in units {}, not judged {}, in claims where nothing failed to pass {})",
+            "Occurrences: {} (in units {}, not judged {}, in claims where nothing failed to pass {})",
             tally["occurrences"], tally["inUnits"], tally["notJudged"], tally["noUnit"]
         );
     }
