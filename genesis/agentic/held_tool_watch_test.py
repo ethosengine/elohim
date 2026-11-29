@@ -48,6 +48,27 @@ class HeldToolTestCase(unittest.TestCase):
         self.addCleanup(held_tool_env.stop)
 
 
+class CarrierRecordArgvContractTest(HeldToolTestCase):
+    def test_fixture_is_generated_by_the_watchers_real_argv_builder(self):
+        attestation = {
+            "inputsHash": "closure-a",
+            "builtAt": "2026-01-02T03:04:00Z",
+            "agentId": "agent-key",
+        }
+        cases = []
+        for name, exit_status in (("green", 0), ("red-with-attestation", 1),
+                                  ("signal-exit", -15)):
+            argv = W["_carrier_record_argv"](
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+                "0123456789abcdef0123456789abcdef01234567", exit_status,
+                "2026-01-02T03:05:00Z", attestation, None)
+            cases.append({"name": name, "argv": argv[1:]})
+        fixture = (HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/"
+                   "carrier-record-argv.json")
+        self.assertEqual(json.loads(fixture.read_text()), cases)
+        # Stopped-word and failed-attestation-read cases join at the integrator parser rebase.
+
+
 class Fixture(HeldToolTestCase):
     def setUp(self):
         super().setUp()

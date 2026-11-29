@@ -1192,25 +1192,32 @@ def _carrier_attestation(trusted_root, project, commit, runner):
         return None
 
 
-def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
-                          exited_at, stopped_reason, runner):
-    """Best-effort producer call. Its failure is information, never the gate's outcome."""
+def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
+                         exited_at, attestation, stopped):
+    """The real carrier verb argv, kept pure so both implementors can pin its contract."""
     argv = [head, "flow", "carry", "record", commitment, "--project", project,
             "--closure", closure, "--commit", commit, "--machinery", "candidate",
-            "--exit-status", str(exit_status), "--exited-at", exited_at,
-            "--runner", _carry_actor()]
-    attestation = _carrier_attestation(REPO_ROOT, project, commit, runner)
+            "--exit-status", str(exit_status), "--exited-at", exited_at]
     if attestation:
         argv.extend(["--inputs-hash", attestation["inputsHash"],
                      "--built-at", attestation["builtAt"],
                      "--agent-id", attestation["agentId"]])
+    if stopped:
+        argv.extend(["--stopped", stopped])
+    argv.extend(["--json", "--root", repo])
+    return argv
+
+
+def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
+                          exited_at, stopped_reason, runner):
+    """Best-effort producer call. Its failure is information, never the gate's outcome."""
+    attestation = _carrier_attestation(REPO_ROOT, project, commit, runner)
     try:
         stopped = _carrier_stop_kind(stopped_reason)
     except ValueError as error:
         return _one_line(error)  # an unmapped stop writes no record, never a guessed word
-    if stopped:
-        argv.extend(["--stopped", stopped])
-    argv.extend(["--json", "--root", repo])
+    argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
+                                exited_at, attestation, stopped)
     try:
         code, out, err = runner(argv, timeout=30, cwd=repo)
         result = json.loads(out) if code == 0 else None

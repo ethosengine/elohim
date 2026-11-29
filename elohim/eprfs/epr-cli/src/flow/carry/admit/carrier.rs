@@ -52,7 +52,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
 
@@ -78,6 +78,9 @@ const MACHINERY_SLOT: &str = "machinery";
 const EXEC_ROOT_COMMIT_SLOT: &str = "execRootCommit";
 const EXIT_STATUS_SLOT: &str = "exitStatus";
 const EXITED_AT_SLOT: &str = "exitedAt";
+/// Allows small scheduling and clock-read jitter while refusing an exit the writer could not yet
+/// have observed.
+const MAX_EXITED_AT_FUTURE_SKEW_SECONDS: i64 = 30;
 
 /// Whose gate machinery ran a carried gate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,14 +265,25 @@ fn event_env(event: &FlowEvent) -> Vec<&str> {
         .collect()
 }
 
-/// Append one carrier record after proving its resource is a local carry-claim Commitment.
-/// An exact replay at the same carrier exit is a no-op; a conflicting statement at that exit is
-/// refused before either statement can be silently preferred.
+/// Append one carrier record after proving its resource is the matching local carry claim.
+/// An exact replay is a no-op; any other statement on that claim is refused before either statement
+/// can be silently preferred.
 pub(crate) fn write_record_once(
     root: &Path,
     record: &CarrierRecord,
     runner: &str,
 ) -> FlowResult<bool> {
+    let now = Utc::now();
+    if record.exited_at > now + TimeDelta::seconds(MAX_EXITED_AT_FUTURE_SKEW_SECONDS) {
+        return Err(FlowError::InvalidArguments(format!(
+            "carrier record exitedAt is more than {MAX_EXITED_AT_FUTURE_SKEW_SECONDS} seconds in the future of the writer's clock"
+        )));
+    }
+    if record.built_at > record.exited_at {
+        return Err(FlowError::InvalidArguments(
+            "carrier record builtAt is later than exitedAt".into(),
+        ));
+    }
     intend::served_store_guard(root)?;
     let event = build_event(root, record, runner)?;
     let FlowRecord::Event(candidate) = &event else {
@@ -277,18 +291,49 @@ pub(crate) fn write_record_once(
     };
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
-    let is_claim = records.iter().any(|(cid, existing)| match existing {
+    let claim = records.iter().find_map(|(cid, existing)| match existing {
         FlowRecord::Commitment(commitment) if cid == &record.carry => {
-            crate::flow::carry::is_carry_claim(commitment)
+            crate::flow::carry::is_carry_claim(commitment).then_some(commitment)
         }
-        _ => false,
+        _ => None,
     });
-    if !is_claim {
+    let Some(claim) = claim else {
         return Err(FlowError::InvalidArguments(format!(
             "cannot record carried run on {}: it is not a carry-claim Commitment in the local flow log",
             record.carry
         )));
+    };
+    let slots = &claim.resource_spec.classified_as;
+    let claim_project = one_slot(slots, "project:");
+    if claim_project.as_deref() != Some(record.project.as_str()) {
+        return Err(FlowError::InvalidArguments(format!(
+            "carrier record project `{}` differs from carry claim project `{}`",
+            record.project,
+            claim_project.as_deref().unwrap_or("<missing or ambiguous>")
+        )));
     }
+    let closure_prefix = format!("closure:{}=", record.project);
+    let claim_closure = one_slot(slots, &closure_prefix);
+    if claim_closure.as_deref() != Some(record.closure.as_str()) {
+        return Err(FlowError::InvalidArguments(format!(
+            "carrier record closure `{}` differs from carry claim closure `{}` for project `{}`",
+            record.closure,
+            claim_closure.as_deref().unwrap_or("<missing or ambiguous>"),
+            record.project
+        )));
+    }
+    let claim_miss = one_slot(slots, "miss:");
+    let claim_commit = claim_miss
+        .as_deref()
+        .and_then(|miss| crate::flow::carry::miss_event_commit(&records, miss));
+    if claim_commit != Some(record.commit.as_str()) {
+        return Err(FlowError::InvalidArguments(format!(
+            "carrier record commit `{}` differs from carry claim miss-event commit `{}`",
+            record.commit,
+            claim_commit.unwrap_or("<missing or ambiguous>")
+        )));
+    }
+    let mut replay = false;
     for (_, existing) in &records {
         let FlowRecord::Event(existing) = existing else {
             continue;
@@ -296,21 +341,17 @@ pub(crate) fn write_record_once(
         if existing.resource != record.carry || !is_carrier_kind(existing) {
             continue;
         }
-        let same_exit = env_values(existing, EXITED_AT_SLOT).iter().any(|raw| {
-            DateTime::parse_from_rfc3339(raw)
-                .is_ok_and(|at| at.with_timezone(&Utc) == record.exited_at)
-        });
-        if !same_exit {
+        if event_env(existing) == event_env(candidate) {
+            replay = true;
             continue;
         }
-        if event_env(existing) == event_env(candidate) {
-            return Ok(false);
-        }
         return Err(FlowError::InvalidArguments(format!(
-            "carrier record for {} at {} already exists with different env",
-            record.carry,
-            stamp(record.exited_at)
+            "carrier record for {} already exists with different env",
+            record.carry
         )));
+    }
+    if replay {
+        return Ok(false);
     }
     store.append(event)?;
     Ok(true)

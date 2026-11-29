@@ -408,6 +408,7 @@ fn append_one(root: &Path, event: FlowEvent) -> Cid {
 }
 
 fn append_carry_claim(root: &Path) -> Cid {
+    let miss = append_one(root, miss(MISS_REF));
     SidecarFlowStore::open(root)
         .unwrap()
         .append(FlowRecord::Commitment(Commitment {
@@ -421,7 +422,7 @@ fn append_carry_claim(root: &Path) -> Cid {
                     CHANGE.into(),
                     format!("project:{PROJECT}"),
                     format!("closure:{PROJECT}={CLOSURE}"),
-                    format!("miss:{}", atom_cid(&"the miss".to_string()).unwrap()),
+                    format!("miss:{miss}"),
                 ],
             },
             in_scope_of: atom_cid(&"repo-scope".to_string()).unwrap(),
@@ -525,6 +526,7 @@ fn checks(answer: &Value) -> Vec<String> {
 struct Local {
     repo: TempDir,
     tools: TempDir,
+    key_file: PathBuf,
     did: String,
 }
 
@@ -564,7 +566,12 @@ impl Local {
         }
         let key_file = tools.path().join("config/elohim/device/ed25519.seed");
         let did = DeviceKey::load_or_generate(&key_file).unwrap().did_key();
-        Self { repo, tools, did }
+        Self {
+            repo,
+            tools,
+            key_file,
+            did,
+        }
     }
 
     fn root(&self) -> &Path {
@@ -580,7 +587,7 @@ impl Local {
                 self.tools.path().join("brit-build-ref"),
             )
             .env("COVENANT_STUB_STORE", self.tools.path().join("store"))
-            .env_remove(DEVICE_KEY_ENV)
+            .env(DEVICE_KEY_ENV, &self.key_file)
             .env("BERTH_BIN", self.tools.path().join("berth"))
             .env("XDG_CONFIG_HOME", self.tools.path().join("config"))
             .env("XDG_CACHE_HOME", self.tools.path().join("cache-home"))
@@ -920,9 +927,9 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
     let now = Utc::now();
     let grant = f.grant(now + TimeDelta::hours(1));
     let carry = append_carry_claim(f.root());
-    let built_at = "2026-11-29T10:20:30.123456Z";
-    let exited_at = "2026-11-29T10:21:31.987654Z";
-    append(f.root(), [verdict(Some(&grant), Some(built_at), None)]);
+    let built_at = rfc3339(now - TimeDelta::minutes(2));
+    let exited_at = rfc3339(now - TimeDelta::minutes(1));
+    append(f.root(), [verdict(Some(&grant), Some(&built_at), None)]);
     let root = f.root().to_string_lossy().into_owned();
     let base = vec![
         "flow".to_string(),
@@ -938,7 +945,7 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
         "--commit".into(),
         COMMIT.into(),
         "--built-at".into(),
-        built_at.into(),
+        built_at.clone(),
         "--agent-id".into(),
         "agent-key".into(),
         "--machinery".into(),
@@ -946,9 +953,7 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
         "--exit-status".into(),
         "0".into(),
         "--exited-at".into(),
-        exited_at.into(),
-        "--runner".into(),
-        "did:key:z6MkRUNNER".into(),
+        exited_at.clone(),
         "--grant".into(),
         grant.clone(),
         "--json".into(),
@@ -959,6 +964,15 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
         let mut command = f.command(&[]);
         command.args(args).output().unwrap()
     };
+
+    let missing_key = f
+        .command(&[])
+        .args(&base)
+        .env(DEVICE_KEY_ENV, f.tools.path().join("missing-device-key"))
+        .output()
+        .unwrap();
+    assert_eq!(missing_key.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing_key.stderr).contains("cannot read device key"));
 
     let first = run(&base);
     assert!(
@@ -987,6 +1001,56 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
     assert_eq!(collision.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&collision.stderr).contains("different env"));
 
+    for (flag, value, difference) in [
+        ("--project", "another-project", "project"),
+        ("--closure", "another-closure", "closure"),
+        (
+            "--commit",
+            "1123456789abcdef0123456789abcdef01234567",
+            "commit",
+        ),
+    ] {
+        let mut mismatched = base.clone();
+        let index = mismatched.iter().position(|arg| arg == flag).unwrap() + 1;
+        mismatched[index] = value.into();
+        let refused = run(&mismatched);
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains(&format!("carrier record {difference}")),
+            "{}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+
+    let mut different_run = base.clone();
+    let exit = different_run
+        .iter()
+        .position(|arg| arg == "--exited-at")
+        .unwrap()
+        + 1;
+    different_run[exit] = rfc3339(now - TimeDelta::seconds(30));
+    let refused = run(&different_run);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("different env"));
+
+    let mut future_exit = base.clone();
+    future_exit[exit] = rfc3339(Utc::now() + TimeDelta::seconds(60));
+    let refused = run(&future_exit);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("more than 30 seconds in the future"));
+
+    let mut built_after_exit = base.clone();
+    let built = built_after_exit
+        .iter()
+        .position(|arg| arg == "--built-at")
+        .unwrap()
+        + 1;
+    built_after_exit[built] = rfc3339(now);
+    let refused = run(&built_after_exit);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("builtAt is later than exitedAt"));
+
     let mut non_claim = base.clone();
     non_claim[3] = grant.clone();
     let refused = run(&non_claim);
@@ -995,6 +1059,38 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
 
     let answer = f.admit(&["--own"]);
     assert_reason(&answer, false, "candidate-machinery");
+}
+
+#[test]
+fn held_tool_watch_carrier_argv_cases_are_accepted_by_the_real_verb() {
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/carrier-record-argv.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let f = Local::new();
+        let carry = append_carry_claim(f.root()).to_string();
+        let root = f.root().to_string_lossy().into_owned();
+        let argv: Vec<String> = case["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| {
+                arg.as_str()
+                    .unwrap()
+                    .replace("@CLAIM@", &carry)
+                    .replace("@ROOT@", &root)
+            })
+            .collect();
+        let output = f.command(&[]).args(&argv).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            case["name"],
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(answer["written"], true, "{}: {answer:#}", case["name"]);
+    }
+    // Stopped-word and failed-attestation-read cases join at the integrator parser rebase.
 }
 
 #[test]
