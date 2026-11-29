@@ -7,6 +7,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The forecast budget the two `--would` timing tests set. One deadline covers the changed-file
+/// read (a `bash` + `git` child) and gate selection, so 100 ms was too small: on a loaded CI pod
+/// the changed-file read alone outran it and the forecast stopped before the gate selection these
+/// tests assert on (eprfs builds 264 and 271). 1000 ms still lies far under the 10 s that the
+/// stalled input and the slow fake gate-runner each take.
+const WOULD_TIMEOUT_MS: u64 = 1000;
+
+/// The budget as the forecast names it.
+fn would_label() -> String {
+    if WOULD_TIMEOUT_MS.is_multiple_of(1000) {
+        format!("{}s", WOULD_TIMEOUT_MS / 1000)
+    } else {
+        format!("{WOULD_TIMEOUT_MS}ms")
+    }
+}
+
 fn epr(base: &Path, args: &[&str]) -> Output {
     epr_with_env(base, args, &[])
 }
@@ -415,11 +431,18 @@ fn would_timeout_is_reported_without_changing_status_exit() {
     let forecast = epr_with_env(
         base,
         &["device", "status", "--would", "HEAD", "--target", "HEAD~1"],
-        &[("EPR_WOULD_TIMEOUT_MS", "100")],
+        &[("EPR_WOULD_TIMEOUT_MS", &WOULD_TIMEOUT_MS.to_string())],
     );
     assert_eq!(forecast.status.code(), ordinary.status.code());
-    assert!(String::from_utf8_lossy(&forecast.stdout)
-        .contains("timed out after 10s while running gate selection"));
+    let forecast_stdout = String::from_utf8_lossy(&forecast.stdout);
+    assert!(
+        forecast_stdout.contains(&format!(
+            "timed out after {} while running gate selection",
+            would_label()
+        )),
+        "forecast stdout:\n{forecast_stdout}\nforecast stderr:\n{}",
+        String::from_utf8_lossy(&forecast.stderr)
+    );
 }
 
 #[test]
@@ -456,12 +479,16 @@ fn would_input_stall_is_reported_within_deadline_without_changing_status_exit() 
         base,
         &["device", "status", "--would", "HEAD", "--target", "HEAD~1"],
         &[
-            ("EPR_WOULD_TIMEOUT_MS", "100"),
+            ("EPR_WOULD_TIMEOUT_MS", &WOULD_TIMEOUT_MS.to_string()),
             ("EPR_WOULD_STALL_INPUT", "1"),
         ],
     );
     let forecast_elapsed = started.elapsed();
     let forecast_overhead = forecast_elapsed.saturating_sub(ordinary_elapsed);
+    eprintln!(
+        "would stall: ordinary {ordinary_elapsed:?}, forecast {forecast_elapsed:?}, overhead \
+         {forecast_overhead:?} (bound 2s, budget {WOULD_TIMEOUT_MS} ms)"
+    );
     assert!(
         forecast_overhead < Duration::from_secs(2),
         "forecast added {forecast_overhead:?}: ordinary {ordinary_elapsed:?}, forecast \
@@ -475,7 +502,10 @@ fn would_input_stall_is_reported_within_deadline_without_changing_status_exit() 
         "forecast stdout:\n{forecast_stdout}\nforecast stderr:\n{forecast_stderr}"
     );
     assert!(
-        forecast_stdout.contains("timed out after 10s while running gate selection"),
+        forecast_stdout.contains(&format!(
+            "timed out after {} while running gate selection",
+            would_label()
+        )),
         "forecast stdout:\n{forecast_stdout}\nforecast stderr:\n{forecast_stderr}"
     );
 }

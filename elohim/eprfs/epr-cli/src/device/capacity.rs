@@ -154,6 +154,15 @@ fn would_budget() -> Duration {
     test_budget("EPR_WOULD_TIMEOUT_MS", WOULD_BUDGET)
 }
 
+/// A budget as the forecast says it: whole seconds when it is whole (`10s`), else milliseconds.
+fn budget_label(budget: Duration) -> String {
+    if budget.subsec_millis() == 0 {
+        format!("{}s", budget.as_secs())
+    } else {
+        format!("{}ms", budget.as_millis())
+    }
+}
+
 fn test_budget(name: &str, default: Duration) -> Duration {
     if std::env::var_os("EPR_UNDER_TEST").is_none() {
         return default;
@@ -596,7 +605,10 @@ pub(super) fn would_run(
     target: &str,
     capacity: Option<&Capacity>,
 ) -> Vec<String> {
-    let deadline = Instant::now() + would_budget();
+    // One deadline covers the changed-file read and gate selection together.
+    let budget = would_budget();
+    let deadline = Instant::now() + budget;
+    let after = budget_label(budget);
     let mut lines = vec![
         "FORECAST".into(),
         "selection only; reuse, attestation and hand-over can change what runs".into(),
@@ -617,7 +629,9 @@ pub(super) fn would_run(
             return lines;
         }
         Ok(CommandAnswer::TimedOut) => {
-            lines.push("timed out after 10s while reading the push changed-file range".into());
+            lines.push(format!(
+                "timed out after {after} while reading the push changed-file range"
+            ));
             return lines;
         }
         Ok(CommandAnswer::Done(output))
@@ -650,7 +664,9 @@ pub(super) fn would_run(
             ));
         }
         Ok(CommandAnswer::TimedOut) => {
-            lines.push("timed out after 10s while running gate selection".into());
+            lines.push(format!(
+                "timed out after {after} while running gate selection"
+            ));
         }
         Ok(CommandAnswer::Done(output)) if output.status.success() => {
             lines.push("selected gates:".into());

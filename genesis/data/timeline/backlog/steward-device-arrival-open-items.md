@@ -3454,6 +3454,15 @@ The runner-double tests `identity_retries_etxtbsy_then_succeeds`, `identity_stop
 ## Row 134, delta (2026-11-28): the cap held on the roll's Edge build
 
 The shem integrator reported that Edge build 1939, on the roll commit 6b5873989, passed `Quality Gate: Doorway` in 17 minutes. Its storage check stage ran the one-job branch (`CARGO_BUILD_JOBS=1` reached it), the elohim-storage library tests ran to 2009 passed and 0 failed, and no compile was killed. This was reported here, not read from Jenkins in this session: two searches of build 1939's log through the Jenkins tool timed out. One build is one observation: the cap kept the compile alive under this build's load, and a heavier shared BuildKit day has not been seen with it.
+
+## Row 133, delta (2026-11-29): the forecast's 100 ms test budget, proved
+
+The row read the `device_arrival` timing tests' failure "from code, neither proven". The console of `elohim-eprfs` build 271, as the integrator read it (this session did not read Jenkins), proved it: the stalled-input test's forecast printed "timed out after 10s while reading the push changed-file range". `would_run` (`epr-cli/src/device/capacity.rs`) takes one deadline for the changed-file read (a `bash genesis/orchestrator/push-changed-files.sh` child) and gate selection together; under the tests' 100 ms budget a loaded CI pod spent it all on the read, so the forecast returned before the gate selection the tests assert on. The product did what it was designed to do. The tests were red in 2 of the 8 builds 264 to 271, and each red skipped that build's publish stages.
+
+- Cure, in the tests: `would_timeout_is_reported_without_changing_status_exit` and `would_input_stall_is_reported_within_deadline_without_changing_status_exit` set a 1000 ms budget (one constant, with the reason beside it). The stalled input and the slow fake gate-runner each take 10 s, so both still outrun it. The stall test keeps its bound that the forecast adds under 2 s, and prints what it measured.
+- Product: the two forecast lines no longer say "10s" whatever budget is in force. They name the budget (`10s` by default, `1s` under the tests), and the tests build the line they expect from the value they set.
+- Not proven by this change: that 1000 ms is always enough on CI. A loaded pod that spends a whole second on the changed-file read would fail the same way, and the printed stdout would say so.
+
 ## Row 136 — a contested device can see a QUIC reset where the daemon sent "not admitted", and a test that required the code went red in CI twice (CURED in the test; no product change)
 
 Seen 2026-11-28 on `elohim-eprfs` builds 264 and 267: `a_contested_device_is_disconnected_refused_like_a_stranger_and_counted` (`eprfs-peer/tests/daemon.rs`) failed with `left: None, right: Some(1)`, and passed in builds 250 to 263, 265 and 266 and on every device run. Row 133 read the first of these as load without knowing what the helper had seen; the print added that day said it on the second: `closed_with: the connection closed with Reset, not an ApplicationClosed`.
