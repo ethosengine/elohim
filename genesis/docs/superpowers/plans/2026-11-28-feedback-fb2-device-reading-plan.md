@@ -316,10 +316,19 @@ of the root `justfile`, which re-keys the seven gate projects that read it. The 
 do not change, so no version moves (`scripts/ci/publish_eprfs.py` does not publish `epr-cli`).
 FB-2b also adds one script and one generated file to the orchestrator's suite.
 
-FB-2c costs more than the other two, and lands alone for that reason. It moves `jsonschema` from
-the test-only dependencies of `epr-cli` to its dependencies, because the command checks a
-declaration against its schema at run time; the lock file does not change, since the crate was
-already locked. The debug `epr` binary grows from 170,297,960 to 176,060,224 bytes (5.8 MB, 3.4%).
+FB-2c costs more than the other two. The command checks a declaration against its schema at run
+time, so `epr-cli` links `jsonschema`, which until then only its tests used. It links it as an
+optional dependency behind a feature, `feedback-readings`, that is on by default: the `epr`
+binary has the command, and a build without the feature refuses `triage --readings` in one
+sentence. The reason for the feature is outside this crate. cargo-bridge and jenkins-bridge
+depend on `epr-cli` by path, with default features off, and each keeps its own lock file; a
+plain dependency of `epr-cli` would have had to enter both locks, and any change under
+`bridges/` selects an Edge build and its deploy step (`elohim/holochain/build-manifest.json`
+lists `bridges/**` for the storage build). The first cut of this station made the dependency a
+plain one, checked only the eprfs workspace's lock, and was caught at the landing's assembly;
+the journal tells it. With the feature, none of the three lock files changes. The debug `epr`
+binary grows from 170,297,960 to 176,060,224 bytes (5.8 MB, 3.4%), measured before the feature
+was added.
 The command embeds the declaration schema from `elohim/sdk/schemas/v1/manifest/`, so two gate
 projects whose key covers `epr-cli` (cargo-bridge and jenkins-bridge) each gain that one read and
 their pinned read sets move. And it adds a fifth target to the root `justfile`'s live-corpus

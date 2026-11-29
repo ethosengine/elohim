@@ -1182,3 +1182,33 @@ without its plan. It also found that section 3 said counts were taken out while 
 still give counts. Those are of other things, rows in ledger files this repository tracks and
 sprint reports the acceptance suite left on the device, and section 3 now says which counts
 went and which stay. Whether those others should go too was not asked of the steward.
+
+### 2026-11-29, a blocker at the landing's assembly: two lock files this lane never looked at
+
+FB-2c was closed by its reader and handed over for landing when the integrator's `just dev
+prep`, run on the assembled tree, refused it: the lock files of cargo-bridge and jenkins-bridge
+lagged their manifests. Both crates depend on `epr-cli` by path and keep a lock of their own.
+FB-2c had made `jsonschema` a plain dependency of `epr-cli`, and a path dependency's
+dependencies belong in the dependent's lock. This lane's hand-over had said "the lock file is
+unchanged" after checking one lock, the eprfs workspace's, and had run the publish precheck,
+which does not look at the bridges. Their gates build with `--locked` in CI, so the landing
+would have gone red there after a full run of every gate.
+
+The first cure was asked for and was wrong in a way neither session saw until it was checked:
+bring both locks up to date. It was built, with each lock gaining the same 59 packages at the
+versions the eprfs lock already holds. The fleet-roll check then refused it. The Edge
+pipeline's manifest lists every file under `bridges/` as an input of its storage build, so a
+dev tool's lock file would have rebuilt and redeployed the fleet. That commit was discarded
+before it was handed over, and the integrator has a backlog row for the width of that input.
+
+The cure that landed changes no lock. The bridges take `epr-cli` with default features off and
+never ran the command, so `jsonschema` is an optional dependency behind a feature that is on by
+default. The `epr` binary is as it was; a build without the feature refuses `triage --readings`
+in one sentence and prints none of the older triage output, and a test shows that. No gate
+builds this crate's tests without default features, so that test runs by hand only.
+
+What changes in how this lane hands work over: after any change to a crate's dependencies, run
+the whole gate preflight in the worktree, which names a lagging lock; look for crates that
+depend on the changed crate by path and keep their own lock; and ask the pipeline graph about
+every file outside the crate that the change forces. The integrator's check caught this one,
+not this lane's.
