@@ -441,7 +441,7 @@ ever trims, the flow log and the hooks' decision log.
 
 | Store | Size or rows | Declared limit |
 |---|---|---|
-| Private feedback store | 1,786 records, 5.4 MB | Yes: all five parts |
+| Private feedback store | Not given here (see the note under this table) | Yes: all five parts |
 | brit's recorder spool | New | Yes: 256 files, 1,024 bytes each |
 | The peer link's drop table | At most 32 rows | Yes: capped rows and groups |
 | The app's log ring | 100 entries | Yes, and lost on reload |
@@ -463,6 +463,8 @@ ever trims, the flow log and the hooks' decision log.
 | The peer payload store | 3.5 GB | The artifact tier has "no replication count or garbage collection" (governed-space spec) |
 | Worktrees | 233 directories; bytes not measured | None |
 | The fleet's log and metric stack | Not measured: it is not on this device | Retention not found in the repository |
+
+The private feedback store's own figures were in this table and are not given. On 2026-11-29 the steward picked "Remove counts from the spec on dev" for figures taken from that store in the feedback lifecycle spec; this document was not named in that option, and its author took the row out on the same ground, that a device's feedback records are its holder's. The other rows count things the repository tracks or the device's working files, and stay.
 
 **The deterministic floor, proposed.** A census the repository already has the pieces for: a
 policy row carries a scope path, and a native probe can walk the places stores live and count
