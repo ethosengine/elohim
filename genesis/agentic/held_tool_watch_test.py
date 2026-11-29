@@ -913,6 +913,12 @@ class CarryTest(CarryFixture):
                 argv = record["argv"]
                 self.assertEqual(argv[argv.index("--stopped") + 1], word)
                 self.assertEqual(W["_carrier_stop_kind"](reason), word)
+                # A stopped run states no attestation and does not even read one: the note at the
+                # commit may be an earlier, clean run's (latest put wins).
+                for flag in ("--inputs-hash", "--built-at", "--agent-id"):
+                    self.assertNotIn(flag, argv)
+                self.assertEqual(
+                    [c for c in self.calls if c["argv"][0].endswith("brit-build-ref")], [])
 
     def test_an_unmapped_stop_reason_writes_no_record_and_says_why(self):
         self.calls.clear()
