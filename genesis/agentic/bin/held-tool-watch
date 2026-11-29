@@ -1147,6 +1147,82 @@ def _claim_commitment(output):
     return commitment if isinstance(commitment, str) and _CID.match(commitment) else None
 
 
+def _carrier_exit_time():
+    """The carrier's post-wait clock, at the precision the record contract carries."""
+    return (datetime.datetime.now(datetime.timezone.utc)
+            .isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+
+
+def _carrier_stop_kind(reason):
+    """The closed `carry record --stopped` word for every stop this carrier produces."""
+    if reason is None:
+        return None
+    if (reason.startswith("local landing started (")
+            or reason.startswith("local cargo started (")
+            or reason.startswith("interactive gate started (")):
+        return "yield"
+    if reason in ("carry switched off", "runner parent exited"):
+        return "switch-off"
+    if reason == "carry deadline reached":
+        return "deadline"
+    if reason.startswith("gate supervision failed: "):
+        return "supervision"
+    raise ValueError(f"unknown carrier stop reason: {reason}")
+
+
+def _carrier_attestation(trusted_root, project, commit, runner):
+    """Three fields from brit's verified JSON view, or none when that whole read is unusable."""
+    binary = os.environ.get("BRIT_BUILD_REF_BIN") or shutil.which("brit-build-ref")
+    if not binary:
+        return None
+    try:
+        code, out, _ = runner(
+            [binary, "--repo", trusted_root, "build", "get", "--step", f"gate:{project}",
+             "--commit", commit], timeout=60, cwd=trusted_root)
+        node = json.loads(out) if code == 0 else None
+        values = tuple(node.get(name) for name in ("inputsHash", "builtAt", "agentId"))
+        if (not isinstance(node, dict)
+                or any(not isinstance(value, str) or not value for value in values)):
+            return None
+        built_at = datetime.datetime.fromisoformat(values[1].replace("Z", "+00:00"))
+        if built_at.tzinfo is None:
+            return None
+        return dict(zip(("inputsHash", "builtAt", "agentId"), values))
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+
+
+def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
+                          exited_at, stopped_reason, runner):
+    """Best-effort producer call. Its failure is information, never the gate's outcome."""
+    argv = [head, "flow", "carry", "record", commitment, "--project", project,
+            "--closure", closure, "--commit", commit, "--machinery", "candidate",
+            "--exit-status", str(exit_status), "--exited-at", exited_at,
+            "--runner", _carry_actor()]
+    attestation = _carrier_attestation(REPO_ROOT, project, commit, runner)
+    if attestation:
+        argv.extend(["--inputs-hash", attestation["inputsHash"],
+                     "--built-at", attestation["builtAt"],
+                     "--agent-id", attestation["agentId"]])
+    try:
+        stopped = _carrier_stop_kind(stopped_reason)
+    except ValueError as error:
+        return _one_line(error)  # an unmapped stop writes no record, never a guessed word
+    if stopped:
+        argv.extend(["--stopped", stopped])
+    argv.extend(["--json", "--root", repo])
+    try:
+        code, out, err = runner(argv, timeout=30, cwd=repo)
+        result = json.loads(out) if code == 0 else None
+        if (code == 0 and isinstance(result, dict)
+                and type(result.get("written")) is bool
+                and isinstance(result.get("event"), str)):
+            return None
+        return _one_line(err or out) or f"exit {code}"
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+        return _one_line(error)
+
+
 def _capacity_refusal(repo, pool, runner):
     ram = os.path.join(repo, "genesis", "agentic", "bin", "ram-guard")
     code, out, err = runner([ram, "status", "--brief"], timeout=30, cwd=repo)
@@ -1266,7 +1342,7 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 code = 1
             settled = code == 0 and _gate_run_closed(run_log)
-            return 1, "", _one_line(error), None, run_log, settled, False
+            return 1, "", _one_line(error), None, run_log, settled, False, None
         stopped = None
         stop_error = ""
         while proc.poll() is None and stopped is None:
@@ -1282,12 +1358,16 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
             confirmed, stop_error = _stop_carried_gate(
                 gate_live, trusted_root, run_log, stopped, runner)
             if not confirmed:
-                return 1, "", f"gate stop unconfirmed after 3 attempts: {stop_error}", stopped, run_log, False, False
+                return (1, "", f"gate stop unconfirmed after 3 attempts: {stop_error}", stopped,
+                        run_log, False, False, None)
             try:
-                proc.wait(timeout=45)
+                code = proc.wait(timeout=45)
             except subprocess.TimeoutExpired:
-                return 1, "", "gate stop was recorded but its process still runs", stopped, run_log, False, False
-        code = proc.wait()
+                return (1, "", "gate stop was recorded but its process still runs", stopped,
+                        run_log, False, False, None)
+        else:
+            code = proc.wait()
+        exited_at = _carrier_exit_time()
         outcome = "interrupted" if stopped is not None else ("passed" if code == 0 else "failed")
         try:
             close_code, _, close_err = runner(
@@ -1298,11 +1378,12 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
         settled = _gate_run_closed(run_log)
         if not settled:
             detail = _one_line(close_err) or f"exit {close_code}"
-            return code, "", f"gate-live close unconfirmed: {detail}", stopped, run_log, False, False
+            return (code, "", f"gate-live close unconfirmed: {detail}", stopped, run_log, False,
+                    False, exited_at)
         out.seek(0)
         err.seek(0)
         return (code, out.read().decode(errors="replace"), err.read().decode(errors="replace"),
-                stopped, run_log, True, _gate_verdict_recorded(run_log, project))
+                stopped, run_log, True, _gate_verdict_recorded(run_log, project), exited_at)
 
 
 def _eligible_misses(data, now):
@@ -1557,11 +1638,17 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             result = gate_runner(
                 REPO_ROOT, worktree, commit, project, gate_env, deadline, stop_reason, runner=runner)
             (code, _, err, stopped_reason, run_log, gate_settled,
-             verdict_recorded) = result
+             verdict_recorded, exited_at) = result
             if not gate_settled:
                 failure = f"gate stop/close unconfirmed: {_one_line(err)}"
                 say(carry_line(miss, f"{failure}; claim, worktree, target slot and cargo seat retained"))
                 return 1
+            if commitment and exited_at:
+                record_error = _write_carrier_record(
+                    head, repo, commitment, project, computed, commit, code, exited_at,
+                    stopped_reason, runner)
+                if record_error:
+                    say(carry_line(miss, f"carrier record write failed: {record_error}"))
             if stopped_reason:
                 failure = stopped_reason
                 say(carry_line(miss, f"yielded: {stopped_reason}; gate stopped and unrecorded claim released"))
