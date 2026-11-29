@@ -48,6 +48,37 @@ class HeldToolTestCase(unittest.TestCase):
         self.addCleanup(held_tool_env.stop)
 
 
+class CarrierRecordArgvContractTest(HeldToolTestCase):
+    def test_fixture_is_generated_by_the_watchers_real_argv_builder(self):
+        attestation = {
+            "inputsHash": "closure-a",
+            "builtAt": "2026-01-02T03:04:00Z",
+            "agentId": "agent-key",
+        }
+        cases = []
+        for name, exit_status in (("green", 0), ("red-with-attestation", 1),
+                                  ("signal-exit", -15)):
+            argv = W["_carrier_record_argv"](
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+                "0123456789abcdef0123456789abcdef01234567", exit_status,
+                "2026-01-02T03:05:00Z", attestation, None)
+            cases.append({"name": name, "argv": argv[1:]})
+        for stopped in ("yield", "switch-off", "deadline", "supervision"):
+            argv = W["_carrier_record_argv"](
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+                "0123456789abcdef0123456789abcdef01234567", -15,
+                "2026-01-02T03:05:00Z", None, stopped)
+            cases.append({"name": f"stopped-{stopped}", "argv": argv[1:]})
+        argv = W["_carrier_record_argv"](
+            "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+            "0123456789abcdef0123456789abcdef01234567", 1,
+            "2026-01-02T03:05:00Z", None, None)
+        cases.append({"name": "failed-attestation-read", "argv": argv[1:]})
+        fixture = (HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/"
+                   "carrier-record-argv.json")
+        self.assertEqual(json.loads(fixture.read_text()), cases)
+
+
 class Fixture(HeldToolTestCase):
     def setUp(self):
         super().setUp()
@@ -478,6 +509,14 @@ class CarryFixture(Fixture, NoStateDir):
         self.gate_stop = None
         self.gate_settled = True
         self.gate_verdict = True
+        self.exited_at = "2030-03-17T17:46:40.123Z"
+        self.attestation = {
+            "inputsHash": self.closure,
+            "builtAt": "2030-03-17T17:45:00.456Z",
+            "agentId": "ab" * 32,
+        }
+        self.attestation_code = 0
+        self.record_code = 0
         self.capacity = {"ram": "ok", "room": "admit", "pool": "ok"}
         self.release_failures = 0
         self.claim_replies = []
@@ -487,6 +526,7 @@ class CarryFixture(Fixture, NoStateDir):
         Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](self.now + 7 * 86400) + "\n")
         self.pool_env = mock.patch.dict(os.environ, {
             "CARGO_TARGET_POOL_ROOT": str(self.pool), "TMPDIR": str(self.tmp),
+            "BRIT_BUILD_REF_BIN": str(self.root / "brit-build-ref"),
         })
         self.pool_env.start()
         self.addCleanup(self.pool_env.stop)
@@ -558,6 +598,14 @@ class CarryFixture(Fixture, NoStateDir):
                     return self.governance_reply
                 return 0, json.dumps(self.governance), ""
             return 0, json.dumps({"key": self.computed, "line": "miss"}), ""
+        if argv[0].endswith("brit-build-ref") and argv[3:5] == ["build", "get"]:
+            return (self.attestation_code,
+                    json.dumps(self.attestation) if self.attestation is not None else "not json",
+                    "attestation unavailable" if self.attestation_code else "")
+        if argv[:4] == [str(self.head), "flow", "carry", "record"]:
+            if self.record_code:
+                return self.record_code, "", "record refused"
+            return 0, json.dumps({"written": True, "event": "bafyreirecordevent"}), ""
         if argv[:3] == [str(self.head), "flow", "intend"]:
             if "--release-carry" in argv and self.release_failures:
                 self.release_failures -= 1
@@ -599,7 +647,8 @@ class CarryFixture(Fixture, NoStateDir):
         run_log.write_text("".join(json.dumps(event) + "\n" for event in events))
         code = 17 if stopped else self.gate_code
         error = "stopped" if stopped else ("infra red" if self.gate_code else "")
-        return code, "", error, stopped, str(run_log), self.gate_settled, self.gate_verdict and not stopped
+        return (code, "", error, stopped, str(run_log), self.gate_settled,
+                self.gate_verdict and not stopped, self.exited_at if self.gate_settled else None)
 
     def open_live_run(self, target, session):
         runs = self.repo / ".eprfs/status/gate-live/runs"
@@ -626,6 +675,10 @@ class CarryFixture(Fixture, NoStateDir):
 
     def gates(self):
         return [c for c in self.calls if c["argv"][:2] == ["just", "gate"]]
+
+    def records(self):
+        return [c for c in self.calls if c["argv"][:4]
+                == [str(self.head), "flow", "carry", "record"]]
 
 
 class CarryTest(CarryFixture):
@@ -815,6 +868,91 @@ class CarryTest(CarryFixture):
         self.assertEqual(len(self.gates()), 1)
         self.assertIn("gate green", lines[-1])
 
+    def test_green_writes_one_candidate_record_from_the_recomputed_closure_and_exit(self):
+        self.computed = self.closure
+        code, _ = self.run_carry()
+        self.assertEqual(code, 0)
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--closure") + 1], self.computed)
+        self.assertEqual(argv[argv.index("--exit-status") + 1], "0")
+        self.assertEqual(argv[argv.index("--exited-at") + 1], self.exited_at)
+        self.assertEqual(argv[argv.index("--machinery") + 1], "candidate")
+        self.assertEqual(argv[argv.index("--inputs-hash") + 1], self.attestation["inputsHash"])
+        self.assertEqual(argv[argv.index("--built-at") + 1], self.attestation["builtAt"])
+        self.assertEqual(argv[argv.index("--agent-id") + 1], self.attestation["agentId"])
+        self.assertEqual(record["cwd"], str(self.repo))
+        [read] = [call for call in self.calls if call["argv"][0].endswith("brit-build-ref")]
+        self.assertEqual(read["argv"][1:3], ["--repo", W["REPO_ROOT"]])
+        self.assertEqual(read["cwd"], W["REPO_ROOT"])
+
+    def test_red_with_or_without_a_verdict_writes_before_any_claim_release(self):
+        for verdict in (True, False):
+            with self.subTest(verdict=verdict):
+                self.calls.clear()
+                self.gate_code = 7
+                self.gate_verdict = verdict
+                code, _ = self.run_carry()
+                self.assertEqual(code, 1)
+                [record] = self.records()
+                self.assertEqual(record["argv"][record["argv"].index("--exit-status") + 1], "7")
+                if verdict:
+                    self.assertEqual(self.releases(), [])
+                else:
+                    [release] = self.releases()
+                    self.assertLess(self.calls.index(record), self.calls.index(release))
+
+    def test_each_carrier_stop_reason_maps_to_one_closed_stopped_word_on_the_record(self):
+        cases = [
+            ("local landing started (local-lander)", "yield"),
+            ("local cargo started (interactive-builder)", "yield"),
+            ("interactive gate started (interactive-agent)", "yield"),
+            ("carry switched off", "switch-off"),
+            ("runner parent exited", "switch-off"),
+            ("carry deadline reached", "deadline"),
+            ("gate supervision failed: berth who failed", "supervision"),
+        ]
+        for reason, word in cases:
+            with self.subTest(reason=reason):
+                self.calls.clear()
+                error = W["_write_carrier_record"](
+                    str(self.head), str(self.repo), self.commitment, "eprfs", self.computed,
+                    self.commit, 17, self.exited_at, reason, self.runner)
+                self.assertIsNone(error)
+                [record] = self.records()
+                argv = record["argv"]
+                self.assertEqual(argv[argv.index("--stopped") + 1], word)
+                self.assertEqual(W["_carrier_stop_kind"](reason), word)
+                # A stopped run states no attestation and does not even read one: the note at the
+                # commit may be an earlier, clean run's (latest put wins).
+                for flag in ("--inputs-hash", "--built-at", "--agent-id"):
+                    self.assertNotIn(flag, argv)
+                self.assertEqual(
+                    [c for c in self.calls if c["argv"][0].endswith("brit-build-ref")], [])
+
+    def test_an_unmapped_stop_reason_writes_no_record_and_says_why(self):
+        self.calls.clear()
+        error = W["_write_carrier_record"](
+            str(self.head), str(self.repo), self.commitment, "eprfs", self.computed,
+            self.commit, 17, self.exited_at, "a stop nobody named", self.runner)
+        self.assertIn("unknown carrier stop reason", error)
+        self.assertEqual(self.records(), [])
+
+    def test_failed_attestation_read_omits_all_three_attestation_flags(self):
+        self.attestation_code = 1
+        code, _ = self.run_carry()
+        self.assertEqual(code, 0)
+        [record] = self.records()
+        for flag in ("--inputs-hash", "--built-at", "--agent-id"):
+            self.assertNotIn(flag, record["argv"])
+
+    def test_record_write_failure_is_said_and_does_not_change_the_gate_result(self):
+        self.record_code = 9
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertTrue(any("carrier record write failed: record refused" in line for line in lines))
+        self.assertIn("gate green", lines[-1])
+
     def test_candidate_checkout_disables_hooks_lfs_and_attributes_filters(self):
         code, _ = self.run_carry()
         self.assertEqual(code, 0)
@@ -959,6 +1097,7 @@ class CarryTest(CarryFixture):
         self.assertEqual(code, 1)
         self.assertIn("claim, worktree, target slot and cargo seat retained", lines[-1])
         self.assertEqual(self.releases(), [])
+        self.assertEqual(self.records(), [])
         self.assertFalse(any("release" in c["argv"] and "cargo" in c["argv"] for c in self.calls))
         self.assertTrue((self.repo / ".worktrees" / f"carry-{self.commit[:12]}-eprfs").exists())
 
@@ -1090,11 +1229,12 @@ class CarryTest(CarryFixture):
         with mock.patch.object(globals_["subprocess"], "Popen", side_effect=popen), \
                 mock.patch.dict(globals_, {"time": clock}), \
                 mock.patch.object(globals_["os"], "killpg", side_effect=AssertionError("killpg")):
-            code, _, _, stopped, returned_log, settled, verdict = W["run_carried_gate"](
+            code, _, _, stopped, returned_log, settled, verdict, exited_at = W["run_carried_gate"](
                 W["REPO_ROOT"], self.repo, self.commit, "eprfs", {}, W["time"].monotonic() + 10,
                 lambda: "carry switched off", runner=runner)
         self.assertEqual((code, stopped, returned_log, settled, verdict),
                          (17, "carry switched off", str(run_log), True, False))
+        self.assertRegex(exited_at, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
         [stop] = stop_calls
         self.assertIn("--now", stop)
         self.assertEqual(stop[stop.index("--run") + 1], str(run_log))
