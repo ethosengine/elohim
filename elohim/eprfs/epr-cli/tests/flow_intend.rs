@@ -168,7 +168,9 @@ fn env<'a>(event: &'a FlowEvent, key: &str) -> Option<&'a str> {
 fn landing_allow() -> CrossingAllowList {
     CrossingAllowList::new([(
         "dev-landing@1",
-        ["intent", "landed", "withdraw", "dismiss", "misses", "carry"],
+        [
+            "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant", "carried",
+        ],
     )])
 }
 
