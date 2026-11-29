@@ -925,15 +925,22 @@ on the steward's answers to the plan's two questions. Nothing on a device calls 
 ### 2026-11-29, four answers from the steward: three rules stand, and FB-2c may be built
 
 Four questions were put to the steward in one dialog, each with its options and what each
-would mean, and he answered each by a pick. They are recorded as picked.
+would mean, and he answered each by a pick. They are recorded as picked. The labels and the
+descriptions of the options quoted here and in the FB-2 plan are from the designing session's
+own record of that dialog (session `3d494616-084c-40cc-8b6a-5e04ae473ca6` on the device shem,
+the questions put at 2026-11-29T00:11:54Z). That record is the session's private transcript on
+the device. It is not in this repository, so a reader of the repository can check the picks
+against each other across these documents, and cannot check them against the dialog.
 
 The three rules the designing session had decided as the spec's author (a second compaction of
 a claim appends its own count; a stored count is never rewritten when its claim moves to a later
 fix; an address in a feedback record carries its kind in front): he picked "Let all three stand
 (Recommended)". The other options were "Leave them unruled for now" and "I want a brief first".
 The spec's section 16 now has an item for what he has ruled, and the three passages point to it;
-the 26 steps of the store's lives that carried the mark of an unruled rule have lost it, and
-nothing else about them changed. That pick is his ruling on the rules. It is not his acceptance
+the 26 steps of the store's lives that carried the mark of an unruled rule have lost it. One
+other thing about those steps changed with it: where a step cites the spec sentence that was
+reworded to say the rule is ruled, the step's quote follows the new wording. What each step
+holds and reads did not change. That pick is his ruling on the rules. It is not his acceptance
 of the store's model or of station FC-11, and the stations plan says so.
 
 A record that does not say whether a tool captured it or a person wrote it: he picked "Kept
