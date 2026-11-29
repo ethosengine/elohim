@@ -165,4 +165,4 @@ const summaryState = (reading, f) => {
   return state && typeof state === 'object' ? (f.note ? state.then : state.untilNoteWritten) : state;
 }; // R17: unknown emitters send nothing; retired sends cured until the current cure's note exists.
 
-export { KEPT_REPORT_HOLDS_A_CLAIM_OPEN, summaryState };
+export { KEPT_REPORT_HOLDS_A_CLAIM_OPEN, summaryState, compareRelease };
