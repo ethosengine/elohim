@@ -433,7 +433,15 @@ fn append_one(root: &Path, event: FlowEvent) -> Cid {
 }
 
 fn append_carry_claim(root: &Path) -> Cid {
+    append_carry_claim_named(root, "the landing intent")
+}
+
+fn append_carry_claim_named(root: &Path, intent: &str) -> Cid {
     let miss = append_one(root, miss(MISS_REF));
+    append_carry_claim_for_miss(root, intent, miss)
+}
+
+fn append_carry_claim_for_miss(root: &Path, intent: &str, miss: Cid) -> Cid {
     SidecarFlowStore::open(root)
         .unwrap()
         .append(FlowRecord::Commitment(Commitment {
@@ -454,7 +462,7 @@ fn append_carry_claim(root: &Path) -> Cid {
             valid_from: Some("2026-11-29T10:00:00Z".into()),
             valid_until: Some("2026-11-29T12:00:00Z".into()),
             state: CommitmentState::Active,
-            satisfies: vec![atom_cid(&"the landing intent".to_string()).unwrap()],
+            satisfies: vec![atom_cid(&intent.to_string()).unwrap()],
             bound: None,
         }))
         .unwrap()
@@ -766,6 +774,64 @@ impl Local {
     }
 }
 
+fn write_carrier_record(
+    fixture: &Local,
+    carry: &Cid,
+    grant: &str,
+    built_at: Option<&str>,
+    exit_status: i32,
+    stopped: Option<&str>,
+    exited_at: &str,
+) -> Value {
+    let root = fixture.root().to_string_lossy().into_owned();
+    let mut args = vec![
+        "flow".to_string(),
+        "carry".into(),
+        "record".into(),
+        carry.to_string(),
+        "--project".into(),
+        PROJECT.into(),
+        "--closure".into(),
+        CLOSURE.into(),
+        "--commit".into(),
+        COMMIT.into(),
+        "--machinery".into(),
+        "exec-root".into(),
+        "--exec-root-commit".into(),
+        "1123456789abcdef0123456789abcdef01234567".into(),
+        "--exit-status".into(),
+        exit_status.to_string(),
+        "--exited-at".into(),
+        exited_at.into(),
+        "--grant".into(),
+        grant.into(),
+    ];
+    if let Some(built_at) = built_at {
+        args.extend([
+            "--inputs-hash".into(),
+            CLOSURE.into(),
+            "--built-at".into(),
+            built_at.into(),
+            "--agent-id".into(),
+            "agent-key".into(),
+        ]);
+    }
+    if let Some(stopped) = stopped {
+        args.extend(["--stopped".into(), stopped.into()]);
+    }
+    args.extend(["--json".into(), "--root".into(), root]);
+    let output = fixture.command(&[]).args(&args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["written"], true, "{answer:#}");
+    answer
+}
+
 // ---------------------------------------------------------------------------------------------
 // the household fixture: the lander reads what it folded from the runner
 // ---------------------------------------------------------------------------------------------
@@ -992,6 +1058,25 @@ fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
         command.args(args).output().unwrap()
     };
 
+    let mut missing_attestation = base.clone();
+    for flag in ["--agent-id", "--built-at", "--inputs-hash"] {
+        let index = missing_attestation
+            .iter()
+            .position(|arg| arg == flag)
+            .unwrap();
+        missing_attestation.drain(index..=index + 1);
+    }
+    let refused = run(&missing_attestation);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("needs --inputs-hash"));
+
+    let mut unknown_stop = base.clone();
+    unknown_stop.extend(["--stopped".into(), "tired".into()]);
+    let refused = run(&unknown_stop);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr)
+        .contains("--stopped needs yield|switch-off|deadline|supervision"));
+
     let missing_key = f
         .command(&[])
         .args(&base)
@@ -1117,7 +1202,48 @@ fn held_tool_watch_carrier_argv_cases_are_accepted_by_the_real_verb() {
         let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(answer["written"], true, "{}: {answer:#}", case["name"]);
     }
-    // Stopped-word and failed-attestation-read cases join at the integrator parser rebase.
+}
+
+#[test]
+fn carrier_record_verb_pairs_stopped_and_clean_runs_before_admission() {
+    {
+        let f = Local::new();
+        let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+        let miss = append_one(f.root(), miss(MISS_REF));
+        let stopped_claim = append_carry_claim_for_miss(f.root(), "stopped landing intent", miss);
+        let clean_claim = append_carry_claim_for_miss(f.root(), "clean landing intent", miss);
+        let observed = Utc::now();
+        let at = rfc3339(observed);
+        append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+
+        write_carrier_record(&f, &stopped_claim, &grant, None, -15, Some("yield"), &at);
+        write_carrier_record(&f, &clean_claim, &grant, Some(&at), 0, None, &at);
+
+        let answer = f.admit(&["--own"]);
+        assert_reason(&answer, true, "granted");
+    }
+
+    {
+        let f = Local::new();
+        let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+        let stopped_claim = append_carry_claim_named(f.root(), "zero-exit stopped intent");
+        let observed = Utc::now();
+        let at = rfc3339(observed);
+        append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+
+        write_carrier_record(
+            &f,
+            &stopped_claim,
+            &grant,
+            None,
+            0,
+            Some("supervision"),
+            &at,
+        );
+
+        let answer = f.admit(&["--own"]);
+        assert_reason(&answer, false, "carrier-stopped");
+    }
 }
 
 #[test]

@@ -63,10 +63,20 @@ class CarrierRecordArgvContractTest(HeldToolTestCase):
                 "0123456789abcdef0123456789abcdef01234567", exit_status,
                 "2026-01-02T03:05:00Z", attestation, None)
             cases.append({"name": name, "argv": argv[1:]})
+        for stopped in ("yield", "switch-off", "deadline", "supervision"):
+            argv = W["_carrier_record_argv"](
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+                "0123456789abcdef0123456789abcdef01234567", -15,
+                "2026-01-02T03:05:00Z", None, stopped)
+            cases.append({"name": f"stopped-{stopped}", "argv": argv[1:]})
+        argv = W["_carrier_record_argv"](
+            "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "closure-a",
+            "0123456789abcdef0123456789abcdef01234567", 1,
+            "2026-01-02T03:05:00Z", None, None)
+        cases.append({"name": "failed-attestation-read", "argv": argv[1:]})
         fixture = (HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/"
                    "carrier-record-argv.json")
         self.assertEqual(json.loads(fixture.read_text()), cases)
-        # Stopped-word and failed-attestation-read cases join at the integrator parser rebase.
 
 
 class Fixture(HeldToolTestCase):

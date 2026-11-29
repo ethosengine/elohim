@@ -680,7 +680,7 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
 }
 
 const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
-const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K --inputs-hash H --commit C --built-at T --agent-id A --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--grant G] [--json] [--root DIR]";
+const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--grant G] [--json] [--root DIR]";
 
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
 /// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
@@ -766,6 +766,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         "--exec-root-commit",
         "--exit-status",
         "--exited-at",
+        "--stopped",
         "--grant",
         "--root",
     ];
@@ -841,26 +842,54 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
             )))
         }
     };
-    let parse_time = |flag: &str| -> FlowResult<chrono::DateTime<chrono::Utc>> {
-        let raw = need(flag)?;
-        chrono::DateTime::parse_from_rfc3339(&raw)
+    let parse_time = |flag: &str, raw: &str| -> FlowResult<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::parse_from_rfc3339(raw)
             .map(|time| time.with_timezone(&chrono::Utc))
             .map_err(|_| FlowError::InvalidArguments(format!("carry record {flag} is RFC3339")))
     };
+    let exit_status = need("--exit-status")?.parse::<i32>().map_err(|_| {
+        FlowError::InvalidArguments("carry record --exit-status is an integer".into())
+    })?;
+    let stopped = take_opt(&rest, "--stopped")?
+        .map(|raw| {
+            carry::admit::carrier::Stopped::parse(&raw).ok_or_else(|| {
+                FlowError::InvalidArguments(format!(
+                    "carry record --stopped needs yield|switch-off|deadline|supervision, got `{raw}`"
+                ))
+            })
+        })
+        .transpose()?;
+    let owed = carry::admit::carrier::attestation_owed(exit_status, stopped);
+    let attested = |flag: &str| -> FlowResult<Option<String>> {
+        match take_opt(&rest, flag)? {
+            Some(value) if value.trim().is_empty() => Err(FlowError::InvalidArguments(format!(
+                "carry record needs {flag}"
+            ))),
+            None if owed => Err(FlowError::InvalidArguments(format!(
+                "carry record needs {flag}"
+            ))),
+            value => Ok(value),
+        }
+    };
+    let inputs_hash = attested("--inputs-hash")?;
+    let built_at = attested("--built-at")?
+        .map(|raw| parse_time("--built-at", &raw))
+        .transpose()?;
+    let agent_id = attested("--agent-id")?;
+    let exited_at_raw = need("--exited-at")?;
     let record = carry::admit::carrier::CarrierRecord {
         carry,
         grant,
         project: need("--project")?,
         closure: need("--closure")?,
-        inputs_hash: need("--inputs-hash")?,
+        inputs_hash,
         commit: need("--commit")?,
-        built_at: parse_time("--built-at")?,
-        agent_id: need("--agent-id")?,
+        built_at,
+        agent_id,
         machinery,
-        exit_status: need("--exit-status")?.parse::<i32>().map_err(|_| {
-            FlowError::InvalidArguments("carry record --exit-status is an integer".into())
-        })?,
-        exited_at: parse_time("--exited-at")?,
+        exit_status,
+        exited_at: parse_time("--exited-at", &exited_at_raw)?,
+        stopped,
     };
     let runner = carry::grant::current_device().map_err(FlowError::InvalidArguments)?;
     let event = carry::admit::carrier::build_event(&opts.root, &record, &runner)?;
@@ -2827,11 +2856,13 @@ fn usage() -> String {
      | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
      (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \
      coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
-     | carry record <carry-claim-commitment> --project P --closure K --inputs-hash H --commit C \
-     --built-at T --agent-id A --machinery candidate|exec-root [--exec-root-commit X] \
-     --exit-status N --exited-at T [--grant G] [--json] [--root DIR] \
+     | carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C \
+     [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] \
+     --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] \
+     [--grant G] [--json] [--root DIR] \
      (appends this device's post-exit carrier Cite once; an identical replay is a no-op and any \
-     other record on the same carry claim is refused)\n  \
+     other record on the same carry claim is refused; the three attestation flags are required \
+     only for an unstopped zero exit, and are independently optional otherwise)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
      [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
      or granted, a carried verdict's grant judged as of its carrier record's exitedAt, the record \

@@ -10,7 +10,8 @@
 //! carried verdict to the attestation's signer, which adds nothing to what code with the device
 //! user's rights can already forge.
 //!
-//! **The producer contract (nothing writes it today).** After the recipe exits, the carrier appends
+//! **The producer contract (`epr flow carry record` writes it; held-tool-watch calls that verb
+//! after every carried run it saw exit).** After the recipe exits, the carrier appends
 //! one `Cite` on the carry claim's Commitment through the landing module's one event builder, as
 //! the carry claim and the grant `Cite` are written: classified `dev-landing:carried`,
 //! `reason:carried`, `measure:dev-landing@1`, and these `env:` slots, each at most once:
@@ -130,7 +131,7 @@ pub(crate) enum Stopped {
 }
 
 impl Stopped {
-    fn parse(raw: &str) -> Option<Self> {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
         Some(match raw {
             "yield" => Self::Yield,
             "switch-off" => Self::SwitchOff,
@@ -148,6 +149,11 @@ impl Stopped {
             Self::Supervision => "supervision",
         }
     }
+}
+
+/// Whether this run owes the three fields read from its gate attestation.
+pub(crate) fn attestation_owed(exit_status: i32, stopped: Option<Stopped>) -> bool {
+    exit_status == 0 && stopped.is_none()
 }
 
 /// One well-formed carrier record.
@@ -256,7 +262,7 @@ impl CarrierRecord {
             .parse()
             .map_err(|_| "carrier record's exitStatus is an integer".to_string())?;
         // The attestation's fields are owed only by a run that exited 0 and was not stopped.
-        let owed = exit_status == 0 && stopped.is_none();
+        let owed = attestation_owed(exit_status, stopped);
         let attested = |name: &str| -> Result<Option<String>, String> {
             match at_most_once(name)? {
                 None if owed => Err(format!("carrier record names its {name}")),
@@ -388,7 +394,10 @@ pub(crate) fn write_record_once(
             "carrier record exitedAt is more than {MAX_EXITED_AT_FUTURE_SKEW_SECONDS} seconds in the future of the writer's clock"
         )));
     }
-    if record.built_at > record.exited_at {
+    if record
+        .built_at
+        .is_some_and(|built_at| built_at > record.exited_at)
+    {
         return Err(FlowError::InvalidArguments(
             "carrier record builtAt is later than exitedAt".into(),
         ));
@@ -693,13 +702,14 @@ mod tests {
             project: "eprfs".into(),
             closure: "closure-a".into(),
             commit: COMMIT.into(),
-            inputs_hash: "closure-a".into(),
-            built_at: Utc
-                .with_ymd_and_hms(2026, 11, 29, 10, 20, 30)
-                .unwrap()
-                .with_nanosecond(123_456_000)
-                .unwrap(),
-            agent_id: "agent-key".into(),
+            inputs_hash: Some("closure-a".into()),
+            built_at: Some(
+                Utc.with_ymd_and_hms(2026, 11, 29, 10, 20, 30)
+                    .unwrap()
+                    .with_nanosecond(123_456_000)
+                    .unwrap(),
+            ),
+            agent_id: Some("agent-key".into()),
             machinery,
             exit_status: 0,
             exited_at: Utc
@@ -707,6 +717,7 @@ mod tests {
                 .unwrap()
                 .with_nanosecond(987_654_000)
                 .unwrap(),
+            stopped: None,
         }
     }
 
@@ -751,35 +762,117 @@ mod tests {
     }
 
     #[test]
+    fn constructor_round_trips_every_stop_word_with_optional_attestation_and_exit() {
+        for stopped in [
+            Stopped::Yield,
+            Stopped::SwitchOff,
+            Stopped::Deadline,
+            Stopped::Supervision,
+        ] {
+            assert_eq!(Stopped::parse(stopped.word()), Some(stopped));
+            for exit_status in [0, -15] {
+                for attested in [false, true] {
+                    let mut expected =
+                        record(Machinery::ExecRoot(EXEC_ROOT.into()), Some(cid("grant")));
+                    expected.exit_status = exit_status;
+                    expected.stopped = Some(stopped);
+                    if !attested {
+                        expected.inputs_hash = None;
+                        expected.built_at = None;
+                        expected.agent_id = None;
+                    }
+                    let built = built(&expected);
+                    assert_eq!(CarrierRecord::parse(event(&built)), Ok(expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn constructor_accepts_independent_optional_attestation_fields_when_not_owed() {
+        for stopped in [None, Some(Stopped::Deadline)] {
+            for mask in 0_u8..8 {
+                let mut expected = record(Machinery::Candidate, None);
+                expected.exit_status = if stopped.is_some() { 0 } else { 1 };
+                expected.stopped = stopped;
+                if mask & 1 == 0 {
+                    expected.inputs_hash = None;
+                }
+                if mask & 2 == 0 {
+                    expected.built_at = None;
+                }
+                if mask & 4 == 0 {
+                    expected.agent_id = None;
+                }
+                let built = built(&expected);
+                assert_eq!(CarrierRecord::parse(event(&built)), Ok(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn constructor_refuses_each_missing_attestation_field_when_it_is_owed() {
+        for missing in [INPUTS_HASH_SLOT, BUILT_AT_SLOT, AGENT_ID_SLOT] {
+            let mut incomplete = record(Machinery::Candidate, None);
+            match missing {
+                INPUTS_HASH_SLOT => incomplete.inputs_hash = None,
+                BUILT_AT_SLOT => incomplete.built_at = None,
+                AGENT_ID_SLOT => incomplete.agent_id = None,
+                _ => unreachable!(),
+            }
+            let built = built(&incomplete);
+            assert_eq!(
+                CarrierRecord::parse(event(&built)),
+                Err(format!("carrier record names its {missing}"))
+            );
+        }
+    }
+
+    #[test]
     fn constructor_writes_each_environment_slot_exactly_once() {
         for machinery in [Machinery::Candidate, Machinery::ExecRoot(EXEC_ROOT.into())] {
             for grant in [None, Some(cid("grant"))] {
-                let grant_present = grant.is_some();
-                let record = record(machinery.clone(), grant);
-                let built = built(&record);
-                let event = event(&built);
-                let expected = [
-                    (GRANT_SLOT, grant_present),
-                    (PROJECT_SLOT, true),
-                    (CLOSURE_SLOT, true),
-                    (INPUTS_HASH_SLOT, true),
-                    (COMMIT_SLOT, true),
-                    (BUILT_AT_SLOT, true),
-                    (AGENT_ID_SLOT, true),
-                    (MACHINERY_SLOT, true),
-                    (
-                        EXEC_ROOT_COMMIT_SLOT,
-                        matches!(&machinery, Machinery::ExecRoot(_)),
-                    ),
-                    (EXIT_STATUS_SLOT, true),
-                    (EXITED_AT_SLOT, true),
-                ];
-                for (name, present) in expected {
-                    assert_eq!(
-                        env_values(event, name).len(),
-                        usize::from(present),
-                        "slot {name}"
-                    );
+                for stopped in [None, Some(Stopped::Supervision)] {
+                    let grant_present = grant.is_some();
+                    let mut record = record(machinery.clone(), grant);
+                    record.stopped = stopped;
+                    let built = built(&record);
+                    let event = event(&built);
+                    let expected = [
+                        (GRANT_SLOT, grant_present),
+                        (PROJECT_SLOT, true),
+                        (CLOSURE_SLOT, true),
+                        (INPUTS_HASH_SLOT, true),
+                        (COMMIT_SLOT, true),
+                        (BUILT_AT_SLOT, true),
+                        (AGENT_ID_SLOT, true),
+                        (MACHINERY_SLOT, true),
+                        (
+                            EXEC_ROOT_COMMIT_SLOT,
+                            matches!(&machinery, Machinery::ExecRoot(_)),
+                        ),
+                        (EXIT_STATUS_SLOT, true),
+                        (EXITED_AT_SLOT, true),
+                        (STOPPED_SLOT, stopped.is_some()),
+                    ];
+                    for (name, present) in expected {
+                        assert_eq!(
+                            env_values(event, name).len(),
+                            usize::from(present),
+                            "slot {name}"
+                        );
+                    }
+
+                    if stopped.is_some() {
+                        let mut duplicated = event.clone();
+                        duplicated
+                            .classified_as
+                            .push(format!("env:{STOPPED_SLOT}=yield"));
+                        assert_eq!(
+                            CarrierRecord::parse(&duplicated),
+                            Err("carrier record names one stopped".into())
+                        );
+                    }
                 }
             }
         }
@@ -811,7 +904,10 @@ mod tests {
                 format!("env:commit={}", record.commit),
                 "env:success=true".into(),
                 format!("env:grant={grant}"),
-                format!("env:agentId={}", record.agent_id),
+                format!(
+                    "env:agentId={}",
+                    record.agent_id.as_deref().unwrap_or_default()
+                ),
                 "env:observedAt=2026-11-29T10:20:30Z".into(),
             ],
         }
