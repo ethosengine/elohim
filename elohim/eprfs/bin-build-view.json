@@ -74,6 +74,7 @@
           "vendor/iroh-quinn-proto-0.13.0/Cargo.toml",
           "vendor/iroh-quinn-proto-0.13.0/src/**",
           "genesis/orchestrator/manifests/runtime/workspace-device.manifest.json",
+          "elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json",
           "genesis/orchestrator/rust-style/scan/Cargo.toml",
           "genesis/orchestrator/rust-style/scan/src/**"
         ]
