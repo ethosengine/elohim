@@ -952,3 +952,34 @@ the checks as they are". The habit's declaration is changed in its own commit, o
 What he was not asked, and is still his: the three questions about the store that are
 registered as his (`linked-neighbor`, `fulfilled-link`, `kept-closure`) with decision 10, and
 the eight the designing session is to bring him with a recommendation.
+
+### 2026-11-29, FB-2b: the facts of a unit in Rust, checked at every step
+
+`facts`, the function that turns what a device holds for a claim into the sixteen yes-or-no
+statements the judge reads, is in Rust beside `read`. A Rust test cannot run the model, so a
+generator replays the lives through the model's module and writes what the model holds, derives
+and reads at each step; the Rust rebuilds each step from that file and must agree. It agreed at
+all 1,014 steps at the first compile (the 960 steps of the lives, and 54 of the extra runs under
+both postures of decision 10). Codex (astra) wrote the port and the generator; the designing
+session read the port against the model, ran it, and put three faults in on purpose, each of
+which the tests caught at a named place.
+
+The generated file would have been 1.05 MB written whole, in the documents tree, a day after
+that tree's lives file had to be shrunk. It is 287 kB: each line holds only the unit's keys that
+changed, the facts that are true, and the reading; and rebuilding every step from it and running
+the model's own functions on the result agrees everywhere, so nothing is lost.
+
+Two checks were added on the integrating session's and its reader's advice, beyond what the
+plan asked. The model's reading for all 65,536 combinations of the sixteen facts is written
+out once and the Rust `read` must equal it at each, which pins agreement on combinations no
+case names. And the ordering of releases, which is new Rust, has a table of its own from the
+model's comparison.
+
+That table found a difference. The model's comparison checks nothing about what it is given,
+and orders eight spellings that are not releases; the Rust refuses them. The designing session
+kept the Rust strict and did not loosen it to match: the table lists the eight apart, the Rust
+test requires each to be refused, and a test shows the declaration schema refuses each as a
+release, so a valid declaration cannot carry one. That is an engineering decision recorded in
+the FB-2 plan, which the steward may overrule.
+
+Not built: FB-2c, the command, which the steward's answers of this day make claimable.

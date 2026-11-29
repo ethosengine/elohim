@@ -118,7 +118,7 @@ Verify: a new test target, `elohim/eprfs/epr-cli/tests/feedback_judge.rs`, whose
 
 - [ ] **FB-2b — the facts of a unit are one pure Rust function that agrees with the model at every step of every life** (serves private-feedback-loop)
 
-State: not built; claimable for code since the steward's pick of 2026-11-28 (above); depends on FB-2a. The model's event handlers are not ported. The model lives inside a test file today, and importing that file runs its whole suite, so the model first moves, bytes unchanged, to a module of its own (`genesis/orchestrator/reading-and-summary-model.mjs`) that the test imports; the test's table of deliberate faults then reads the module's text. A script in the orchestrator's suite imports the module, replays the lives and writes, for each step, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The file carries the 960 steps of `lives.json`, each life under its own posture, and, labelled apart, the extra runs the model's test makes of a few lives under both postures (`f-only-kept` and the lives whose names begin `a-commitment-`; the test's lines 394 to 429). The Rust test, in the same target as FB-2a's, reads the generated file.
+State: built on 2026-11-29, and not yet read against its Verify line by anyone who did not write it. `Stock` and `facts` are in `epr-cli/src/feedback/judge.rs` beside `read`; the generator is `genesis/orchestrator/reading-and-summary-stock.mjs`, and the generated file is `fc4/stock.generated.jsonl` (1,014 steps, 287 kB), with two more beside it that this station added beyond its Verify line: the model's reading for every combination of the sixteen facts, and the model's ordering of a table of release values. On the device that built it the test target's six tests pass, and three faults put in on purpose were each caught. The model's event handlers are not ported. The model lives inside a test file today, and importing that file runs its whole suite, so the model first moves, bytes unchanged, to a module of its own (`genesis/orchestrator/reading-and-summary-model.mjs`) that the test imports; the test's table of deliberate faults then reads the module's text. A script in the orchestrator's suite imports the module, replays the lives and writes, for each step, the unit the model holds, its facts and its reading, to one generated file in the sprint directory; a test in the same suite fails when that file is not what the script writes today. The file carries the 960 steps of `lives.json`, each life under its own posture, and, labelled apart, the extra runs the model's test makes of a few lives under both postures (`f-only-kept` and the lives whose names begin `a-commitment-`; the test's lines 394 to 429). The Rust test, in the same target as FB-2a's, reads the generated file.
 
 What this proves and what it does not: that Rust's `facts` equals the model's `facts` on stock the model produced. It does not prove that real records become that stock; that is FB-2c's, and only in part.
 
@@ -174,6 +174,15 @@ Taken from the designs as working postures, none of them decided here:
 - **Decision 10** (described above). The Rust judge carries
   the same named switch as the model, `true` until the steward rules, and the conformance test
   runs both values.
+- **What counts as a release.** The Rust takes as a release a whole number (the lives' short
+  form of MAJOR.0.0) or `MAJOR.MINOR.PATCH` with optional pre-release identifiers and build
+  metadata, and refuses anything else. The model's comparison does not check what it is given
+  and compares eight spellings that are not releases (`1.2.3.4`, `1.2.3-`, `0x10.0.0` and the
+  like). The difference is kept on purpose, found when the comparison was ported for FB-2b:
+  `fc4/release-order.generated.json` lists the eight, the Rust test requires each to be
+  refused, and a test in the orchestrator's suite shows the declaration schema's own pattern
+  for a release refuses each of them. Decided as engineering, like the clock rule; the steward
+  may overrule it.
 - **The ten things the model does not handle** (lifecycle spec, end of section 6). Rust does
   what the model does for each; where the model refuses an input as not modelled, the command
   reports the unit as not judged.
