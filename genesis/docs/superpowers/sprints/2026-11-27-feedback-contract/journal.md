@@ -983,3 +983,66 @@ release, so a valid declaration cannot carry one. That is an engineering decisio
 the FB-2 plan, which the steward may overrule.
 
 Not built: FB-2c, the command, which the steward's answers of this day make claimable.
+
+### 2026-11-29, FB-2c: the command that reads a device's own records
+
+`epr feedback triage --readings [--json] [--producer-view <file>]` is built
+(`epr-cli/src/feedback/readings.rs`). It reads the store through the store's own `read`, groups
+the records into units, builds for each the stock that FB-2b's `facts` reads, and prints one
+line per unit: claim, emitter, reading, and the facts that are true. Then, when there are any,
+the claims it could not judge, each with its reason, and the declarations it read, refused or
+did not find. It writes nothing.
+
+The FB-2 plan had left the mapping from a stored record to the model's observation as "designed
+in this station". It is designed now, as seven rules written into the plan's FB-2c station, and
+they are engineering decisions the steward may overrule. Two of them were corrected by the build
+before a line of the command existed. The agent that wrote the code (Codex, model gpt-6-astra)
+was told to stop wherever a rule contradicted a life, and it stopped twice.
+
+- The first cut dated a record by the life's own "made after the head" flag alone. Life
+  `mutation-b-failure-before-head` has a failure flagged that way before any head exists, and
+  the model's guard (`at > landed`) reads it as before the head that lands later. A device's
+  store has no record of where in its log a head landed, so the command takes "made after the
+  head landed" from the record's own time against the current head's landing time. The limit:
+  a record whose own time says after the landing, although the device held it before, reads
+  `stale-emitter` where the model reads `open`. In the 140 lives that guard decides a reading
+  at two steps.
+- The first cut gave an unknown emitter no release. The model's `known` event changes one flag
+  and leaves each observation its release, and with no release the model's comparison throws.
+  The lifecycle spec already says "An unknown emitter is ordered as the earliest release", so
+  an emitter the view does not list carries `0.0.0-0`. The consequence, stated in a test: a
+  failure from an unknown emitter observed after the head landed reads `stale-emitter`; before
+  it, or with no head, `unrecorded`.
+
+The integrator asked that these two limits be said where they bite and not only in the plan.
+A unit whose reading rests on either carries a note on its own line: that an emitter no view
+lists was ordered as the earliest release, or that "behind the head" rests on the record's own
+time being later than the landing.
+
+What was run, on this device, with the integrator's word for the cargo seat:
+`cargo test -p elohim-epr-cli --features elohim-epr-cli/blob-store --test feedback_readings`:
+fifteen tests passed, each of which runs the built binary; `--test feedback_judge` six, and
+`--test feedback` (the verb's existing tests) twenty; `cargo fmt --check` and the lint leg
+clean. Five deliberate faults were made in the command one at a time and undone. Four failed
+at least one test. One did not at first: counting a record made exactly at the landing as made
+after it passed every test, because the comparison was written in two places and each covered
+for the other. It is written once now (`made_after`), and that fault fails too.
+
+The twenty lives with no retire, condition, horizon or watch event (68 steps) are turned into
+records and a producer view by a helper and read through the built binary at every step.
+Sixteen are checked against the reading each step states. Four are scripted under the posture
+in which a machine's record may close a claim, which the command does not have; each is checked
+against what the model reads for the life with the same events under the default posture.
+
+What this costs, which is why the integrator lands it alone: `jsonschema` moves from the
+test-only dependencies of `epr-cli` to its dependencies (the lock file is unchanged); the debug
+binary grows from 170,297,960 to 176,060,224 bytes; the command embeds the declaration schema,
+so the pinned read sets of cargo-bridge and jenkins-bridge each gain that one file; and the
+root `justfile`'s live-corpus recipe gains a fifth target.
+
+Not shown, and said in the plan: that a real `CommitmentLink` names the record the model's
+`commit` means (the helper chooses it); that real session keys number as the model's sessions
+do; that a landing time from the bin store compares correctly with a record's time (FB-2d);
+anything about a store that has taken in another device's records. No reading here rests on a
+condition, a horizon or a watch, and no declaration is read from a release. The station's box
+is not flipped: nobody who did not write this has read it against its Verify line.
