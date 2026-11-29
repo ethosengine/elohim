@@ -224,6 +224,73 @@ async fn advance_recovery_clock(daemon: &PeerDaemon, clock: &Arc<Mutex<Instant>>
     .await;
 }
 
+/// [`advance_recovery_clock`], but waiting until a tick that STARTED after the move has completed.
+/// One more completed tick is not enough: a tick already in flight when the clock moved read the
+/// old time and still increments the count, so two moves can merge into one sweep. The second
+/// completed tick can only be one that began after the move. Kept separate because
+/// `topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live` is calibrated to the
+/// one-tick wait: with two ticks its first resubscribe lands at the move's own second, and its
+/// reading of one resubscribe after the next 599 s sees two.
+async fn advance_recovery_clock_seen(
+    daemon: &PeerDaemon,
+    clock: &Arc<Mutex<Instant>>,
+    by: Duration,
+) {
+    let before = daemon.ticks();
+    *clock.lock().expect("clock") += by;
+    eventually(
+        "the recovery clock reaches a daemon tick that started after it",
+        || daemon.ticks() >= before + 2,
+    )
+    .await;
+}
+
+/// How many `step` moves [`advance_until`] makes after the first before it gives up: 12 x 30 s
+/// covers the 90 s staleness, three sweeps and a probe, with room for two 90 s probe backoffs.
+const ADVANCE_ROUNDS: usize = 12;
+
+/// Advance the virtual clock by `first`, then by `step` at a time, up to [`ADVANCE_ROUNDS`] steps,
+/// until `done` holds, polling briefly after each move. Virtual time stops when the test stops
+/// moving it, so a fixed number of moves strands an event that missed one (a sweep merged with
+/// another, or a probe past its deadline, which schedules the next probe a backoff later): this
+/// keeps moving the clock instead. On failure it panics with `diagnose()`.
+async fn advance_until(
+    daemon: &PeerDaemon,
+    clock: &Arc<Mutex<Instant>>,
+    first: Duration,
+    step: Duration,
+    what: &str,
+    mut done: impl FnMut() -> bool,
+    diagnose: impl Fn() -> String,
+) {
+    advance_recovery_clock_seen(daemon, clock, first).await;
+    for _ in 0..ADVANCE_ROUNDS {
+        if holds_soon(&mut done).await {
+            return;
+        }
+        advance_recovery_clock_seen(daemon, clock, step).await;
+    }
+    assert!(
+        holds_soon(&mut done).await,
+        "{what} within {ADVANCE_ROUNDS} virtual steps after the first\n{}",
+        diagnose()
+    );
+}
+
+/// Whether `done` holds within a second of real time.
+async fn holds_soon(done: &mut impl FnMut() -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        if done() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mute_receiver_reachable_tier_probes_resubscribes_and_folds_probe_head() {
     let a = device("DeviceA", 1);
@@ -331,26 +398,47 @@ async fn forged_and_rolled_back_probe_heads_use_gossip_admission_and_are_counted
     let start = Instant::now();
     let clock = Arc::new(Mutex::new(start));
     let clock_for_daemon = clock.clone();
+    // The daemon's own log, so a failure says what the recovery loop did.
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured = logs.clone();
+    let mut cfg = config(
+        &a,
+        &a.did,
+        key_a,
+        &side_a,
+        &[&a, &b],
+        vec![peer.addr.clone()],
+        local(free_port()),
+    );
+    cfg.log = Arc::new(move |line| captured.lock().expect("logs").push(line.to_string()));
     let daemon = PeerDaemon::start_with_clock(
-        config(
-            &a,
-            &a.did,
-            key_a,
-            &side_a,
-            &[&a, &b],
-            vec![peer.addr.clone()],
-            local(free_port()),
-        ),
+        cfg,
         Arc::new(move || *clock_for_daemon.lock().expect("clock")),
     )
     .await
     .expect("A starts");
-    for _ in 0..4 {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(30)).await;
-    }
-    eventually("the forged probe head is counted", || {
-        side_a.table().dropped.forged == 1 && side_a.table().devices.is_empty()
-    })
+    let diagnose = || {
+        let table = side_a.table();
+        format!(
+            "ticks {}, virtual clock +{:?}\nB recovery: {:?}\ndropped: {:?}\nB head row: {:?}\n\
+             daemon log:\n{}",
+            daemon.ticks(),
+            clock.lock().expect("clock").duration_since(start),
+            daemon.recovery_status().devices.get(&b.did),
+            table.dropped,
+            table.devices.get(&b.did),
+            logs.lock().expect("logs").join("\n")
+        )
+    };
+    advance_until(
+        &daemon,
+        &clock,
+        Duration::from_secs(30),
+        Duration::from_secs(30),
+        "the forged probe head is counted",
+        || side_a.table().dropped.forged == 1 && side_a.table().devices.is_empty(),
+        diagnose,
+    )
     .await;
 
     let valid = ChannelHead::sign(
@@ -363,26 +451,39 @@ async fn forged_and_rolled_back_probe_heads_use_gossip_admission_and_are_counted
     )
     .expect("B signs");
     *peer.head.write().expect("probe head") = Some(valid);
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(90)).await;
-    eventually("the valid probe head is folded", || {
-        side_a
-            .table()
-            .devices
-            .get(&b.did)
-            .is_some_and(|head| head.seq == 5)
-    })
+    advance_until(
+        &daemon,
+        &clock,
+        Duration::from_secs(90),
+        Duration::from_secs(30),
+        "the valid probe head is folded",
+        || {
+            side_a
+                .table()
+                .devices
+                .get(&b.did)
+                .is_some_and(|head| head.seq == 5)
+        },
+        diagnose,
+    )
     .await;
 
     let rollback = ChannelHead::sign(b.did.clone(), root, 3, 3, Default::default(), &b.signer())
         .expect("B signs an older head");
     *peer.head.write().expect("probe head") = Some(rollback);
-    for by in [90, 30, 30, 30] {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(by)).await;
-    }
-    eventually("the rollback probe head is counted", || {
-        let table = side_a.table();
-        table.dropped.rollback == 1 && table.devices.get(&b.did).is_some_and(|head| head.seq == 5)
-    })
+    advance_until(
+        &daemon,
+        &clock,
+        Duration::from_secs(90),
+        Duration::from_secs(30),
+        "the rollback probe head is counted",
+        || {
+            let table = side_a.table();
+            table.dropped.rollback == 1
+                && table.devices.get(&b.did).is_some_and(|head| head.seq == 5)
+        },
+        diagnose,
+    )
     .await;
 
     daemon.shutdown().await;
