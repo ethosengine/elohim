@@ -3514,3 +3514,23 @@ Found on 2026-11-28 on the author's device, on a real attestation (`gate:orchest
   - `build get` and `build find` add a `cid` field to the printed view.
   - `build put` keeps its bare-CID stdout line by default, which `brit-attest.mjs` and its test double read. It gains `--json`, printing `{cid, agentId, builtAt, step, commit}`.
   - So the producer work "`emitGateVerdict` writes `agentId`" becomes: switch the gate's put call to `--json` once the pin reaches 0.3.15, with no parsing of the bare line.
+
+## Row 141 — a gate recipe, pool-policy or selection-code change costs one full run of every gate, and adding a test target is such a change (OPEN)
+
+Measured on shem on 2026-11-28 and 29. Three landings each selected every gate project and ran for 9,916 s, 10,026 s and (the third, eprfs only, for comparison) 3,059 s: the first changed gate-selection code (`pipeline-registry.mjs`, `graph-walker.mjs`), the second added one test target to the `_gate-eprfs-live-corpus` recipe in the root justfile. A changed gate recipe moves the key of every gate project, because every project's key reads the recipe file, so nothing is reused and the 80-minute `elohim-storage` gate runs for a one-line edit.
+
+- Today's rule, by agreement between the lanes and recorded in habit `push-gate-pays-once`: such changes are batched into one landing.
+- Left open, the cure: a gate's key should read its own recipe closure and not the whole recipe file (`gate-recipe-key.mjs` already computes a per-recipe closure for the governance check); and the live-corpus recipe should take its list of test targets from a place only that gate's key reads, so adding a `live_corpus_` test target stops re-keying the world. Both are gate-governance changes and need a run on a second device before they count as met.
+
+## Row 142 — a new worktree is refused at preparation when the main checkout's submodule does not hold the pinned commit (OPEN)
+
+Seen twice on 2026-11-29, by the integrator and by the feedback lane, after brit was pinned at 0.3.14 (`f8971904232f`). `just dev prep` clones a worktree's `elohim/brit` from the main checkout's `elohim/brit` with `--no-fetch`; the main checkout is at an older commit and does not hold the new pin, so preparation refuses with "no local checkout holds the pinned commit" and the preflight's `submodule-pins` check is red. The cure by hand is to fetch the tag from brit's forge into the worktree's submodule and check the pin out there.
+
+- The main checkout is the steward's to move; it is far behind `dev`, which is also why this session's hooks time out.
+- Left open: `just dev prep` could fetch a missing pin from the submodule's declared remote before refusing. `brit switch` refuses a switch that moves a gitlink ("affected gitlink or unsupported mode"), so a worktree that must change branch across a pin move needs a stated fallback today.
+
+## Row 143 — `forged_and_rolled_back_probe_heads_use_gossip_admission_and_are_counted` went red once in CI on a 20 s wait (OPEN, seen once)
+
+`elohim-eprfs` build 274, on `684bf4b268`: `eprfs-peer/tests/daemon.rs:106`, "the rollback probe head is counted within 20s", the one failure of 3,165. The same commit ran green as build 275 (3,165 passed) an hour later with no change. Not diagnosed. It is the third test of that file to go red in CI under load this week (rows 133's stall test and 136's contested close are the others), and the publish stages are skipped whenever one does, so each such red holds the eprfs crates back by a build.
+
+- Left open: read build 274's console for what the probe counted instead; decide whether 20 s is the product's promise or the test's patience.
