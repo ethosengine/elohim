@@ -1099,3 +1099,12 @@ the dating note's direction reversed; an occurrence left out of the count; the p
 inverted; the listed-elsewhere note withheld), and a seventh, an outcome left with no rule, the
 compiler refused. The station's box stays unmarked
 until the same reader has read the corrections.
+
+### 2026-11-29, FB-2a's Verify is read as met
+
+Station FB-2a of the FB-2 plan is marked. The integrator's reader read it on 2026-11-29 at
+commit `a0efb9bd7e` (on dev, `e60c5e4236`) and found its Verify satisfied with one limit: the test run
+was the author's. The landing that put it on dev ran the station's tests in its own gate, on
+the device shem, by a session that did not write them: "[gate] eprfs-live-corpus: --test
+feedback_judge passed 5 live leg(s)". That is a statement about the station's checks. It is not
+the steward's acceptance of the judge or of anything it reads.
