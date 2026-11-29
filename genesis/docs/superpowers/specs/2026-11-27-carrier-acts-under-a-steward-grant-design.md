@@ -530,8 +530,8 @@ its parent exited; its deadline passed; its supervision failed) is recorded like
 stopped record is refused as such (`carrier-stopped`), and the lander keeps it out of both cross-run rules
 (any-nonzero, and differing `exitedAt`), so a yielded carry does not poison the next one (the integrator's
 ruling, 2026-11-29; enforced: carrier.rs, `judge`). A verdict is paired with an agreeing clean record before
-any stopped one: the carrier reads the attestation after every run and the latest put wins, so a stopped run
-that did not reach its own put can carry a clean run's `builtAt`, and pairing it first would refuse that clean
+any stopped one: a carrier that read the attestation after a run it stopped would read the latest put, so a
+stopped run that did not reach its own put could carry a clean run's `builtAt`, and pairing it first would refuse that clean
 run's honest verdict. For the same reason the carrier states no attestation for a run it stopped, and reads
 none. `stopped` is the carrier's own word, and as forgeable by code with the device user's rights as every
 other slot (the non-boundary below). With `stopped` or a non-zero exit, `inputsHash`, `builtAt` and `agentId`
@@ -539,10 +539,13 @@ are optional, so an honest red whose attestation could not be read is not called
 `stopped` they stay required, and their absence is the anomaly the lander names. One rule decides that for the
 writer and the parser alike (carrier.rs, `attestation_owed`).
 
-The one carried run that leaves NO record: one whose stop or close the carrier could not confirm (held-tool-watch's
-`gate_settled` false). No exit was observed, so there is no exit to state; the claim is kept, and a carry claim
-from that device naming the commit and closure still makes any verdict of that run carried, which the lander
-then refuses `no-carrier-record`.
+The one carried run that leaves no record BY DESIGN: one whose stop or close the carrier could not confirm
+(held-tool-watch's `gate_settled` false). No exit was observed, so there is no exit to state. Two more leave
+none, as failures and not by design: a run whose stop reason the carrier cannot map to one of the four words,
+and a run whose record the verb refuses or fails to write (an exit 0 whose attestation could not be read, a
+clock more than 30 s ahead, a record that does not match its claim). In every one of these the claim is kept,
+and a carry claim from that device naming the commit and closure still makes any verdict of that run carried,
+which the lander then refuses `no-carrier-record`.
 
 **A forged recorder.** A verdict claiming success beside a carrier record with a non-zero exit is evidence that
 the recorder lied. The carrier, which saw the exit, writes that as a breach record; the read-only lander only
