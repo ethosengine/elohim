@@ -430,7 +430,8 @@ fn an_empty_store_gives_no_unit_and_no_error() {
         let without = value(run(dir.path(), false, true));
         assert_eq!(
             without,
-            json!({"units":[],"notJudged":[],"declarations":[]})
+            json!({"units":[],"notJudged":[],"declarations":[],
+                "tally":{"occurrences":0,"inUnits":0,"notJudged":0,"noUnit":0}})
         );
         let plain = run(dir.path(), false, false);
         assert!(plain.status.success());
@@ -441,9 +442,140 @@ fn an_empty_store_gives_no_unit_and_no_error() {
     }
 }
 
+fn with_outcome(mut o: Occurrence, outcome: Outcome) -> Occurrence {
+    o.source.item = format!("{}:{outcome:?}", o.source.item);
+    o.outcome = outcome;
+    o
+}
+
+#[test]
+fn an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted() {
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    let record = |claim: &str, at: i64| observation(claim, "s", Some("fixture:1.0.0"), false, at);
+    // A refusal, a report and a declared detour are observations that did not pass, and the
+    // line says it rests on reading them so.
+    for (at, outcome) in [
+        (1, Outcome::Refused),
+        (2, Outcome::Reported),
+        (3, Outcome::BridgeDeclared),
+        (4, Outcome::FallbackDeclared),
+    ] {
+        append(
+            &store,
+            with_outcome(record("fixture/refusal", at), outcome),
+            false,
+        );
+    }
+    // A check that did not run observed nothing: no unit, and the records are listed.
+    for (at, outcome) in [
+        (5, Outcome::Skipped),
+        (6, Outcome::Unmeasured),
+        (7, Outcome::Unsupported),
+        (8, Outcome::Skipped),
+    ] {
+        let mut o = with_outcome(record("fixture/idle", at), outcome);
+        o.source.run = format!("s{at}");
+        append(&store, o, false);
+    }
+    // Beside a real failure, the check that did not run is listed and the failure is judged.
+    append(&store, record("fixture/mixed", 9), false);
+    append(
+        &store,
+        with_outcome(record("fixture/mixed", 10), Outcome::Skipped),
+        false,
+    );
+    // A claim that only ever passed has no unit and is counted as such.
+    append(
+        &store,
+        observation("fixture/fine", "s", Some("fixture:1.0.0"), true, 11),
+        false,
+    );
+    let result = value(run(dir.path(), true, true));
+    let units = result["units"].as_array().unwrap();
+    assert_eq!(
+        units
+            .iter()
+            .map(|u| u["term"]["claim"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["fixture/mixed", "fixture/refusal"]
+    );
+    assert_eq!(units[0]["notes"], json!([]));
+    let note = units[1]["notes"][0].as_str().unwrap();
+    assert!(
+        note.contains("bridge-declared 1, fallback-declared 1, refused 1, reported 1"),
+        "{note}"
+    );
+    let rows = result["notJudged"].as_array().unwrap();
+    let listed: Vec<(String, u64)> = rows
+        .iter()
+        .map(|r| {
+            let reason = r["reason"].as_str().unwrap();
+            assert!(reason.contains("did not run"), "{reason}");
+            (
+                format!(
+                    "{} {}",
+                    r["claim"].as_str().unwrap(),
+                    reason.split(':').next().unwrap()
+                ),
+                r["records"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("fixture/idle outcome skipped".to_string(), 2),
+            ("fixture/idle outcome unmeasured".to_string(), 1),
+            ("fixture/idle outcome unsupported".to_string(), 1),
+            ("fixture/mixed outcome skipped".to_string(), 1),
+        ]
+    );
+    // Every occurrence is in exactly one place, and the listed rows add up to their count.
+    assert_eq!(
+        result["tally"],
+        json!({"occurrences":11,"inUnits":5,"notJudged":5,"noUnit":1})
+    );
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["records"].as_u64().unwrap())
+            .sum::<u64>(),
+        5
+    );
+    let plain = String::from_utf8(run(dir.path(), true, false).stdout).unwrap();
+    assert!(plain.contains(
+        "Records: 11 (in units 5, not judged 5, in claims where nothing failed to pass 1)"
+    ));
+}
+
+#[test]
+fn a_subject_that_is_no_claim_reads_as_its_own_producers_unclassified_claim() {
+    let (dir, store) = fixture(false);
+    let mut brit = observation("brit:commit", "s", Some("fixture:1.0.0"), false, 1);
+    brit.source.producer = "brit".into();
+    append(&store, brit, false);
+    append(
+        &store,
+        observation("fixture:other", "s", Some("fixture:1.0.0"), false, 2),
+        false,
+    );
+    let result = value(run(dir.path(), false, true));
+    assert_eq!(
+        result["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["term"]["claim"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["brit/unclassified", "fixture/unclassified"]
+    );
+}
+
 #[test]
 fn a_line_says_when_its_reading_rests_on_a_rule_of_the_command() {
-    // A known emitter observed before the landing: no rule of the command decides, no note.
+    // An old emitter observed before the landing reads open. The dating rule decides here too,
+    // in the other direction: a clock that ran behind would give this same line for a failure
+    // really made after the landing. So the line says what it rests on.
     let (dir, store) = fixture(false);
     write_view(dir.path(), &view());
     append(
@@ -451,11 +583,26 @@ fn a_line_says_when_its_reading_rests_on_a_rule_of_the_command() {
         observation(CLAIM, "s", Some("fixture:0.0.0"), false, 99),
         false,
     );
+    let unit = value(run(dir.path(), true, true))["units"][0].clone();
+    assert_eq!(unit["term"]["reading"], "open");
+    let notes = unit["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    let note = notes[0].as_str().unwrap();
+    assert!(note.contains("made before the head landed") && note.contains("record's own time"));
+    // A failure from the head release itself rests on no rule of the command: no note.
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    append(
+        &store,
+        observation(CLAIM, "s", Some("fixture:1.0.0"), false, 101),
+        false,
+    );
     assert_eq!(
         value(run(dir.path(), true, true))["units"][0]["notes"],
         json!([])
     );
-    // The same emitter observed after the landing reads stale-emitter, and says what that rests on.
+    // The same old emitter observed after the landing reads stale-emitter, and says what that
+    // rests on.
     let (dir, store) = fixture(false);
     write_view(dir.path(), &view());
     append(
@@ -467,7 +614,8 @@ fn a_line_says_when_its_reading_rests_on_a_rule_of_the_command() {
     assert_eq!(unit["term"]["reading"], "stale-emitter");
     let notes = unit["notes"].as_array().unwrap();
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].as_str().unwrap().contains("record's own time"));
+    let note = notes[0].as_str().unwrap();
+    assert!(note.contains("made after the head landed") && note.contains("record's own time"));
     // An emitter the view does not list says it was ordered as the earliest release, and when
     // that makes it read as behind the head, both notes are there.
     let (dir, store) = fixture(false);
@@ -500,11 +648,11 @@ fn claims_file_without_head_and_view_prefix_precedence() {
         observation(CLAIM, "s", Some("fixture:0.0.0"), false, 101),
         false,
     );
-    append(
-        &store,
-        observation("brit:status", "s", Some("fixture:0.0.0"), false, 102),
-        false,
-    );
+    // An older record, from before claims existed: its subject is a verb, and it reads as its
+    // own producer's unclassified claim.
+    let mut old = observation("brit:status", "s", Some("fixture:0.0.0"), false, 102);
+    old.source.producer = "brit".into();
+    append(&store, old, false);
     let file = dir.path().join(".epr-meta/feedback-claims.json");
     std::fs::write(&file,json!({"claims":[],"cures":[cure(CLAIM,"9.0.0","cured"),cure("brit/unclassified","9.0.0","cured")]}).to_string()).unwrap();
     let no_view = value(run(dir.path(), false, true));

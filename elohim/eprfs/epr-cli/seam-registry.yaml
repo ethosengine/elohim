@@ -73,7 +73,7 @@ decisionPoints:
     justification: "Decision 10's switch is a scaffold that names its successor, the steward's ruling."
   - id: C14
     status: answered
-    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count."
+    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count; an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted pins that a record whose outcome is no observation is listed by claim and outcome, and that every occurrence is counted in exactly one of three places or the command reports nothing."
   contractTests:
   - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
     testName: live_corpus_precedence_cases
@@ -98,6 +98,12 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
     testName: unmodelled_units_are_listed_counted_and_not_judged
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: a_subject_that_is_no_claim_reads_as_its_own_producers_unclassified_claim
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
     testName: absent_automatic_is_kept_and_automatic_true_is_covered
@@ -179,7 +185,7 @@ decisionPoints:
     justification: "Decision 10's switch is a scaffold that names its successor, the steward's ruling."
   - id: C14
     status: answered
-    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count."
+    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count; an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted pins that a record whose outcome is no observation is listed by claim and outcome, and that every occurrence is counted in exactly one of three places or the command reports nothing."
   contractTests:
   - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
     testName: live_corpus_precedence_cases
@@ -204,6 +210,12 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
     testName: unmodelled_units_are_listed_counted_and_not_judged
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: an_outcome_is_an_observation_or_is_listed_and_every_record_is_counted
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: a_subject_that_is_no_claim_reads_as_its_own_producers_unclassified_claim
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
     testName: absent_automatic_is_kept_and_automatic_true_is_covered

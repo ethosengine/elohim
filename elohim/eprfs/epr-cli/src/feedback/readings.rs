@@ -74,13 +74,47 @@ fn release(emitter: Option<&str>, view: Option<&ProducerView>) -> Result<judge::
     Ok(judge::Release::parse(version)?)
 }
 
-/// R-a: the subject is the claim, including passes before the first failure.
-fn claim_id(o: &Occurrence) -> &str {
+/// R-a: the subject is the claim, including passes before the first failure. "Output that no
+/// declaration covers is one claim per producer, `<producer>/unclassified`" (lifecycle spec,
+/// section 5.1): a subject that is not a claim id reads as its own producer's unclassified claim.
+fn claim_id(o: &Occurrence) -> String {
     if claim::valid_claim(&o.subject) {
-        &o.subject
+        o.subject.clone()
     } else {
-        "brit/unclassified"
+        format!("{}/unclassified", o.source.producer)
     }
+}
+
+/// How a stored outcome meets the model, which has two events: `pass`, and `fail` for an
+/// observation that did not pass.
+#[derive(PartialEq)]
+enum Met {
+    Passed,
+    NotPassed,
+    NotObserved,
+}
+
+fn met(outcome: Outcome) -> Met {
+    match outcome {
+        Outcome::Passed => Met::Passed,
+        // "A warning, a refusal or a failure is one observation of a claim" (lifecycle spec,
+        // section 1). A report and the two declared detours are warnings in that sense.
+        Outcome::Failed
+        | Outcome::Refused
+        | Outcome::Reported
+        | Outcome::BridgeDeclared
+        | Outcome::FallbackDeclared => Met::NotPassed,
+        // A check that did not run observed nothing. The model has no event for it, and this
+        // reader invents none: such a record is listed as not judged.
+        Outcome::Skipped | Outcome::Unmeasured | Outcome::Unsupported => Met::NotObserved,
+    }
+}
+
+fn word(outcome: Outcome) -> Result<String> {
+    Ok(serde_json::to_value(outcome)?
+        .as_str()
+        .ok_or("an outcome is a word")?
+        .to_owned())
 }
 
 fn time(value: &str) -> Result<DateTime<FixedOffset>> {
@@ -89,11 +123,18 @@ fn time(value: &str) -> Result<DateTime<FixedOffset>> {
 
 /// The dating rule, written once: a record was made after the head landed when its own time is
 /// strictly later than the landing. With no head, no record was.
-fn made_after(o: &Occurrence, landed_at: Option<&DateTime<FixedOffset>>) -> Result<bool> {
-    Ok(match landed_at {
-        Some(landing) => time(&o.observed_at)? > *landing,
-        None => false,
-    })
+fn made_after(at: u64, o: &Occurrence, landed_at: Option<&DateTime<FixedOffset>>) -> Result<bool> {
+    let Some(landing) = landed_at else {
+        return Ok(false);
+    };
+    // The store refuses such a record at append; one that is here anyway is named.
+    let made = time(&o.observed_at).map_err(|error| {
+        format!(
+            "record {at} (claim {}) has an observed_at that is not a time: {error}",
+            claim_id(o)
+        )
+    })?;
+    Ok(made > *landing)
 }
 
 /// R-f: session records and observations are separate, as in apply(fail/commit).
@@ -135,7 +176,7 @@ fn stock(
         // The threshold is in the WHOLE store, including other claims and links.
         for (i, entry) in entries.iter().enumerate() {
             if let Feedback::Occurrence(o) = &entry.record {
-                if made_after(o, landed_at.as_ref())? {
+                if made_after(i as u64 + 1, o, landed_at.as_ref())? {
                     s.landed = i as u64;
                     break;
                 }
@@ -153,7 +194,7 @@ fn stock(
             .entry(o.source.run.as_str())
             .or_insert(next_session);
         occurrence_sessions.insert(entry.cid, session);
-        let passed = o.outcome == Outcome::Passed;
+        let passed = met(o.outcome) == Met::Passed;
         let observation = judge::StockObservation {
             at: *at,
             session,
@@ -167,7 +208,7 @@ fn stock(
                 }
             }),
             passed,
-            after_head: made_after(o, landed_at.as_ref())?,
+            after_head: made_after(*at, o, landed_at.as_ref())?,
         };
         // R-b/R-e: Some(earliest) is used even for a missing/unknown emitter.
         // Thus the model's null-release comparison throw (which Rust's facts skips)
@@ -222,6 +263,7 @@ fn stock(
     if let Some(d) = declaration {
         // These fields are safe to interpret only after Declaration::checked accepted them.
         let claim = claim_id(rows[0].2);
+        let claim = claim.as_str();
         for cure in d.value["cures"]
             .as_array()
             .ok_or("validated cures array missing")?
@@ -283,9 +325,11 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    let mut groups = BTreeMap::<&str, Vec<(u64, &Entry, &Occurrence)>>::new();
+    let mut groups = BTreeMap::<String, Vec<(u64, &Entry, &Occurrence)>>::new();
+    let mut occurrences = 0u64;
     for (i, entry) in entries.iter().enumerate() {
         if let Feedback::Occurrence(o) = &entry.record {
+            occurrences += 1;
             groups
                 .entry(claim_id(o))
                 .or_default()
@@ -301,9 +345,32 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
             Declaration::report(&v.producer, declared.as_ref()),
         );
     }
-    for (claim, rows) in groups {
-        let Some((_, _, first)) = rows.iter().find(|(_, _, o)| o.outcome != Outcome::Passed) else {
-            continue; // R-a: passing claims do not have a unit.
+    // Every occurrence ends in exactly one of three places, and the command says how many in
+    // each: a judged unit, the not-judged list, or a claim in which nothing failed to pass.
+    let (mut in_units, mut unjudged, mut no_unit) = (0u64, 0u64, 0u64);
+    for (claim, all) in &groups {
+        let claim = claim.as_str();
+        let mut unobserved = BTreeMap::<String, u64>::new();
+        let mut rows = vec![];
+        for row in all {
+            if met(row.2.outcome) == Met::NotObserved {
+                *unobserved.entry(word(row.2.outcome)?).or_default() += 1;
+            } else {
+                rows.push(*row);
+            }
+        }
+        for (outcome, count) in &unobserved {
+            unjudged += count;
+            not_judged.push(json!({"claim":claim,"records":count,"reason":format!(
+                "outcome {outcome}: a check that did not run is not an observation of the claim, and the model has no event for it"
+            )}));
+        }
+        let Some((_, _, first)) = rows
+            .iter()
+            .find(|(_, _, o)| met(o.outcome) == Met::NotPassed)
+        else {
+            no_unit += rows.len() as u64;
+            continue; // R-a: a claim in which nothing failed to pass has no unit.
         };
         let producer = claim.split('/').next().unwrap_or("brit");
         let served_view = view
@@ -318,6 +385,9 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
         let refused = declaration.is_some_and(|d| d.refusal.is_some());
         let accepted = declaration.filter(|d| d.refusal.is_none());
         let result = (|| -> Result<Value> {
+            if !claim::valid_claim(claim) {
+                return Err("The subject is not a claim id and its producer is not a producer word, so it has no unclassified claim.".into());
+            }
             let unit_emitter =
                 emitter(first).ok_or("The first failing record names no emitter.")?;
             if claim::valid_emitter(Some(unit_emitter)).is_none() {
@@ -358,11 +428,42 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
                     "an emitter no producer view lists is ordered as the earliest release ({UNKNOWN_EMITTER_RELEASE})"
                 ));
             }
-            if let Some(v) = served_view.filter(|_| !refused && facts.pin_lag) {
+            let mut other = BTreeMap::<String, u64>::new();
+            for (_, _, o) in &rows {
+                if met(o.outcome) == Met::NotPassed && o.outcome != Outcome::Failed {
+                    *other.entry(word(o.outcome)?).or_default() += 1;
+                }
+            }
+            if !other.is_empty() {
                 notes.push(format!(
-                    "behind the head rests on the record's own time being later than the head's landing ({})",
-                    v.landed_at
+                    "read as not passing, though the outcome is not `failed`: {}",
+                    other
+                        .iter()
+                        .map(|(outcome, count)| format!("{outcome} {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
+            }
+            // The dating rule decides in both directions, so it is said in both: a clock that
+            // ran ahead makes a failure read as made after the landing, and one that ran behind
+            // makes it read as made before.
+            if let (Some(v), Some(head)) = (served_view.filter(|_| !refused), stock.head.as_ref()) {
+                let newest = stock.observations.iter().rev().find(|o| !o.passed);
+                if let Some(last) = newest.filter(|o| {
+                    o.release
+                        .as_ref()
+                        .is_some_and(|release| release.compare(head).is_lt())
+                }) {
+                    let observed_at = rows
+                        .iter()
+                        .find(|(at, _, _)| *at == last.at)
+                        .map_or("", |(_, _, o)| o.observed_at.as_str());
+                    notes.push(format!(
+                        "the newest record that did not pass is from a release behind the head, and is read as made {} the head landed by the record's own time ({observed_at}) against the landing ({})",
+                        if last.after_head { "after" } else { "before" },
+                        v.landed_at
+                    ));
+                }
             }
             Ok(
                 json!({"term":{"claim":claim,"emitter":unit_emitter,"reading":reading},
@@ -370,14 +471,22 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
             )
         })();
         match result {
-            Ok(unit) => units.push(unit),
+            Ok(unit) => {
+                in_units += rows.len() as u64;
+                units.push(unit);
+            }
             Err(e) => {
-                not_judged.push(json!({"claim":claim,"records":rows.len(),"reason":e.to_string()}))
+                unjudged += rows.len() as u64;
+                not_judged.push(json!({"claim":claim,"records":rows.len(),"reason":e.to_string()}));
             }
         }
     }
+    if in_units + unjudged + no_unit != occurrences {
+        return Err("The reading lost count of the store's records; nothing is reported.".into());
+    }
     Ok(json!({"units":units,"notJudged":not_judged,
-        "declarations":declarations.into_values().collect::<Vec<_>>()}))
+        "declarations":declarations.into_values().collect::<Vec<_>>(),
+        "tally":{"occurrences":occurrences,"inUnits":in_units,"notJudged":unjudged,"noUnit":no_unit}}))
 }
 
 pub(super) fn print(value: &Value) {
@@ -413,6 +522,13 @@ pub(super) fn print(value: &Value) {
                 row["reason"].as_str().unwrap_or_default()
             );
         }
+    }
+    let tally = &value["tally"];
+    if tally["occurrences"].as_u64().is_some_and(|n| n > 0) {
+        println!(
+            "Records: {} (in units {}, not judged {}, in claims where nothing failed to pass {})",
+            tally["occurrences"], tally["inUnits"], tally["notJudged"], tally["noUnit"]
+        );
     }
     if let Some(rows) = value["declarations"].as_array().filter(|a| !a.is_empty()) {
         println!("Declarations");
