@@ -353,6 +353,19 @@ fn absent_automatic_is_kept_and_automatic_true_is_covered() {
             });
         assert_eq!(said, legacy);
     }
+    // A record a person wrote says so (its flag is false, not absent). It is kept because of
+    // who wrote it, which is no rule of this command, so its line carries no such note.
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    append(
+        &store,
+        observation(CLAIM, "s", Some("fixture:1.0.0"), false, 101),
+        true,
+    );
+    assert_eq!(store.read().unwrap()[0].automatic, Some(false));
+    let unit = value(run(dir.path(), true, true))["units"][0].clone();
+    assert_eq!(unit["term"]["reading"], "open");
+    assert_eq!(unit["notes"], json!([]));
 }
 
 fn bytes(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
