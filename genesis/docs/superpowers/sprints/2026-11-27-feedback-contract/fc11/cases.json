@@ -223,7 +223,20 @@
     "undecided": [
       "fulfilled-link",
       "tied-hold-release",
-      "fulfilment-evidence"
+      "fulfilment-evidence",
+      "fulfilled-age-origin",
+      "fulfilled-resolution",
+      "fulfilled-flow-reference",
+      "released-record-status"
+    ],
+    "lives": [
+      "fulfil-young-then-old",
+      "fulfil-already-old",
+      "fulfilled-own-flow-references",
+      "fulfilled-other-flow-reference",
+      "fulfilled-second-unresolved",
+      "fulfilled-claim-fails-again",
+      "released-record-is-not-compacted"
     ]
   },
   {
@@ -267,7 +280,21 @@
     },
     "surveyWords": "“records compaction may not replace”",
     "undecided": [
-      "kept-closure"
+      "kept-closure",
+      "closure-marker",
+      "closure-admission",
+      "closure-note",
+      "unknown-author",
+      "closing-retention"
+    ],
+    "lives": [
+      "kept-only-author-closes",
+      "kept-and-covered-close-cure-compact",
+      "other-person-cannot-close",
+      "anonymous-kept",
+      "unknown-provenance-named-participant",
+      "closing-interpretation-store-carrier",
+      "closed-claim-fails-again"
     ]
   },
   {

@@ -2920,6 +2920,10 @@
    {"$": "address:occ:failed/alice/fail"},
    "commitment:external"
   ],
+  "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,": {
+   "path": "elohim/epr-rea/src/feedback_store.rs",
+   "quote": "Feedback::CommitmentLink {\n            occurrence: target,\n            commitment,\n        } => {\n            occurrence(entries, target)?;"
+  },
   "address:list:values#4": {
    "@address": [
     "fixture@1",
@@ -3589,6 +3593,597 @@
     "at": 10,
     "outcome": "passed"
    }
+  },
+  "occ:failed/alice/K": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "K",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": "My report",
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "entry:occ:failed/alice/K": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "record": {"$": "occ:failed/alice/K"},
+   "address": {"$": "address:occ:failed/alice/K"}
+  },
+  "address:occ:failed/alice/K": {
+   "@address": [
+    "fixture@1",
+    {"$": "occ:failed/alice/K#3"},
+    false,
+    null
+   ]
+  },
+  "occ:failed/alice/K#3": {
+   "count": 1,
+   "detail": {
+    "emitter": "release:one"
+   },
+   "duration_ms": null,
+   "impact": null,
+   "kind": "occurrence",
+   "message": "My report",
+   "observed_at": 0,
+   "outcome": "failed",
+   "participant": "alice",
+   "source": {
+    "item": "brit/claim failed release:one",
+    "producer": "brit",
+    "run": "K"
+   },
+   "subject": "brit/claim"
+  },
+  "interpretation#7": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/K"},
+   "author": "alice",
+   "at": 2,
+   "summary": "I close my report.",
+   "objective": "close"
+  },
+  "list:address:occ:failed/alice/K": [
+   {"$": "address:occ:failed/alice/K"}
+  ],
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "section": "16",
+   "quote": "the author writes a closing record, that the claim may then be noted as closed, that the original report stays stored as it was"
+  },
+  "entry:interpretation#7": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "record": {"$": "interpretation#7"},
+   "refs": {"$": "list:address:occ:failed/alice/K"},
+   "address": {"$": "address:list:values#7"}
+  },
+  "address:list:values#7": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 2,
+     "author": "alice",
+     "kind": "interpretation",
+     "objective": "close",
+     "occurrences": {"$": "list:address:occ:failed/alice/K"},
+     "summary": "I close my report."
+    },
+    false,
+    null
+   ]
+  },
+  "cite:generation.rs:if old.cid == entry.cid {#2": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "if old.cid == entry.cid {"
+  },
+  "occ:failed/alice/C": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "C",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/alice/C": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "C"
+     },
+     "subject": "brit/claim"
+    },
+    true,
+    null
+   ]
+  },
+  "release#2": {
+   "kind": "release",
+   "name": "release:two",
+   "sentence": "The producer fixed the claim."
+  },
+  "entry:interpretation#8": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": [
+     {
+      "@address": {
+       "count": 1,
+       "detail": {
+        "bytes": 10,
+        "emitter": "release:one",
+        "first-day": 0,
+        "last-day": 0,
+        "sessions": 1
+       },
+       "duration_ms": null,
+       "observed_at": 0,
+       "outcome": "failed",
+       "participant": "alice",
+       "protected": false,
+       "source": {
+        "item": {"$": "batch#11"},
+        "producer": "brit",
+        "run": "compacted"
+       },
+       "subject": "brit/claim"
+      }
+     }
+    ],
+    "author": "alice",
+    "at": 4,
+    "summary": "The producer fixed the claim.",
+    "objective": null
+   }
+  },
+  "batch#11": {
+   "@compacted": [
+    "brit/claim",
+    "failed",
+    "alice",
+    "release:one",
+    "release:two",
+    {
+     "@address": [
+      {"$": "address:occ:failed/alice/C"}
+     ]
+    }
+   ]
+  },
+  "occ:failed/null/K": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "K",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": null,
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": "My report",
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/null/K": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": "My report",
+     "observed_at": 0,
+     "outcome": "failed",
+     "participant": null,
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "K"
+     },
+     "subject": "brit/claim"
+    },
+    false,
+    null
+   ]
+  },
+  "list:address:occ:failed/null/K": [
+   {"$": "address:occ:failed/null/K"}
+  ],
+  "address:occ:failed/alice/K#2": {
+   "@address": [
+    "fixture@1",
+    {"$": "occ:failed/alice/K#3"},
+    null,
+    null
+   ]
+  },
+  "interpretation#10": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/K#2"},
+   "author": "alice",
+   "at": 2,
+   "summary": "I close my report.",
+   "objective": "close"
+  },
+  "list:address:occ:failed/alice/K#2": [
+   {"$": "address:occ:failed/alice/K#2"}
+  ],
+  "address:list:values#8": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 2,
+     "author": "alice",
+     "kind": "interpretation",
+     "objective": "close",
+     "occurrences": {"$": "list:address:occ:failed/alice/K#2"},
+     "summary": "I close my report."
+    },
+    false,
+    null
+   ]
+  },
+  "occ:failed/alice/T": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "T",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "entry:occ:failed/alice/T": {
+   "policy": "fixture@1",
+   "automatic": true,
+   "protected": false,
+   "bytes": 10,
+   "record": {"$": "occ:failed/alice/T"},
+   "address": {"$": "address:occ:failed/alice/T"}
+  },
+  "address:occ:failed/alice/T": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "T"
+     },
+     "subject": "brit/claim"
+    },
+    true,
+    null
+   ]
+  },
+  "commitment-link:address:occ:failed/alice/T/target": {
+   "kind": "commitment-link",
+   "occurrence": {"$": "address:occ:failed/alice/T"},
+   "commitment": "commitment"
+  },
+  "list:address:occ:failed/alice/T": [
+   {"$": "address:occ:failed/alice/T"},
+   "commitment"
+  ],
+  "entry:commitment-link:address:occ:failed/alice/T/target": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+   "refs": {"$": "list:address:occ:failed/alice/T"},
+   "address": {"$": "address:list:values#9"}
+  },
+  "address:list:values#9": {
+   "@address": [
+    "fixture@1",
+    {
+     "commitment": "commitment",
+     "kind": "commitment-link",
+     "occurrence": {"$": "address:occ:failed/alice/T"}
+    },
+    false,
+    null
+   ]
+  },
+  "commitment-link:address:occ:failed/alice/T/target#3": {
+   "kind": "commitment-link",
+   "occurrence": {"$": "address:occ:failed/alice/T"},
+   "commitment": "commitment",
+   "address": {"$": "address:list:values#9"}
+  },
+  "object#28": {
+   "action": "produce",
+   "provider": "responder",
+   "receiver": "repository",
+   "resource": "report",
+   "quantity": {
+    "count": 1,
+    "unit": "repair"
+   },
+   "process": null,
+   "inScopeOf": "repository",
+   "fulfills": [
+    "commitment"
+   ],
+   "satisfies": [],
+   "classifiedAs": [],
+   "occurredAt": 2
+  },
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "section": "16",
+   "quote": "once the commitment is fulfilled the tied record holds nothing"
+  },
+  "list:address:occ:failed/alice/T#2": [
+   {"$": "address:occ:failed/alice/T"}
+  ],
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "section": "16",
+   "quote": "fulfilment lets the whole resolved group be reclaimed once it is old enough, as other resolved groups are"
+  },
+  "object#29": {
+   "policyCid": "fixture-capacity",
+   "at": 40,
+   "beforeBytes": 20,
+   "afterBytes": 0,
+   "removedRecords": 2,
+   "beforeDigest": {"$": "address:list:address:occ:failed/alice/T"},
+   "afterDigest": {
+    "@address": []
+   }
+  },
+  "address:list:address:occ:failed/alice/T": {
+   "@address": [
+    {"$": "address:occ:failed/alice/T"},
+    {"$": "address:list:values#9"}
+   ]
+  },
+  "object#30": {
+   "id": "commitment",
+   "refs": {"$": "list:address:occ:failed/alice/T#2"}
+  },
+  "object#31": {
+   "id": "fulfilling-event",
+   "fulfills": [
+    "commitment"
+   ],
+   "refs": {"$": "list:address:occ:failed/alice/T#2"}
+  },
+  "occ:failed/alice/U": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "U",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/alice/U": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "U"
+     },
+     "subject": "brit/claim"
+    },
+    true,
+    null
+   ]
+  },
+  "interpretation#12": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/T#4"},
+   "author": "alice",
+   "at": 1,
+   "summary": "These reports are related.",
+   "objective": null
+  },
+  "list:address:occ:failed/alice/T#4": [
+   {"$": "address:occ:failed/alice/T"},
+   {"$": "address:occ:failed/alice/U"}
+  ],
+  "address:list:values#10": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 1,
+     "author": "alice",
+     "kind": "interpretation",
+     "objective": null,
+     "occurrences": {"$": "list:address:occ:failed/alice/T#4"},
+     "summary": "These reports are related."
+    },
+    false,
+    null
+   ]
+  },
+  "occ:failed/alice/F": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "F",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 50,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/alice/F": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 50,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "F"
+     },
+     "subject": "brit/claim"
+    },
+    true,
+    null
+   ]
+  },
+  "occ:failed/alice/F#4": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "F",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 5,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": "My report",
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/alice/F#2": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": "My report",
+     "observed_at": 5,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "F"
+     },
+     "subject": "brit/claim"
+    },
+    false,
+    null
+   ]
   }
  },
  "lives": [
@@ -8050,10 +8645,7 @@
      },
      "by": "code",
      "cite": [
-      {
-       "path": "elohim/epr-rea/src/feedback_store.rs",
-       "quote": "Feedback::CommitmentLink {\n            occurrence: target,\n            commitment,\n        } => {\n            occurrence(entries, target)?;"
-      }
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
      ],
      "holds": {
       "records": {
@@ -11106,6 +11698,2198 @@
        ]
       }
      }
+    }
+   ]
+  },
+  {
+   "name": "kept-only-author-closes",
+   "cases": [
+    "N8"
+   ],
+   "about": "A claim held only by a record a person wrote is closed by that person. The command admits the closing record, the store appends it as an interpretation, a second identical one writes nothing, and the report stays stored; closing does not make the group reclaimable.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": "admitted",
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "readingNote": "Closing is the failure-scoped note under closure-note. The unchanged judge still reads open; a release-aware judge could read retired."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:if old.cid == entry.cid {#2"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "address:list:values#7"},
+     "reading": "open"
+    },
+    {
+     "act": {
+      "type": "read"
+     },
+     "by": "spec",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "readingNote": "The original report remains byte-for-byte stored; closure releases its claim, not its retention."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 90,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "clock": 90
+     },
+     "reading": "open",
+     "amends": "closing-retention"
+    }
+   ]
+  },
+  {
+   "name": "kept-and-covered-close-cure-compact",
+   "cases": [
+    "N8"
+   ],
+   "about": "A unit holds a person’s record and a captured one. The author closes their record, a cure lands, and compaction then replaces the captured record and leaves the closed one and its closing record in place.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/C"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/C"},
+         "address": {"$": "address:occ:failed/alice/C"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/C"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": "admitted",
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 3
+     },
+     "reading": "open"
+    },
+    {
+     "act": {
+      "type": "read"
+     },
+     "by": "spec",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "release",
+       "release": 2,
+       "entries": [
+        [
+         2,
+         "cured"
+        ]
+       ]
+      }
+     ],
+     "readingNote": "The declaration is external input; no feedback write. The unchanged judge still reads open; after releasing the authored hold it would offer the cure."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"},
+      "interpretation": {"$": "entry:interpretation#8"},
+      "releaseLink": {
+       "claim": "brit/claim",
+       "relation": "available-release",
+       "evidence": "release:two"
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {
+       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+       "section": "7",
+       "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |"
+      }
+     ],
+     "holds": {
+      "records": [
+       {"$": "entry:occ:failed/alice/K"},
+       {"$": "entry:interpretation#7"}
+      ],
+      "clock": 4,
+      "aggregates": {
+       "@append": [
+        {
+         "source": {
+          "producer": "brit",
+          "run": "compacted",
+          "item": {"$": "batch#11"}
+         },
+         "subject": "brit/claim",
+         "outcome": "failed",
+         "participant": "alice",
+         "observed_at": 0,
+         "count": 1,
+         "duration_ms": null,
+         "detail": {
+          "emitter": "release:one",
+          "sessions": 1,
+          "first-day": 0,
+          "last-day": 0,
+          "bytes": 10
+         },
+         "protected": false
+        }
+       ]
+      },
+      "interpretations": {
+       "@append": [
+        {"$": "entry:interpretation#8"}
+       ]
+      },
+      "releaseLinks": {
+       "@append": [
+        {
+         "claim": "brit/claim",
+         "relation": "available-release",
+         "evidence": "release:two"
+        }
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:failed/alice/K"},
+       {"$": "address:list:values#7"}
+      ],
+      "count": 2
+     },
+     "reading": "open",
+     "amends": "compaction-evidence-identity",
+     "positions": [
+      "closure-note"
+     ],
+     "readingNote": "Store compacts only C; K and its closing Interpretation remain. The unchanged judge keeps the authored hold and reads open; with release and compaction support it would read on-watch."
+    }
+   ]
+  },
+  {
+   "name": "other-person-cannot-close",
+   "cases": [
+    "N8"
+   ],
+   "about": "A closing record written by someone other than the record’s reported participant is refused by the command before anything is written.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {
+        "kind": "interpretation",
+        "occurrences": {"$": "list:address:occ:failed/alice/K"},
+        "author": "bob",
+        "at": 2,
+        "summary": "I close my report.",
+        "objective": "close"
+       },
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "error": "only the named participant may close every named record",
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "anonymous-kept",
+   "cases": [
+    "N8"
+   ],
+   "about": "A kept record that names no participant cannot be closed by this act, and stays held.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/null/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/null/K"},
+         "address": {"$": "address:occ:failed/null/K"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/null/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": null,
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {
+        "kind": "interpretation",
+        "occurrences": {"$": "list:address:occ:failed/null/K"},
+        "author": "alice",
+        "at": 2,
+        "summary": "I close my report.",
+        "objective": "close"
+       },
+       "refs": {"$": "list:address:occ:failed/null/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "error": "only the named participant may close every named record",
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unknown-provenance-named-participant",
+   "cases": [
+    "N8"
+   ],
+   "about": "A record that does not say whether a tool or a person wrote it, but names a participant, is closed by that participant.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": null,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": null,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/K"},
+         "address": {"$": "address:occ:failed/alice/K#2"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K#2"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#10"},
+       "refs": {"$": "list:address:occ:failed/alice/K#2"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": "admitted",
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#10"},
+       "refs": {"$": "list:address:occ:failed/alice/K#2"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "interpretation#10"},
+         "refs": {"$": "list:address:occ:failed/alice/K#2"},
+         "address": {"$": "address:list:values#8"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#8"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "readingNote": "Unknown provenance does not prevent the named participant closing. Judge still reads open; release-aware closure would permit retired."
+    }
+   ]
+  },
+  {
+   "name": "fulfil-young-then-old",
+   "cases": [
+    "N2"
+   ],
+   "about": "The commitment a record is tied to is fulfilled in the flow log, which writes nothing in the feedback store. The group is kept while it is young and reclaimed once it is old enough.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 3,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "clock": 3
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 40,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "records": [],
+      "links": [],
+      "receipts": {
+       "@append": [
+        {"$": "object#29"}
+       ]
+      },
+      "clock": 40,
+      "addresses": [],
+      "count": 0
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    }
+   ]
+  },
+  {
+   "name": "fulfil-already-old",
+   "cases": [
+    "N2"
+   ],
+   "about": "A commitment is fulfilled when its group is already old. The age counts from the fulfilment, so the group is kept at first and reclaimed later.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {
+       "action": "produce",
+       "provider": "responder",
+       "receiver": "repository",
+       "resource": "report",
+       "quantity": {
+        "count": 1,
+        "unit": "repair"
+       },
+       "process": null,
+       "inScopeOf": "repository",
+       "fulfills": [
+        "commitment"
+       ],
+       "satisfies": [],
+       "classifiedAs": [],
+       "occurredAt": 40
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 40,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "clock": 40
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 75,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "records": [],
+      "links": [],
+      "receipts": {
+       "@append": [
+        {
+         "policyCid": "fixture-capacity",
+         "at": 75,
+         "beforeBytes": 20,
+         "afterBytes": 0,
+         "removedRecords": 2,
+         "beforeDigest": {"$": "address:list:address:occ:failed/alice/T"},
+         "afterDigest": {
+          "@address": []
+         }
+        }
+       ]
+      },
+      "clock": 75,
+      "addresses": [],
+      "count": 0
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    }
+   ]
+  },
+  {
+   "name": "fulfilled-own-flow-references",
+   "cases": [
+    "N2"
+   ],
+   "about": "References to the group from the fulfilled commitment and from the events that fulfil it do not keep it.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 40,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity",
+      "flowReferences": [
+       {"$": "object#30"},
+       {"$": "object#31"}
+      ]
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "records": [],
+      "links": [],
+      "receipts": {
+       "@append": [
+        {"$": "object#29"}
+       ]
+      },
+      "clock": 40,
+      "addresses": [],
+      "count": 0
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    }
+   ]
+  },
+  {
+   "name": "fulfilled-other-flow-reference",
+   "cases": [
+    "N2"
+   ],
+   "about": "Another flow record that names the group still protects it after the commitment is fulfilled.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 40,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity",
+      "flowReferences": [
+       {"$": "object#30"},
+       {"$": "object#31"},
+       {
+        "id": "other-intent",
+        "refs": {"$": "list:address:occ:failed/alice/T#2"}
+       }
+      ]
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "clock": 40
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    }
+   ]
+  },
+  {
+   "name": "fulfilled-second-unresolved",
+   "cases": [
+    "N2"
+   ],
+   "about": "Fulfilment resolves the tied occurrence only. A second occurrence in the same group, with no resolution of its own, keeps the whole group.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/U"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/U"},
+         "address": {"$": "address:occ:failed/alice/U"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/U"}
+       ]
+      },
+      "count": 3
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#12"},
+       "refs": {"$": "list:address:occ:failed/alice/T#4"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "interpretation#12"},
+         "refs": {"$": "list:address:occ:failed/alice/T#4"},
+         "address": {"$": "address:list:values#10"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#10"}
+       ]
+      },
+      "count": 4
+     },
+     "reading": "open"
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "reclaim",
+      "at": 40,
+      "target": 0,
+      "routineDays": 7,
+      "resolvedDays": 30,
+      "recentReceipts": 1,
+      "policyCid": "fixture-capacity"
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:fulfilment lets the whole resolved"}
+     ],
+     "holds": {
+      "clock": 40
+     },
+     "reading": "open",
+     "amends": "fulfilled-age-origin",
+     "positions": [
+      "fulfilled-resolution",
+      "fulfilled-flow-reference"
+     ],
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+    }
+   ]
+  },
+  {
+   "name": "fulfilled-claim-fails-again",
+   "cases": [
+    "N2"
+   ],
+   "about": "After a commitment is fulfilled, the tied record holds nothing. A second fulfilling event changes nothing, and a later failure of the claim is read on its own.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "read"
+     },
+     "by": "spec",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "release",
+       "release": 2,
+       "entries": [
+        [
+         2,
+         "cured"
+        ]
+       ]
+      }
+     ],
+     "readingNote": "Judge still reads open; release-aware judge has no covered records to compact yet."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/F"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/F"},
+         "address": {"$": "address:occ:failed/alice/F"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/F"}
+       ]
+      },
+      "count": 3
+     },
+     "reading": "reopened",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 2
+      }
+     ],
+     "readingNote": "The new failure counts against the curing release; fulfilment is scoped to T and does not close F."
+    }
+   ]
+  },
+  {
+   "name": "released-record-is-not-compacted",
+   "cases": [
+    "N2"
+   ],
+   "about": "A tied record whose commitment is fulfilled stays in place and is not compacted, so the link that names it stays valid.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "covered",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "commit",
+       "session": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "list:address:occ:failed/alice/T#2"},
+     "reading": "open",
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "clock": 4
+     },
+     "reading": "open",
+     "amends": "released-record-status",
+     "readingNote": "T stays in place and is not aggregated; judge still reads open."
+    }
+   ]
+  },
+  {
+   "name": "closing-interpretation-store-carrier",
+   "cases": [
+    "N8"
+   ],
+   "about": "What the store itself does with a closing record, by its code alone: an interpretation that names a held occurrence is appended, and an identical one returns the same address.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open",
+     "readingNote": "This append tests the existing carrier only; it asserts no command authorization or release in Rust."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:if old.cid == entry.cid {#2"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "address:list:values#7"},
+     "reading": "open"
+    }
+   ]
+  },
+  {
+   "name": "closed-claim-fails-again",
+   "cases": [
+    "N8"
+   ],
+   "about": "A failure recorded after its author closed the claim is not closed by the earlier closing record.",
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": "admitted",
+     "reading": "open",
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ]
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 2
+     },
+     "reading": "open"
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/F#4"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/F#4"},
+         "address": {"$": "address:occ:failed/alice/F#2"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/F#2"}
+       ]
+      },
+      "count": 3
+     },
+     "reading": "open",
+     "judgeEvents": [
+      {
+       "type": "fail",
+       "record": "kept",
+       "participant": "alice",
+       "release": 1
+      }
+     ]
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "cure": {
+       "kind": "release",
+       "name": "release:two",
+       "sentence": "A cure."
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "reading": "open",
+     "amends": "closure-note",
+     "readingNote": "The later authored F still holds the claim; the closing record names only K."
     }
    ]
   }

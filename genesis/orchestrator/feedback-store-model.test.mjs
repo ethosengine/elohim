@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { expand, write } from './feedback-store-lives-form.mjs';
+import { start as judgeStart, apply as judgeApply, read as judgeRead, facts as judgeFacts } from './reading-and-summary-model.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const directory = 'genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11';
@@ -27,8 +28,8 @@ const copy = structuredClone;
 // A natural retirement's recovery links point at aggregates, which the model keeps outside
 // `records`, so the checks that `link` applies to held records are not applied to them.
 // A step is fixed by code, by the spec, or `by: designer`: a rule the designer decided in these
-// lives that the spec does not yet say. A designer step, when there is one, names the spec words
-// it changes in `amends`. The two rules decided on 2026-11-28 are now in the design, so their
+// lives that the spec does not yet say. A designer step names its positioned question id
+// in `amends`, or the spec words it changes for a legacy RULES entry. The two rules decided on 2026-11-28 are now in the design, so their
 // steps are `by: spec`. Until 2026-11-29 the design stated them on its author's decision alone and
 // each such step said so in `decidedBy`; the steward then ruled that they stand, and the marks
 // came off (see UNRULED below, which is how a rule is marked again).
@@ -39,8 +40,8 @@ const copy = structuredClone;
 // or gain successors on a move; their source.item keeps the cure of their compaction.
 // Nor does `reclaim` select aggregates, so the reclaim of a retired unit's aggregates
 // (the design's section 7) is not modelled here; it is for this station's Rust test.
-// Rules decided in these lives that the design does not say yet: the design words each one
-// changes. A `by: designer` step amends one of these and nothing else. None today.
+// Legacy direct amendments of design words. Current working positions live in undecided.json;
+// their designer steps name the question id instead of inventing a spec amendment.
 const RULES = {};
 // Rules the design states on its author's decision, which the steward has not ruled on: each
 // entry gives the design's words for the rule (`quote`) and, where only one kind of act rests
@@ -59,10 +60,18 @@ const identity = e => address([e.policy, e.record, e.automatic, e.protected || n
 const bytes = records => records.reduce((n, e) => n + e.bytes, 0);
 const digest = records => address(records.map(e => e.address));
 const oracle = new WeakMap();
+// Flow input belongs to the flow log, never to the feedback store's read.
+const flow = new WeakMap();
+const fulfilled = (s, commitment) => (flow.get(s) ?? []).find(e => e.fulfills?.includes(commitment));
+const closed = (s, id) => s.records.some(e => e.record.kind === 'interpretation' &&
+  e.record.objective === 'close' && e.record.occurrences.includes(id));
+const released = (s, id) => s.links.some(l => l.kind === 'commitment-link' &&
+  l.occurrence === id && fulfilled(s, l.commitment));
 export function start() {
   const s = { records: [], links: [], receipts: [], spool: {}, clock: 0,
     aggregates: [], interpretations: [], releaseLinks: [], notes: [] };
   oracle.set(s, []);
+  flow.set(s, []);
   return s;
 }
 export function read(s) { return { ...copy(s), addresses: s.records.map(e => e.address), count: s.records.length }; }
@@ -72,7 +81,7 @@ export const undecidedActs = {
   'compact-linked-neighbor': 'linked-neighbor', 'reconstruct': 'read-back',
   'condition-instance': 'condition-instance',
   'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
-  'old-declaration': 'old-declaration', 'fulfil': 'fulfilled-link', 'close-kept': 'kept-closure',
+  'old-declaration': 'old-declaration',
 };
 function append(s, input, fault) {
   const e = copy(input); e.address = identity(e);
@@ -100,26 +109,34 @@ function reclaim(s, a, fault) {
     const left = groups.find(g => g.includes(e)), right = groups.find(g => g.some(r => r.address === ref));
     if (right && left !== right) { left.push(...right); groups.splice(groups.indexOf(right), 1); }
   }
+  const groupTime = g => Math.max(...g.filter(e => e.record.kind !== 'commitment-link' &&
+    (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success'))
+    .map(e => e.record.observed_at ?? e.record.at),
+    ...g.filter(e => e.record.kind === 'commitment-link').map(e =>
+      fulfilled(s, e.record.commitment)?.occurredAt ?? -Infinity));
+  const flowProtects = id => (a.flowReferences ?? []).some(r => r.refs.includes(id) &&
+    !fulfilled(s, r.id) && !r.fulfills?.some(c => fulfilled(s, c)));
   const eligible = groups.filter(g => {
     const recovery = new Set(g.filter(e => e.record.relation === 'experienced-recovery')
       .flatMap(e => [e.record.occurrence, e.record.evidence]));
+    for (const e of g) if (e.record.kind === 'commitment-link' && fulfilled(s, e.record.commitment))
+      recovery.add(e.record.occurrence);
     const classified = new Set(g.filter(e => e.record.relation === 'routine-success').map(e => e.record.occurrence));
     const protectedGroup = g.some(e => (e.protected && fault !== 'remove-protected') ||
-      e.record.kind === 'commitment-link' && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
-      (fault !== 'ignore-flow' && (a.flowRefs ?? []).includes(e.address)) || (fault !== 'ignore-incoming' && (a.incoming ?? []).includes(e.address)) ||
-      fault !== 'ignore-unknown' && (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref)) ||
+      e.record.kind === 'commitment-link' && !fulfilled(s, e.record.commitment) && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
+      (fault !== 'ignore-flow' && ((a.flowRefs ?? []).includes(e.address) || flowProtects(e.address))) || (fault !== 'ignore-incoming' && (a.incoming ?? []).includes(e.address)) ||
+      fault !== 'ignore-unknown' && (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref) && !fulfilled(s, ref) && !(a.flowReferences ?? []).some(r => r.id === ref)) ||
       fault !== 'ignore-future' && (e.record.observed_at > s.clock || e.record.at > s.clock));
     const occurrences = g.filter(e => e.record.kind === 'occurrence');
     const routine = occurrences.every(e => (e.automatic === true || classified.has(e.address)) &&
       e.record.outcome === 'passed' && (fault === 'routine-human' || e.record.source.producer !== 'human') && (fault === 'routine-message' || e.record.message === null) && !e.refs?.length) &&
       g.every(e => e.record.kind === 'occurrence' || e.record.relation === 'routine-success');
     const resolved = recovery.size > 0 && occurrences[fault === 'resolved-some' ? 'some' : 'every'](e => recovery.has(e.address));
-    const newest = Math.max(...g.filter(e => e.record.kind !== 'commitment-link' && (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success'))
-      .map(e => e.record.observed_at ?? e.record.at));
+    const newest = groupTime(g);
     return !protectedGroup && (routine || resolved) && s.clock - newest >=
       (routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
   });
-  const newest = g => Math.max(...g.filter(e => e.record.kind !== 'commitment-link' && (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success')).map(e => e.record.observed_at ?? e.record.at));
+  const newest = groupTime;
   eligible.sort((a, b) => newest(a) - newest(b) ||
     compare(a.map(e => e.address).sort()[0], b.map(e => e.address).sort()[0]));
   if (fault === 'newest-first') eligible.reverse();
@@ -141,9 +158,12 @@ function reclaim(s, a, fault) {
 function compact(s, a, fault) {
   if (a.cure.kind !== 'release') unresolved('condition-instance');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
-  // Decision 10's current default, not a ruling on author closure.
-  if (unit.some(e => !e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address))) return;
-  const covered = unit.filter(e => fault === 'compact-pass' || e.record.outcome !== 'passed');
+  // Section 16 item 13: only unreleased kept records hold the unit. Released records stay stored.
+  if (unit.some(e => !closed(s, e.address) && !released(s, e.address) &&
+    (!e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address)))) return;
+  const covered = unit.filter(e => e.automatic && !released(s, e.address) &&
+    (fault === 'compact-pass' || e.record.outcome !== 'passed'));
+  if (!covered.length && unit.some(e => released(s, e.address)) && !s.aggregates.some(g => g.subject === a.claim)) return;
   if (covered.some(e => e.protected)) unresolved('protected-compaction');
   // Mutation faults deliberately violate RETAIN; the normal path never reads a cure
   // back from an aggregate's symbolic source.
@@ -248,10 +268,30 @@ function retire(s, a, fault) {
 export function apply(store, act, fault = null) {
   const s = copy(store), ever = copy(oracle.get(store));
   oracle.set(s, ever);
+  flow.set(s, copy(flow.get(store) ?? []));
   if (undecidedActs[act.type]) unresolved(undecidedActs[act.type]);
   s.clock = act.at ?? s.clock;
   let result = null;
   switch (act.type) {
+    // This is command admission only. The following append is the store act.
+    case 'close-kept': {
+      const r = act.entry.record;
+      if (r.kind !== 'interpretation' || r.objective !== 'close' || !r.summary || !r.occurrences.length)
+        throw new Error('closing needs an Interpretation with objective close and the author’s summary');
+      if (!r.author || r.occurrences.some(id => {
+        const original = s.records.find(e => e.address === id)?.record;
+        return !original || original.kind !== 'occurrence' || !original.participant || original.participant !== r.author;
+      })) throw new Error('only the named participant may close every named record');
+      result = 'admitted';
+      break;
+    }
+    case 'fulfil': {
+      const event = act.flowEvent;
+      if (!event?.fulfills?.includes(act.commitment)) throw new Error('fulfilment needs a flow event naming the commitment');
+      if (!flow.get(s).some(e => canonical(e) === canonical(event))) flow.get(s).push(copy(event));
+      result = s.links.filter(l => l.kind === 'commitment-link' && l.commitment === act.commitment).map(l => l.occurrence);
+      break;
+    }
     case 'append': result = append(s, act.entry, fault); break;
     case 'link': {
       const r = act.entry.record;
@@ -294,9 +334,11 @@ export function apply(store, act, fault = null) {
   return { store: s, result };
 }
 function replay(life, fault = null) {
-  let s = start();
+  let s = start(), judge = judgeStart();
   for (const [i, step] of life.steps.entries()) {
     const label = `${life.name} step ${i + 1}`, before = read(s);
+    for (const event of step.judgeEvents ?? []) judge = judgeApply(judge, event);
+    if ('reading' in step) assert.equal(judgeRead(judgeFacts(judge)), step.reading, `${label}: unchanged judge`);
     let next;
     if (step.error) {
       assert.throws(() => apply(s, step.act, fault), { message: step.error }, label);
@@ -340,6 +382,10 @@ test('every cite quotes words its source still holds, and every row of the decay
     assert.ok(['code', 'spec', 'designer'].includes(step.by));
     if (step.by === 'designer') {
       assert.ok(step.amends, 'designer step needs amends');
+      if (typeof step.amends === 'string') {
+        assert.ok(undecided.some(u => u.id === step.amends && u.position), `${life.name}: positioned question`);
+        for (const id of step.positions ?? []) assert.ok(undecided.some(u => u.id === id && u.position), id);
+      } else {
       assert.equal(step.amends.path, SPEC);
       verifyQuote(step.amends);
       assert.ok(step.cite.some(c => c.path === SPEC && c.quote === step.amends.quote));
@@ -347,6 +393,7 @@ test('every cite quotes words its source still holds, and every row of the decay
       assert.ok(rule, `${life.name}: a designer step amends the words of a declared rule`);
       assert.ok(life.about.includes(rule.says),
         `${life.name}: its about states the rule its designer step rests on`);
+      }
     }
     // A step rests on an unruled rule when it cites that rule's words (and, where the entry names
     // one, is that kind of act: a table row can hold another act's cell as well).
@@ -384,7 +431,7 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
     ...Array.from({ length: 15 }, (_, i) => `H${i + 1}`), 'X'];
   assert.deepEqual(cases.map(c => c.id).sort(), ids.sort());
   for (const c of cases) {
-    assert.equal(['lives', 'undecided', 'outside'].filter(k => k in c).length, 1, c.id);
+    assert.ok(c.outside ? !c.lives && !c.undecided : c.lives || c.undecided, c.id);
     assert.ok(['a', 'b', 'c', 'd'].includes(c.kind));
     if (c.outside) assert.ok(['c', 'd'].includes(c.kind) && c.outside.length > 10);
     for (const name of c.lives ?? []) assert.ok(lives.some(l => l.name === name && l.cases.includes(c.id)), name);
@@ -402,6 +449,20 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   // the act still stops at the question until lives script it, so "answered" and "designed" stay
   // apart. And an answer is not always a ruling: a pick that names no option leaves the question
   // open by his word, which is why the key says `answer`.
+  const delegation = 'not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done';
+  for (const u of undecided) {
+    assert.ok(!('answer' in u && 'position' in u), u.id);
+    if (u.position) {
+      assert.equal(u.position.by, 'designer', u.id);
+      assert.equal(u.position.on, '2026-11-29', u.id);
+      assert.equal(u.position.delegated, delegation, u.id);
+      assert.ok(u.options.some(o => o.name === u.position.option), u.id);
+    }
+  }
+  assert.ok(!undecided.find(u => u.id === 'condition-instance').position);
+  assert.ok(!undecided.find(u => u.id === 'condition-instance').answer);
+  // linked-neighbor retains the steward's explicit open pick, never a designer position.
+  assert.ok(!undecided.find(u => u.id === 'linked-neighbor').position);
   const answered = undecided.filter(u => u.answer);
   assert.ok(undecided.every(u => !('ruling' in u)));
   assert.deepEqual(answered.map(u => u.id).sort(), ['fulfilled-link', 'kept-closure', 'linked-neighbor', 'tied-hold-release']);
@@ -531,7 +592,7 @@ export function projectStoreLives() {
           reason = 'Model flowRefs are bare addresses rather than authenticated native flow records.';
         else {
           const selection = at => {
-            const probe = copy(s); probe.clock = at;
+            const probe = copy(s); flow.set(probe, copy(flow.get(s) ?? [])); probe.clock = at;
             reclaim(probe, { ...a, at });
             return canonical(probe.records.map(e => e.address));
           };
