@@ -1258,11 +1258,18 @@ answers about fulfilment rest on it.
 
 Three commits of this lane change the habit's own file: the delta for FB-2a and FB-2b, and two
 that take the store's counts out of three older lines. None of them is on dev with this entry.
-The integrator measured why a landing earlier this day took as long as it did: an edit to a
-habit's file under a crate directory is handed to the local gate's selector as if it were that
-crate's source, and it selected about seventeen gate projects, the slowest among them, for a
-change no pipeline in CI builds anything for. So no habit file rides a landing until the
-selector treats such a file as CI does. The steward was asked in the integrating session and
-answered that it may; the cure is being built. Until the landing that follows it, the habit's
+A planner of the integrating session measured, on 2026-11-29, why two landings of this day took
+as long as they did, by re-running gate selection on the two landing ranges (`brit diff
+--name-only A..B | GATE_INPUTS=off node genesis/orchestrator/gate-runner.mjs
+--changed-file-list --names`). The local oracle (`brit build affected`) is handed a habit atom
+under a crate directory unfiltered and selects about seventeen gate projects for it; the path
+walk and CI select none. Of the two landings' 9,916 s and 10,026 s, about 6,326 s and 5,829 s
+were selected only by the habit atom, and about 1,401 s of the second only by the root
+`justfile`. So no habit file rides a landing until the selector treats such a file as CI does.
+The steward was asked in the integrating session on 2026-11-29, "May the local gate stop
+handing habit and governance files to that selector, so it selects what CI already selects?",
+and picked "Yes, match CI (Recommended)"; also offered were "Yes, but shadow first", "No, keep
+selecting them" and "Brief me first". These are the integrating session's words for its own
+measurement and for a dialog this lane did not see. The cure is being built. Until the landing that follows it, the habit's
 ledger on dev still gives the counts it has given since 2026-11-11 and 2026-11-27. The steward
 was told so in the designing session.
