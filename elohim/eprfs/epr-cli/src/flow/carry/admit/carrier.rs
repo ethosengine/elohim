@@ -50,17 +50,34 @@
 //! honest run whose attestation read-back did not verify, so `emitGateVerdict` wrote none: fail
 //! closed by design.
 
-use chrono::{DateTime, Utc};
+use std::path::Path;
+
+use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
-use elohim_epr_rea::{FlowEvent, FlowRecord, ReaVerb};
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
 
 use super::{env_values, AdmitRequest, VerdictSource};
 use crate::flow::carry::grant::one_slot;
+use crate::flow::intend::EventCommon;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
-use crate::flow::via_device;
+use crate::flow::{
+    head_commit_provenance, intend, note, repository_agent, repository_scope, via_device,
+    FlowError, FlowResult,
+};
 
 pub(crate) const CARRIER_KIND: &str = "carried";
 const LANDING_MEASURE: &str = "dev-landing@1";
+const GRANT_SLOT: &str = "grant";
+const PROJECT_SLOT: &str = "project";
+const CLOSURE_SLOT: &str = "closure";
+const INPUTS_HASH_SLOT: &str = "inputsHash";
+const COMMIT_SLOT: &str = "commit";
+const BUILT_AT_SLOT: &str = "builtAt";
+const AGENT_ID_SLOT: &str = "agentId";
+const MACHINERY_SLOT: &str = "machinery";
+const EXEC_ROOT_COMMIT_SLOT: &str = "execRootCommit";
+const EXIT_STATUS_SLOT: &str = "exitStatus";
+const EXITED_AT_SLOT: &str = "exitedAt";
 
 /// Whose gate machinery ran a carried gate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +117,38 @@ fn is_carrier_kind(event: &FlowEvent) -> bool {
 }
 
 impl CarrierRecord {
+    /// The producer's fixed-order environment. Every named slot occurs exactly once, except the
+    /// two contractually optional slots, which occur once when present and not at all otherwise.
+    pub(crate) fn env(&self) -> Vec<(String, String)> {
+        let mut env = Vec::with_capacity(11);
+        if let Some(grant) = &self.grant {
+            env.push((GRANT_SLOT.to_string(), grant.to_string()));
+        }
+        env.extend([
+            (PROJECT_SLOT.to_string(), self.project.clone()),
+            (CLOSURE_SLOT.to_string(), self.closure.clone()),
+            (INPUTS_HASH_SLOT.to_string(), self.inputs_hash.clone()),
+            (COMMIT_SLOT.to_string(), self.commit.clone()),
+            (BUILT_AT_SLOT.to_string(), stamp(self.built_at)),
+            (AGENT_ID_SLOT.to_string(), self.agent_id.clone()),
+            (
+                MACHINERY_SLOT.to_string(),
+                match &self.machinery {
+                    Machinery::ExecRoot(_) => "exec-root".to_string(),
+                    Machinery::Candidate => "candidate".to_string(),
+                },
+            ),
+        ]);
+        if let Machinery::ExecRoot(commit) = &self.machinery {
+            env.push((EXEC_ROOT_COMMIT_SLOT.to_string(), commit.clone()));
+        }
+        env.extend([
+            (EXIT_STATUS_SLOT.to_string(), self.exit_status.to_string()),
+            (EXITED_AT_SLOT.to_string(), stamp(self.exited_at)),
+        ]);
+        env
+    }
+
     /// One carrier record, or `Err` naming the first slot that is missing, repeated or malformed.
     /// A record never lets one of two values stand.
     pub(crate) fn parse(event: &FlowEvent) -> Result<Self, String> {
@@ -108,7 +157,7 @@ impl CarrierRecord {
             [] => Err(format!("carrier record names its {name}")),
             _ => Err(format!("carrier record names one {name}")),
         };
-        let grant = match env_values(event, "grant").as_slice() {
+        let grant = match env_values(event, GRANT_SLOT).as_slice() {
             [] => None,
             [one] => Some(
                 one.parse::<Cid>()
@@ -117,8 +166,8 @@ impl CarrierRecord {
             _ => return Err("carrier record names one grant".into()),
         };
         let machinery = match (
-            once("machinery")?.as_str(),
-            env_values(event, "execRootCommit").as_slice(),
+            once(MACHINERY_SLOT)?.as_str(),
+            env_values(event, EXEC_ROOT_COMMIT_SLOT).as_slice(),
         ) {
             ("exec-root", [commit]) if is_commit_id(commit) => {
                 Machinery::ExecRoot((*commit).to_string())
@@ -136,23 +185,135 @@ impl CarrierRecord {
         Ok(Self {
             carry: event.resource,
             grant,
-            project: once("project")?,
-            closure: once("closure")?,
-            commit: once("commit")?,
-            inputs_hash: once("inputsHash")?,
-            built_at: DateTime::parse_from_rfc3339(&once("builtAt")?)
+            project: once(PROJECT_SLOT)?,
+            closure: once(CLOSURE_SLOT)?,
+            commit: once(COMMIT_SLOT)?,
+            inputs_hash: once(INPUTS_HASH_SLOT)?,
+            built_at: DateTime::parse_from_rfc3339(&once(BUILT_AT_SLOT)?)
                 .map_err(|_| "carrier record's builtAt is RFC3339".to_string())?
                 .with_timezone(&Utc),
-            agent_id: once("agentId")?,
+            agent_id: once(AGENT_ID_SLOT)?,
             machinery,
-            exit_status: once("exitStatus")?
+            exit_status: once(EXIT_STATUS_SLOT)?
                 .parse()
                 .map_err(|_| "carrier record's exitStatus is an integer".to_string())?,
-            exited_at: DateTime::parse_from_rfc3339(&once("exitedAt")?)
+            exited_at: DateTime::parse_from_rfc3339(&once(EXITED_AT_SLOT)?)
                 .map_err(|_| "carrier record's exitedAt is RFC3339".to_string())?
                 .with_timezone(&Utc),
         })
     }
+}
+
+fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+/// Build the one crossing event for `record`, including the runner device's standing
+/// attribution. This is also the CLI's validation seam before it asks the writer to append.
+pub(crate) fn build_event(
+    root: &Path,
+    record: &CarrierRecord,
+    runner: &str,
+) -> FlowResult<FlowRecord> {
+    let receiver = repository_agent(root)?;
+    let scope = repository_scope(root)?;
+    let (author, _) = head_commit_provenance(root).ok_or_else(|| {
+        FlowError::InvalidArguments(
+            "cannot attribute carrier record: repository has no HEAD commit".into(),
+        )
+    })?;
+    let attribution = note::resolve_runner_attribution(root, runner, &author);
+    let provider = attribution
+        .steward
+        .clone()
+        .unwrap_or_else(|| runner.to_string());
+    let occurred_at = stamp(record.exited_at);
+    Ok(carrier_event(
+        record,
+        &EventCommon {
+            provider: &provider,
+            receiver: &receiver,
+            scope: &scope,
+            occurred_at: &occurred_at,
+            unit_slot: None,
+            attribution: &attribution,
+        },
+    ))
+}
+
+/// The record as its one event, through the landing module's one event builder: the seam both
+/// `build_event` and the round-trip tests use, so the tests hold the bytes the writer appends.
+fn carrier_event(record: &CarrierRecord, common: &EventCommon<'_>) -> FlowRecord {
+    intend::event_record(
+        CARRIER_KIND,
+        ReaVerb::Cite,
+        record.carry,
+        Vec::new(),
+        record.env(),
+        common,
+    )
+}
+
+fn event_env(event: &FlowEvent) -> Vec<&str> {
+    event
+        .classified_as
+        .iter()
+        .filter_map(|slot| slot.strip_prefix(crate::flow::note::ENV_SLOT_PREFIX))
+        .collect()
+}
+
+/// Append one carrier record after proving its resource is a local carry-claim Commitment.
+/// An exact replay at the same carrier exit is a no-op; a conflicting statement at that exit is
+/// refused before either statement can be silently preferred.
+pub(crate) fn write_record_once(
+    root: &Path,
+    record: &CarrierRecord,
+    runner: &str,
+) -> FlowResult<bool> {
+    intend::served_store_guard(root)?;
+    let event = build_event(root, record, runner)?;
+    let FlowRecord::Event(candidate) = &event else {
+        unreachable!("intend::event_record always builds an event")
+    };
+    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
+    let is_claim = records.iter().any(|(cid, existing)| match existing {
+        FlowRecord::Commitment(commitment) if cid == &record.carry => {
+            crate::flow::carry::is_carry_claim(commitment)
+        }
+        _ => false,
+    });
+    if !is_claim {
+        return Err(FlowError::InvalidArguments(format!(
+            "cannot record carried run on {}: it is not a carry-claim Commitment in the local flow log",
+            record.carry
+        )));
+    }
+    for (_, existing) in &records {
+        let FlowRecord::Event(existing) = existing else {
+            continue;
+        };
+        if existing.resource != record.carry || !is_carrier_kind(existing) {
+            continue;
+        }
+        let same_exit = env_values(existing, EXITED_AT_SLOT).iter().any(|raw| {
+            DateTime::parse_from_rfc3339(raw)
+                .is_ok_and(|at| at.with_timezone(&Utc) == record.exited_at)
+        });
+        if !same_exit {
+            continue;
+        }
+        if event_env(existing) == event_env(candidate) {
+            return Ok(false);
+        }
+        return Err(FlowError::InvalidArguments(format!(
+            "carrier record for {} at {} already exists with different env",
+            record.carry,
+            stamp(record.exited_at)
+        )));
+    }
+    store.append(event)?;
+    Ok(true)
 }
 
 /// `time` with its sub-second part dropped, the precision `emitGateVerdict` writes `observedAt` at.
@@ -204,8 +365,8 @@ pub(crate) fn scan(
         };
         if !is_carrier_kind(event)
             || !from_source(event, request, source)
-            || !names(event, "commit", request.commit)
-            || !names(event, "closure", request.closure)
+            || !names(event, COMMIT_SLOT, request.commit)
+            || !names(event, CLOSURE_SLOT, request.closure)
         {
             continue;
         }
@@ -263,7 +424,7 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         _ => None,
     };
     let carry = stated("carry");
-    let agents = env_values(verdict, "agentId");
+    let agents = env_values(verdict, AGENT_ID_SLOT);
     // Unreadable here is judged by the caller (`no-recorded-time`), not as a mismatch.
     let observed = stated("observedAt")
         .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
@@ -327,4 +488,176 @@ pub(crate) fn record_grant(scan: &CarrierScan) -> Result<Option<Cid>, ()> {
         return Err(());
     }
     Ok(Some(first))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use chrono::{TimeZone, Timelike};
+    use elohim_epr_rea::{atom_cid, AgentRef, Magnitude};
+
+    use super::*;
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const EXEC_ROOT: &str = "1123456789abcdef0123456789abcdef01234567";
+
+    fn cid(seed: &str) -> Cid {
+        atom_cid(&seed.to_string()).unwrap()
+    }
+
+    fn record(machinery: Machinery, grant: Option<Cid>) -> CarrierRecord {
+        CarrierRecord {
+            carry: cid("carry claim"),
+            grant,
+            project: "eprfs".into(),
+            closure: "closure-a".into(),
+            commit: COMMIT.into(),
+            inputs_hash: "closure-a".into(),
+            built_at: Utc
+                .with_ymd_and_hms(2026, 11, 29, 10, 20, 30)
+                .unwrap()
+                .with_nanosecond(123_456_000)
+                .unwrap(),
+            agent_id: "agent-key".into(),
+            machinery,
+            exit_status: 0,
+            exited_at: Utc
+                .with_ymd_and_hms(2026, 11, 29, 10, 21, 31)
+                .unwrap()
+                .with_nanosecond(987_654_000)
+                .unwrap(),
+        }
+    }
+
+    fn built(record: &CarrierRecord) -> FlowRecord {
+        let receiver = AgentRef("repo:ethosengine/elohim".into());
+        let scope = cid("scope");
+        let attribution = note::resolve_runner_attribution(Path::new("."), "runner", "author");
+        let provider = attribution
+            .steward
+            .clone()
+            .unwrap_or_else(|| "runner".into());
+        let occurred_at = stamp(record.exited_at);
+        carrier_event(
+            record,
+            &EventCommon {
+                provider: &provider,
+                receiver: &receiver,
+                scope: &scope,
+                occurred_at: &occurred_at,
+                unit_slot: None,
+                attribution: &attribution,
+            },
+        )
+    }
+
+    fn event(record: &FlowRecord) -> &FlowEvent {
+        let FlowRecord::Event(event) = record else {
+            panic!("carrier builder returned a non-event")
+        };
+        event
+    }
+
+    #[test]
+    fn constructor_round_trips_every_machinery_and_optional_grant_with_subseconds() {
+        for machinery in [Machinery::Candidate, Machinery::ExecRoot(EXEC_ROOT.into())] {
+            for grant in [None, Some(cid("grant"))] {
+                let expected = record(machinery.clone(), grant);
+                let built = built(&expected);
+                assert_eq!(CarrierRecord::parse(event(&built)), Ok(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn constructor_writes_each_environment_slot_exactly_once() {
+        for machinery in [Machinery::Candidate, Machinery::ExecRoot(EXEC_ROOT.into())] {
+            for grant in [None, Some(cid("grant"))] {
+                let grant_present = grant.is_some();
+                let record = record(machinery.clone(), grant);
+                let built = built(&record);
+                let event = event(&built);
+                let expected = [
+                    (GRANT_SLOT, grant_present),
+                    (PROJECT_SLOT, true),
+                    (CLOSURE_SLOT, true),
+                    (INPUTS_HASH_SLOT, true),
+                    (COMMIT_SLOT, true),
+                    (BUILT_AT_SLOT, true),
+                    (AGENT_ID_SLOT, true),
+                    (MACHINERY_SLOT, true),
+                    (
+                        EXEC_ROOT_COMMIT_SLOT,
+                        matches!(&machinery, Machinery::ExecRoot(_)),
+                    ),
+                    (EXIT_STATUS_SLOT, true),
+                    (EXITED_AT_SLOT, true),
+                ];
+                for (name, present) in expected {
+                    assert_eq!(
+                        env_values(event, name).len(),
+                        usize::from(present),
+                        "slot {name}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn verdict(record: &CarrierRecord, grant: Cid) -> FlowEvent {
+        FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("runner".into()),
+            receiver: AgentRef("repo:ethosengine/elohim".into()),
+            resource: cid("verdict resource"),
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "dev-landing".into(),
+            },
+            process: None,
+            in_scope_of: cid("scope"),
+            fulfills: Vec::new(),
+            satisfies: Vec::new(),
+            occurred_at: "2026-11-29T10:21:31Z".into(),
+            classified_as: vec![
+                "run:observation".into(),
+                ".".into(),
+                "reason:verdict".into(),
+                "measure:gate-verdict@1".into(),
+                "value:1".into(),
+                format!("env:project={}", record.project),
+                format!("env:closure={}", record.closure),
+                format!("env:commit={}", record.commit),
+                "env:success=true".into(),
+                format!("env:grant={grant}"),
+                format!("env:agentId={}", record.agent_id),
+                "env:observedAt=2026-11-29T10:20:30Z".into(),
+            ],
+        }
+    }
+
+    #[test]
+    fn judge_agrees_with_exec_root_and_refuses_candidate_machinery() {
+        let grant = cid("grant");
+        let exec = record(Machinery::ExecRoot(EXEC_ROOT.into()), Some(grant));
+        let scan = CarrierScan {
+            records: vec![exec.clone()],
+            malformed: Vec::new(),
+        };
+        assert!(matches!(
+            judge(&scan, &grant, &verdict(&exec, grant)),
+            Judgement::Agrees(at) if at == exec.exited_at
+        ));
+
+        let candidate = record(Machinery::Candidate, Some(grant));
+        let scan = CarrierScan {
+            records: vec![candidate.clone()],
+            malformed: Vec::new(),
+        };
+        assert!(matches!(
+            judge(&scan, &grant, &verdict(&candidate, grant)),
+            Judgement::CandidateMachinery
+        ));
+    }
 }

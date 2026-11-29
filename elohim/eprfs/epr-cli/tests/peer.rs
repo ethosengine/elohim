@@ -1349,7 +1349,7 @@ fn steward_policy(dir: &Path) -> PathBuf {
               "lane:": {"capacity": 1, "scope": "steward"}},
             "channel": {"confirm_wait_s": 10,
               "crosses": {"dev-berth-events@1": ["claim", "release"],
-                "dev-landing@1": ["intent", "landed", "withdraw", "dismiss", "misses", "carry"],
+                "dev-landing@1": ["intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant", "carried"],
                 "gate-verdict@1": ["verdict"]}}}}"#,
     )
     .unwrap();
@@ -1906,7 +1906,10 @@ fn save_served_table(device: &Device, root: &Path, sibling: Option<(&str, u64)>)
                     &SidecarFlowStore::open(root).unwrap(),
                     &CrossingAllowList::new([(
                         "dev-landing@1",
-                        ["intent", "landed", "withdraw", "dismiss", "misses", "carry"],
+                        [
+                            "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant",
+                            "carried",
+                        ],
                     )]),
                 )
                 .unwrap()

@@ -20,7 +20,10 @@ use elohim_epr_cli::actor::{
 };
 use elohim_epr_cli::device_key::{self, DeviceKey, DEVICE_KEY_ENV};
 use elohim_epr_rea::SidecarFlowStore;
-use elohim_epr_rea::{atom_cid, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
+use elohim_epr_rea::{
+    atom_cid, AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude,
+    ReaVerb, ResourceSpec,
+};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -401,6 +404,33 @@ fn append_one(root: &Path, event: FlowEvent) -> Cid {
     SidecarFlowStore::open(root)
         .unwrap()
         .append(FlowRecord::Event(event))
+        .unwrap()
+}
+
+fn append_carry_claim(root: &Path) -> Cid {
+    SidecarFlowStore::open(root)
+        .unwrap()
+        .append(FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef(MATTHEW.into()),
+            receiver: AgentRef("repo:ethosengine/elohim".into()),
+            resource_spec: ResourceSpec {
+                quantity: None,
+                classified_as: vec![
+                    "dev-landing:carry".into(),
+                    CHANGE.into(),
+                    format!("project:{PROJECT}"),
+                    format!("closure:{PROJECT}={CLOSURE}"),
+                    format!("miss:{}", atom_cid(&"the miss".to_string()).unwrap()),
+                ],
+            },
+            in_scope_of: atom_cid(&"repo-scope".to_string()).unwrap(),
+            valid_from: Some("2026-11-29T10:00:00Z".into()),
+            valid_until: Some("2026-11-29T12:00:00Z".into()),
+            state: CommitmentState::Active,
+            satisfies: vec![atom_cid(&"the landing intent".to_string()).unwrap()],
+            bound: None,
+        }))
         .unwrap()
 }
 
@@ -883,6 +913,89 @@ fn agreeing(a: &Device, exited_at: DateTime<Utc>) -> Carried {
 }
 
 // --- local: this device's own verdicts ------------------------------------------------------
+
+#[test]
+fn carry_record_cli_writes_replays_refuses_collisions_and_feeds_admission() {
+    let f = Local::new();
+    let now = Utc::now();
+    let grant = f.grant(now + TimeDelta::hours(1));
+    let carry = append_carry_claim(f.root());
+    let built_at = "2026-11-29T10:20:30.123456Z";
+    let exited_at = "2026-11-29T10:21:31.987654Z";
+    append(f.root(), [verdict(Some(&grant), Some(built_at), None)]);
+    let root = f.root().to_string_lossy().into_owned();
+    let base = vec![
+        "flow".to_string(),
+        "carry".into(),
+        "record".into(),
+        carry.to_string(),
+        "--project".into(),
+        PROJECT.into(),
+        "--closure".into(),
+        CLOSURE.into(),
+        "--inputs-hash".into(),
+        CLOSURE.into(),
+        "--commit".into(),
+        COMMIT.into(),
+        "--built-at".into(),
+        built_at.into(),
+        "--agent-id".into(),
+        "agent-key".into(),
+        "--machinery".into(),
+        "candidate".into(),
+        "--exit-status".into(),
+        "0".into(),
+        "--exited-at".into(),
+        exited_at.into(),
+        "--runner".into(),
+        "did:key:z6MkRUNNER".into(),
+        "--grant".into(),
+        grant.clone(),
+        "--json".into(),
+        "--root".into(),
+        root,
+    ];
+    let run = |args: &[String]| {
+        let mut command = f.command(&[]);
+        command.args(args).output().unwrap()
+    };
+
+    let first = run(&base);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first["written"], true);
+    assert!(first["event"].as_str().is_some());
+
+    let replay = run(&base);
+    assert!(replay.status.success());
+    let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(replay["written"], false);
+    assert_eq!(replay["event"], first["event"]);
+
+    let mut conflicting = base.clone();
+    let agent = conflicting
+        .iter()
+        .position(|arg| arg == "--agent-id")
+        .unwrap()
+        + 1;
+    conflicting[agent] = "different-agent".into();
+    let collision = run(&conflicting);
+    assert_eq!(collision.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("different env"));
+
+    let mut non_claim = base.clone();
+    non_claim[3] = grant.clone();
+    let refused = run(&non_claim);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("not a carry-claim Commitment"));
+
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "candidate-machinery");
+}
 
 #[test]
 fn own_device_admits_this_devices_own_verdict_and_writes_nothing() {
