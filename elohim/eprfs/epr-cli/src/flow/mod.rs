@@ -680,7 +680,7 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
 }
 
 const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
-const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K --inputs-hash H --commit C --built-at T --agent-id A --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T --runner R [--grant G] [--json] [--root DIR]";
+const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K --inputs-hash H --commit C --built-at T --agent-id A --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--grant G] [--json] [--root DIR]";
 
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
 /// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
@@ -766,7 +766,6 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         "--exec-root-commit",
         "--exit-status",
         "--exited-at",
-        "--runner",
         "--grant",
         "--root",
     ];
@@ -863,7 +862,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         })?,
         exited_at: parse_time("--exited-at")?,
     };
-    let runner = need("--runner")?;
+    let runner = carry::grant::current_device().map_err(FlowError::InvalidArguments)?;
     let event = carry::admit::carrier::build_event(&opts.root, &record, &runner)?;
     let event_cid = event.cid()?;
     let elohim_epr_rea::FlowRecord::Event(event_data) = &event else {
@@ -2830,9 +2829,9 @@ fn usage() -> String {
      coverage, validity, revocation and voids; read-only unless --void-on-failure is explicit)\n  \
      | carry record <carry-claim-commitment> --project P --closure K --inputs-hash H --commit C \
      --built-at T --agent-id A --machinery candidate|exec-root [--exec-root-commit X] \
-     --exit-status N --exited-at T --runner R [--grant G] [--json] [--root DIR] \
-     (appends the carrier's post-exit Cite once; an identical replay is a no-op and a conflicting \
-     record at the same exitedAt is refused)\n  \
+     --exit-status N --exited-at T [--grant G] [--json] [--root DIR] \
+     (appends this device's post-exit carrier Cite once; an identical replay is a no-op and any \
+     other record on the same carry claim is refused)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
      [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
      or granted, a carried verdict's grant judged as of its carrier record's exitedAt, the record \
