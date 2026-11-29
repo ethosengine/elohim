@@ -26,7 +26,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "per-source",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "Every covered failure is replaced, so nothing is left to compact again; a spool record never shares a claim with a live capture.",
+        "against": "Summed across aggregates, `sessions` can count one session twice.",
+        "why": "Taking one record per session leaves the others to become the next compaction's records anyway, and folding a spool run into a session needs a mapping no key supports."
+      }
     }
   },
   {
@@ -61,7 +66,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "source-run",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "It is what the reader already does, and needs no new datum.",
+        "against": "The run is whatever the author typed.",
+        "why": "An explicit session would need a field an older epr refuses to read."
+      }
     }
   },
   {
@@ -125,7 +135,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "interpretation-boundary",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "An interpretation carries the time of its act, and the rule for natural retirement needs the time of the latest compaction or move, which nothing else stores.",
+        "against": "For a condition cure the design writes neither link nor interpretation, so this gives no boundary there.",
+        "why": "Keeping only counts makes natural retirement impossible, and keeping more adds keys the aggregate's own list excludes."
+      }
     }
   },
   {
@@ -181,7 +196,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "device-or-unsent",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "Neither a record nor a policy can take a new field without an older epr refusing it, and with no declaration nothing leaves the device.",
+        "against": "A device that holds both fixture and real records would send both under one class.",
+        "why": "The other options each need a new field. This position is not the cautious one in what it could send, and is named to the steward as one he may want to override."
+      }
     }
   },
   {
@@ -214,7 +234,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "refused-unrecorded",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The code already does it: the schema requires every field, and a refused declaration makes its units read unrecorded.",
+        "against": "A declaration missing a required field is not yet tested.",
+        "why": "It is a description of what the code does, not a choice."
+      }
     }
   },
   {
@@ -315,7 +340,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "leave-outside-coverage",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "A record a Protected link names cannot be removed without breaking every later read of the store, and the design forbids dropping protected evidence.",
+        "against": "The rest of the unit is compacted around evidence someone protected; holding the whole unit would keep everything.",
+        "why": "Holding the unit makes a unit nobody can ever close. This position is not the cautious one, and is named to the steward as one he may want to override."
+      }
     }
   },
   {
@@ -367,7 +397,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "act-output",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The rule for retirement needs the time of a move, and naming only what an act wrote keeps one unresolved aggregate from holding every other in one group.",
+        "against": "It writes more interpretations, and a move that writes no aggregate must still name one.",
+        "why": "One interpretation per batch leaves no trace of a move."
+      }
     }
   },
   {
@@ -435,7 +470,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "flow-event-fulfills",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The flow log already records which events fulfil a commitment, and retention already reads the flow log; no new relation is needed.",
+        "against": "Retention does not read fulfilment today, so the reader this needs is a gap, and the flow log does not check who appends an event.",
+        "why": "A fulfilment record in the store needs a relation an older epr refuses, and inferring fulfilment from a later pass confuses acts the habit's guard keeps apart."
+      }
     }
   },
   {
@@ -460,7 +500,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "objective-close",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "No new field, and the summary stays the author's own words.",
+        "against": "The field's own comment calls an objective a proposal only, so this gives it a second meaning.",
+        "why": "A grammar inside the summary would constrain what the author may say."
+      }
     }
   },
   {
@@ -476,7 +521,7 @@
       },
       {
         "name": "store-check",
-        "holds": "The store checks equality when appending a closing record."
+        "holds": "The store refuses a closing interpretation whose author is not the named participant of every record it names, or that names a captured record; the command gives the same refusal first."
       }
     ],
     "whoDecides": "designer, with a recommendation to the steward",
@@ -484,8 +529,13 @@
     "position": {
       "by": "designer",
       "on": "2026-11-29",
-      "option": "command-check",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "option": "store-check",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "Every writer that reaches the store is checked, not only the command.",
+        "against": "It is a change to the store's code and tests, where a command check would be a change to the command alone.",
+        "why": "With a command check only, any direct writer could close a person's record."
+      }
     }
   },
   {
@@ -510,7 +560,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "closing-is-note",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "One record, scoped to exactly the records it names.",
+        "against": "A closure with no cure has no release to cite.",
+        "why": "A separate note would need conventions for its source and count that nothing has."
+      }
     }
   },
   {
@@ -522,7 +577,7 @@
     "options": [
       {
         "name": "named-participant",
-        "holds": "A named participant may close their record regardless of provenance; a record with no participant remains held."
+        "holds": "A named participant may close a record of unknown origin or one a person wrote; a captured record or a record with no participant remains unclosable."
       },
       {
         "name": "additional-proof",
@@ -535,7 +590,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "named-participant",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "A participant is named, and a close by that participant is an act of a person and not of the machine.",
+        "against": "Unknown origin means the named participant may not have written it, and the steward ruled such records kept.",
+        "why": "The alternative needs governed evidence of authorship that does not exist. This position is not the cautious one, and is named to the steward as one he may want to override."
+      }
     }
   },
   {
@@ -560,7 +620,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "recovery-required",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The report stays stored as it was, which is what the ruling's option said.",
+        "against": "A closed report is kept as long as any other.",
+        "why": "It is the cautious option: closing releases nothing."
+      }
     }
   },
   {
@@ -585,7 +650,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "later-time",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "A group fulfilled when already old is not reclaimed at once.",
+        "against": "It is kept longer than its newest record alone would require.",
+        "why": "It is the cautious option: the later time keeps more."
+      }
     }
   },
   {
@@ -610,7 +680,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "tied-only",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "Only the occurrence the commitment was tied to is resolved by its fulfilment.",
+        "against": "A group with a second unresolved occurrence stays held after fulfilment.",
+        "why": "It is the cautious option, and it is what the ruling's words, a resolved group as other resolved groups are, require."
+      }
     }
   },
   {
@@ -635,7 +710,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "other-references",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "Without it a commitment that names the record would protect it for ever and the ruling could never be met.",
+        "against": "It ends a protection the flow log gave.",
+        "why": "Only the fulfilled commitment's own references stop protecting; every other reference still does."
+      }
     }
   },
   {
@@ -660,7 +740,12 @@
       "by": "designer",
       "on": "2026-11-29",
       "option": "stay-uncompacted",
-      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done"
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The link that names the record stays valid, which every later read of the store checks.",
+        "against": "A released record is never replaced by a count.",
+        "why": "It is the cautious option: the record stays."
+      }
     }
   }
 ]

@@ -3688,10 +3688,6 @@
     null
    ]
   },
-  "cite:generation.rs:if old.cid == entry.cid {#2": {
-   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-   "quote": "if old.cid == entry.cid {"
-  },
   "occ:failed/alice/C": {
    "kind": "occurrence",
    "source": {
@@ -3793,6 +3789,19 @@
     }
    ]
   },
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "section": "7",
+   "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |"
+  },
+  "interpretation#10": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/K"},
+   "author": "bob",
+   "at": 2,
+   "summary": "I close my report.",
+   "objective": "close"
+  },
   "occ:failed/null/K": {
    "kind": "occurrence",
    "source": {
@@ -3849,7 +3858,7 @@
     null
    ]
   },
-  "interpretation#10": {
+  "interpretation#11": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/K#2"},
    "author": "alice",
@@ -4068,7 +4077,7 @@
     null
    ]
   },
-  "interpretation#12": {
+  "interpretation#13": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/T#4"},
    "author": "alice",
@@ -4140,6 +4149,21 @@
     null
    ]
   },
+  "address:list:values#11": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 2,
+     "author": "bob",
+     "kind": "interpretation",
+     "objective": "close",
+     "occurrences": {"$": "list:address:occ:failed/alice/K"},
+     "summary": "I close my report."
+    },
+    false,
+    null
+   ]
+  },
   "occ:failed/alice/F#4": {
    "kind": "occurrence",
    "source": {
@@ -4182,6 +4206,133 @@
      "subject": "brit/claim"
     },
     false,
+    null
+   ]
+  },
+  "interpretation#16": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/K"},
+   "author": "alice",
+   "at": 3,
+   "summary": "I close this report with a different explanation.",
+   "objective": "close"
+  },
+  "address:list:values#12": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 3,
+     "author": "alice",
+     "kind": "interpretation",
+     "objective": "close",
+     "occurrences": {"$": "list:address:occ:failed/alice/K"},
+     "summary": "I close this report with a different explanation."
+    },
+    false,
+    null
+   ]
+  },
+  "commitment-link:address:occ:failed/alice/K/target": {
+   "kind": "commitment-link",
+   "occurrence": {"$": "address:occ:failed/alice/K"},
+   "commitment": "commitment"
+  },
+  "list:address:occ:failed/alice/K#3": [
+   {"$": "address:occ:failed/alice/K"},
+   "commitment"
+  ],
+  "entry:commitment-link:address:occ:failed/alice/K/target": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "record": {"$": "commitment-link:address:occ:failed/alice/K/target"},
+   "refs": {"$": "list:address:occ:failed/alice/K#3"},
+   "address": {"$": "address:list:values#13"}
+  },
+  "address:list:values#13": {
+   "@address": [
+    "fixture@1",
+    {
+     "commitment": "commitment",
+     "kind": "commitment-link",
+     "occurrence": {"$": "address:occ:failed/alice/K"}
+    },
+    false,
+    null
+   ]
+  },
+  "commitment-link:address:occ:failed/alice/K/target#3": {
+   "kind": "commitment-link",
+   "occurrence": {"$": "address:occ:failed/alice/K"},
+   "commitment": "commitment",
+   "address": {"$": "address:list:values#13"}
+  },
+  "interpretation#18": {
+   "kind": "interpretation",
+   "occurrences": {"$": "list:address:occ:failed/alice/T#2"},
+   "author": "alice",
+   "at": 2,
+   "summary": "I close my report.",
+   "objective": "close"
+  },
+  "address:list:values#14": {
+   "@address": [
+    "fixture@1",
+    {
+     "at": 2,
+     "author": "alice",
+     "kind": "interpretation",
+     "objective": "close",
+     "occurrences": {"$": "list:address:occ:failed/alice/T#2"},
+     "summary": "I close my report."
+    },
+    false,
+    null
+   ]
+  },
+  "occ:failed/alice/neighbor-session": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "neighbor-session",
+    "item": "brit/claim failed release:one"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "brit/claim",
+   "outcome": "failed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {
+    "emitter": "release:one"
+   }
+  },
+  "address:occ:failed/alice/neighbor-session": {
+   "@address": [
+    "fixture@1",
+    {
+     "count": 1,
+     "detail": {
+      "emitter": "release:one"
+     },
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "failed",
+     "participant": "alice",
+     "source": {
+      "item": "brit/claim failed release:one",
+      "producer": "brit",
+      "run": "neighbor-session"
+     },
+     "subject": "brit/claim"
+    },
+    true,
     null
    ]
   }
@@ -11706,7 +11857,7 @@
    "cases": [
     "N8"
    ],
-   "about": "A claim held only by a record a person wrote is closed by that person. The command admits the closing record, the store appends it as an interpretation, a second identical one writes nothing, and the report stays stored; closing does not make the group reclaimable.",
+   "about": "A claim held only by a record a person wrote is closed by that person. The command admits the closing record, the store independently admits and appends it as an interpretation, a second identical one writes nothing, and the report stays stored; closing does not make the group reclaimable.",
    "steps": [
     {
      "act": {
@@ -11766,13 +11917,13 @@
       "@unchanged": true
      },
      "result": "admitted",
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -11786,9 +11937,9 @@
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
      "holds": {
       "records": {
@@ -11803,8 +11954,8 @@
       },
       "count": 2
      },
-     "reading": "open",
-     "readingNote": "Closing is the failure-scoped note under closure-note. The unchanged judge still reads open; a release-aware judge could read retired."
+     "readingNote": "Closing is the failure-scoped note under closure-note. The judge does not yet know this act. The judge does not yet know closing or fulfilment; no judge reading is asserted.",
+     "amends": "closure-admission"
     },
     {
      "act": {
@@ -11818,15 +11969,16 @@
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:if old.cid == entry.cid {#2"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
      "holds": {
       "@unchanged": true
      },
      "result": {"$": "address:list:values#7"},
-     "reading": "open"
+     "amends": "closure-admission",
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -11839,8 +11991,7 @@
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
-     "readingNote": "The original report remains byte-for-byte stored; closure releases its claim, not its retention."
+     "readingNote": "The original report remains byte-for-byte stored; closure releases its claim, not its retention. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -11859,8 +12010,8 @@
      "holds": {
       "clock": 90
      },
-     "reading": "open",
-     "amends": "closing-retention"
+     "amends": "closing-retention",
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -11974,13 +12125,13 @@
       "@unchanged": true
      },
      "result": "admitted",
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -11994,9 +12145,9 @@
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
      "holds": {
       "records": {
@@ -12011,7 +12162,8 @@
       },
       "count": 3
      },
-     "reading": "open"
+     "amends": "closure-admission",
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12024,7 +12176,6 @@
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
      "judgeEvents": [
       {
        "type": "release",
@@ -12037,7 +12188,7 @@
        ]
       }
      ],
-     "readingNote": "The declaration is external input; no feedback write. The unchanged judge still reads open; after releasing the authored hold it would offer the cure."
+     "readingNote": "The declaration is external input; no feedback write. The unchanged judge still reads open; after releasing the authored hold it would offer the cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12055,11 +12206,7 @@
      "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
-      {
-       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "section": "7",
-       "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |"
-      }
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
      ],
      "holds": {
       "records": [
@@ -12112,12 +12259,11 @@
       ],
       "count": 2
      },
-     "reading": "open",
      "amends": "compaction-evidence-identity",
      "positions": [
       "closure-note"
      ],
-     "readingNote": "Store compacts only C; K and its closing Interpretation remain. The unchanged judge keeps the authored hold and reads open; with release and compaction support it would read on-watch."
+     "readingNote": "Store compacts only C; K and its closing Interpretation remain. The unchanged judge keeps the authored hold and reads open; with release and compaction support it would read on-watch. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -12126,7 +12272,7 @@
    "cases": [
     "N8"
    ],
-   "about": "A closing record written by someone other than the record’s reported participant is refused by the command before anything is written.",
+   "about": "The store refuses a closing interpretation by someone other than the named participant, before writing anything; the command must give the same refusal first.",
    "steps": [
     {
      "act": {
@@ -12168,20 +12314,13 @@
     },
     {
      "act": {
-      "type": "close-kept",
+      "type": "append",
       "entry": {
        "policy": "fixture@1",
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {
-        "kind": "interpretation",
-        "occurrences": {"$": "list:address:occ:failed/alice/K"},
-        "author": "bob",
-        "at": 2,
-        "summary": "I close my report.",
-        "objective": "close"
-       },
+       "record": {"$": "interpretation#10"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -12189,17 +12328,17 @@
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
-     "error": "only the named participant may close every named record",
+     "error": "only the named participant may close every named non-captured record",
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -12257,7 +12396,7 @@
     },
     {
      "act": {
-      "type": "close-kept",
+      "type": "append",
       "entry": {
        "policy": "fixture@1",
        "automatic": false,
@@ -12278,17 +12417,17 @@
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
-     "error": "only the named participant may close every named record",
+     "error": "only the named participant may close every named non-captured record",
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -12352,7 +12491,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K#2"}
       }
      },
@@ -12364,13 +12503,13 @@
       "@unchanged": true
      },
      "result": "admitted",
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12380,13 +12519,13 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K#2"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
      "holds": {
       "records": {
@@ -12396,7 +12535,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#10"},
+         "record": {"$": "interpretation#11"},
          "refs": {"$": "list:address:occ:failed/alice/K#2"},
          "address": {"$": "address:list:values#8"}
         }
@@ -12409,8 +12548,8 @@
       },
       "count": 2
      },
-     "reading": "open",
-     "readingNote": "Unknown provenance does not prevent the named participant closing. Judge still reads open; release-aware closure would permit retired."
+     "readingNote": "Unknown provenance does not prevent the named participant closing. Judge still reads open; release-aware closure would permit retired. The judge does not yet know closing or fulfilment; no judge reading is asserted.",
+     "amends": "closure-admission"
     }
    ]
   },
@@ -12515,12 +12654,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12539,13 +12677,12 @@
      "holds": {
       "clock": 3
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12573,13 +12710,12 @@
       "addresses": [],
       "count": 0
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -12701,12 +12837,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12725,13 +12860,12 @@
      "holds": {
       "clock": 40
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12769,13 +12903,12 @@
       "addresses": [],
       "count": 0
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -12880,12 +13013,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -12917,13 +13049,12 @@
       "addresses": [],
       "count": 0
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13028,12 +13159,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13060,13 +13190,12 @@
      "holds": {
       "clock": 40
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13210,7 +13339,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#12"},
+       "record": {"$": "interpretation#13"},
        "refs": {"$": "list:address:occ:failed/alice/T#4"}
       }
      },
@@ -13226,7 +13355,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#12"},
+         "record": {"$": "interpretation#13"},
          "refs": {"$": "list:address:occ:failed/alice/T#4"},
          "address": {"$": "address:list:values#10"}
         }
@@ -13255,12 +13384,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13279,13 +13407,12 @@
      "holds": {
       "clock": 40
      },
-     "reading": "open",
      "amends": "fulfilled-age-origin",
      "positions": [
       "fulfilled-resolution",
       "fulfilled-flow-reference"
      ],
-     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage."
+     "readingNote": "Judge trace is unchanged: it has no reclaim or release event. This is not reconstruction of a reading from reclaimed storage. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13390,12 +13517,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13411,12 +13537,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13429,7 +13554,6 @@
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
      "judgeEvents": [
       {
        "type": "release",
@@ -13442,7 +13566,7 @@
        ]
       }
      ],
-     "readingNote": "Judge still reads open; release-aware judge has no covered records to compact yet."
+     "readingNote": "Judge still reads open; release-aware judge has no covered records to compact yet. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13479,7 +13603,6 @@
       },
       "count": 3
      },
-     "reading": "reopened",
      "judgeEvents": [
       {
        "type": "fail",
@@ -13488,7 +13611,7 @@
        "release": 2
       }
      ],
-     "readingNote": "The new failure counts against the curing release; fulfilment is scoped to T and does not close F."
+     "readingNote": "The new failure counts against the curing release; fulfilment is scoped to T and does not close F. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13593,12 +13716,11 @@
       "@unchanged": true
      },
      "result": {"$": "list:address:occ:failed/alice/T#2"},
-     "reading": "open",
      "amends": "fulfilment-evidence",
      "positions": [
       "released-record-status"
      ],
-     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure."
+     "readingNote": "The unchanged judge still treats the tied record as kept. A release-aware judge would drop this hold; fulfilment alone is not a cure. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13614,9 +13736,8 @@
      "holds": {
       "clock": 4
      },
-     "reading": "open",
      "amends": "released-record-status",
-     "readingNote": "T stays in place and is not aggregated; judge still reads open."
+     "readingNote": "T stays in place and is not aggregated; judge still reads open. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13625,7 +13746,7 @@
    "cases": [
     "N8"
    ],
-   "about": "What the store itself does with a closing record, by its code alone: an interpretation that names a held occurrence is appended, and an identical one returns the same address.",
+   "about": "Today's store accepts any author of a closing interpretation that names a held occurrence: bob can append one for alice and retry it. The designer's store-check position requires refusal, including before retry; the real store does not implement it yet.",
    "steps": [
     {
      "act": {
@@ -13667,13 +13788,13 @@
     },
     {
      "act": {
-      "type": "append",
+      "type": "append-current-store",
       "entry": {
        "policy": "fixture@1",
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#10"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -13684,18 +13805,47 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "interpretation#10"},
+         "refs": {"$": "list:address:occ:failed/alice/K"},
+         "address": {"$": "address:list:values#11"}
+        }
        ]
       },
       "addresses": {
        "@append": [
-        {"$": "address:list:values#7"}
+        {"$": "address:list:values#11"}
        ]
       },
       "count": 2
      },
-     "reading": "open",
-     "readingNote": "This append tests the existing carrier only; it asserts no command authorization or release in Rust."
+     "readingNote": "This append tests the existing carrier only; it asserts no command authorization or release in Rust. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "append-current-store",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#10"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "address:list:values#11"},
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13705,19 +13855,25 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#10"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:if old.cid == entry.cid {#2"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
+     "error": "only the named participant may close every named non-captured record",
      "holds": {
       "@unchanged": true
      },
-     "result": {"$": "address:list:values#7"},
-     "reading": "open"
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   },
@@ -13786,13 +13942,13 @@
       "@unchanged": true
      },
      "result": "admitted",
-     "reading": "open",
      "amends": "closure-admission",
      "positions": [
       "closure-marker",
       "closure-note",
       "unknown-author"
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13806,9 +13962,9 @@
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
-      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
      "holds": {
       "records": {
@@ -13823,7 +13979,8 @@
       },
       "count": 2
      },
-     "reading": "open"
+     "amends": "closure-admission",
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13860,7 +14017,6 @@
       },
       "count": 3
      },
-     "reading": "open",
      "judgeEvents": [
       {
        "type": "fail",
@@ -13868,7 +14024,8 @@
        "participant": "alice",
        "release": 1
       }
-     ]
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; no judge reading is asserted."
     },
     {
      "act": {
@@ -13887,9 +14044,990 @@
      "holds": {
       "@unchanged": true
      },
-     "reading": "open",
      "amends": "closure-note",
-     "readingNote": "The later authored F still holds the claim; the closing record names only K."
+     "readingNote": "The later authored F still holds the claim; the closing record names only K. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "second-differing-author-close",
+   "about": "The author writes a second differing closing record for the same report. Both interpretations stand in the store; neither overwrites the other, and the original report stays.",
+   "cases": [
+    "N8"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 2
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#16"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "interpretation#16"},
+         "refs": {"$": "list:address:occ:failed/alice/K"},
+         "address": {"$": "address:list:values#12"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#12"}
+       ]
+      },
+      "count": 3
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "close-then-fulfil-person-tied",
+   "about": "A person closes their tied report. Compaction still leaves the tie held until its commitment is fulfilled; fulfilment releases the hold, and both the report and its closing record remain stored.",
+   "cases": [
+    "N8",
+    "N2"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/K/target"},
+       "refs": {"$": "list:address:occ:failed/alice/K#3"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/K/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/K/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#13"}
+       ]
+      },
+      "count": 2
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 3
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "clock": 4
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "fulfil-then-close-person-tied",
+   "about": "Fulfilment releases the hold of a person’s tied record. Its author can then close it; compaction replaces neither the report nor the closing record.",
+   "cases": [
+    "N8",
+    "N2"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/K"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/K"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/K"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/K/target"},
+       "refs": {"$": "list:address:occ:failed/alice/K#3"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/K/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/K/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#13"}
+       ]
+      },
+      "count": 2
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#7"},
+       "refs": {"$": "list:address:occ:failed/alice/K"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:interpretation#7"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#7"}
+       ]
+      },
+      "count": 3
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "clock": 4
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "captured-participant-cannot-close",
+   "about": "A captured record names alice and is tied to a commitment. Alice’s closing interpretation is refused by the store with nothing written; command admission also refuses. Compaction keeps the tied occurrence.",
+   "cases": [
+    "N8",
+    "N2"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#18"},
+       "refs": {"$": "list:address:occ:failed/alice/T#2"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "error": "only the named participant may close every named non-captured record",
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "close-kept",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#18"},
+       "refs": {"$": "list:address:occ:failed/alice/T#2"}
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
+     ],
+     "error": "only the named participant may close every named non-captured record",
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "closure-admission",
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "clock": 4
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "legacy-captured-close-tie-stays",
+   "about": "Today’s permissive store can already hold a closing interpretation for a captured tied record. The proposed compaction keeps the tied occurrence before and after fulfilment, regardless of that legacy close.",
+   "cases": [
+    "N8",
+    "N2"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "append-current-store",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "interpretation#18"},
+       "refs": {"$": "list:address:occ:failed/alice/T#2"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": false,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "interpretation#18"},
+         "refs": {"$": "list:address:occ:failed/alice/T#2"},
+         "address": {"$": "address:list:values#14"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#14"}
+       ]
+      },
+      "count": 3
+     },
+     "positions": [
+      "closure-marker",
+      "closure-note",
+      "unknown-author"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "clock": 4
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 4,
+      "cure": {"$": "release#2"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "released-record-status",
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "fulfilled-tied-with-captured-neighbor",
+   "about": "The fulfilled tied record stays, while a captured neighbour of the same claim in another session is compacted. This is not linked-neighbor: that open question concerns the other outcome of decision 10, an unreleased kept record holding the unit.",
+   "cases": [
+    "N2"
+   ],
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:failed/alice/T"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/T"}
+       ]
+      },
+      "count": 1
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "link",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": false,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "commitment-link:address:occ:failed/alice/T/target"},
+       "refs": {"$": "list:address:occ:failed/alice/T"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:feedback_store.rs:Feedback::CommitmentLink { occurrence: target, commitment,"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+       ]
+      },
+      "links": {
+       "@append": [
+        {"$": "commitment-link:address:occ:failed/alice/T/target#3"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:list:values#9"}
+       ]
+      },
+      "count": 2
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10,
+       "record": {"$": "occ:failed/alice/neighbor-session"}
+      }
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:super::validate_links(&entries, &entry.record)?;"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 10,
+         "record": {"$": "occ:failed/alice/neighbor-session"},
+         "address": {"$": "address:occ:failed/alice/neighbor-session"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:failed/alice/neighbor-session"}
+       ]
+      },
+      "count": 3
+     },
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only."
+    },
+    {
+     "act": {
+      "type": "fulfil",
+      "commitment": "commitment",
+      "flowEvent": {"$": "object#28"}
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:once the commitment is fulfilled"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "amends": "fulfilment-evidence",
+     "positions": [
+      "released-record-status"
+     ],
+     "readingNote": "The judge does not yet know closing or fulfilment; this step asserts the store stock only. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    },
+    {
+     "act": {
+      "type": "compact",
+      "claim": "brit/claim",
+      "at": 0,
+      "cure": {"$": "release#2"},
+      "interpretation": {"$": "entry:interpretation#8"},
+      "releaseLink": {
+       "claim": "brit/claim",
+       "relation": "available-release",
+       "evidence": "release:two"
+      }
+     },
+     "by": "designer",
+     "cite": [
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"}
+     ],
+     "holds": {
+      "records": [
+       {"$": "entry:occ:failed/alice/T"},
+       {"$": "entry:commitment-link:address:occ:failed/alice/T/target"}
+      ],
+      "aggregates": {
+       "@append": [
+        {
+         "source": {
+          "producer": "brit",
+          "run": "compacted",
+          "item": {
+           "@compacted": [
+            "brit/claim",
+            "failed",
+            "alice",
+            "release:one",
+            "release:two",
+            {
+             "@address": [
+              {"$": "address:occ:failed/alice/neighbor-session"}
+             ]
+            }
+           ]
+          }
+         },
+         "subject": "brit/claim",
+         "outcome": "failed",
+         "participant": "alice",
+         "observed_at": 0,
+         "count": 1,
+         "duration_ms": null,
+         "detail": {
+          "emitter": "release:one",
+          "sessions": 1,
+          "first-day": 0,
+          "last-day": 0,
+          "bytes": 10
+         },
+         "protected": false
+        }
+       ]
+      },
+      "interpretations": {
+       "@append": [
+        {"$": "entry:interpretation#8"}
+       ]
+      },
+      "releaseLinks": {
+       "@append": [
+        {
+         "claim": "brit/claim",
+         "relation": "available-release",
+         "evidence": "release:two"
+        }
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:failed/alice/T"},
+       {"$": "address:list:values#9"}
+      ],
+      "count": 2
+     },
+     "amends": "released-record-status",
+     "positions": [
+      "closure-note"
+     ],
+     "readingNote": "Store compacts only C; K and its closing Interpretation remain. The unchanged judge keeps the authored hold and reads open; with release and compaction support it would read on-watch. The judge does not yet know closing or fulfilment; no judge reading is asserted."
     }
    ]
   }

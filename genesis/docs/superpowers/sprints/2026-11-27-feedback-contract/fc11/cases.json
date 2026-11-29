@@ -236,7 +236,12 @@
       "fulfilled-other-flow-reference",
       "fulfilled-second-unresolved",
       "fulfilled-claim-fails-again",
-      "released-record-is-not-compacted"
+      "released-record-is-not-compacted",
+      "close-then-fulfil-person-tied",
+      "fulfil-then-close-person-tied",
+      "captured-participant-cannot-close",
+      "legacy-captured-close-tie-stays",
+      "fulfilled-tied-with-captured-neighbor"
     ]
   },
   {
@@ -294,7 +299,12 @@
       "anonymous-kept",
       "unknown-provenance-named-participant",
       "closing-interpretation-store-carrier",
-      "closed-claim-fails-again"
+      "closed-claim-fails-again",
+      "second-differing-author-close",
+      "close-then-fulfil-person-tied",
+      "fulfil-then-close-person-tied",
+      "captured-participant-cannot-close",
+      "legacy-captured-close-tie-stays"
     ]
   },
   {

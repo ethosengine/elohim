@@ -83,7 +83,22 @@ export const undecidedActs = {
   'compact-protected': 'protected-compaction', 'summary-class': 'summary-class',
   'old-declaration': 'old-declaration',
 };
-function append(s, input, fault) {
+function admitClose(s, r, fault) {
+  if (r.kind !== 'interpretation' || r.objective !== 'close' || !r.summary || !r.occurrences.length)
+    throw new Error('closing needs an Interpretation with objective close and the author’s summary');
+  if (!r.author || r.occurrences.some(id => {
+    const original = s.records.find(e => e.address === id);
+    if (!original || original.record.kind !== 'occurrence') return true;
+    if (original.automatic === true && fault !== 'close-captured') return true;
+    if (!original.record.participant) return fault !== 'close-anonymous';
+    return original.record.participant !== r.author && fault !== 'close-non-author';
+  })) throw new Error('only the named participant may close every named non-captured record');
+}
+function append(s, input, fault, currentStore = false) {
+  // The proposed store admission applies to every append, before retry or mutation.
+  // currentStore is solely the explicitly labelled life of today's permissive Rust store.
+  if (!currentStore && input.record.kind === 'interpretation' && input.record.objective === 'close')
+    admitClose(s, input.record, fault);
   const e = copy(input); e.address = identity(e);
   for (const old of s.records) {
     if (old.address === e.address && !['duplicate-retry', 'duplicate-link'].includes(fault)) return old.address;
@@ -114,13 +129,15 @@ function reclaim(s, a, fault) {
     .map(e => e.record.observed_at ?? e.record.at),
     ...g.filter(e => e.record.kind === 'commitment-link').map(e =>
       fulfilled(s, e.record.commitment)?.occurredAt ?? -Infinity));
-  const flowProtects = id => (a.flowReferences ?? []).some(r => r.refs.includes(id) &&
+  const flowProtects = id => fault !== 'ignore-other-flow' && (a.flowReferences ?? []).some(r => r.refs.includes(id) &&
     !fulfilled(s, r.id) && !r.fulfills?.some(c => fulfilled(s, c)));
   const eligible = groups.filter(g => {
     const recovery = new Set(g.filter(e => e.record.relation === 'experienced-recovery')
       .flatMap(e => [e.record.occurrence, e.record.evidence]));
     for (const e of g) if (e.record.kind === 'commitment-link' && fulfilled(s, e.record.commitment))
       recovery.add(e.record.occurrence);
+    if (fault === 'close-resolves-retention') for (const e of g)
+      if (closed(s, e.address)) recovery.add(e.address);
     const classified = new Set(g.filter(e => e.record.relation === 'routine-success').map(e => e.record.occurrence));
     const protectedGroup = g.some(e => (e.protected && fault !== 'remove-protected') ||
       e.record.kind === 'commitment-link' && !fulfilled(s, e.record.commitment) && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
@@ -134,7 +151,7 @@ function reclaim(s, a, fault) {
     const resolved = recovery.size > 0 && occurrences[fault === 'resolved-some' ? 'some' : 'every'](e => recovery.has(e.address));
     const newest = groupTime(g);
     return !protectedGroup && (routine || resolved) && s.clock - newest >=
-      (routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
+      (fault === 'reclaim-fulfilled-young' && g.some(e => e.record.kind === 'commitment-link' && fulfilled(s, e.record.commitment)) ? 0 : routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
   });
   const newest = groupTime;
   eligible.sort((a, b) => newest(a) - newest(b) ||
@@ -158,10 +175,13 @@ function reclaim(s, a, fault) {
 function compact(s, a, fault) {
   if (a.cure.kind !== 'release') unresolved('condition-instance');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
-  // Section 16 item 13: only unreleased kept records hold the unit. Released records stay stored.
-  if (unit.some(e => !closed(s, e.address) && !released(s, e.address) &&
-    (!e.automatic || fault !== 'compact-commitment' && s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address)))) return;
-  const covered = unit.filter(e => e.automatic && !released(s, e.address) &&
+  // A close never releases a commitment's hold. Fulfilment does, but its record stays.
+  const tied = e => s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address);
+  if (unit.some(e => !released(s, e.address) &&
+    (tied(e) && fault !== 'compact-commitment' || !e.automatic && !closed(s, e.address)))) return;
+  // Independent of the hold: no commitment link may be left naming a replaced record.
+  const covered = unit.filter(e => e.automatic &&
+    (!tied(e) || fault === 'compact-commitment' || fault === 'compact-linked-record' || fault === 'compact-released' && released(s, e.address)) &&
     (fault === 'compact-pass' || e.record.outcome !== 'passed'));
   if (!covered.length && unit.some(e => released(s, e.address)) && !s.aggregates.some(g => g.subject === a.claim)) return;
   if (covered.some(e => e.protected)) unresolved('protected-compaction');
@@ -273,18 +293,13 @@ export function apply(store, act, fault = null) {
   s.clock = act.at ?? s.clock;
   let result = null;
   switch (act.type) {
-    // This is command admission only. The following append is the store act.
+    // The command gives the same refusal first; append independently enforces it.
     case 'close-kept': {
-      const r = act.entry.record;
-      if (r.kind !== 'interpretation' || r.objective !== 'close' || !r.summary || !r.occurrences.length)
-        throw new Error('closing needs an Interpretation with objective close and the author’s summary');
-      if (!r.author || r.occurrences.some(id => {
-        const original = s.records.find(e => e.address === id)?.record;
-        return !original || original.kind !== 'occurrence' || !original.participant || original.participant !== r.author;
-      })) throw new Error('only the named participant may close every named record');
+      admitClose(s, act.entry.record, fault);
       result = 'admitted';
       break;
     }
+    case 'append-current-store': result = append(s, act.entry, fault, true); break;
     case 'fulfil': {
       const event = act.flowEvent;
       if (!event?.fulfills?.includes(act.commitment)) throw new Error('fulfilment needs a flow event naming the commitment');
@@ -333,10 +348,23 @@ export function apply(store, act, fault = null) {
   if (fault === 'read-reclaimed' && act.type === 'reclaim') s.leakedHistory = ever;
   return { store: s, result };
 }
+// The original 47 lives predate judge replay and assert only store stock. Keep their
+// expanded bytes unchanged; every later life must explicitly state reading or readingNote.
+const storeOnlyLives = new Set(lives.slice(0, 47).map(l => l.name));
 function replay(life, fault = null) {
-  let s = start(), judge = judgeStart();
+  let s = start(), judge = judgeStart(), judgeUnsupported = false;
   for (const [i, step] of life.steps.entries()) {
     const label = `${life.name} step ${i + 1}`, before = read(s);
+    judgeUnsupported ||= step.act.type === 'close-kept' || step.act.type === 'fulfil' ||
+      step.act.entry?.record.objective === 'close';
+    // No reading is an explicit form, never permission to omit an expectation silently.
+    if (!storeOnlyLives.has(life.name) || judgeUnsupported)
+      assert.ok('reading' in step || typeof step.readingNote === 'string' && step.readingNote.trim().length > 0,
+      `${label}: state a reading or why the judge cannot read this step`);
+    if (judgeUnsupported) {
+      assert.ok(!('reading' in step), `${label}: the judge does not know closing or fulfilment`);
+      assert.match(step.readingNote, /judge does not yet know/, label);
+    }
     for (const event of step.judgeEvents ?? []) judge = judgeApply(judge, event);
     if ('reading' in step) assert.equal(judgeRead(judgeFacts(judge)), step.reading, `${label}: unchanged judge`);
     let next;
@@ -380,6 +408,11 @@ test('every cite quotes words its source still holds, and every row of the decay
   };
   for (const life of lives) for (const step of life.steps) {
     assert.ok(['code', 'spec', 'designer'].includes(step.by));
+    if (step.act.type === 'append-current-store') assert.equal(step.by, 'code');
+    if (step.act.type === 'append' && step.act.entry?.record.objective === 'close') {
+      assert.equal(step.by, 'designer', 'closing admission is not implemented by the real store');
+      assert.equal(step.amends, 'closure-admission');
+    }
     if (step.by === 'designer') {
       assert.ok(step.amends, 'designer step needs amends');
       if (typeof step.amends === 'string') {
@@ -453,6 +486,8 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   for (const u of undecided) {
     assert.ok(!('answer' in u && 'position' in u), u.id);
     if (u.position) {
+      for (const key of ['for', 'against', 'why'])
+        assert.ok(typeof u.position.weighed?.[key] === 'string' && u.position.weighed[key].trim(), `${u.id}: weighed.${key}`);
       assert.equal(u.position.by, 'designer', u.id);
       assert.equal(u.position.on, '2026-11-29', u.id);
       assert.equal(u.position.delegated, delegation, u.id);
@@ -496,6 +531,14 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 export const faults = [
+  ['close-non-author', 'other-person-cannot-close'],
+  ['reclaim-fulfilled-young', 'fulfil-young-then-old'],
+  ['ignore-other-flow', 'fulfilled-other-flow-reference'],
+  ['close-resolves-retention', 'kept-only-author-closes'],
+  ['compact-released', 'released-record-is-not-compacted'],
+  ['close-anonymous', 'anonymous-kept'],
+  ['close-captured', 'captured-participant-cannot-close'],
+  ['compact-linked-record', 'legacy-captured-close-tie-stays'],
   ['rewrite-aggregate-cure', 'move-with-new-batch'], ['successor-aggregate-copy', 'move-with-new-batch'],
   ['omit-batch', 'late-batch-appends'], ['merge-batches', 'late-batch-appends'],
   ['duplicate-retry', 'held-retry'], ['accept-conflict', 'conflicting-evidence'],
@@ -526,7 +569,20 @@ for (const [fault, name] of faults) test(`fault killed: ${fault} by ${name}`, ()
   } else assert.throws(() => replay(lives.find(l => l.name === name), fault), assert.AssertionError);
 });
 
+test('a judge step must state a reading or explain its absence', () => {
+  const life = copy(lives.find(l => l.name === 'kept-only-author-closes'));
+  delete life.steps[0].reading;
+  assert.throws(() => replay(life), /state a reading or why/);
+  life.steps[0].reading = 'open';
+  life.steps[1].reading = 'open';
+  assert.throws(() => replay(life), /judge does not know/);
+  delete life.steps[1].reading;
+  life.steps[1].readingNote = ' ';
+  assert.throws(() => replay(life), /state a reading or why/);
+});
+
 test('designer step count', t => {
+  t.diagnostic(`lives: ${lives.length}; steps: ${lives.flatMap(l => l.steps).length}; explicit readingNote without reading: ${lives.flatMap(l => l.steps).filter(s => !('reading' in s) && s.readingNote).length}`);
   for (const { quote } of UNRULED) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
   t.diagnostic(`steps resting on a rule the steward has not ruled on: ${lives.flatMap(l => l.steps).filter(s => s.decidedBy).length}`);
   t.diagnostic(`designer steps: ${lives.flatMap(l => l.steps).filter(s => s.by === 'designer').length}`);
@@ -606,7 +662,7 @@ export function projectStoreLives() {
         }
       }
       if (reason) { stop = { step: i + 1, reason }; break; }
-      assert.ok(['append', 'link', 'reclaim', 'read'].includes(a.type), `${life.name}: unsupported projection act`);
+      assert.ok(['append', 'append-current-store', 'link', 'reclaim', 'read'].includes(a.type), `${life.name}: unsupported projection act`);
       const before = s.records.map(e => e.address);
       let result;
       if (step.error) assert.throws(() => apply(s, a), { message: step.error });
@@ -618,7 +674,7 @@ export function projectStoreLives() {
         if (!ordinals.has(result)) ordinals.set(result, ordinals.size + 1);
         returned = { ordinal: ordinals.get(result), new: isNew };
       }
-      const act = e ? { type: a.type, entry: { policy: { ...copy(fixture.policy), id: e.policy },
+      const act = e ? { type: a.type === 'append-current-store' ? 'append' : a.type, entry: { policy: { ...copy(fixture.policy), id: e.policy },
         record: record(r), automatic: e.automatic, protected: !!e.protected } }
         : a.type === 'reclaim' ? copy(a) : { type: a.type };
       const ordinal = address => { assert.ok(ordinals.has(address), life.name); return ordinals.get(address); };
