@@ -342,5 +342,28 @@
         "Leave it open for now"
       ]
     }
+  },
+  {
+    "id": "fulfilment-evidence",
+    "cases": [
+      "N2"
+    ],
+    "question": "How does the store learn that a commitment a record is tied to was fulfilled?",
+    "options": [
+      {
+        "name": "flow-event",
+        "holds": "The drain reads the fulfilment from the flow log, where the commitment was made, and writes nothing new in the store."
+      },
+      {
+        "name": "evidence-link",
+        "holds": "The responder's act appends a fulfilment record in the store that names the commitment link."
+      },
+      {
+        "name": "recovery",
+        "holds": "Fulfilment is inferred from a later passing observation by the original participant, as recovery is today."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Both of the steward's answers about fulfilment (fulfilled-link, tied-hold-release) rest on this and neither says it. Section 7a, node 2."
   }
 ]

@@ -10,8 +10,8 @@ author: "Claude (session 3d494616 on shem, Fable 5.2), on the steward's pick of 
 serves: [private-feedback-loop]
 refines: feedback-loop-contract-plan
 cites:
-  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:428495e018a9f351 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:207d2b6764c7e967 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the stations plan whose station FB-2 this plan breaks into four claimable parts | sha256:91741c89f3144a73 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the design whose section 6 (the judge, rules R1 to R18) this slice ports to Rust without adding a rule | sha256:f746faedb3664627 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "feedback-contract-fc4-reading-and-summary-draft | the note that describes the model, the lives and the draft schemas the Rust judge must agree with | sha256:2e94260657b50a7c | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4-reading-and-summary-draft.md"
 ---
 

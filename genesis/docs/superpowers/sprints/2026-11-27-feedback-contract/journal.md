@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:428495e018a9f351 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:207d2b6764c7e967 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:91741c89f3144a73 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:f746faedb3664627 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1246,3 +1246,9 @@ it out".
 The lifecycle spec's section 3 still counts the sprint reports the acceptance suite left on
 this device. He was asked whether those go too and picked "Keep them (Recommended)"; the other
 option was "Remove them too". They stay.
+
+The reader of these last answers asked for three corrections of wording, which are made, and
+left one judgement to the designer: how the store learns that a commitment was fulfilled was
+said in prose and registered nowhere. It is registered now as `fulfilment-evidence`, a
+thirteenth question, the designer's to bring to the steward with a recommendation. Both of his
+answers about fulfilment rest on it.
