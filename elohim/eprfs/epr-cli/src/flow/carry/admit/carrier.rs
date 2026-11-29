@@ -20,14 +20,22 @@
 //! | `grant` | optional | the grant Commitment's CID; absent for an ungranted carry |
 //! | `project` | required | the gate project |
 //! | `closure` | required | the closure key the carrier recomputed on the trusted side |
-//! | `inputsHash` | required | the attestation body's `inputsHash` as the carrier read it after the exit |
+//! | `inputsHash` | required at a zero exit with no `stopped`, else optional | the attestation body's `inputsHash` as the carrier read it after the exit |
 //! | `commit` | required | the full commit id: the record's own slot, never inferred from the attestation, whose signed body does not carry it |
-//! | `builtAt` | required | RFC3339, the attestation body's `builtAt` as the carrier read it |
-//! | `agentId` | required | the attestation's signer key id as the carrier read it |
+//! | `builtAt` | required at a zero exit with no `stopped`, else optional | RFC3339, the attestation body's `builtAt` as the carrier read it |
+//! | `agentId` | required at a zero exit with no `stopped`, else optional | the attestation's signer key id as the carrier read it |
 //! | `machinery` | required | `exec-root` or `candidate`: whose tree's gate machinery ran |
 //! | `execRootCommit` | required for `exec-root` | the trusted tree's full commit id |
-//! | `exitStatus` | required | the exit the carrier itself observed |
+//! | `exitStatus` | required | the exit the carrier itself observed (also when it stopped the run) |
 //! | `exitedAt` | required | RFC3339, when the carrier observed that exit, on its own clock |
+//! | `stopped` | optional | the carrier itself stopped the run: `yield` (to a landing or an interactive gate), `switch-off`, `deadline` or `supervision` (a supervision failure); any other value is malformed |
+//!
+//! An optional slot that is present must still be well formed and given once. `stopped` is the
+//! carrier's word, as forgeable as every other slot here, under the same non-boundary.
+//!
+//! **A carried run that leaves no record.** When the carrier cannot confirm the process exited, it
+//! has no exit to state and writes no record. The retained carry claim still makes any verdict that
+//! run left carried, and that verdict refuses `no-carrier-record`.
 //!
 //! It crosses as kind `carried` under `dev-landing@1`, so a sibling reads it with the fold's
 //! `via:<runner>`, beside the verdict it vouches for.
@@ -45,6 +53,21 @@
 //!   keeps its sub-second digits;
 //! - the verdict's `agentId` equals the record's, compared only when the verdict carries one: a
 //!   `gate-verdict@1` carries none today, since `build put` prints a bare CID.
+//!
+//! **Pairing a verdict with one record among several for its closure.** A record with a non-zero
+//! exit and no `stopped` refuses every verdict for that grant, project, closure and commit, and a
+//! record naming the candidate's machinery refuses them all whether or not it was stopped. A
+//! stopped record is the carrier's act, not evidence about the tree, so it does not refuse another
+//! run's verdict, and it is kept out of the rule that agreeing records must agree on `exitedAt`:
+//! a stopped record never counts as agreeing with any verdict. A `stopped` record may say exit 0
+//! (a process can exit 0 as it is being stopped); it is refused like any other stopped record.
+//! Otherwise the verdict pairs:
+//! 1. with a stopped record whose `builtAt` floored to the second equals the verdict's
+//!    `observedAt`: that verdict is the stopped run's, and refuses `carrier-stopped`;
+//! 2. else with the records that ran to a zero exit and agree with it on every field above: the
+//!    verdict is that run's, judged as of its `exitedAt`;
+//! 3. else, when a stopped record without a `builtAt` exists, with it: `carrier-stopped`;
+//! 4. else it agrees with no record: `carrier-record-mismatch`.
 //!
 //! A carried verdict with no `observedAt` is refused (`no-recorded-time`). That also refuses an
 //! honest run whose attestation read-back did not verify, so `emitGateVerdict` wrote none: fail
@@ -71,6 +94,36 @@ pub(crate) enum Machinery {
     Candidate,
 }
 
+/// Why the carrier itself stopped a run: a closed set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    Yield,
+    SwitchOff,
+    Deadline,
+    Supervision,
+}
+
+impl Stopped {
+    fn parse(raw: &str) -> Option<Self> {
+        Some(match raw {
+            "yield" => Self::Yield,
+            "switch-off" => Self::SwitchOff,
+            "deadline" => Self::Deadline,
+            "supervision" => Self::Supervision,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Yield => "yield",
+            Self::SwitchOff => "switch-off",
+            Self::Deadline => "deadline",
+            Self::Supervision => "supervision",
+        }
+    }
+}
+
 /// One well-formed carrier record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CarrierRecord {
@@ -80,15 +133,24 @@ pub(crate) struct CarrierRecord {
     pub project: String,
     pub closure: String,
     pub commit: String,
-    /// The attestation body's `inputsHash` as the carrier read it.
-    pub inputs_hash: String,
-    /// The attestation body's `builtAt`.
-    pub built_at: DateTime<Utc>,
-    /// The attestation's signer key id.
-    pub agent_id: String,
+    /// The attestation body's `inputsHash` as the carrier read it; always present on a run that
+    /// exited 0 unstopped.
+    pub inputs_hash: Option<String>,
+    /// The attestation body's `builtAt`; always present on a run that exited 0 unstopped.
+    pub built_at: Option<DateTime<Utc>>,
+    /// The attestation's signer key id; always present on a run that exited 0 unstopped.
+    pub agent_id: Option<String>,
     pub machinery: Machinery,
     pub exit_status: i32,
     pub exited_at: DateTime<Utc>,
+    pub stopped: Option<Stopped>,
+}
+
+impl CarrierRecord {
+    /// A run the carrier neither stopped nor saw fail: the only kind that can admit.
+    fn ran_clean(&self) -> bool {
+        self.stopped.is_none() && self.exit_status == 0
+    }
 }
 
 /// Whether an event is a carrier record at all (its kind), before its slots are judged.
@@ -108,6 +170,40 @@ impl CarrierRecord {
             [] => Err(format!("carrier record names its {name}")),
             _ => Err(format!("carrier record names one {name}")),
         };
+        let at_most_once = |name: &str| match env_values(event, name).as_slice() {
+            [] => Ok(None),
+            [one] if !one.is_empty() => Ok(Some((*one).to_string())),
+            [_] => Err(format!("carrier record names its {name}")),
+            _ => Err(format!("carrier record names one {name}")),
+        };
+        let stopped = at_most_once("stopped")?
+            .map(|raw| {
+                Stopped::parse(&raw).ok_or_else(|| {
+                    "carrier record's stopped is yield, switch-off, deadline or supervision"
+                        .to_string()
+                })
+            })
+            .transpose()?;
+        let exit_status: i32 = once("exitStatus")?
+            .parse()
+            .map_err(|_| "carrier record's exitStatus is an integer".to_string())?;
+        // The attestation's fields are owed only by a run that exited 0 and was not stopped.
+        let owed = exit_status == 0 && stopped.is_none();
+        let attested = |name: &str| -> Result<Option<String>, String> {
+            match at_most_once(name)? {
+                None if owed => Err(format!("carrier record names its {name}")),
+                value => Ok(value),
+            }
+        };
+        let inputs_hash = attested("inputsHash")?;
+        let built_at = attested("builtAt")?
+            .map(|raw| {
+                DateTime::parse_from_rfc3339(&raw)
+                    .map(|time| time.with_timezone(&Utc))
+                    .map_err(|_| "carrier record's builtAt is RFC3339".to_string())
+            })
+            .transpose()?;
+        let agent_id = attested("agentId")?;
         let grant = match env_values(event, "grant").as_slice() {
             [] => None,
             [one] => Some(
@@ -139,15 +235,12 @@ impl CarrierRecord {
             project: once("project")?,
             closure: once("closure")?,
             commit: once("commit")?,
-            inputs_hash: once("inputsHash")?,
-            built_at: DateTime::parse_from_rfc3339(&once("builtAt")?)
-                .map_err(|_| "carrier record's builtAt is RFC3339".to_string())?
-                .with_timezone(&Utc),
-            agent_id: once("agentId")?,
+            inputs_hash,
+            built_at,
+            agent_id,
             machinery,
-            exit_status: once("exitStatus")?
-                .parse()
-                .map_err(|_| "carrier record's exitStatus is an integer".to_string())?,
+            exit_status,
+            stopped,
             exited_at: DateTime::parse_from_rfc3339(&once("exitedAt")?)
                 .map_err(|_| "carrier record's exitedAt is RFC3339".to_string())?
                 .with_timezone(&Utc),
@@ -232,6 +325,8 @@ pub(crate) enum Judgement {
     Mismatch(Vec<String>),
     CandidateMachinery,
     ExitNonzero(i32),
+    /// The verdict is a run the carrier itself stopped.
+    Stopped(Stopped),
 }
 
 /// Judge the verdict against the records naming `grant`. Any record for this grant that says the
@@ -255,7 +350,12 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
     {
         return Judgement::CandidateMachinery;
     }
-    if let Some(record) = named.iter().find(|record| record.exit_status != 0) {
+    // A stop is the carrier's act, not evidence about the tree: only an unstopped failure refuses
+    // every run's verdict.
+    if let Some(record) = named
+        .iter()
+        .find(|record| record.stopped.is_none() && record.exit_status != 0)
+    {
         return Judgement::ExitNonzero(record.exit_status);
     }
     let stated = |name: &str| match env_values(verdict, name).as_slice() {
@@ -268,20 +368,35 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
     let observed = stated("observedAt")
         .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
         .map(|time| time.with_timezone(&Utc));
+    let same_second = |record: &CarrierRecord| {
+        observed
+            .zip(record.built_at)
+            .is_some_and(|(observed, built)| observed == whole_second(built))
+    };
+    let (stopped, clean): (Vec<&CarrierRecord>, Vec<&CarrierRecord>) =
+        named.iter().partition(|record| record.stopped.is_some());
+    // 1. A stopped record naming this verdict's attestation second: the verdict is that run's.
+    if let Some(why) = stopped
+        .iter()
+        .find_map(|record| record.stopped.filter(|_| same_second(record)))
+    {
+        return Judgement::Stopped(why);
+    }
+    // 2. The runs that exited 0 and agree with the verdict on every field.
     let mut closest: Option<Vec<String>> = None;
     let mut agreeing = Vec::new();
-    for record in &named {
+    for record in clean.iter().filter(|record| record.ran_clean()) {
         let mut differs = Vec::new();
-        if record.inputs_hash != record.closure {
+        if record.inputs_hash.as_deref() != Some(record.closure.as_str()) {
             differs.push(
                 "the attestation the carrier read is for this closure (its inputsHash)".to_string(),
             );
         }
         // Compared only when the verdict states a signer; two signer slots never let one stand.
-        if !agents.is_empty() && agents.as_slice() != [record.agent_id.as_str()] {
+        if !agents.is_empty() && agents.as_slice() != [record.agent_id.as_deref().unwrap_or("")] {
             differs.push("carrier record names the verdict's agentId".to_string());
         }
-        if observed.is_some_and(|observed| observed != whole_second(record.built_at)) {
+        if observed.is_some() && !same_second(record) {
             differs.push("carrier record's builtAt is the verdict's observedAt".to_string());
         }
         if carry
@@ -300,6 +415,14 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         }
     }
     let Some(first) = agreeing.first() else {
+        // 3. A stopped run that read no attestation could be this verdict's run.
+        if let Some(why) = stopped
+            .iter()
+            .find_map(|record| record.stopped.filter(|_| record.built_at.is_none()))
+        {
+            return Judgement::Stopped(why);
+        }
+        // 4. No record agrees.
         return Judgement::Mismatch(closest.unwrap_or_default());
     };
     if agreeing

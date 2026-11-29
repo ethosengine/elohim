@@ -15,7 +15,9 @@
 //! name) only beside a [`carrier::CarrierRecord`] from the same device that agrees with it (the
 //! closure and the attestation's `inputsHash`, its `observedAt` as the attestation's `builtAt` to
 //! the second, its `agentId` when it states one), says the trusted machinery ran and saw a zero
-//! exit. The grant is judged **as of the record's
+//! exit, and does not say the carrier stopped the run (`env:stopped`, refused `carrier-stopped`).
+//! A stopped record refuses only the verdict it pairs with, never another run's; how a verdict
+//! pairs with one record among several is in [`carrier`]. The grant is judged **as of the record's
 //! `exitedAt`**, the carrier's own clock, never the verdict's self-stated `observedAt`, which must
 //! not be later than it. An expiry or a revocation after that time is a lawful end and leaves the
 //! verdict admissible; any void refuses every verdict under the grant, before or after it.
@@ -113,6 +115,9 @@ pub(crate) enum AdmitReason {
     /// Trusted records say the verdict was carried, but neither it nor its carrier records name a
     /// grant.
     CarriedWithoutGrant,
+    /// The carrier record says the carrier itself stopped the run this verdict came from (it
+    /// yielded, was switched off, hit a deadline or lost supervision): such a run never admits.
+    CarrierStopped,
     /// The grant was revoked at or before the carrier's `exitedAt` (on a sibling, from the grant
     /// Cite's `env:revoked_at`; on the recording device, from its revocation clauses).
     GrantRevoked,
@@ -394,6 +399,14 @@ fn decide(
                 AdmitReason::CandidateMachinery,
                 &["the carried gate ran the execution root's machinery"],
             )))
+        }
+        carrier::Judgement::Stopped(why) => {
+            let mut decision = AdmitDecision::new(AdmitReason::CarrierStopped);
+            decision.checks = vec![format!(
+                "the carrier did not stop the run (it stopped: {})",
+                why.word()
+            )];
+            return Ok(named(decision));
         }
         carrier::Judgement::ExitNonzero(status) => {
             let mut decision = AdmitDecision::new(AdmitReason::CarrierExitNonzero);

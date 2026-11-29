@@ -247,6 +247,10 @@ struct Carried {
     exit: String,
     exited_at: String,
     via: Option<String>,
+    /// `env:stopped=<word>` when the carrier itself stopped the run.
+    stopped: Option<String>,
+    /// Whether the record states the attestation's fields (inputsHash, builtAt, agentId).
+    attested: bool,
 }
 
 impl Carried {
@@ -260,7 +264,17 @@ impl Carried {
             exit: "0".into(),
             exited_at: rfc3339(exited_at),
             via: via.map(str::to_string),
+            stopped: None,
+            attested: true,
         }
+    }
+
+    /// The carrier stopped this run, with exit `exit`; it read no attestation.
+    fn stopped(mut self, word: &str, exit: &str) -> Self {
+        self.stopped = Some(word.into());
+        self.exit = exit.into();
+        self.attested = false;
+        self
     }
 
     /// The attestation body's `builtAt` this record states.
@@ -281,13 +295,24 @@ impl Carried {
         slots.extend([
             format!("env:project={PROJECT}"),
             format!("env:closure={CLOSURE}"),
-            format!("env:inputsHash={}", self.inputs_hash),
             format!("env:commit={COMMIT}"),
-            format!(
-                "env:builtAt={}",
-                self.built_at.as_deref().unwrap_or(&self.exited_at)
-            ),
-            format!("env:agentId={}", self.agent_id),
+        ]);
+        if self.attested {
+            slots.extend([
+                format!("env:inputsHash={}", self.inputs_hash),
+                format!("env:agentId={}", self.agent_id),
+                format!(
+                    "env:builtAt={}",
+                    self.built_at.as_deref().unwrap_or(&self.exited_at)
+                ),
+            ]);
+        } else if let Some(built) = &self.built_at {
+            slots.push(format!("env:builtAt={built}"));
+        }
+        if let Some(word) = &self.stopped {
+            slots.push(format!("env:stopped={word}"));
+        }
+        slots.extend([
             format!("env:machinery={}", self.machinery),
             "env:execRootCommit=1123456789abcdef0123456789abcdef01234567".into(),
             format!("env:exitStatus={}", self.exit),
@@ -866,7 +891,9 @@ fn scene(
     ];
     events.extend(carried.iter().map(|record| {
         let mut record = record.clone();
-        record.built_at.get_or_insert_with(|| rfc3339(observed));
+        if record.attested {
+            record.built_at.get_or_insert_with(|| rfc3339(observed));
+        }
         record.event()
     }));
     append(b.root(), events);
@@ -1907,5 +1934,133 @@ fn an_attestation_read_for_another_closure_is_a_mismatch() {
     assert_eq!(
         checks(&answer),
         ["the attestation the carrier read is for this closure (its inputsHash)"]
+    );
+}
+
+// --- the carrier's own stop --------------------------------------------------------------------
+
+#[test]
+fn a_record_the_carrier_stopped_never_admits_its_own_verdict() {
+    for word in ["yield", "switch-off", "deadline", "supervision"] {
+        let (_keys, a, b) = household();
+        let now = Utc::now();
+        // The stopped run read an attestation whose builtAt is this verdict's second.
+        let mut record = agreeing(&a, now).stopped(word, "143");
+        record.built_at = Some(rfc3339(now));
+        scene(&a, &b, around_now(), now, &[record]);
+        let answer = b.admit(&a.did());
+        assert_reason(&answer, false, "carrier-stopped");
+        assert_eq!(
+            checks(&answer),
+            [format!(
+                "the carrier did not stop the run (it stopped: {word})"
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_stopped_record_with_no_attestation_fields_is_well_formed_and_refuses() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[agreeing(&a, now).stopped("deadline", "143")],
+    );
+    assert_reason(&b.admit(&a.did()), false, "carrier-stopped");
+}
+
+#[test]
+fn a_stopped_run_does_not_refuse_a_later_runs_verdict_and_the_order_does_not_matter() {
+    let now = Utc::now();
+    for stopped_first in [true, false] {
+        let (_keys, a, b) = household();
+        let stopped = agreeing(&a, now - TimeDelta::minutes(5)).stopped("yield", "143");
+        let clean = agreeing(&a, now).built(now);
+        let records = if stopped_first {
+            [stopped, clean]
+        } else {
+            [clean, stopped]
+        };
+        // The verdict is the clean run's: its observedAt is that run's builtAt second. The stopped
+        // run's exitedAt (T1) differs from the clean run's (T2): a stopped record is not an
+        // agreeing record, so that is no exitedAt mismatch.
+        scene(&a, &b, around_now(), now, &records);
+        assert_reason(&b.admit(&a.did()), true, "granted");
+    }
+}
+
+#[test]
+fn an_unstopped_nonzero_exit_still_refuses_every_verdict_and_needs_no_attestation_fields() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let mut failed = agreeing(&a, now - TimeDelta::minutes(5));
+    failed.exit = "101".into();
+    failed.attested = false;
+    scene(&a, &b, around_now(), now, &[failed, agreeing(&a, now)]);
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-exit-nonzero");
+}
+
+#[test]
+fn a_stop_word_outside_the_closed_set_is_malformed() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[agreeing(&a, now).stopped("tired", "143")],
+    );
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-malformed");
+    assert_eq!(
+        checks(&answer),
+        ["carrier record's stopped is yield, switch-off, deadline or supervision"]
+    );
+}
+
+#[test]
+fn a_clean_exit_missing_an_attestation_field_is_malformed() {
+    for missing in ["inputsHash", "builtAt", "agentId"] {
+        let (_keys, a, b) = household();
+        let now = Utc::now();
+        scene(&a, &b, around_now(), now, &[]);
+        let mut record = agreeing(&a, now).event();
+        let prefix = format!("env:{missing}=");
+        record
+            .classified_as
+            .retain(|slot| !slot.starts_with(&prefix));
+        append(b.root(), [record]);
+        let answer = b.admit(&a.did());
+        assert_reason(&answer, false, "carrier-record-malformed");
+        assert_eq!(
+            checks(&answer),
+            [format!("carrier record names its {missing}")]
+        );
+    }
+}
+
+#[test]
+fn a_stopped_record_that_exited_0_is_well_formed_and_still_refuses() {
+    // A process can exit 0 as it is being stopped.
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    scene(
+        &a,
+        &b,
+        around_now(),
+        now,
+        &[agreeing(&a, now).stopped("switch-off", "0")],
+    );
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-stopped");
+    assert_eq!(
+        checks(&answer),
+        ["the carrier did not stop the run (it stopped: switch-off)"]
     );
 }
