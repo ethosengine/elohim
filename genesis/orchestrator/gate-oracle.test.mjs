@@ -125,8 +125,8 @@ describe('britAffected — the binary is optional and its failure is a fallback,
     assert.deepEqual([...kept.keys()], ['elohim-sophia:build-sophia-umd', 'elohim:build-angular']);
   });
 
-  test('an empty changed list never spawns and returns an empty map', () => {
-    const kept = britAffected(root, [], { britBin: '/bin/brit', spawn: () => { throw new Error('must not spawn'); } });
+  test('an empty changed list needs no executable, never spawns and returns an empty map', () => {
+    const kept = britAffected(root, [], { britBin: null, spawn: () => { throw new Error('must not spawn'); } });
     assert.equal(kept.size, 0);
   });
 
