@@ -447,11 +447,11 @@ against a **carrier record**, written by the trusted carrier, and matched field 
 
 **The record.** A `dev-landing@1` Cite whose resource is the carry claim's Commitment, classified
 `dev-landing:carried` with reason `carried`, built by the landing module's one event builder (as the carry claim
-and the grant Cite are). To cross, `carried` must be added to `KINDS` and to `berth.channel.crosses`; that is
-producer work, not yet done (without it no record crosses and every sibling answers `no-carrier-record`). Its env
+and the grant Cite are). To cross, `carried` must be in `KINDS` and in `berth.channel.crosses` (without it no
+record crosses and every sibling answers `no-carrier-record`); the writer's stack adds both (below). Its env
 slots, each AT MOST once, are the ones the lander's parser and producer contract define in
-`elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs` (that module is the one definition: today it holds only the parser; adding a
-constructor there, through which the writer builds the record without re-spelling a slot, is producer work): `grant` (optional; a CID when present; absent when
+`elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs`, the one definition of both sides: the writer builds the
+record through a constructor there, whose slot names are the same constants the parser reads: `grant` (optional; a CID when present; absent when
 the run was under no grant, which the lander refuses), `project`, `closure` (the key the carrier recomputed from the trusted side), `inputsHash` (the attestation's
 signed `inputsHash` as the carrier read it), `commit` (all required), `builtAt` (required, RFC3339) and `agentId`
 (required, the signer's key id), both also read from the attestation's signed body, `machinery` (required: `exec-root` or `candidate`), `execRootCommit` (required for
@@ -507,6 +507,37 @@ expired or been revoked by then, because the record is the trusted statement tha
 it exited, and refusing an expired or revoked grant is the lander's decision by the record's own `exitedAt`, not
 the carrier's silence (the integrator's call, 2026-11-28). `epr flow carry admit-verdict` exits 0 to admit, 1 for a
 decided refusal (its JSON still printed) and 2 for a usage error or an unreadable log.
+
+A closure carried RED once at a commit is not admitted as carried at that commit (enforced:
+elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs, `judge`): the any-nonzero rule spans claims, so a later green carry of the same project, closure and commit is refused too. That is by design: a red
+and a green for one closure is a flake, and the lander runs that gate itself. `execRootCommit` is checked for
+format only (40 or 64 lowercase hex), against nothing.
+
+**The writer.** `epr flow carry record <carry claim> …`, beside `verify-grant` and `admit-verdict`, writes the
+record; held-tool-watch calls it with the device HEAD epr after each carried run (ref
+`self/ethosengine-carrier-record-verb`, on dev 697c55914; not landed). It parses the event it built before
+appending, so it cannot write a record the lander calls malformed; its provider is the steward slot, else the
+runner, as for the grant's void; and its time is the carrier's `exitedAt`. Being added in its review round,
+not yet on the ref: the record must name the claim's own project and closure and the commit of the miss the
+claim names, or it is refused; one claim is one run, so a second differing record on a claim is refused
+whatever its `exitedAt` (an identical replay is a no-op); an `exitedAt` in the future or a `builtAt` after
+`exitedAt` is refused; and the runner is this device, read from the device key, not an argument.
+
+A run the CARRIER stopped (it yielded to a landing, a cargo seat or an interactive gate; it was switched off or
+its parent exited; its deadline passed; its supervision failed) is recorded like any other, with one more slot,
+`stopped`, from a closed set: `yield`, `switch-off`, `deadline`, `supervision`; any other value is malformed. Once the
+integrator's parser commit lands, a stopped record is refused as such, and the lander keeps it out of both cross-run rules (any-nonzero, and differing
+`exitedAt`), so a yielded carry does not poison the next one (the integrator's ruling, 2026-11-29; the parser
+side is the integrator's next commit). `stopped` is the carrier's own word, and as forgeable by code with the
+device user's rights as every other slot (the non-boundary below). With `stopped` or a non-zero exit,
+`inputsHash`, `builtAt` and `agentId` are optional, so an honest red whose attestation could not be read is not
+called malformed; at exit 0 with no `stopped` they stay required, and their absence is the anomaly the lander
+names.
+
+The one carried run that leaves NO record: one whose stop or close the carrier could not confirm (held-tool-watch's
+`gate_settled` false). No exit was observed, so there is no exit to state; the claim is kept, and a carry claim
+from that device naming the commit and closure still makes any verdict of that run carried, which the lander
+then refuses `no-carrier-record`.
 
 **A forged recorder.** A verdict claiming success beside a carrier record with a non-zero exit is evidence that
 the recorder lied. The carrier, which saw the exit, writes that as a breach record; the read-only lander only
