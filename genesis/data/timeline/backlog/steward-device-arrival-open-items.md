@@ -3563,3 +3563,19 @@ Found 2026-11-29 by the reviewing agent that read row 143's fix; found by readin
 - A cure has to do two things: wait until the count is reached, and still prove no second resubscribe happens before its window, without racing a tick. Waiting two ticks is not it: an intermediate cut of row 143's fix did that and turned `topic_wide_silence` red every time (2 where 1 was expected).
 - Build on row 143's helpers (`advance_recovery_clock_seen`, `advance_until`). Test file only.
 - Done when: each changed test passes twenty times in a row, the whole crate passes the gate's way, and a second device has run it.
+
+## Row 146 — a cargo that the device's io-guard pauses reads as exit 147 in an agent's shell, and the next chained step runs beside it (OPEN; the gate is not exposed)
+
+Found 2026-11-29 by the feedback lane: a whole-crate run recorded exit 147 while its log ended complete and green. A reviewing agent confirmed the mechanism from the code, io-guard's ledger and a test with `sleep`. io-guard in `enforce` mode sends SIGSTOP to the newest compile tree under I/O pressure and SIGCONT later (its ledger shows that very command paused for about 41 s). The harness's shell snapshot turns job control on (`set -o monitor`) in every agent shell call, so the shell reports the stopped cargo as 147 (128 + SIGSTOP) and runs the next command while cargo is still stopped; cargo finishes later in the background.
+
+- Not exposed: `just gate` and the pre-push hook. They run cargo under node spawns and non-interactive bash without job control, which wait through a stop.
+- Exposed: evidence an agent gathers by chaining cargo in its own shell call. A paused step reads as failed, or its successors overlap it.
+- In use from today on both of the steward's devices: start such a chain with `set +m;`, and read an exit of 147 to 150 as stopped, never as a verdict.
+- Left open: one line in the root instructions' durable traps (the instructions are a package projection, so the package body and the file change together), and whether evidence scripts should refuse those exit codes themselves.
+
+## Row 147 — a landing worktree's cargo slots stay in the pool after the worktree is gone, and the volume reaches its hard mark within a day of landings (OPEN; no owner yet)
+
+Measured 2026-11-29: the pool's `land` family held 84 GB of a 320 GB volume; the volume went from 86% to 91% (soft mark 88, hard 92) twice in one day of five landings, and each time the integrator cleared `debug/incremental` of idle `land` slots by hand to get back under the soft mark. `cargo-pool enforce` did not reclaim them while another enforce held its lock. The slots are one per workspace and shared by every landing worktree, so the family cannot be pruned while a landing is in its gate.
+
+- Wanted: the pool evicts a `land` slot's incremental state when no process names it and the volume is over the soft mark, without a person.
+- Until then the hand procedure is the integrator's, between landings.
