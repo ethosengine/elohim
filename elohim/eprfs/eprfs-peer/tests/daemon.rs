@@ -227,10 +227,7 @@ async fn advance_recovery_clock(daemon: &PeerDaemon, clock: &Arc<Mutex<Instant>>
 /// [`advance_recovery_clock`], but waiting until a tick that STARTED after the move has completed.
 /// One more completed tick is not enough: a tick already in flight when the clock moved read the
 /// old time and still increments the count, so two moves can merge into one sweep. The second
-/// completed tick can only be one that began after the move. Kept separate because
-/// `topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live` is calibrated to the
-/// one-tick wait: with two ticks its first resubscribe lands at the move's own second, and its
-/// reading of one resubscribe after the next 599 s sees two.
+/// completed tick can only be one that began after the move.
 async fn advance_recovery_clock_seen(
     daemon: &PeerDaemon,
     clock: &Arc<Mutex<Instant>>,
@@ -527,7 +524,7 @@ async fn older_peer_head_refusal_is_unsupported_and_takes_the_outbound_reset_bac
     .expect("A starts");
 
     for _ in 0..4 {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(30)).await;
+        advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(30)).await;
     }
     eventually(
         "the older peer is recorded as reachable unsupported",
@@ -550,7 +547,8 @@ async fn older_peer_head_refusal_is_unsupported_and_takes_the_outbound_reset_bac
         .iter()
         .any(|line| line.contains("probe unsupported (older peer)")));
     assert!(!side_a.table().devices.contains_key(&b.did));
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(89)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(89)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
     assert_eq!(
         logs.lock()
             .expect("logs")
@@ -560,7 +558,7 @@ async fn older_peer_head_refusal_is_unsupported_and_takes_the_outbound_reset_bac
         1,
         "the unsupported peer observes the first reset backoff"
     );
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(30)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(30)).await;
     eventually("the unsupported peer reaches the next reset rung", || {
         logs.lock()
             .expect("logs")
@@ -612,7 +610,7 @@ async fn unreachable_tier_resets_and_redials_with_capped_backoff_without_resubsc
     .await
     .expect("A starts");
     for _ in 0..4 {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(30)).await;
+        advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(30)).await;
     }
     eventually("the first unreachable probe resets the path", || {
         daemon
@@ -630,7 +628,7 @@ async fn unreachable_tier_resets_and_redials_with_capped_backoff_without_resubsc
     // pass its due time, so advancing ahead of it schedules the backoff from the later clock and
     // skips a reset. The ladder itself is time-injected; only the test's pacing was not.
     for (step, delay) in [90, 180, 360, 720, 900].into_iter().enumerate() {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(delay)).await;
+        advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(delay)).await;
         let expected = 2 + step as u64;
         eventually(
             &format!("reset {expected} after a {delay}s backoff"),
@@ -644,6 +642,7 @@ async fn unreachable_tier_resets_and_redials_with_capped_backoff_without_resubsc
         )
         .await;
     }
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
     assert_eq!(
         logs.lock()
             .expect("logs")
@@ -704,19 +703,21 @@ async fn topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live
     .await
     .expect("A starts");
 
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(600)).await;
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(1)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(600)).await;
     eventually("one silence resubscribe completes", || {
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions == 1
     })
     .await;
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(599)).await;
+    // The probe at +600 s requests a resubscribe; with the clock held there, the next loop
+    // completes it and pins the silence window to +600 s. +1199 s is strictly inside that window,
+    // while +1200 s reopens it. The old +601/+1200/+1201 padding depended on which tick saw a move.
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(599)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
     assert_eq!(
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions,
         1
     );
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(1)).await;
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(1)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(1)).await;
     eventually("the next window permits one more resubscribe", || {
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions == 2
     })
@@ -772,21 +773,28 @@ async fn lag_after_a_rung_resubscribe_reopens_after_stream_retry_not_silence_win
     .await
     .expect("A starts");
 
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(600)).await;
-    advance_recovery_clock(&daemon, &clock, Duration::from_secs(1)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(600)).await;
     eventually("the rung resubscribe completes", || {
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions == 1
     })
     .await;
 
     daemon.lag_gossip_stream();
-    advance_recovery_clock(&daemon, &clock, Duration::ZERO).await;
+    // Hold +600 s until the lag request is observed. Its +1 s stream retry cannot run at this
+    // instant, regardless of how many ticks the exact-count assertion races with.
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
     assert_eq!(
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions,
         1,
         "stream retry has not elapsed"
     );
-    advance_recovery_clock(&daemon, &clock, STREAM_RETRY_FIRST).await;
+    advance_recovery_clock_seen(&daemon, &clock, STREAM_RETRY_FIRST).await;
+    eventually("the lagged stream reaches its first retry", || {
+        daemon.resubscriptions() == 2
+    })
+    .await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
     assert_eq!(
         daemon.resubscriptions(),
         2,
@@ -881,7 +889,7 @@ async fn healthy_exchange_never_recovers_and_writes_status_at_most_once_per_sile
             "sb",
             "1.0",
         ));
-        advance_recovery_clock(&daemon_a, &clock, Duration::from_secs(30)).await;
+        advance_recovery_clock_seen(&daemon_a, &clock, Duration::from_secs(30)).await;
         eventually("A hears and folds B's next healthy head", || {
             side_a
                 .table()
@@ -891,13 +899,15 @@ async fn healthy_exchange_never_recovers_and_writes_status_at_most_once_per_sile
         })
         .await;
         previous_seq = side_a.table().devices[&b.did].seq;
+        advance_recovery_clock_seen(&daemon_a, &clock, Duration::ZERO).await;
         assert_eq!(
             daemon_a.recovery_saves(),
             baseline_saves,
             "healthy HEARD updates stay in memory inside S"
         );
     }
-    advance_recovery_clock(&daemon_a, &clock, Duration::from_secs(510)).await;
+    advance_recovery_clock_seen(&daemon_a, &clock, Duration::from_secs(510)).await;
+    advance_recovery_clock_seen(&daemon_a, &clock, Duration::ZERO).await;
     assert!(
         daemon_a.recovery_saves() <= baseline_saves + 1,
         "recovery.json is written at most once per S"
