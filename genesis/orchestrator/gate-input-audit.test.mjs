@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, matchesGlob, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import picomatch from 'picomatch';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
 import { GATE_EXHAUST } from './gate-evidence.mjs';
+import { isGovernancePath, oracleFilesFor } from './gate-inputs.mjs';
 import { NAMED_READ_SET_PROJECTS } from './gate-preflight.mjs';
+import { loadManifests } from './manifest-utils.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
 const root = '/fixture';
@@ -732,6 +735,73 @@ test('REAL every gate-reads(<project>) scope names a registered gate project who
   };
   walk('elohim/eprfs');
   assert.ok(scopes >= 20, `only ${scopes} scoped declarations found: the live-corpus legs lost their scope`);
+  assert.deepEqual(failures, []);
+});
+
+test('REAL every gate-reads(<project>) path is a selecting input of that gate project', () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const registry = loadGateRegistry(repo);
+  const submodules = [...readFileSync(resolve(repo, '.gitmodules'), 'utf8').matchAll(/^\s*path\s*=\s*(\S+)\s*$/gm)]
+    .map(match => match[1]);
+  const failures = [];
+  let scopes = 0;
+  for (const file of repositoryFiles(repo)) {
+    for (const { project: name, path, line } of declarationScopes(readFileSync(resolve(repo, file), 'utf8'))) {
+      scopes += 1;
+      const project = registry.get(name);
+      if (!project) continue; // The registration contract above owns this diagnostic.
+      // A superproject change set names only a submodule's gitlink, never a file below it, so a
+      // declaration inside that path cannot select a superproject gate and is outside this contract.
+      if (submodules.some(submodule => path === submodule || path.startsWith(`${submodule}/`))) continue;
+      let probe = path;
+      if (isReadPattern(path)) probe = `gate-read-probe/${path.slice(3)}`;
+      else if (existsSync(resolve(repo, path)) && statSync(resolve(repo, path)).isDirectory()) probe = `${path}/gate-read-probe`;
+      // A project-local, non-governance read may be selected by the borrowed step that scans its
+      // tree. Governance reads need a gate-project input or a step source that explicitly crosses
+      // `.epr-meta`, because a broad step glob is withheld from both path and oracle selection.
+      const manifest = JSON.parse(readFileSync(resolve(repo, project.manifestPath), 'utf8'));
+      const governance = isGovernancePath(path) || isGovernancePath(probe);
+      const localSources = !governance && globCovers(`${project.dir}/**`, path)
+        ? project.steps.flatMap(step => manifest.steps[step].inputs?.sources || [])
+        : [];
+      const sources = [...localSources, ...(project.inputs?.sources || [])];
+      const ownSteps = Object.fromEntries(project.steps.map(step => [step, manifest.steps[step]]));
+      const explicitlyNamedByStep = governance
+        && oracleFilesFor([{ content: { steps: ownSteps } }], [probe]).includes(probe);
+      if (!explicitlyNamedByStep && !sources.some(source => picomatch(source)(probe))) {
+        failures.push(`${file}:${line}: ${name} input sources do not cover ${path}`);
+      }
+    }
+  }
+  assert.ok(scopes >= 20, `only ${scopes} scoped declarations found: the audit scan lost its scopes`);
+  assert.deepEqual(failures, []);
+});
+
+test('REAL every governance step source is handed to the oracle or owned by its gate project', () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const manifests = loadManifests(repo);
+  const failures = [];
+  let patterns = 0;
+  for (const manifest of manifests) {
+    for (const [stepName, step] of Object.entries(manifest.content.steps || {})) {
+      for (const source of step.inputs?.sources || []) {
+        if (!source.replace(/^\.\//, '').split('/').includes('.epr-meta')) continue;
+        patterns += 1;
+        const scan = picomatch.scan(source);
+        const probe = scan.isGlob ? `${scan.base}/gate-read-probe` : source;
+        if (!picomatch(source)(probe)) {
+          failures.push(`${manifest.path}: ${stepName} probe ${probe} does not match ${source}`);
+          continue;
+        }
+        const handed = oracleFilesFor(manifests, [probe]).includes(probe);
+        const projects = Object.values(manifest.content.gate?.projects || {})
+          .filter(project => (project.steps || []).includes(stepName));
+        const owned = projects.some(project => (project.inputs?.sources || []).some(pattern => picomatch(pattern)(probe)));
+        if (!handed && !owned) failures.push(`${manifest.path}: ${stepName} leaves ${source} unselectable`);
+      }
+    }
+  }
+  assert.ok(patterns >= 7, `only ${patterns} governance step-source patterns found`);
   assert.deepEqual(failures, []);
 });
 

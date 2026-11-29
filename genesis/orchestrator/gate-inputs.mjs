@@ -112,13 +112,34 @@ export function inputsMode(env = process.env) {
   return (env.GATE_INPUTS || '').trim() === 'off' ? 'off' : 'shadow';
 }
 
-// A governance path is never a source change: `.epr-meta` (the compose-gate manifest file, or a
-// directory of habit atoms and rules) sits inside the tree it governs, so a source glob matches it.
+// A governance path is not a source change merely because a broad source glob matches it:
+// `.epr-meta` (the compose-gate manifest file, or a directory of habit atoms and rules) sits inside
+// the tree it governs.
 // Mirrors build-graph.groovy's isGovernancePath; orchestrator #1987 rolled the edge fleet for an edit
 // to elohim/elohim-storage/src/.epr-meta.
 export function isGovernancePath(filePath) {
   const normalized = filePath.startsWith('./') ? filePath.slice(2) : filePath;
   return normalized.split('/').includes('.epr-meta');
+}
+
+/**
+ * A governance path is an oracle input only when a step source deliberately crosses the
+ * governance boundary: the exact source names it, or a matching glob itself contains a
+ * `.epr-meta` path segment. Broad source globs remain unable to turn habit and compose-gate
+ * edits into source changes.
+ */
+function explicitlyNamedGovernance(manifests) {
+  const matchers = manifests.flatMap(({ content }) => Object.values(content.steps || {}))
+    .flatMap(step => step.inputs?.sources || [])
+    .filter(pattern => pattern.replace(/^\.\//, '').split('/').includes('.epr-meta'))
+    .map(pattern => picomatch(pattern));
+  return file => isGovernancePath(file) && matchers.some(matches => matches(file));
+}
+
+/** The change set handed to the dependency oracle, preserving manifest-declared governance inputs. */
+export function oracleFilesFor(manifests, files) {
+  const explicitlyNamed = explicitlyNamedGovernance(manifests);
+  return files.filter(file => !isGovernancePath(file) || explicitlyNamed(file));
 }
 
 /**
