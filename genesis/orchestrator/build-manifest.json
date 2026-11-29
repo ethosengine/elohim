@@ -177,6 +177,7 @@
             "genesis/agentic/bin/berth",
             "genesis/agentic/bin/lsp-null.py",
             "genesis/agentic/fixtures/session-cases.json",
+            "elohim/eprfs/epr-cli/tests/fixtures/carrier-record-argv.json",
             "genesis/agentic/pool-policy.json",
             "genesis/orchestrator/device-epr.mjs"
           ],
