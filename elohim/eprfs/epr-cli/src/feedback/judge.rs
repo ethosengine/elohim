@@ -2,6 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Decision 10 of the lifecycle design's section 16, not yet ruled.
+/// true: any kept record holds the unit against compaction, watch and closure.
+/// false: kept records remain, but hold nothing. No modelled event releases the hold.
+pub const KEPT_REPORT_HOLDS_A_CLAIM_OPEN: bool = true;
+
 /// The model's closed reading vocabulary, in precedence order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -158,6 +163,12 @@ enum ReleaseSource {
 }
 
 impl Release {
+    /// Parse a recorded version using the same validation as model deserialization,
+    /// without constructing a JSON value or changing release equality.
+    pub fn parse(text: &str) -> Result<Self, serde::de::value::Error> {
+        Self::deserialize(serde::de::value::StrDeserializer::new(text))
+    }
+
     /// Compare model precedence, ignoring build metadata and original spelling.
     #[must_use]
     pub fn compare(&self, other: &Self) -> std::cmp::Ordering {

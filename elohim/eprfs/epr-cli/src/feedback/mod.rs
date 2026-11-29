@@ -6,6 +6,7 @@ mod claim;
 mod genesis;
 pub mod judge;
 mod qualify;
+mod readings;
 mod repair;
 mod response;
 pub(crate) mod spool;
@@ -47,6 +48,9 @@ const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|captur
                                Link evidence; recovery requires a retained participant experience
   triage [--response report|propose|repair] [--as ACTOR]
                                Context, evidence and waiting reasons; never executes work
+  triage --readings [--json] [--producer-view FILE]
+                               Read local claim units and true facts; list not-judged units
+                               and declaration sources/refusals; writes nothing
   propose --id CID --as ACTOR --objective TEXT
                                Create an existing REA Intent, not an admitted commitment
   link --id CID --commitment CID
@@ -67,6 +71,19 @@ pub fn run(args: &[String]) -> Result<()> {
     // `--dir` names the spool `drain-spool` reads; every other verb refuses it as before.
     if options.contains_key("dir") && command != "drain-spool" {
         return Err("unknown feedback option".into());
+    }
+    if options.contains_key("readings") && command != "triage" {
+        return Err("--readings applies only to triage".into());
+    }
+    if options.contains_key("producer-view") && !options.contains_key("readings") {
+        return Err("--producer-view requires triage --readings".into());
+    }
+    if options.contains_key("readings")
+        && options
+            .keys()
+            .any(|k| !["root", "readings", "producer-view"].contains(&k.as_str()))
+    {
+        return Err("triage --readings accepts only --root, --json and --producer-view".into());
     }
     if command == "qualify" {
         return qualify::run(&options, machine);
@@ -142,6 +159,11 @@ pub fn run(args: &[String]) -> Result<()> {
                     .ok_or("feedback not found")?,
             )?
         }
+        "triage" if options.contains_key("readings") => readings::gather(
+            &root,
+            &store,
+            options.get("producer-view").map(String::as_str),
+        )?,
         "triage" => response::triage(&root, &store, &policy, &options)?,
         "group" => {
             let occurrences = required(&options, "ids")?
@@ -181,7 +203,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         _ => return Err(format!("unknown feedback command: {command}").into()),
     };
-    if !machine && ["capacity", "reclaim", "migrate"].contains(&command.as_str()) {
+    if !machine && options.contains_key("readings") {
+        readings::print(&value);
+    } else if !machine && ["capacity", "reclaim", "migrate"].contains(&command.as_str()) {
         capacity::print(&value);
     } else if machine {
         println!("{}", serde_json::to_string(&value)?);
@@ -232,6 +256,7 @@ fn options(args: &[String]) -> Result<(BTreeMap<String, String>, bool)> {
             continue;
         }
         if [
+            "--readings",
             "--dry-run",
             "--legacy-writers-quiesced",
             "--protect",
@@ -250,6 +275,7 @@ fn options(args: &[String]) -> Result<(BTreeMap<String, String>, bool)> {
         }
         let key = args[i].strip_prefix("--").ok_or("expected named option")?;
         if ![
+            "producer-view",
             "root",
             "brit",
             "measure",

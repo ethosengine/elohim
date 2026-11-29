@@ -35,6 +35,7 @@ lsp = ["dep:elohim-epr-lsp", "dep:tokio"]
 blob-store = ["peer", "elohim-blob-store/tier"]
 
 [dependencies]
+jsonschema = { version = "0.28", default-features = false }
 # Declared-view wire types (`epr view`): TS derivations of the captured projection shapes.
 ts-rs = { version = "10.1", features = ["serde-json-impl"] }
 ark-core = { package = "elohim-ark-core", path = "../../ark/core" }
@@ -120,7 +121,6 @@ tempfile = "3"
 [dev-dependencies]
 # `Bytes` for the payload-store tests (`tests/payload.rs`), which put through `EprfsStorage`.
 bytes.workspace = true
-jsonschema = { version = "0.28", default-features = false }
 # The index-parity harness pins the projector's expected bytes by digest, so a fixture that
 # silently changes fails loudly rather than re-baselining itself.
 sha2 = "0.10"

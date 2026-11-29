@@ -23,12 +23,12 @@ decisionPoints:
   notes: >
     The FB-2 plan gives each concern a planned state. This entry marks a concern
     `answered` only where a test of this station pins it; a concern the plan answers
-    through a later station (FB-2b's lives, FB-2c's command) is `partial` here until
-    that station is built, and its justification says which station will pin it.
+    through an unbuilt station remains `partial`. A justification that names a test
+    names the pin; where it rests on reading the code and not on a test, it says so.
   concernIds:
   - id: C0
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: The device's private store and local files; no network call in the command (FB-2c)"
+    status: answered
+    justification: "local_read_preserves_every_byte_in_both_store_forms and behind_head_then_head_observation_then_cure exercise private fixture stores and local views through the binary; that the gatherer has no network path is from reading it, and no test pins it."
   - id: C1
     status: answered
     justification: "live_corpus_stock_facts_and_readings pins facts and readings at every generated life step, including both decision-10 postures: a producer cure alone does not retire the claim; the model supplies later observations and retire events (FB-2b)."
@@ -39,20 +39,20 @@ decisionPoints:
     status: answered
     justification: "Read is total by construction: its match ends in open or none for every set of facts; the 73 cases check it against the model, they do not prove totality (FB-2a)."
   - id: C4
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: No declaration, a refused declaration, an unreadable store and a unit not modelled are four different answers (FB-2c)"
+    status: answered
+    justification: "unknown_release_before_and_after_landing_and_absent_declaration, refused_declarations_name_keyword_and_document_place, unreadable_store_is_an_error_and_flags_are_scoped and unmodelled_units_are_listed_counted_and_not_judged distinguish absence, refusal, unreadable stock and unsupported units."
   - id: C5
     status: partial
     justification: "A declaration is the producer's claim and the reading is re-derived from the device's own records (FB-2b); the gap, taken knowingly: the time of a record drained from the spool is the emitter's claim, and stale-emitter rests on it (FB-2c, \"Whose clock\")"
   - id: C6a
     status: partial
-    justification: "One pass over a store whose size its policy bounds; the command has no deadline of its own."
+    justification: "The command reads policy-bounded stock, with per-unit scans of that stock; it has no deadline of its own and no whole-store linear-work guarantee."
   - id: C6b
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: The store's bytes are unchanged by the command (FB-2c)"
+    status: answered
+    justification: "local_read_preserves_every_byte_in_both_store_forms compares every fixture file before and after plain and JSON reads of legacy and genuinely reclaimed stores."
   - id: C7
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: The help text names the flag, and the --json output is checked against fc4/term-reading.draft.schema.json (FB-2c)"
+    status: answered
+    justification: "unreadable_store_is_an_error_and_flags_are_scoped pins the help and flag boundary; live_corpus_every_emitted_term_matches_the_draft_schema validates every emitted term against the unchanged draft."
   - id: C8
     status: partial
     justification: "Each line carries its reading and deciding facts; no counter persists until FB-3's measure."
@@ -60,8 +60,8 @@ decisionPoints:
     status: answered
     justification: "live_corpus_stock_facts_and_readings pins the model's superseded fact and its reading at every life step, including supersession lives (FB-2b)."
   - id: C10
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: A declaration with an unknown field is refused by its schema and named, not defaulted (FB-2c)"
+    status: answered
+    justification: "refused_declarations_name_keyword_and_document_place pins additionalProperties and enum refusals with their document paths; producer_view_denies_unknown_fields pins the view envelope."
   - id: C11
     status: n-a
     justification: "A local read with no caller to push back on."
@@ -72,8 +72,8 @@ decisionPoints:
     status: partial
     justification: "Decision 10's switch is a scaffold that names its successor, the steward's ruling."
   - id: C14
-    status: partial
-    justification: "Planned answer, not pinned by any test until FB-2c is built: A unit that cannot be judged is listed with its reason and counted (FB-2c)"
+    status: answered
+    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count."
   contractTests:
   - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
     testName: live_corpus_precedence_cases
@@ -86,6 +86,145 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
     testName: live_corpus_stock_facts_and_readings
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: behind_head_then_head_observation_then_cure
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unknown_release_before_and_after_landing_and_absent_declaration
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: refused_declarations_name_keyword_and_document_place
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unmodelled_units_are_listed_counted_and_not_judged
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: absent_automatic_is_kept_and_automatic_true_is_covered
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: local_read_preserves_every_byte_in_both_store_forms
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: claims_file_without_head_and_view_prefix_precedence
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unreadable_store_is_an_error_and_flags_are_scoped
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: producer_view_denies_unknown_fields
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: live_corpus_twenty_record_lives_through_the_binary
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: live_corpus_every_emitted_term_matches_the_draft_schema
+    kind: integration
+- name: feedback::readings::gather
+  kind: verdict-fn
+  sourceLocation:
+    file: src/feedback/readings.rs
+    modulePath: elohim_epr_cli::feedback::readings
+  summary: Reads local records and declarations into claim readings or explicit not-judged residuals without persisting effects.
+  notes: >
+    The FB-2 plan gives each concern a planned state. This entry marks a concern
+    `answered` only where a test of this station pins it; a concern the plan answers
+    through an unbuilt station remains `partial`. A justification that names a test
+    names the pin; where it rests on reading the code and not on a test, it says so.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: "local_read_preserves_every_byte_in_both_store_forms and behind_head_then_head_observation_then_cure exercise private fixture stores and local views through the binary; that the gatherer has no network path is from reading it, and no test pins it."
+  - id: C1
+    status: answered
+    justification: "live_corpus_stock_facts_and_readings pins facts and readings at every generated life step, including both decision-10 postures: a producer cure alone does not retire the claim; the model supplies later observations and retire events (FB-2b)."
+  - id: C2
+    status: partial
+    justification: "The command changes no record; nothing yet refuses an older declaration replacing a newer (the spec's own gap)."
+  - id: C3
+    status: answered
+    justification: "Read is total by construction: its match ends in open or none for every set of facts; the 73 cases check it against the model, they do not prove totality (FB-2a)."
+  - id: C4
+    status: answered
+    justification: "unknown_release_before_and_after_landing_and_absent_declaration, refused_declarations_name_keyword_and_document_place, unreadable_store_is_an_error_and_flags_are_scoped and unmodelled_units_are_listed_counted_and_not_judged distinguish absence, refusal, unreadable stock and unsupported units."
+  - id: C5
+    status: partial
+    justification: "A declaration is the producer's claim and the reading is re-derived from the device's own records (FB-2b); the gap, taken knowingly: the time of a record drained from the spool is the emitter's claim, and stale-emitter rests on it (FB-2c, \"Whose clock\")"
+  - id: C6a
+    status: partial
+    justification: "The command reads policy-bounded stock, with per-unit scans of that stock; it has no deadline of its own and no whole-store linear-work guarantee."
+  - id: C6b
+    status: answered
+    justification: "local_read_preserves_every_byte_in_both_store_forms compares every fixture file before and after plain and JSON reads of legacy and genuinely reclaimed stores."
+  - id: C7
+    status: answered
+    justification: "unreadable_store_is_an_error_and_flags_are_scoped pins the help and flag boundary; live_corpus_every_emitted_term_matches_the_draft_schema validates every emitted term against the unchanged draft."
+  - id: C8
+    status: partial
+    justification: "Each line carries its reading and deciding facts; no counter persists until FB-3's measure."
+  - id: C9
+    status: answered
+    justification: "live_corpus_stock_facts_and_readings pins the model's superseded fact and its reading at every life step, including supersession lives (FB-2b)."
+  - id: C10
+    status: answered
+    justification: "refused_declarations_name_keyword_and_document_place pins additionalProperties and enum refusals with their document paths; producer_view_denies_unknown_fields pins the view envelope."
+  - id: C11
+    status: n-a
+    justification: "A local read with no caller to push back on."
+  - id: C12
+    status: n-a
+    justification: "The device's own participant reads the device's own store; nothing crosses."
+  - id: C13
+    status: partial
+    justification: "Decision 10's switch is a scaffold that names its successor, the steward's ruling."
+  - id: C14
+    status: answered
+    justification: "unmodelled_units_are_listed_counted_and_not_judged pins reasons, per-claim record counts, absence from units and the plain Not judged count."
+  contractTests:
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_precedence_cases
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_reading_to_state
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: no_failure_and_reading_names
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_judge.rs
+    testName: live_corpus_stock_facts_and_readings
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: behind_head_then_head_observation_then_cure
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unknown_release_before_and_after_landing_and_absent_declaration
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: refused_declarations_name_keyword_and_document_place
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unmodelled_units_are_listed_counted_and_not_judged
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: absent_automatic_is_kept_and_automatic_true_is_covered
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: local_read_preserves_every_byte_in_both_store_forms
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: claims_file_without_head_and_view_prefix_precedence
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: unreadable_store_is_an_error_and_flags_are_scoped
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: producer_view_denies_unknown_fields
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: live_corpus_twenty_record_lives_through_the_binary
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
+    testName: live_corpus_every_emitted_term_matches_the_draft_schema
     kind: integration
 - name: feedback::qualify::run
   kind: verdict-fn
