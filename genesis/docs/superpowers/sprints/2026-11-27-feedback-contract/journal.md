@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e1142dd30a92768e | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:0fb849ef821766b9 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:379156dbb9743b83 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:506954c98a69c296 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1327,3 +1327,30 @@ what the store holds, and their readings are the unchanged judge's.
 Not built: anything in the store, any command, the judge's part. One question stays open with
 no position (how one instance of a condition cure is told from the next), and one by the
 steward's own pick.
+
+### 2026-11-29, the lives were run by someone else, and one let a tie go
+
+The integrator's reader ran the fourteen lives before any of the prose above was final, and
+found what their author had not looked for. The model admitted a closing record whenever its
+author was the participant the record named. A record a tool captured names a participant too,
+and nobody authored it. With a commitment tied to such a record, a close and then a compaction
+removed the tied record and left the link naming nothing: a participant had released a tie
+without fulfilment, against the ruling that fulfilment is what ends it. It is cured twice over.
+A close is admitted only for a record a person wrote or one of unknown origin, and compaction
+never replaces a record a commitment link names. Six more lives and eight more faults in the
+model's table guard it.
+
+Two more findings. The lives asserted the unchanged judge's reading after a close or a
+fulfilment, where the ruling gives another; those steps now state no reading and say why. And
+the register recorded positions with no weighing, though the steward's own sentence had said to
+weigh. Each position now carries what is for it, what is against it and why it was taken.
+
+The integrator ruled on whose the positions are: the designer's, kept, with the cautious ones
+said to be so and the others named to the steward as ones he may want to override. Of four that
+were not cautious, one is moved: who may close is the store's own refusal now, not the
+command's alone. Three are kept and named in the spec's item 16 with their alternatives.
+
+Two sentences of the prose were wrong as first written and are corrected: reading a fulfilment
+from the flow log is a position about a reader that does not exist, since retention today reads
+no fulfilment and protects every commitment link; and the reserved word in `objective` gives a
+field its own comment calls a proposal a second meaning.

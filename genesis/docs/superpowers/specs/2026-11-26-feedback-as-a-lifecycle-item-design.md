@@ -644,11 +644,18 @@ designer's working positions (item 16). Neither is built in the store or in a co
 - *The closing record* is a record kind the store already has: an interpretation that names
   the kept record, written deliberately, whose `objective` is the reserved word `close` and
   whose summary is its author's own words. No new kind is added, because every type refuses a
-  field or kind it does not know and an older epr could then not read the store. The store
-  itself only requires an author; that the author is the participant the record names is the
-  command's check, made before anything is written, and it checks a reported name, not an
-  authenticated person (lives `kept-only-author-closes`, `other-person-cannot-close`,
-  `closing-interpretation-store-carrier`). The closing record is itself the note of closure,
+  field or kind it does not know and an older epr could then not read the store. It does give
+  an old field a second meaning: `objective`'s own comment in the code says "A proposal only".
+  A close is admitted only by the participant the record names, and only for a record a person
+  wrote or one of unknown origin: a record a tool captured names a participant too, and nobody
+  authored it, so it cannot be closed (`captured-participant-cannot-close`). The position is
+  that the store itself refuses any other close, with the command refusing first. Today's
+  store does not: it requires only that an author is given, and accepts a close by anyone,
+  which the life `closing-interpretation-store-carrier` shows by the code and then sets beside
+  the refusal the position requires. Either way the check is of a reported name, not an
+  authenticated person (lives `kept-only-author-closes`, `other-person-cannot-close`). A
+  second, differing close by the same author stands beside the first
+  (`second-differing-author-close`). The closing record is itself the note of closure,
   for the records it names and no others: a failure recorded afterwards is not closed by it
   (`closed-claim-fails-again`). It resolves nothing for retention: the report "stays stored as
   it was" and its group is reclaimed only as the existing rule allows. A unit that also holds
@@ -658,9 +665,11 @@ designer's working positions (item 16). Neither is built in the store or in a co
   that names no participant has no author who can close it, and stays held
   (`anonymous-kept`). A record that does not say whether a tool or a person wrote it, but names
   a participant, can be closed by that participant (`unknown-provenance-named-participant`).
-- *Fulfilment* writes nothing in the feedback store. The store learns of it from the flow log,
-  where the commitment was made: an event whose `fulfills` names the commitment. So a
-  commitment with no bound is fulfilled by any such event. After it, the tied occurrence is
+- *Fulfilment* writes nothing in the feedback store. The position is that retention learns of
+  it from the flow log, where the commitment was made: an event whose `fulfills` names the
+  commitment, so that a commitment with no bound is fulfilled by any such event. That reader
+  is a gap and not code: retention today takes the flow log's references, reads no fulfilment,
+  and protects every commitment link without condition (`retention.rs:175-178`). After it, the tied occurrence is
   resolved and its group is reclaimable once it is old enough, its age counted from the later
   of the fulfilment and the group's newest record (`fulfil-young-then-old`,
   `fulfil-already-old`). Another occurrence in the same group needs its own resolution
@@ -668,11 +677,16 @@ designer's working positions (item 16). Neither is built in the store or in a co
   from the events that fulfil it stop protecting it; any other flow record that names it still
   does (`fulfilled-own-flow-references`, `fulfilled-other-flow-reference`). The tied record
   stays in place, holds nothing and is not compacted, so the link that names it stays valid
-  (`released-record-is-not-compacted`); a later failure of the claim is read on its own
+  (`released-record-is-not-compacted`). More than that: compaction never replaces a record a
+  commitment link names, fulfilled or not, closed or not (`legacy-captured-close-tie-stays`,
+  `close-then-fulfil-person-tied`, `fulfil-then-close-person-tied`); a captured neighbour of
+  the same claim is compacted as usual (`fulfilled-tied-with-captured-neighbor`, which is not
+  the question `linked-neighbor`). A later failure of the claim is read on its own
   (`fulfilled-claim-fails-again`).
 - *What these lives do not show.* The judge's model does not yet know a record that has been
-  closed or released, so every reading in these lives is the unchanged judge's, and a note on
-  the step says where it will differ. Teaching the judge is a later station; a replay of the
+  closed or released. So from the first close or fulfilment in a life, no step states a
+  reading: it says that the judge does not know the act yet, and the test refuses a reading
+  pinned there. Teaching the judge is a later station; a replay of the
   smallest change found it alters none of its 960 steps. Nothing here authenticates an author
   or a responder: the flow log does not check who appends a fulfilling event.
 
@@ -1004,7 +1018,7 @@ These are his rulings on the questions as they were put to him, each by a pick a
 
 Not ruled, and not postures either: working positions.
 
-16. **The designer's working positions, taken at the steward's word.** On 2026-11-29 the steward was shown the list of what was still open in this work: whether the tests of the device's reading join habit `private-feedback-loop`'s checks, three small corrections, the design of the closing record and of fulfilment with the questions that were the designer's to bring him, and a station that waits on brit. He answered in his own words: "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done". So on those the designer decides, and the decisions are recorded as working positions: the designer's, dated, and his to overrule at any time. None is his ruling, and where this document or the store model's register shows one it says position and not answer. The register (`fc11/undecided.json`) carries each with that sentence. They are: a compaction takes every covered failing occurrence, a spool run being its own session (`session-selection`); an authored record's session is its `source.run` (`authored-session`); a protected record is left in place at compaction (`protected-compaction`); each compacting or moving act writes its own interpretation, dated at the act and naming what it wrote, and that date is the boundary a later reading uses for a release cure (`compaction-evidence-identity`, `read-back`); an old-form declaration is refused and its units read `unrecorded`, as the code does (`old-declaration`); a summary's class comes from a device declaration and with none nothing is sent (`summary-class`); the store learns of a fulfilment from the flow log (`fulfilment-evidence`); the nine details of the two acts scripted in section 7 (`closure-marker`, `closure-admission`, `closure-note`, `unknown-author`, `closing-retention`, `fulfilled-age-origin`, `fulfilled-resolution`, `fulfilled-flow-reference`, `released-record-status`); and that FB-2's probe is not added to this habit's checks (section 15). Two questions have no position and stay open: `condition-instance`, and `linked-neighbor` by his own pick.
+16. **The designer's working positions, taken at the steward's word.** On 2026-11-29 the steward was shown the list of what was still open in this work: whether the tests of the device's reading join habit `private-feedback-loop`'s checks, three small corrections, the design of the closing record and of fulfilment with the questions that were the designer's to bring him, and a station that waits on brit. He answered in his own words: "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done". So on those the designer decides, and the decisions are recorded as working positions: the designer's, dated, and his to overrule at any time. None is his ruling, and where this document or the store model's register shows one it says position and not answer. The register (`fc11/undecided.json`) carries each with that sentence. They are: a compaction takes every covered failing occurrence, a spool run being its own session, and never a record a commitment link names (`session-selection`); an authored record's session is its `source.run` (`authored-session`); a protected record is left in place at compaction (`protected-compaction`); each compacting or moving act writes its own interpretation, dated at the act and naming what it wrote, and that date is the boundary a later reading uses for a release cure (`compaction-evidence-identity`, `read-back`); an old-form declaration is refused and its units read `unrecorded`, as the code does (`old-declaration`); a summary's class comes from a device declaration and with none nothing is sent (`summary-class`); the store learns of a fulfilment from the flow log (`fulfilment-evidence`); the nine details of the two acts scripted in section 7 (`closure-marker`, `closure-admission`, `closure-note`, `unknown-author`, `closing-retention`, `fulfilled-age-origin`, `fulfilled-resolution`, `fulfilled-flow-reference`, `released-record-status`); and that FB-2's probe is not added to this habit's checks (section 15). Each position in the register carries what was weighed: what is for it, what is against it, and why it was taken. Most are the cautious choice, the one that keeps more and releases less. Three are not, and are said here so that he can overrule them without having to find them. `unknown-author`: a record of unknown origin that names a participant may be closed by that participant; the cautious choice is that such a record stays held until there is governed evidence of who wrote it. `protected-compaction`: a protected record is left in place and the rest of its unit is compacted; the cautious choice holds the whole unit. `summary-class`: a summary's class comes from the device's declaration, and with none nothing is sent; the cautious choice is a class on each record, so that nothing is sent until a record says its own. A fourth, `closure-admission`, was first taken as the command's check and was moved to the cautious choice, the store's own refusal, when a reviewer showed what the first allowed. Two questions have no position and stay open: `condition-instance`, and `linked-neighbor` by his own pick.
 
 The first draft carried a "Resolved" list. Its answers were the integrator's, not the steward's:
 the first draft's author records that the steward typed "resolve those answers and get back with
