@@ -1108,3 +1108,12 @@ was the author's. The landing that put it on dev ran the station's tests in its 
 the device shem, by a session that did not write them: "[gate] eprfs-live-corpus: --test
 feedback_judge passed 5 live leg(s)". That is a statement about the station's checks. It is not
 the steward's acceptance of the judge or of anything it reads.
+
+### 2026-11-29, FB-2b's Verify is read as met
+
+Station FB-2b of the FB-2 plan is marked. The integrator's reader read it on 2026-11-29 at
+commits `4340c6fd5b` and `9360de0b97` (on dev, `23d541a492` and `7eb7994af9`) and found its Verify satisfied
+with one limit: the Rust run was the author's. The same gate line that marks FB-2a answers it,
+three of its five live legs being this station's. The mark says that Rust's `facts` equals the
+model's on stock the model produced. It does not say that real records become that stock, which
+is FB-2c's to show, and it is not the steward's acceptance.
