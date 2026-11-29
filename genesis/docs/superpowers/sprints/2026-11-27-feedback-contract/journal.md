@@ -1153,8 +1153,9 @@ touches no Rust.
 
 About his store. He was asked what to do about figures taken from this device's feedback
 store, and picked three things. The counts an earlier survey had put into the lifecycle spec's
-section 3, and that the stations plan and two of the spec's later sentences repeated, are taken
-out; three lines of the habit's ledger repeat them too, and their correction is cut and held
+section 3, and that two of the spec's later sentences repeated, are taken out, as he picked. One
+sentence of the stations plan repeated them too and is corrected with them; the plan was not
+named in his option, and that removal follows his pick and is not itself his pick; three lines of the habit's ledger repeat them too, and their correction is cut and held
 (the note below says why); the shape they showed is kept, since the design rests
 on the shape. Another design, `2026-11-27-one-loop-for-every-producer-design.md`, repeats one
 of them in a table and is not this lane's document; it is named here so that its author can
