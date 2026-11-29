@@ -8,7 +8,7 @@ author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
   - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:ee389a90d9dbb231 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:f31a118dcdd9ccfc | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:775291b582e035b7 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1146,9 +1146,10 @@ What these picks do not do. They answer the questions as put. They are not his a
 the judge, the store's model, its lives or any station. And two of them name things nobody has
 designed: an authored closing record, and a retention policy that reads fulfilment. The store
 model keeps both acts stopping at their question, now marked with his pick, until lives script
-them; the judge's switch for decision 10 stays as it was and is his ruling now. One line of
-code still says "not yet ruled" (the comment on that switch in `judge.rs`); it changes with the
-next change to that crate, since this batch touches no Rust.
+them; the judge's switch for decision 10 stays as it was and is his ruling now. The model's own
+comment on that switch says so now. One line of code still says "not yet ruled" (the comment on
+the same switch in `judge.rs`); it changes with the next change to that crate, since this batch
+touches no Rust.
 
 About his store. He was asked what to do about figures taken from this device's feedback
 store, and picked three things. The counts an earlier survey had put into the lifecycle spec's
@@ -1172,3 +1173,12 @@ was told the same day, and this sentence is here on his word.
 The local branch that still holds the withdrawn drafts is deleted once FB-2c is on dev, which
 is what he picked; the other superseded branches stay until the sprint closes, as he picked
 before.
+
+A reader who had seen none of this read the spec's sections 3 and 16 cold. It could tell each
+ruling from a posture and said back what each of items 13 to 15 decides and leaves undesigned.
+It found section 6 still saying the steward had not ruled on decision 10, which is corrected;
+a table row in section 3 whose consequence did not follow from its fact; and a station named
+without its plan. It also found that section 3 said counts were taken out while two findings
+still give counts. Those are of other things, rows in ledger files this repository tracks and
+sprint reports the acceptance suite left on the device, and section 3 now says which counts
+went and which stay. Whether those others should go too was not asked of the steward.

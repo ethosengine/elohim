@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 const mapping = () => JSON.parse(readFileSync(new URL(
   '../docs/superpowers/sprints/2026-11-27-feedback-contract/fc4/reading-to-state.json', import.meta.url), 'utf8'));
 
-// Decision 10 of the lifecycle design's section 16, not yet ruled.
+// Decision 10 of the lifecycle design's section 16. Ruled by the steward on 2026-11-29: true
+// (section 16, item 13). The other value stays, for the lives that show what was turned down.
 // true: any kept record holds the unit against compaction, watch and closure.
 // false: kept records remain, but hold nothing. No modelled event releases the hold.
 const KEPT_REPORT_HOLDS_A_CLAIM_OPEN = true;
