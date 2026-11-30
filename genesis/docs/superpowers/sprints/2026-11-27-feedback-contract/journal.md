@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:3a2c233b8e590858 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:70fdf20b06c3db4b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1394,3 +1394,32 @@ that the plan states. It is a mark on the model. Nothing of the two acts is buil
 A question the cure answered by the designer's position, the same day: a compaction that creates
 several aggregates writes one release link for each, because the store's link names one
 occurrence.
+
+### 2026-11-30, a refusal that is not an exception, and a recorder that had been refusing for days
+
+Station FC-14 began as a debt named in the cure of FC-12: the store's model said plainly that it
+did not model an append refused for capacity, because a bare refusal would have lied. A read of
+the code showed why. When a record does not fit, the store first reclaims what is old enough and
+writes a receipt; if the record still does not fit it is refused, and the reclaim stays done. A
+refused append is a committed act. The model's own machinery assumed that an error meant nothing
+had changed. Eight lives now state the two refusals and the reclaim between them, every step by
+the code, and one of them was asked for by the integrator so that each fact is a single step a
+person can read: a store refusal that removed records; the same record refused again and counted
+again; the same record accepted when the store's own rule has made room.
+
+None of it is checked against the real store yet. The generated fixture's capacity is too large
+to drive these lives and the Rust test does not compare what they assert. The station's second
+stage is that test learning to, and until then the model's row for this refusal should be read as
+made from the code and not confirmed by it.
+
+Two premises of the designing session were wrong and were corrected by others the same day. It
+had written into two plans, and told the steward, that no brit release ships a declaration. The
+brit lane showed that every release since 0.3.10 does; the session had run the command on its own
+pinned brit, which is 0.3.5. And the integrator noticed what the session had been filtering out of
+its own output for days: every brit command on this device ends by saying its capture was a gap,
+because the store has not been migrated to the capacity format and nothing tells a device so. The
+missing node is written into station FB-1's entry. Whether to migrate is the steward's decision
+about his device and is not made here.
+
+The brit lane also settled what names a release: its content address, never the line `--version`
+prints, which a local build shares with the release before it.
