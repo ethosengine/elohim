@@ -3591,3 +3591,41 @@ Found 2026-11-30 while pinning the Task path. The `GATE_TASK` line in the root i
 - Owed: the line reworded in the package body the root instructions are projected from, and re-projected.
 - Owed: the `@wip` scenario in `genesis/a2o/features/devflow/gate-failures-arrive-live.feature` that expects `reused: derivation hit`, changed by its author through the blind-reader loop.
 - Owed: the unreachable `reused: derivation hit` block in `gate-runner.mjs` removed.
+
+## Row 149 — the mishpat zome signs device-carrier statements in the bare v1 form; the asking side accepts only the v2 envelope (OPEN; a DNA-hash change, needs its own design)
+
+Found 2026-11-30 by ethosengine while listing what this repository signs; found by reading, not reproduced on a household. The zome signs `elohim:device-carrier:v1:` plus the statement with `sign_raw` (`device_enrollment.rs:1438` and `:1470`). Storage wraps that as a v2 envelope (`device_consent_cell.rs:244`). `consent-grant` accepts only v2, and its own test says a bare v1 proof does not hold.
+
+- What it costs a person, if real: adding a new device over the home network gets nothing back. The approving node's listing and its decided answers are signed by the conductor in the bare form, and the asking side refuses them ("a listing came without its key's proof; not taken", `device_carrier.rs:1078`). The link-and-paste path still works.
+- Why nobody saw it: no household lane exercises the carrier, and the carrier's own tests sign with a local key over v2.
+- A cure changes an integrity or coordinator zome; say which before designing, since an integrity change moves the DNA hash.
+
+## Row 150 — brit 0.3.16 writes a new build-note epoch; readers here must learn it before any writer uses it (OPEN; owner: the integrator)
+
+brit 0.3.16 can write `brit.build@3` (the signed body carries the commit, so a note copied to another commit is refused). A reader that does not know epoch 3 holds such a note: a miss, so reuse re-runs. Every brit from 0.3.1 prints `held:` for it, never `unverifiable:`. This repository's own readers also check the epoch: the attestation script, the gate's evidence reader and ark each accepted only 1 and 2.
+
+The order, each step complete before the next:
+1. The JavaScript readers accept epoch 3 and never write over a newer note (on dev with this row's landing). Writers are held at epoch 2 by one constant, `WRITER_BUILD_EPOCH` in `genesis/orchestrator/scripts/brit-attest.mjs`.
+2. The Rust readers and the artifact writer do the same (ark's `brit_index.rs`, epr-cli's `artifact/attestation.rs`), pinned to that constant by a test.
+3. The pin moves to 0.3.16, whose `build put` writes epoch 2 unless asked for 3.
+4. Every device's main checkout and installed brit follow, and every long-lived session restarts: a session keeps the brit it started with.
+5. One edit of the constant switches writers to 3. Then the brit lane is told, so its default can flip and epoch-2 writing can go.
+
+Not done until step 5 is reported from both devices.
+
+## Row 151 — `prepush_waits_for_the_override_then_lands` needs 10.8 s against a limit near 12 s, and a loaded device reds it (OPEN; owner: ethosengine, from 2026-11-30)
+
+On 2026-11-30 the orchestrator gate of a landing went red on this test (`genesis/orchestrator/prepush-berth.test.mjs:355`): its child was killed at the limit after 12.2 s while the device's load average was 14 to 17. Alone on the same tree it passed five of five at 10.7 to 10.9 s. The landing touched none of its inputs; it was stopped live and pushed again, about twelve minutes lost. The CI harvest lists the test as recurring, three of its last ten runs.
+
+- Wanted: the cause, not a longer limit. The stubbed override is 1.5 s; find where the other nine seconds go and make the fixture's waits short or virtual.
+- Then the same audit over the file: several neighbours take 10 to 13 s. List every test within 30 percent of its limit.
+- Test file and fixture only.
+
+## Row 152 — two more places verify signatures with the plain check, which admits degenerate keys (OPEN; neither in the 2026-11-30 hardening)
+
+The hardening that rides the `elohim-epr` 0.2.1 roll moves this repository's raw signature path to the strict check and refuses degenerate keys where keys enter. Two sites are outside it:
+
+- `recovery_v2.rs:296` in the imagodei integrity zome (`check_cryptographic_quorum_rules`). A quorum recovery is valid when a signature verifies, by the plain check, under the key in the stewardship's shard commitment. If a stewardship ever carried a degenerate key, a forged quorum signature would pass and anyone could recover that person's identity to a key of their choosing. It needs a faulty or hostile recovery-setup client to commit such a key first. A cure changes an integrity zome and so the DNA hash.
+- `pkarr-bridge` `lib.rs:100`.
+
+The conductor itself is already strict: its check goes through libsodium, which refuses each of these classes.
