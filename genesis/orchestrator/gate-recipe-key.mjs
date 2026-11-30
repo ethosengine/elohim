@@ -495,6 +495,16 @@ function budgeted(spawn) {
   };
 }
 
+/** Share this module's one bounded subprocess budget with recipe-scoped selection. */
+export function recipeKeyBudgetedSpawn(spawn = spawnSync) {
+  return budgeted(spawn);
+}
+
+/** Whether the shared recipe-key/selection subprocess budget has been spent. */
+export function recipeKeyBudgetExhausted() {
+  return budget.exhausted;
+}
+
 function justVersionOf(bin, env, run) {
   if (!versions.has(bin)) {
     const r = run(bin, ['--version'], { encoding: 'utf8', env: sanitizedEnv(env) });
@@ -608,12 +618,33 @@ export function clearRecipeKeyCache({ totalMs = DEFAULT_BUDGET.totalMs, callMs =
  * fingerprints the WORKING manifest, but a dirty manifest makes evidence neither reusable nor
  * recorded (dirtyPaths), and the caller makes no claim unless the tree is clean.
  */
-function otherHolder(project, material, { root, commit, run }) {
-  if (project.dir === '.') return { holder: 'the root directory tree' };
+export function recipeOtherHolder(project, material, {
+  root, commit, run, includeProjectTree = true, directInputs = null, recipePath = null,
+}) {
+  if (includeProjectTree && project.dir === '.') return { holder: 'the root directory tree' };
   if (!material?.reads?.scope) return { unknown: 'the material names no read scope' };
   if (material.reads.scope === 'tree') return { holder: 'the whole-tree read scope' };
   const read = (material.reads.oids || []).find(row => readCovers(row.path, 'justfile'));
   if (read) return { holder: `the read set (${read.path})` };
+  const holderIn = (inputs, label) => {
+    if (!inputs) return null;
+    if (!Array.isArray(inputs.sources || []) || !Array.isArray(inputs.buildProcess || [])) {
+      return { unknown: `${label} has no readable inputs` };
+    }
+    const candidates = [
+      ...(inputs.sources || []).map(value => ({ value, recipe: false })),
+      ...(inputs.buildProcess || []).map(value => ({ value: String(value).split('@')[0], recipe: true })),
+    ];
+    const hit = candidates.find(({ value, recipe }) => {
+      // A root-just project's exact `buildProcess: justfile` is its recipe file, not another
+      // holder. A wider glob or a source declaration independently holds the bytes.
+      if (recipe && recipePath && value === recipePath) return false;
+      return globCovers(value, 'justfile') || picomatch(value, { dot: true })('justfile');
+    });
+    return hit ? { holder: `${label} (${hit.value})` } : null;
+  };
+  const direct = holderIn(directInputs, 'the gate inputs');
+  if (direct) return direct;
   if (!project.steps?.length) return {};
   const text = memoRead(root, ['show', `${commit}:${project.manifestPath}`], run);
   if (text === null) return { unknown: `manifest ${project.manifestPath} unreadable at ${String(commit).slice(0, 9)}` };
@@ -621,10 +652,9 @@ function otherHolder(project, material, { root, commit, run }) {
   try { manifest = JSON.parse(text); } catch { return { unknown: `manifest ${project.manifestPath} is not JSON` }; }
   for (const step of project.steps) {
     const inputs = manifest?.steps?.[step]?.inputs;
-    if (!inputs || !Array.isArray(inputs.sources || [])) return { unknown: `step ${step} has no readable inputs` };
-    const hit = [...(inputs.sources || []), ...(inputs.buildProcess || []).map(ref => String(ref).split('@')[0])]
-      .find(glob => globCovers(glob, 'justfile') || picomatch(glob, { dot: true })('justfile'));
-    if (hit) return { holder: `step ${step}'s inputs (${hit})` };
+    if (!inputs) return { unknown: `step ${step} has no readable inputs` };
+    const held = holderIn(inputs, `step ${step}'s inputs`);
+    if (held) return held;
   }
   return {};
 }
@@ -642,7 +672,7 @@ function changedMembers(before, after) {
   return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
 }
 
-function integrationBase(root, commit, run) {
+export function recipeIntegrationBase(root, commit, run) {
   for (const ref of ['origin/dev', 'dev']) {
     const base = memoRead(root, ['merge-base', commit, ref], run)?.trim();
     if (base) return base;
@@ -668,7 +698,7 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     };
     if (budget.exhausted) return stopped();
     const run = budgeted(spawn);
-    const since = base || integrationBase(root, commit, run);
+    const since = base || recipeIntegrationBase(root, commit, run);
     if (budget.exhausted) return stopped();
     if (!since) {
       if (noBaseAnnounced) return null;
@@ -688,7 +718,9 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     if (after.digest !== before.digest) return `${head}, recipe closure changed (${changedMembers(before, after)})`;
     if (dirty !== false) return `${head}, recipe closure unchanged; the working tree is dirty or unknown, so no claim about the key is made`;
     const parsed = typeof material === 'string' ? JSON.parse(material) : material;
-    const other = otherHolder(project, parsed, { root, commit, run });
+    const other = recipeOtherHolder(project, parsed, {
+      root, commit, run, directInputs: project.inputs, recipePath: 'justfile',
+    });
     if (budget.exhausted) return stopped();
     if (other.unknown) return `${head}, recipe closure unchanged; whether another piece of the key holds the justfile cannot be told (${other.unknown})`;
     if (other.holder) return `${head}, recipe closure unchanged, but ${other.holder} also holds the justfile — the justfile still moves this key`;

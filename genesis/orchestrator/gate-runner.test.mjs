@@ -29,6 +29,7 @@ import {
   parseStepTimes,
 } from './gate-runner.mjs';
 import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
+import { LEGACY_ALL } from './gate-inputs.mjs';
 import { suiteInventory } from './suite-inventory.mjs';
 
 function readShadowKeyFixture(t, changed) {
@@ -1417,6 +1418,37 @@ test('a checker change selects rust-style-checker; a Rust change elsewhere selec
       assert.ok(!selected.includes('rust-style-checker'), `${changed} must not select rust-style-checker (${oracle})`);
     }
   }
+});
+
+test('recipe-scoped selection modes preserve, add, and narrow projectsForChanges', () => {
+  const closureAt = (_root, _commit, recipe) => ({
+    digest: recipe === '_gate-eprfs-live-corpus' && _commit === 'head' ? 'moved' : 'same',
+  });
+  const holder = gate => ['agentic-shift', 'orchestrator', 'orchestrator-tree'].includes(gate.name)
+    ? { holder: 'fixture read' } : {};
+  const select = mode => {
+    const lines = [];
+    const projects = projectsForChanges(MANIFESTS, ['justfile'], {
+      oracle: 'path', inputs: LEGACY_ALL, log: () => {}, inputsLog: () => {},
+      env: { GATE_RECIPE_SELECT: mode }, recipeLog: line => lines.push(line),
+      recipeSelect: {
+        ranges: [{ base: 'base', head: 'head' }], closureAt, holder,
+        run: () => ({ status: 0, stdout: '' }), budgetExhausted: () => false,
+      },
+    });
+    return { names: projects.map(project => project.name), lines };
+  };
+  const today = [
+    'epr-app-package', 'eprfs-live-corpus', 'seam-guidance-contracts', 'memory-ceremony',
+    'dialogue-stasis', 'agentic-shift', 'rust-style-checker',
+  ];
+  assert.deepEqual(select('shadow').names, today);
+  assert.deepEqual(select('add').names, [...today, 'orchestrator', 'orchestrator-tree']);
+  const on = select('on');
+  assert.deepEqual(on.names, ['eprfs-live-corpus', 'agentic-shift', 'orchestrator', 'orchestrator-tree']);
+  assert.match(on.lines[0], /eprfs-live-corpus \(recipe moved\)/);
+  assert.match(on.lines[0], /orchestrator \(reads the justfile\)/);
+  assert.match(on.lines[0], /dialogue-stasis \(recipe unchanged\)/);
 });
 
 test('the rust-style-checker step adds no CI dispatch: lint-jenkinsfiles already watches every source', () => {

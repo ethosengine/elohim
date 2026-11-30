@@ -66,6 +66,7 @@
       {"file": "gate-impact.test.mjs", "reads": []},
       {"file": "gate-inputs.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "gate-recipe-key.test.mjs", "tree": "runs just and git over temporary repositories and drives runProject; just is not a probed tool of the view"},
+      {"file": "gate-recipe-select.test.mjs", "reads": []},
       {"file": "gate-attest.test.mjs", "reads": []},
       {"file": "gate-cycle.test.mjs", "reads": []},
       {"file": "file-lock.test.mjs", "reads": []},
