@@ -126,8 +126,8 @@ export function isGovernancePath(filePath) {
  * A governance path is an oracle input only when a step source deliberately crosses the
  * governance boundary: the exact source names it, or a matching glob itself contains a
  * `.epr-meta` path segment. Broad source globs remain unable to turn habit and compose-gate
- * edits into source changes, and so does a `**` ahead of the `.epr-meta` segment
- * (`broadGovernancePattern`): it names no package, so it is refused as an explicit name.
+ * edits into source changes, and so does any glob ahead of the `.epr-meta` segment
+ * (`broadGovernancePattern`): it names no one package, so it is refused as an explicit name.
  */
 function explicitlyNamedGovernance(manifests) {
   const matchers = manifests.flatMap(({ content }) => Object.values(content.steps || {}))
@@ -139,15 +139,17 @@ function explicitlyNamedGovernance(manifests) {
 }
 
 /**
- * True for a pattern whose segments ahead of its first `.epr-meta` segment hold a `**`: as a step
- * source it would hand every governance package below that point (every habit atom anywhere, for
- * `**\/.epr-meta/**`) to the oracle, which is the selection cost oracle parity removed. A gate
- * project's own `inputs` may still use it; they select that one gate only.
+ * True for a pattern with glob syntax in any segment ahead of its first `.epr-meta` segment: a `**`
+ * (every habit atom anywhere, for `**\/.epr-meta/**`), a `*`, `?`, class or brace (every package one
+ * level down, for `*\/.epr-meta/**`). As a step source it would hand a set of governance packages
+ * to the oracle, which is the selection cost oracle parity removed; an explicit name spells out the
+ * directory whose package it names. A gate project's own `inputs` may still use it; they select
+ * that one gate only.
  */
 export function broadGovernancePattern(pattern) {
   const segments = pattern.replace(/^\.\//, '').split('/');
   const at = segments.indexOf('.epr-meta');
-  return at >= 0 && segments.slice(0, at).some(segment => segment.includes('**'));
+  return at >= 0 && segments.slice(0, at).some(segment => picomatch.scan(segment).isGlob);
 }
 
 /** The change set handed to the dependency oracle, preserving manifest-declared governance inputs. */
