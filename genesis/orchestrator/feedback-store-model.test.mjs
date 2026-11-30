@@ -520,6 +520,11 @@ function probeReferences(s, step, fault, label) {
         assert.throws(() => apply(s, act, fault), { message }, `${label}: handed release validation`);
       }
       // validate_links does NOT require a successful outcome for available-release.
+      // Read as the store's intended rule, not as a fault in it: the link's outcome is data, and the
+      // store's own reader counts an available release only when that outcome is passed
+      // (elohim/epr-rea/src/feedback.rs, `view.available_release |= *outcome == Outcome::Passed`).
+      // A link with another outcome is valid and counts for nothing, as a workaround's or a verified
+      // fix's does. This is this model's reading of the code; nothing states the intent in words.
       const permitted = copy(step.act); handedReleaseLinks(permitted)[index].record.outcome = 'failed';
       assert.doesNotThrow(() => apply(s, permitted), `${label}: do not invent an available-release outcome rule`);
     }
