@@ -59,6 +59,7 @@
       {"file": "c-baseline.test.mjs", "tree": "probes this device's C compiler, a machine fact no commit key covers"},
       {"file": "gate-preflight.test.mjs", "reads": ["elohim/eprfs/device-runtime/tests/fixtures/release-recency"]},
       {"file": "feedback-store-model.test.mjs", "reads": ["elohim/eprfs/epr-cli/tests/fixtures/feedback-store-lives.json", "genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11", "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md", "elohim/epr-rea/src/feedback_store/generation.rs", "elohim/epr-rea/src/feedback_store/retention.rs", "elohim/epr-rea/src/model.rs", "elohim/epr-rea/src/feedback_capacity.rs", "elohim/epr-rea/src/feedback_store.rs", "elohim/epr-rea/src/feedback.rs", "elohim/eprfs/epr-cli/src/feedback"]},
+      {"file":"release-order-model.test.mjs","reads":["genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fb2d","genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md","elohim/eprfs/device-runtime/src/bin_store/ingest.rs","elohim/eprfs/device-runtime/src/bin_store/landing.rs","elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs","elohim/eprfs/device-runtime/src/bin_store/files.rs","elohim/eprfs/epr-cli/src/feedback/judge.rs"]},
       {"file": "device-epr.test.mjs", "reads": []},
       {"file": "landing-intent.test.mjs", "reads": []},
       {"file": "jenkinsfile-sh-syntax.test.mjs", "tree": "the hand-over trace saw repository object store read: <git-dir>/worktrees/nt-e11/HEAD; not yet retried in the view"},

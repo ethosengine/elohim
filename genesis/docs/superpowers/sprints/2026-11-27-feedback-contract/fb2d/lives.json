@@ -1,0 +1,2609 @@
+{
+  "cites": {
+    "ingest-record": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/ingest.rs",
+      "quote": "let mut release = held.unwrap_or_else(|| Release {"
+    },
+    "ingest-version-line": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/ingest.rs",
+      "quote": "Ok(out.stdout.lines().next().map(str::to_owned))"
+    },
+    "same-head-maintenance": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "if old.as_deref() == Some(cid) && meta[\"commit\"].as_str() == Some(commit) {"
+    },
+    "landed-at": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "latest.extra.insert(\"landedAt\".into(), json!(at));"
+    },
+    "publish-current": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "&self.root.join(\"current.json\"),"
+    },
+    "published-mark": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "latest.extra.insert(HEAD_PUBLISHED_FIELD.into(), json!(at));"
+    },
+    "has-published-mark": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "if release.extra.contains_key(HEAD_PUBLISHED_FIELD) {"
+    },
+    "current-or-previous": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+      "quote": "named(\"cid\") || named(\"previous\")"
+    },
+    "gc-heads": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "let mut keep: BTreeSet<_> = [self.head(\"current\"), self.head(\"previous\")]"
+    },
+    "gc-recent": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "let recent = |seconds| at.saturating_sub(seconds) < files::GRACE;"
+    },
+    "gc-ingested": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "if files::parse_time(record.last_ingested_at()).is_some_and(recent)"
+    },
+    "gc-used": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "|| used.is_some_and(|d| recent(d.as_secs()))"
+    },
+    "gc-owner": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "(Some(pid), Some(start)) => session::process_start_time(proc_root, pid)"
+    },
+    "gc-owner-start": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": ".is_some_and(|now| now.to_string() == start),"
+    },
+    "gc-pin-age": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "_ => files::parse_time(&pin.pinned_at).is_some_and(recent),"
+    },
+    "gc-remove": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+      "quote": "if !keep.contains(&record.cid) {"
+    },
+    "gc-grace": {
+      "path": "elohim/eprfs/device-runtime/src/bin_store/files.rs",
+      "quote": "pub(super) const GRACE: u64 = 14 * 86400;"
+    },
+    "judge-build": {
+      "path": "elohim/eprfs/epr-cli/src/feedback/judge.rs",
+      "quote": "let without_build = text.split('+').next().unwrap_or_default();"
+    },
+    "judge-core": {
+      "path": "elohim/eprfs/epr-cli/src/feedback/judge.rs",
+      "quote": "if core.len() != 3 || core.iter().any(|s| !numeric_identifier(s)) {"
+    },
+    "judge-prerelease": {
+      "path": "elohim/eprfs/epr-cli/src/feedback/judge.rs",
+      "quote": ".any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))"
+    },
+    "emitter-kind": {
+      "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+      "quote": "`release:<address>` for an emitter, `clause:<address>` for a grant. A bare address anywhere in a"
+    }
+  },
+  "lives": [
+    {
+      "name": "head-observes",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "older-head-is-behind",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "two-addresses-one-label",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 1,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 1,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "local-build-shares-the-heads-label",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "unrecorded:1.0.0+exe.123456789abc"
+          },
+          "expect": {
+            "known": false,
+            "why": "unrecorded",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "unrecorded:1.0.0+123456789abc"
+          },
+          "expect": {
+            "known": false,
+            "why": "unrecorded",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "never-landed",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "0.5.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": false,
+            "label": "0.5.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "landing-stopped-before-publication",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "0.5.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B",
+            "stop": "record"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": null
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": false,
+            "label": "0.5.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "landing-stopped-before-the-mark",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A",
+            "stop": "current"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": null
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "landed-twice",
+      "note": "A, B, A moves back by label. The final probe rests on the steward-pending provisional head-moved-back.",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 3,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 3,
+            "previous": "B",
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 3,
+            "headPublishedAt": 3
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "provisional": "head-moved-back",
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "2.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "another-tools-address",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "epr",
+            "cid": "E",
+            "version": "3.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:E"
+          },
+          "expect": {
+            "known": false,
+            "why": "other-tool",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "bare-address",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "A"
+          },
+          "expect": {
+            "known": false,
+            "why": "missing-release-kind",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease", "emitter-kind"]
+        }
+      ]
+    },
+    {
+      "name": "absent-emitter",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": null
+          },
+          "expect": {
+            "known": false,
+            "why": "absent",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "address-without-a-record",
+      "steps": [
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:missing"
+          },
+          "expect": {
+            "known": false,
+            "why": "no-record",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "record-removed",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "C",
+            "version": "3.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "C",
+            "at": 3,
+            "commit": "C"
+          },
+          "expectCurrent": {
+            "cid": "C",
+            "landedAt": 3,
+            "previous": "B",
+            "commit": "C"
+          },
+          "expectRecord": {
+            "landedAt": 3,
+            "headPublishedAt": 3
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["gc-heads", "gc-recent", "gc-ingested", "gc-used", "gc-owner", "gc-owner-start", "gc-pin-age", "gc-remove", "gc-grace"],
+          "act": {
+            "type": "gc",
+            "tool": "brit",
+            "at": 2000000
+          },
+          "expectGC": {
+            "kept": [
+              "B",
+              "C"
+            ],
+            "removed": [
+              "A"
+            ]
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": false,
+            "why": "no-record",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "2.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "old-head-without-a-mark",
+      "given": {
+        "by": "code",
+        "cite": ["has-published-mark", "current-or-previous"],
+        "stores": {
+          "brit": {
+            "tool": "brit",
+            "records": {
+              "A": {
+                "cid": "A",
+                "tool": "brit",
+                "version": "1.0.0",
+                "landedAt": 1,
+                "lastIngestedAt": 0
+              },
+              "B": {
+                "cid": "B",
+                "tool": "brit",
+                "version": "2.0.0",
+                "landedAt": 2,
+                "lastIngestedAt": 0
+              },
+              "C": {
+                "cid": "C",
+                "tool": "brit",
+                "version": "3.0.0",
+                "landedAt": 3,
+                "lastIngestedAt": 0
+              }
+            },
+            "current": {
+              "cid": "C",
+              "previous": "B",
+              "landedAt": 3,
+              "commit": "C"
+            },
+            "pins": []
+          }
+        }
+      },
+      "note": "Legacy snapshot: A once was head but has no mark and is no longer previous. P3 settles the answer: not recognised as behind; no open head-before-the-mark question.",
+      "steps": [
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "no-label",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": null,
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": null,
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "label-the-judge-cannot-parse",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "fixture",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "brit fixture",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "cure-needs-a-label",
+      "stopsAt": "cure-needs-a-label",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": null,
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "question",
+          "question": "cure-needs-a-label",
+          "act": {
+            "type": "compare-cure",
+            "emitter": "release:A",
+            "cure": "2.0.0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "same-head-maintenance",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 9,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "same-address-new-commit",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 3,
+            "commit": "new-source"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 3,
+            "previous": "A",
+            "commit": "new-source"
+          },
+          "expectRecord": {
+            "landedAt": 3,
+            "headPublishedAt": 3
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:B"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "mark-outlives-previous",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "C",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "C",
+            "at": 3,
+            "commit": "C"
+          },
+          "expectCurrent": {
+            "cid": "C",
+            "landedAt": 3,
+            "previous": "B",
+            "commit": "C"
+          },
+          "expectRecord": {
+            "landedAt": 3,
+            "headPublishedAt": 3
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "landing-clock-moves-back",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 100,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 100,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 100,
+            "headPublishedAt": 100
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 1,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 1,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "judge-leading-zero-build",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "001.02.3-01.x+anything?!",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "001.02.3-01.x+anything?!"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "judge-empty-build",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.2.3+",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.2.3+"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "judge-invalid-prerelease",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.2.3-a..b",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "judge-large-core",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "999999999999999999999999999999.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "999999999999999999999999999999.0.0"
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "gc-retention-boundaries",
+      "given": {
+        "by": "code",
+        "cite": ["gc-heads", "gc-recent", "gc-ingested", "gc-used", "gc-owner", "gc-owner-start", "gc-pin-age", "gc-remove", "gc-grace"],
+        "stores": {
+          "brit": {
+            "tool": "brit",
+            "current": null,
+            "pins": [
+              {
+                "cid": "live",
+                "ownerPid": 10,
+                "ownerStart": "a",
+                "pinnedAt": 0
+              },
+              {
+                "cid": "dead",
+                "ownerPid": 11,
+                "ownerStart": "old",
+                "pinnedAt": 1999999
+              },
+              {
+                "cid": "recent-pin",
+                "pinnedAt": 1999999
+              },
+              {
+                "cid": "expired-pin",
+                "pinnedAt": 0
+              }
+            ],
+            "records": {
+              "live": {
+                "cid": "live",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 0
+              },
+              "dead": {
+                "cid": "dead",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 0
+              },
+              "recent-pin": {
+                "cid": "recent-pin",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 0
+              },
+              "expired-pin": {
+                "cid": "expired-pin",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 0
+              },
+              "recent-ingest": {
+                "cid": "recent-ingest",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 1999999
+              },
+              "recent-use": {
+                "cid": "recent-use",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 0,
+                "usedAt": 1999999
+              },
+              "boundary": {
+                "cid": "boundary",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 790400
+              },
+              "future": {
+                "cid": "future",
+                "tool": "brit",
+                "version": null,
+                "lastIngestedAt": 2000001
+              }
+            }
+          }
+        }
+      },
+      "note": "Seconds stand for parsed timestamps; process start snapshots stand for procfs. Grace boundary is strict; PID reuse is not a live owner.",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["gc-heads", "gc-recent", "gc-ingested", "gc-used", "gc-owner", "gc-owner-start", "gc-pin-age", "gc-remove", "gc-grace"],
+          "act": {
+            "type": "gc",
+            "tool": "brit",
+            "at": 2000000,
+            "processes": {
+              "10": "a",
+              "11": "new"
+            }
+          },
+          "expectGC": {
+            "kept": [
+              "future",
+              "live",
+              "recent-ingest",
+              "recent-pin",
+              "recent-use"
+            ],
+            "removed": [
+              "boundary",
+              "dead",
+              "expired-pin"
+            ]
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:live"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:dead"
+          },
+          "expect": {
+            "known": false,
+            "why": "no-record",
+            "head": false,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "judge-rejects-trailing-newline",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.2.3\n",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          },
+          "cite": ["judge-build", "judge-core", "judge-prerelease"]
+        }
+      ]
+    },
+    {
+      "name": "brits-version-line",
+      "steps": [
+        {
+          "by": "code",
+          "cite": ["ingest-record", "ingest-version-line"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "older",
+            "version": "brit 0.3.11",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "older",
+            "commit": "older",
+            "at": 1
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["ingest-record", "ingest-version-line"],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "newer",
+            "version": "brit 0.3.12",
+            "at": 2
+          }
+        },
+        {
+          "by": "code",
+          "cite": ["same-head-maintenance", "landed-at", "publish-current", "published-mark", "has-published-mark", "current-or-previous"],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "newer",
+            "commit": "newer",
+            "at": 3
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "cite": ["ingest-version-line", "judge-build", "judge-core", "judge-prerelease"],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:newer"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": null
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "cite": ["ingest-version-line", "judge-build", "judge-core", "judge-prerelease"],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:older"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": null
+          }
+        }
+      ]
+    }
+  ]
+}

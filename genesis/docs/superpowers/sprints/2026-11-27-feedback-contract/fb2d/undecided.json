@@ -1,0 +1,171 @@
+[
+  {
+    "id": "known-by-own-store-address",
+    "question": "Known only for release: plus an address held for this producer.",
+    "options": [
+      {
+        "name": "as-stated",
+        "holds": "Known only for release: plus an address held for this producer."
+      }
+    ],
+    "whoDecides": "the designer",
+    "position": {
+      "by": "designer",
+      "option": "as-stated",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "the launcher alone cannot make an emitter trustworthy (a tool run by a direct path inside a launched tool inherits its parent's value), and the store's own records are the only local evidence of what a release is",
+        "against": "a record captured by a real release whose record the store later removed reads as unknown",
+        "why": "an unknown emitter already has a reading and sends nothing, which errs toward silence and not toward a false statement about a release"
+      }
+    }
+  },
+  {
+    "id": "head-by-address",
+    "question": "Head only by current.json cid equality, never by label.",
+    "options": [
+      {
+        "name": "as-stated",
+        "holds": "Head only by current.json cid equality, never by label."
+      }
+    ],
+    "whoDecides": "the designer",
+    "position": {
+      "by": "designer",
+      "option": "as-stated",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "the brit lane established on 2026-11-30 that a local build prints the same version as the release before it",
+        "against": "none found",
+        "why": "identity is the content address"
+      }
+    }
+  },
+  {
+    "id": "behind-is-a-published-head-that-is-not-the-head",
+    "question": "Behind means known, not current, and published by head_was_published; no clock or label order.",
+    "options": [
+      {
+        "name": "as-stated",
+        "holds": "Behind means known, not current, and published by head_was_published; no clock or label order."
+      }
+    ],
+    "whoDecides": "the designer",
+    "position": {
+      "by": "designer",
+      "option": "as-stated",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "it is the store's own test of \"this release ran here as the head\"; it works when two releases share a label and when a release has none; it needs no rule for equal times",
+        "against": "it calls a release behind when the head was moved BACK to an older release (see the provisional below), and a release that was a head before the mark existed and is no longer previous is not recognised",
+        "why": "\"behind the device's head\" in the spec's row is about what this device runs, and the store records exactly that"
+      }
+    }
+  },
+  {
+    "id": "never-a-head-is-not-behind",
+    "question": "An ingested candidate or pre-publication stopped landing is not behind.",
+    "options": [
+      {
+        "name": "as-stated",
+        "holds": "An ingested candidate or pre-publication stopped landing is not behind."
+      }
+    ],
+    "whoDecides": "the designer",
+    "position": {
+      "by": "designer",
+      "option": "as-stated",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "nothing says the device ever ran it as its head, so \"restart your session\" would be false advice",
+        "against": "a session pinned to it does lag or lead the head and gets no word",
+        "why": "silence over a false cure"
+      }
+    }
+  },
+  {
+    "id": "label-is-the-records-version-if-the-judge-can-parse-it",
+    "question": "Use the record's version only when judge::Release::parse accepts it; otherwise no label.",
+    "options": [
+      {
+        "name": "as-stated",
+        "holds": "Use the record's version only when judge::Release::parse accepts it; otherwise no label."
+      }
+    ],
+    "whoDecides": "the designer",
+    "position": {
+      "by": "designer",
+      "option": "as-stated",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "The existing judge defines the cure comparison's accepted version labels.",
+        "against": "An executable banner such as brit 0.3.6 is not a parseable version label.",
+        "why": "Keep address identity separate from the label used to relate a release to a cure."
+      }
+    }
+  },
+  {
+    "id": "head-moved-back",
+    "question": "What should a failure from the intervening newer head read after moving back?",
+    "whoDecides": "the steward",
+    "options": [
+      {
+        "name": "behind",
+        "holds": "It is not what the device runs now; restart the session is true."
+      },
+      {
+        "name": "not-behind",
+        "holds": "By its label it is ahead; say nothing."
+      },
+      {
+        "name": "its-own-word",
+        "holds": "A rolled-back release is neither; a new word."
+      }
+    ],
+    "provisional": {
+      "by": "designer",
+      "option": "behind",
+      "awaiting": "the steward"
+    }
+  },
+  {
+    "id": "cure-needs-a-label",
+    "question": "How should a known behind emitter without a label compare to a cure naming a version?",
+    "whoDecides": "the designer",
+    "options": [
+      {
+        "name": "does-not-apply",
+        "holds": "The cure does not apply."
+      },
+      {
+        "name": "older-than-every-cure",
+        "holds": "The emitter is treated as older than every cure."
+      },
+      {
+        "name": "unlabelled-reading",
+        "holds": "The reading says the release is unlabelled."
+      }
+    ],
+    "note": "Depends on label-source: where the comparable version comes from must be settled before relating a cure by version to a brit emitter."
+  },
+  {
+    "id": "label-source",
+    "question": "Where does a release's comparable version come from?",
+    "whoDecides": "the designer, with the brit lane",
+    "options": [
+      {
+        "name": "strip-the-tools-name",
+        "holds": "Take the last whitespace-separated word of the line when the judge can parse it; rests on a layout the brit lane says no test pins."
+      },
+      {
+        "name": "the-producer-declares-it",
+        "holds": "The declaration carries the release's version as a field; a change in brit and in the declaration's schema."
+      },
+      {
+        "name": "no-label-until-declared",
+        "holds": "Stay with P5: a cure, which names a release by version, cannot be related to any brit emitter until one of the others is done."
+      }
+    ],
+    "note": "Nothing waits on it today, because whether an emitter is known, is the head or is behind needs no label (positions P1 to P4), and brit's list of cures is empty; it must be settled before a cure by version can be related to an emitter."
+  }
+]
