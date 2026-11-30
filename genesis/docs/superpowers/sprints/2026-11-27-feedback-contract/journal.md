@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a30dd96175aafdd0 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:3e644fae8a49f530 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1354,3 +1354,42 @@ Two sentences of the prose were wrong as first written and are corrected: readin
 from the flow log is a position about a reader that does not exist, since retention today reads
 no fulfilment and protects every commitment link; and the reserved word in `objective` gives a
 field its own comment calls a proposal a second meaning.
+
+### 2026-11-30, the station's box, and what was found after it was handed over
+
+Station FC-12 reached dev early on 2026-11-30 with its box unmarked, and stayed unmarked until
+its cure landed later the same day, because faults were found in it after it was handed over.
+None was found by its author.
+
+An agent weighing the next station's questions noticed that one life's compaction step spoke of a
+record the life does not have. The note and a cite had been copied from another life, and so had
+the interpretation the step handed the model: it named an aggregate built from the other life's
+record. The model accepted an interpretation naming an occurrence the store did not hold. The
+real store refuses that. The designing session had compared every compaction step by eye and by
+a script and called them clean; the script compared against what the store held, and an earlier
+batch's aggregate is held.
+
+The integrator asked its reader for the class and not the instance, three times, and each time
+the class was wider. The model's link rules were only "the address is held", where the real
+store's rule set is a dozen conditions. A compaction's handed records were not checked to be that
+act's own, and thirteen steps in lives that had been on dev since FC-11 were wrong in one of
+three ways. The store's admission rules for an append were taken on trust. What ended it was a
+list: every place the store's code and the feedback commands can refuse a write, each marked
+modelled, not representable or not modelled with its reason, kept in the model's test. The
+reader then checked every row against the code itself and found one verb missing.
+
+Three things the designing session got wrong in the cure, and says. It ran the tree suite on a
+commit from before the list existed and reported it green; on the batch's tip it failed, because
+the suite gives each test a sealed view of declared paths and the list's test read files that
+were not declared. It let the list pin source files by their hash, which would have turned the
+orchestrator's suite red for any lane that edited them; the integrator ruled the pins out and
+names, error texts and counts took their place. And, earlier, it wrote in the spec that a replay
+had shown the judge's 960 steps unchanged under a coming change, with nothing in the repository
+behind the sentence; the reader caught it and the sentence was withdrawn.
+
+The station's mark is now made, on the reader's reading of its eight checks, with four limits
+that the plan states. It is a mark on the model. Nothing of the two acts is built.
+
+A question the cure answered by the designer's position, the same day: a compaction that creates
+several aggregates writes one release link for each, because the store's link names one
+occurrence.
