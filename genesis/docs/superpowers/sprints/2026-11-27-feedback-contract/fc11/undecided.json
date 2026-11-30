@@ -770,7 +770,7 @@
       {
         "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
         "section": "7",
-        "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
+        "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link for each aggregate, whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
       }
     ],
     "position": {
