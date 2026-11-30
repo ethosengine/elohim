@@ -86,8 +86,9 @@ pub mod walk;
 #[cfg(feature = "sidecar")]
 pub use actor::{decode_actor_records, SidecarActorStore};
 pub use actor::{
-    parse_acting_participant, parse_agent_ref, parse_participant_ref, record_signing_message,
-    ActorClaim, ActorRecord, ActorStore, ActorWitness, AsOfBasis, MemoryActorStore, ParticipantRef,
+    degenerate_did_key, degenerate_key_reason, parse_acting_participant, parse_agent_ref,
+    parse_participant_ref, record_signing_message, refuse_degenerate_did_key, ActorClaim,
+    ActorRecord, ActorStore, ActorWitness, AsOfBasis, MemoryActorStore, ParticipantRef,
     RecordSignature, SignatureVerifier, ROOT_COLLECTIVE_DECLARATION,
 };
 pub use epistemic::{
@@ -111,7 +112,7 @@ pub use model::{
 };
 pub use participants::{
     admitted_endpoints, endpoint_admission, standing_human, standing_human_pinned, verify_binding,
-    verify_peer_endpoint, AdmittedEndpoint, EndpointAdmission, ParticipantRow, Roster,
+    verify_peer_endpoint, AdmittedEndpoint, EndpointAdmission, ParticipantRow, RefusedRow, Roster,
     RosterStanding, RosterVia,
 };
 #[cfg(feature = "sidecar")]

@@ -10,6 +10,11 @@ pub enum FabricError {
     #[error("decode failed: {0}")]
     Decode(String),
 
+    /// A key that cannot be used to sign safely (small-order, all-zero, or no canonical curve
+    /// point), refused where it would enter or be read; the text names the key and the fix.
+    #[error("{0}")]
+    DegenerateKey(String),
+
     #[error("sidecar io: {0}")]
     Io(#[from] std::io::Error),
 

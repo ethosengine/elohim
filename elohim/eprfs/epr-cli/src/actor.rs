@@ -41,9 +41,10 @@ use std::process::ExitCode;
 use cid::Cid;
 use elohim_epr_rea::{
     endpoint_admission, parse_acting_participant, parse_participant_ref, record_signing_message,
-    standing_human_pinned, verify_binding, verify_peer_endpoint, ActorClaim, ActorRecord,
-    ActorStore, ActorWitness, FabricError, ParticipantRef, ParticipantRow, RecordSignature, Roster,
-    RosterStanding, RosterVia, SidecarActorStore, SidecarRoster, SignatureVerifier,
+    refuse_degenerate_did_key, standing_human_pinned, verify_binding, verify_peer_endpoint,
+    ActorClaim, ActorRecord, ActorStore, ActorWitness, FabricError, ParticipantRef, ParticipantRow,
+    RecordSignature, Roster, RosterStanding, RosterVia, SidecarActorStore, SidecarRoster,
+    SignatureVerifier,
 };
 use eprfs_meta::hex_lower;
 use rand_core::{OsRng, RngCore};
@@ -1303,6 +1304,25 @@ fn verifier() -> impl SignatureVerifier {
     |did: &str, message: &[u8], signature: &[u8]| device_key::verify(did, message, signature)
 }
 
+/// Refuse a key that cannot be used to sign safely (small-order, all-zero, or no canonical curve
+/// point) where it enters a device verb, before anything is signed or written; `role` names what
+/// holds it (RUSTSEC-2026-0620 follow-up).
+fn refuse_degenerate(role: &str, did: &str) -> ActorResult<()> {
+    refuse_degenerate_did_key(role, did).map_err(|e| ActorError::Refused(e.to_string()))
+}
+
+/// The roster's chain root for a device verb, or the refusal that says why there is none to
+/// build on: a read that set aside a row the chain needs refuses the chain with that row's
+/// reason ([`Roster::chain_root_checked`]), never a different root.
+fn chain_root_for_verb(
+    roster: &Roster,
+    verifier: &dyn SignatureVerifier,
+) -> ActorResult<Option<String>> {
+    roster
+        .chain_root_checked(verifier)
+        .map_err(|e| ActorError::Refused(e.to_string()))
+}
+
 // ---------------------------------------------------------------------------
 // witness
 // ---------------------------------------------------------------------------
@@ -1901,10 +1921,10 @@ fn enroll_file(root: &Path, handle: &str) -> PathBuf {
 pub fn device_enroll(root: &Path, handle: &str, device: &DeviceKey) -> ActorResult<EnrollRequest> {
     Roster::new(handle)?;
     let did = device.did_key();
-    if read_roster(root, handle)?
-        .members(&verifier())
-        .contains(&did)
-    {
+    refuse_degenerate("this device's", &did)?;
+    let roster = read_roster(root, handle)?;
+    chain_root_for_verb(&roster, &verifier())?;
+    if roster.members(&verifier()).contains(&did) {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) is already a member of {handle}'s roster — nothing to enroll",
             short_did(&did)
@@ -1931,9 +1951,12 @@ pub fn device_authorize(
     device: &DeviceKey,
 ) -> ActorResult<DeviceAuthorization> {
     let request: EnrollRequest = serde_json::from_str(&json_or_path(request)?)?;
+    refuse_degenerate("the enrolling (controller) device's", &request.controller)?;
+    let did = device.did_key();
+    refuse_degenerate("this device's", &did)?;
     let roster = read_roster(root, &request.handle)?;
     let verifier = verifier();
-    let did = device.did_key();
+    let checked_root = chain_root_for_verb(&roster, &verifier)?;
     let members = roster.members(&verifier);
     if !members.contains(&did) {
         return Err(ActorError::InvalidArguments(format!(
@@ -1950,8 +1973,7 @@ pub fn device_authorize(
             request.handle
         )));
     }
-    let chain_root = roster
-        .chain_root(&verifier)
+    let chain_root = checked_root
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     let body = binding_row(&request, &chain_root, &did, String::new(), String::new());
     let sig_a = hex_lower(&device.sign(&body.signing_message()?));
@@ -1976,6 +1998,9 @@ pub fn device_bind(
     let auth: DeviceAuthorization = serde_json::from_str(&json_or_path(authorization)?)?;
     Roster::new(&auth.handle)?;
     let did = device.did_key();
+    refuse_degenerate("this device's", &did)?;
+    refuse_degenerate("the authorizing device's", &auth.authorized_by)?;
+    refuse_degenerate("the chain root's", &auth.chain_root)?;
     let pending_path = enroll_file(root, &auth.handle);
     let pending: EnrollRequest = match std::fs::read_to_string(&pending_path) {
         Ok(text) => serde_json::from_str(&text)?,
@@ -2025,7 +2050,7 @@ pub fn device_bind(
         .map_err(|e| ActorError::InvalidArguments(format!("binding refused: {e}")))?;
 
     let roster = read_roster(root, &auth.handle)?;
-    if roster.chain_root(&verifier).as_deref() != Some(auth.chain_root.as_str()) {
+    if chain_root_for_verb(&roster, &verifier)?.as_deref() != Some(auth.chain_root.as_str()) {
         return Err(ActorError::InvalidArguments(format!(
             "{}'s roster in this checkout does not have chain root {} — pull the roster before \
              binding",
@@ -2212,6 +2237,7 @@ pub fn device_endpoint(
     device: &DeviceKey,
 ) -> ActorResult<EndpointOutcome> {
     let did = device.did_key();
+    refuse_degenerate("this device's", &did)?;
     let verifier = verifier();
     let handle = match handle {
         Some(handle) => {
@@ -2228,6 +2254,7 @@ pub fn device_endpoint(
     }
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let roster = roster_tx.read()?;
+    let checked_root = chain_root_for_verb(&roster, &verifier)?;
     if roster.device_standing_row(&did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — witness it or bind it first; \
@@ -2235,8 +2262,7 @@ pub fn device_endpoint(
             short_did(&did)
         )));
     }
-    let chain_root = roster
-        .chain_root(&verifier)
+    let chain_root = checked_root
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     if let Some(pin) = device_key::read_root_pin(device.path(), &handle)? {
         if pin != chain_root {
@@ -2320,11 +2346,19 @@ fn endpoint_handle(root: &Path, did: &str) -> ActorResult<String> {
         .filter(|handle| device_enrolled(root, handle, did));
     match (handles.next(), handles.next()) {
         (Some(handle), None) => Ok(handle),
-        (None, _) => Err(ActorError::InvalidArguments(format!(
+        (None, _) => {
+            // A roster whose chain is refused lists nobody; say that, not "no roster".
+            for handle in roster_handles(root) {
+                if let Ok(roster) = read_roster(root, &handle) {
+                    chain_root_for_verb(&roster, &verifier())?;
+                }
+            }
+            Err(ActorError::InvalidArguments(format!(
             "this device ({}) is on no participant roster in this checkout — witness it or bind \
              it first",
             short_did(did)
-        ))),
+        )))
+        }
         (Some(_), Some(_)) => Err(ActorError::InvalidArguments(
             "this device is on more than one participant roster — name one with --handle <handle>"
                 .into(),
