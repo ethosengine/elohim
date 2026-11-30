@@ -273,3 +273,81 @@ fn redirected_store_refuses_running_launcher_candidate() {
     assert_eq!(output.status.code(), Some(127));
     assert!(String::from_utf8_lossy(&output.stderr).contains("launcher-alias"));
 }
+
+#[test]
+fn a_release_of_the_store_is_told_its_own_release_address() {
+    let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/bash"));
+    let output = Command::new(bin.join("epr"))
+        .args(["-c", "printf '%s' \"$EPR_BIN_RECORD\""])
+        .env_clear()
+        .env("BIN_STORE", store.root().parent().unwrap())
+        .env("EPR_BIN_RECORD", "release:someone-else")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("release:{cid}")
+    );
+}
+
+#[test]
+fn a_launched_tool_that_starts_a_second_launched_tool_gives_it_its_own_address_not_the_parents() {
+    let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/bash"));
+    let (_child_tmp, child_store, child_bin, child_cid) = setup("brit", Path::new("/bin/bash"));
+    assert_ne!(cid, child_cid);
+    let output = Command::new(bin.join("epr"))
+        .args([
+            "-c",
+            r#"printf '%s\n' "$EPR_BIN_RECORD"
+BIN_STORE="$1" EPR_BIN_TOOLS="$2" "$3" -c 'printf "%s" "$EPR_BIN_RECORD"'"#,
+            "parent",
+        ])
+        .arg(child_store.root().parent().unwrap())
+        .arg(child_bin.join("bin-tools.json"))
+        .arg(child_bin.join("brit"))
+        .env_clear()
+        .env("BIN_STORE", store.root().parent().unwrap())
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("release:{cid}\nrelease:{child_cid}")
+    );
+}
+
+#[test]
+fn a_candidate_named_by_an_override_is_told_no_release_address() {
+    let (tmp, store, bin, _) = setup("epr", Path::new("/bin/bash"));
+    let output = Command::new(bin.join("epr"))
+        // A leading -c is a daemon in this registry and would ignore candidate overrides.
+        .args([
+            "--noprofile",
+            "-c",
+            "printf '%s' \"${EPR_BIN_RECORD+present}\"",
+        ])
+        .env_clear()
+        .env("BIN_STORE", store.root().parent().unwrap())
+        .env("EPR_BIN", "/bin/bash")
+        .env("EPR_BIN_RECORD", "release:inherited")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+}

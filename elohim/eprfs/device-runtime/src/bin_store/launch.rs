@@ -477,6 +477,12 @@ pub fn launch_os(registry: &Registry, invoked: &Path, args: &[std::ffi::OsString
         }
     }
     let mut command = Command::new(&resolved.path);
+    // Never inherit a parent's release identity; lifecycle spec §12: `release:` + release record's address.
+    if let Some(cid) = &resolved.cid {
+        command.env("EPR_BIN_RECORD", format!("release:{cid}"));
+    } else {
+        command.env_remove("EPR_BIN_RECORD");
+    }
     // Identity, custody, and arrival verbs must work before an envelope can exist.
     if tool == "epr"
         && !daemon
