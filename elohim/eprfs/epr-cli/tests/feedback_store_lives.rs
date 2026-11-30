@@ -1,7 +1,7 @@
 //! This test pins what the store's code does, so it must run in the gate and pipeline a store change pays; it reads only a fixture inside this crate, not the documentation tree.
 //! The fixture is generated from the lives and holds only steps fixed by code; genesis/orchestrator/feedback-store-model.test.mjs fails on drift and names WRITE_FEEDBACK_STORE_FIXTURE=1 to regenerate it.
 //! A rule decided by the designer but not implemented in code is not included.
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     atom_cid,
@@ -117,6 +117,8 @@ fn compare_capacity(
     store: &FeedbackStore,
     expected: &Value,
     entries: &BTreeMap<u64, Entry>,
+    started: DateTime<Utc>,
+    last_receipt: &mut Option<DateTime<Utc>>,
     context: &str,
 ) {
     let report = checked(store.capacity(), context);
@@ -136,7 +138,15 @@ fn compare_capacity(
         receipts.len(),
         "{context}: receipt count"
     );
+    // generation::receipt dates the act with Utc::now(), not the record's observedAt/at.
+    // No public clock injection: compare parseability, execution bounds and ordering,
+    // including across steps when the bounded receipt window has evicted its predecessor.
+    let inspected = Utc::now();
+    let mut previous = started;
     for (actual, expected) in report.recent_receipts.iter().zip(receipts) {
+        let at: DateTime<Utc> = checked(serde_json::from_value(actual["at"].clone()), context);
+        assert!(at >= previous && at <= inspected, "{context}: receipt time");
+        previous = at;
         for field in ["beforeBytes", "afterBytes", "removedRecords"] {
             assert_eq!(actual[field], expected[field], "{context}: receipt {field}");
         }
@@ -154,8 +164,80 @@ fn compare_capacity(
             );
         }
     }
+    if !receipts.is_empty() {
+        if let Some(last) = *last_receipt {
+            assert!(previous >= last, "{context}: latest receipt time regressed");
+        }
+        *last_receipt = Some(previous);
+    }
     // Checkpoint active slot, checkpoint CID/digest and observation-call count are private.
     // The public report exposes the committed bytes, rejection count and full receipts above.
+}
+
+// None records absence; Some records exact bytes. Only NotFound means absence.
+fn signal_snapshot(root: &Path, context: &str) -> Option<Vec<u8>> {
+    match std::fs::read(root.join(".eprfs/status/feedback/signal.json")) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{context}: signal snapshot: {error}"),
+    }
+}
+
+fn compare_signal(name: &str, step: &Value, before: &Option<Vec<u8>>, after: &Option<Vec<u8>>) {
+    let number = step["step"].as_u64().expect(name);
+    let context = format!("{name} step {number}");
+    match step["expected"]["capacityObservation"]
+        .as_str()
+        .expect(name)
+    {
+        "not observed" => assert_eq!(after, before, "{context}: no capacity observation"),
+        "observed" => {
+            // AlgedonicLatch persists declarer/target/bound_ref and open keys with
+            // since/safe_since/safe_cause, only when next != open. It does not persist
+            // stock or an observation counter. These are the only visible transitions
+            // in these fixed lives: opening Approach/Breach, or clearing at zero dwell.
+            let kinds = match (name, number) {
+                ("exact-fit-held-retry", 1) | ("refusal-then-smaller-success", 4) => {
+                    Some(vec!["algedonic-approach", "algedonic-breach"])
+                }
+                ("near-bound-success-reclaims", 2) | ("reset-target-leaves-eligible", 3) => {
+                    Some(vec!["algedonic-approach"])
+                }
+                ("reset-target-leaves-eligible", 4) => Some(vec![]),
+                _ => None,
+            };
+            if let Some(kinds) = kinds {
+                assert_ne!(
+                    after, before,
+                    "{context}: observation must change latch state"
+                );
+                let state: Value = checked(
+                    serde_json::from_slice(after.as_ref().expect(&context)),
+                    &context,
+                );
+                let actual: Vec<_> = state["open"]
+                    .as_array()
+                    .expect(&context)
+                    .iter()
+                    .map(|key| key["kind"].as_str().expect(&context))
+                    .collect();
+                assert_eq!(actual, kinds, "{context}: observed latch transition");
+            } else {
+                // All other observed steps are below the edge with no open keys, or
+                // retain the same open keys above reset. No persist occurs, even for
+                // repeated STORE refusals. Unchanged bytes cannot prove observation.
+                assert_eq!(
+                    after, before,
+                    "{context}: observation has no visible transition"
+                );
+                eprintln!("{context}: model observed; signal file cannot witness this call");
+            }
+            // No metadata proxy is needed here: every possible persist in these lives
+            // changes the final open-key list. Stable-state observations do not rewrite
+            // identical bytes at all; mtime/inode checks cannot expose those calls.
+        }
+        other => panic!("{context}: unknown capacity observation {other}"),
+    }
 }
 
 fn materialize(value: &Value, ids: &BTreeMap<u64, Cid>, context: &str) -> Value {
@@ -243,8 +325,8 @@ fn a_bare_address_in_a_record_is_a_reference_a_kind_prefixed_one_is_not() {
 #[test]
 fn code_fixed_lives_use_the_real_store() {
     let fixture = fixture();
-    let mut capacity_driven = 0;
-    let mut capacity_partial = 0;
+    let mut capacity_driven = Vec::new();
+    let mut capacity_partial = Vec::new();
     for life in fixture["driven"]
         .as_array()
         .expect("driven list")
@@ -259,12 +341,12 @@ fn code_fixed_lives_use_the_real_store() {
         let is_capacity = life.get("capacity").is_some();
         if is_capacity {
             if life.get("notDriven").is_some() {
-                capacity_partial += 1;
+                capacity_partial.push(capacity_identity(life));
                 assert_eq!(life["name"], "refused-after-reclaim-then-retried");
                 assert_eq!(life["drivenSteps"], 6);
                 assert_eq!(life["notDriven"]["step"], 7);
             } else {
-                capacity_driven += 1;
+                capacity_driven.push(capacity_identity(life));
             }
         }
         let now = Utc::now();
@@ -273,6 +355,8 @@ fn code_fixed_lives_use_the_real_store() {
         let (root, mut store) = setup(&fixture, name);
         let mut ids = BTreeMap::<u64, Cid>::new();
         let mut captured = BTreeMap::<u64, Entry>::new();
+        let mut last_receipt = None;
+        let mut signal = signal_snapshot(root.path(), name);
         let steps = life["steps"].as_array().expect(name);
         assert!(!steps.is_empty(), "{name}: driven life must execute steps");
         assert_eq!(
@@ -385,6 +469,11 @@ fn code_fixed_lives_use_the_real_store() {
                 "read" => {}
                 other => panic!("{context}: unsupported act {other}"),
             }
+            if is_capacity {
+                let after = signal_snapshot(root.path(), &context);
+                compare_signal(name, step, &signal, &after);
+                signal = after;
+            }
             let entries = checked(store.read(), &context);
             let held: Vec<_> = entries
                 .iter()
@@ -417,15 +506,68 @@ fn code_fixed_lives_use_the_real_store() {
                 "{context}: receipts"
             );
             if is_capacity {
-                compare_capacity(&store, expected, &captured, &context);
+                compare_capacity(
+                    &store,
+                    expected,
+                    &captured,
+                    now,
+                    &mut last_receipt,
+                    &context,
+                );
             }
         }
     }
+    capacity_driven.sort_unstable();
     assert_eq!(
-        capacity_driven, 8,
-        "complete capacity lives actually driven"
+        capacity_driven,
+        vec![
+            "automatic-reclaim-fits | 10000 90 80 | a- a- a- r-",
+            "exact-fit-held-retry | 12000 100 0 | a- r- a- aC aS r-",
+            "incoming-reference-survives | 12000 100 0 | a- a- a- r-",
+            "near-bound-success-reclaims | 16000 50 0 | a- a- a- r-",
+            "oversized-retry | 16000 100 0 | a- aR r- aR r-",
+            "reclaim-then-refuse | 12000 100 0 | a- a- aS r- aS r-",
+            "refusal-then-smaller-success | 12000 100 0 | a- aS r- a- r-",
+            "reset-target-leaves-eligible | 16000 55 50 | a- a- a- a- r-",
+        ],
+        "complete capacity lives actually driven, each named with its bounds and its steps"
     );
-    assert_eq!(capacity_partial, 1, "capacity prefix actually driven");
+    assert_eq!(
+        capacity_partial,
+        vec!["refused-after-reclaim-then-retried | 12000 100 0 | a- a- aS r- aS r-"],
+        "capacity prefix actually driven, named with its bounds and its steps"
+    );
+}
+
+/// A capacity life's name bound to what makes it that life: its bounds and, for each driven step,
+/// the act's first letter and how it ended (`-` accepted, `R` refused for the record limit, `S`
+/// refused for the store limit, `C` refused for another reason). Two lives swapped in the fixture
+/// then differ from the list in the test, which a list of names alone would not catch.
+fn capacity_identity(life: &Value) -> String {
+    let capacity = &life["capacity"];
+    let steps = life["steps"]
+        .as_array()
+        .expect("capacity life steps")
+        .iter()
+        .map(|step| {
+            let act = step["act"]["type"].as_str().expect("act type");
+            let ended = match step["expected"]["refusal"].as_str() {
+                None => '-',
+                Some(text) if text.contains("record retention limit") => 'R',
+                Some(text) if text.contains("store retention limit") => 'S',
+                Some(_) => 'C',
+            };
+            format!("{}{ended}", &act[..1])
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "{} | {} {} {} | {steps}",
+        life["name"].as_str().expect("capacity life name"),
+        capacity["activeBytes"],
+        capacity["triggerPercent"],
+        capacity["resetPercent"],
+    )
 }
 
 fn occurrence(run: &str, item: &str, outcome: &str, at: &str) -> Feedback {

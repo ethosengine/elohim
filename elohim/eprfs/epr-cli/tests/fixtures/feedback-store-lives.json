@@ -1532,6 +1532,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 4000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -1586,6 +1587,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 4000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -1604,6 +1606,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 4000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -1658,6 +1661,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 4000,
             "rejectedCapture": 2,
             "receiptFields": []
@@ -1676,6 +1680,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 4000,
             "rejectedCapture": 2,
             "receiptFields": []
@@ -1751,6 +1756,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 4000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -1809,6 +1815,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -1867,6 +1874,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -1899,6 +1907,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -1987,6 +1996,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2045,6 +2055,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 11000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2099,6 +2110,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": [
@@ -2130,6 +2142,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": [
@@ -2197,6 +2210,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 2,
             "receiptFields": [
@@ -2228,6 +2242,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 2,
             "receiptFields": [
@@ -2316,6 +2331,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2370,6 +2386,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -2388,6 +2405,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -2446,6 +2464,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 12000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -2465,6 +2484,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 12000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -2540,6 +2560,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 4000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2598,6 +2619,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2660,6 +2682,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 9000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -2692,6 +2715,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 9000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -2780,6 +2804,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 12000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2798,6 +2823,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 12000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2855,6 +2881,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 12000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2909,6 +2936,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 12000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -2963,6 +2991,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 12000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -2981,6 +3010,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "not observed",
             "retainedBytes": 12000,
             "rejectedCapture": 1,
             "receiptFields": []
@@ -3056,6 +3086,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 4000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -3114,6 +3145,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -3172,6 +3204,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -3204,6 +3237,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -3292,6 +3326,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 3000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -3350,6 +3385,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 6000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -3409,6 +3445,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 9000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -3468,6 +3505,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -3503,6 +3541,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": [
@@ -5491,6 +5530,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -5549,6 +5589,7 @@
             ],
             "links": 0,
             "receipts": 0,
+            "capacityObservation": "observed",
             "retainedBytes": 11000,
             "rejectedCapture": 0,
             "receiptFields": []
@@ -5603,6 +5644,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": [
@@ -5634,6 +5676,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 1,
             "receiptFields": [
@@ -5701,6 +5744,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "observed",
             "retainedBytes": 8000,
             "rejectedCapture": 2,
             "receiptFields": [
@@ -5732,6 +5776,7 @@
             ],
             "links": 0,
             "receipts": 1,
+            "capacityObservation": "not observed",
             "retainedBytes": 8000,
             "rejectedCapture": 2,
             "receiptFields": [

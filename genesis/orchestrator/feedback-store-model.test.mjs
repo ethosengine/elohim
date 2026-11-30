@@ -1435,7 +1435,7 @@ export const refusalInventory = [
     ],
     "notes": [],
     "reason": "Completed capacity commands return symbolic checkpoint state, including committed refusal effects; selection is current-code, never prospective fulfilment.",
-    "model": "driven on the real store for 8 of 10 lives; modelled from the code for the rest: capacity-spool-refusal (no drain adapter); refused-after-reclaim-then-retried (steps 1–6 driven; step 7 requires advancing the native clock)",
+    "model": "driven on the real store for 8 of 10 lives; modelled from the code for the rest: capacity-spool-refusal (no drain adapter); refused-after-reclaim-then-retried (steps 1–6 driven; step 7 requires advancing the native clock). Capacity signal observations are driven on the real store for oversized-retry, automatic-reclaim-fits, reclaim-then-refuse, refusal-then-smaller-success, incoming-reference-survives, exact-fit-held-retry, near-bound-success-reclaims, reset-target-leaves-eligible, and steps 1–6 of refused-after-reclaim-then-retried; RECORD refusal leaves the latch unchanged, STORE refusal and new append observe, with file evidence limited to latch transitions (unchanged state does not prove no observation).",
     "faults": capacityFaults.map(([id]) => id)
   },
   {
@@ -1971,6 +1971,7 @@ export function projectStoreLives() {
       if (reason) { stop = { step: i + 1, reason }; break; }
       assert.ok(['append', 'append-current-store', 'link', 'reclaim', 'read'].includes(a.type), `${life.name}: unsupported projection act`);
       const before = s.records.map(e => e.address);
+      const observationsBefore = s.capacity?.observations;
       let result;
       { const next = expectedAct(s, step, null, life.name); s = next.store; result = next.result; }
       assert.deepEqual(read(s), step.holds, `${life.name} step ${i + 1}: projected oracle`);
@@ -1988,7 +1989,8 @@ export function projectStoreLives() {
       steps.push({ step: i + 1, act, expected: { returned,
         refusal: step.error ? `invalid feedback: ${step.error}` : null,
         held: s.records.map(e => ordinal(e.address)), links: s.links.length, receipts: s.receipts.length,
-        ...(life.capacity ? { retainedBytes: step.checkpoint.bytes,
+        ...(life.capacity ? { capacityObservation: step.capacityObservations > observationsBefore ? 'observed' : 'not observed',
+          retainedBytes: step.checkpoint.bytes,
           rejectedCapture: Number(step.checkpoint.rejectedCapture),
           receiptFields: step.checkpoint.receipts.map(receipt => ({
             beforeBytes: receipt.beforeBytes, afterBytes: receipt.afterBytes, removedRecords: receipt.removedRecords,
@@ -2023,12 +2025,16 @@ test('capacity projection drives eight complete lives and pins both remaining bo
   assert.deepEqual(fixture.notDriven.filter(l => l.capacity).map(l => l.name), ['capacity-spool-refusal']);
   const g9 = refusalInventory.find(r => r.id === 'G9');
   assert.ok(g9.model.includes(`driven on the real store for ${driven.length} of 10 lives; modelled from the code for the rest`));
+  assert.ok(g9.model.includes('Capacity signal observations are driven on the real store'));
+  for (const life of driven) assert.ok(g9.model.includes(life.name));
   for (const life of [...fixture.partlyDriven, ...fixture.notDriven].filter(l => l.capacity))
     assert.ok(g9.model.includes(life.name));
   for (const life of [...driven, ...fixture.partlyDriven.filter(l => l.capacity)]) {
     assert.equal(life.sizing, 'pad-detail-to-exact-entry-line-bytes');
     for (const step of life.steps) {
       const source = lives.find(l => l.name === life.name).steps[step.step - 1];
+      const previous = step.step === 1 ? 0 : lives.find(l => l.name === life.name).steps[step.step - 2].capacityObservations;
+      assert.equal(step.expected.capacityObservation, source.capacityObservations > previous ? 'observed' : 'not observed');
       assert.equal(step.expected.retainedBytes, source.checkpoint.bytes);
       assert.equal(step.expected.rejectedCapture, Number(source.checkpoint.rejectedCapture));
       assert.equal(step.expected.receiptFields.length, source.checkpoint.receipts.length);
