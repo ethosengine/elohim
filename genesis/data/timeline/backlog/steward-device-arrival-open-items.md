@@ -3579,3 +3579,15 @@ Measured 2026-11-29: the pool's `land` family held 84 GB of a 320 GB volume; the
 
 - Wanted: the pool evicts a `land` slot's incremental state when no process names it and the volume is over the soft mark, without a person.
 - Until then the hand procedure is the integrator's, between landings.
+
+## Row 140, delta (2026-11-30)
+
+brit 0.3.15 (tag `brit-v0.3.15`, commit `e15c5fff7`) is pinned with this row's landing. In it `build get` and `build find` print the note's CID, `deploy get` and `validate get` too, and `build put --json` prints one line with the CID, the agent, the build time, the step and the full commit. Closed when a `build find` on a device that runs 0.3.15 prints the CID of a note this repository's gate wrote; a device's own installed brit moves separately from the pin.
+
+## Row 148 — the root instructions say the gate reuses through an ark derivation; since 2026-11-19 it never asks ark to reuse (OPEN; owner: the integrator)
+
+Found 2026-11-30 while pinning the Task path. The `GATE_TASK` line in the root instructions says "an admissible derivation (with `GATE_EVIDENCE=reuse`) runs nothing". Since commit `0fd724eb2f` the gate decides reuse itself, before any Task exists, and hands ark a request that says never to reuse; ark answers a hit only when asked. The outcome the line promises still holds (a reusable closure runs nothing), by a different route. With this row's landing an unasked hit is treated as a broken contract and the gate runs directly.
+
+- Owed: the line reworded in the package body the root instructions are projected from, and re-projected.
+- Owed: the `@wip` scenario in `genesis/a2o/features/devflow/gate-failures-arrive-live.feature` that expects `reused: derivation hit`, changed by its author through the blind-reader loop.
+- Owed: the unreachable `reused: derivation hit` block in `gate-runner.mjs` removed.
