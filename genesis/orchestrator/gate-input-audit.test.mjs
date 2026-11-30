@@ -777,14 +777,14 @@ test('REAL every gate-reads(<project>) path is a selecting input of that gate pr
   assert.deepEqual(failures, []);
 });
 
-test('a step source with ** ahead of .epr-meta names no package and hands nothing to the oracle', () => {
+test('a step source with a glob ahead of .epr-meta names no package and hands nothing to the oracle', () => {
   const atom = 'elohim/epr/.epr-meta/private-feedback-loop.habit.md';
-  for (const source of ['**/.epr-meta/**', 'elohim/**/.epr-meta/*.habit.md', './**/.epr-meta']) {
+  for (const source of ['**/.epr-meta/**', 'elohim/**/.epr-meta/*.habit.md', './**/.epr-meta', '*/.epr-meta/**', 'elohim/*/.epr-meta/x.json', 'elohim/{epr,eprfs}/.epr-meta/**', 'elohim/ep?/.epr-meta/**']) {
     assert.equal(broadGovernancePattern(source), true, source);
     const manifests = [{ content: { steps: { broad: { inputs: { sources: [source] } } } } }];
     assert.deepEqual(oracleFilesFor(manifests, [atom]), [], source);
   }
-  for (const source of ['elohim/epr/.epr-meta/**', '.epr-meta/collective.json', 'elohim/*/.epr-meta/x.json', 'src/**']) {
+  for (const source of ['elohim/epr/.epr-meta/**', '.epr-meta/collective.json', 'elohim/epr/.epr-meta/*.json', 'src/**']) {
     assert.equal(broadGovernancePattern(source), false, source);
   }
   const named = [{ content: { steps: { named: { inputs: { sources: ['elohim/epr/.epr-meta/**'] } } } } }];
@@ -802,7 +802,7 @@ test('REAL every governance step source is handed to the oracle or owned by its 
         if (!source.replace(/^\.\//, '').split('/').includes('.epr-meta')) continue;
         patterns += 1;
         if (broadGovernancePattern(source)) {
-          failures.push(`${manifest.path}: ${stepName} source ${source} has ** ahead of .epr-meta; name the package, or move it to the gate project's own inputs`);
+          failures.push(`${manifest.path}: ${stepName} source ${source} has a glob ahead of .epr-meta; name the package, or move it to the gate project's own inputs`);
           continue;
         }
         const scan = picomatch.scan(source);
