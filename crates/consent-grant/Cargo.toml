@@ -33,7 +33,12 @@ sha2 = "0.10"
 # Session-key proofs (`dpop`): the two algorithms a browser or a platform key
 # store can hold today. ed25519-dalek is already in the tree (elohim-epr);
 # p256 is RustCrypto's pure-Rust P-256, verification only.
-ed25519-dalek = "2.1"
+ed25519-dalek = "3"
+# Minimum-version floor only; no curve25519-dalek API is used here. RUSTSEC-2026-0620: the
+# AVX-512 backend's scalar multiplication is wrong in 1.1.0..=5.0.0, and 5.0.x selects that
+# path on STABLE rustc (>= 1.89) given an avx512 target feature or target-cpu=native, where
+# 4.x needed nightly. ed25519-dalek 3 accepts any 5.x, so this floor keeps 5.0.x out.
+curve25519-dalek = { version = "5.1", default-features = false }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 
 [dev-dependencies]
