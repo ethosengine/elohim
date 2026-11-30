@@ -8464,7 +8464,7 @@
    "steps": [
     {
      "act": {
-      "type": "append",
+      "type": "decode-raw",
       "entry": {
        "policy": "fixture@1",
        "record": {"$": "occ:passed/alice/narrative"},
@@ -8475,8 +8475,10 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:kept.push_str(&line)"},
-      {"$": "cite:feedback.rs:atom_cid(&(&self.policy, &self.record, self.automatic, self.protected))"}
+      {
+       "path": "elohim/epr-rea/src/feedback_store.rs",
+       "quote": "entry.verify()?;\n        validate_links(&entries, &entry.record)?;\n        entries.push(entry);"
+      }
      ],
      "holds": {
       "records": {
@@ -8498,7 +8500,8 @@
       },
       "count": 1
      },
-     "result": {"$": "address:occ:passed/alice/narrative"}
+     "result": {"$": "address:occ:passed/alice/narrative"},
+     "about": "Raw retained line supplied by another writer, admitted through feedback_store::decode (Entry::verify then validate_links), not append_protected: automatic narrative append would refuse. This deliberately anomalous record tests retention defence."
     },
     {
      "act": {

@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { expand, write } from './feedback-store-lives-form.mjs';
@@ -15,13 +16,14 @@ const lives = expand(load('lives.json')), undecided = load('undecided.json'), ca
 const copy = structuredClone;
 // Injective symbolic addresses stand for atom_cid, not its binary codec. Bytes are fixture
 // measurements of serialized lines, not JS object sizes. Days abbreviate RFC3339 UTC days.
-// This model covers admitted records in an already migrated, sufficiently sized store;
+// Lives normally start in a migrated, sufficiently sized store; admission probes also
+// exercise explicit legacy bounds and the initialized-format flag.
 // it does not emulate locking, disk failures, general capacity admission or the native CID codec.
 // Rust scans the whole serialized record (detail included) for content-address-shaped values;
 // this model takes explicit refs. Rust compares address bytes; symbolic addresses here use
 // plain JS code-unit order, not localeCompare. Rust fails reclaim if the flow log cannot be
 // read (generation.rs:232-236); this model assumes readable flowRefs. Append-triggered
-// reclaim is not modelled. Drain models only the producer-policy admission refusal.
+// reclaim is not modelled. Drain shares append admission; raw spool parsing remains outside this model.
 // Two inputs of the `reclaim` act, `incoming` and `reservedBytes`, exist in Rust only when an
 // append triggers the reclaim (an explicit reclaim passes none and zero). The lives hand them to
 // an explicit act to pin the rule they feed, not the trigger.
@@ -95,6 +97,8 @@ export const undecidedActs = {
 };
 // Code citations, checked below just like the lives' `by: code` citations.
 const linkCode = [
+  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 62,
+    quote: 'self.append_protected(record, deliberate, false)' },
   { path: 'elohim/epr-rea/src/feedback_store.rs', line: 198,
     quote: 'for cid in occurrences {\n                occurrence(entries, cid)?;\n            }' },
   { path: 'elohim/epr-rea/src/feedback_store.rs', line: 206,
@@ -122,6 +126,54 @@ const validationRules = [
   ['recovery-run', 240, '|| recovered.source.run == original.source.run'],
   ['accept-earlier-recovery', 241, '|| chrono::DateTime::parse_from_rfc3339(&recovered.observed_at).ok()\n                        < chrono::DateTime::parse_from_rfc3339(&original.observed_at).ok()'],
 ].map(([fault, line, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', line, quote } }));
+// Policy ids in lives stand for this admitted fixture policy. Acts may override admission
+// inputs without changing the retained policy id/address. automatic:null is legacy provenance,
+// not a request for automatic authorship; only true requests non-deliberate append.
+const admissionPolicy = { producers: ['brit', 'human', 'epr'], deliberateEvidence: true,
+  automaticCapture: true, capacity: true, migrated: true, recordBytes: Infinity, maxBytes: Infinity };
+const admissionRules = [
+  ['policy-deliberate', 72, 'return invalid("policy refuses deliberate evidence");'],
+  ['policy-automatic', 75, 'return invalid("policy refuses automatic capture");'],
+  ['admission-producer', 78, 'if !self.policy.producers.contains(&o.source.producer)'],
+  ['admission-count', 79, '|| o.count == 0'],
+  ['admission-run', 80, '|| o.source.run.is_empty()'],
+  ['admission-item', 81, '|| o.source.item.is_empty()'],
+  ['admission-subject', 82, '|| o.subject.is_empty()'],
+  ['admission-observed', 83, '|| o.observed_at.is_empty()'],
+  ['automatic-narrative', 88, 'return invalid("automatic narrative capture refused");'],
+  ['deliberate-links', 91, 'return invalid("interpretation and linking require deliberate authorship");'],
+  ['protected-migration', 97, 'return invalid("protected capture needs capacity format migration");'],
+  ['legacy-record-limit', 103, 'return invalid("feedback record retention limit");'],
+  ['legacy-migrated', 110, 'return invalid("unsupported feedback format: legacy writer refuses migrated store");'],
+  ['legacy-store-limit', 135, 'return invalid("feedback store retention limit; retained evidence preserved");'],
+].map(([fault, line, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', line, quote } }));
+const retryRule = { fault: 'retry-protection', by: 'code', cite: {
+  path: 'elohim/epr-rea/src/feedback_store/generation.rs', line: 417,
+  quote: 'return invalid("retry cannot change retained protection; author a protection evidence link");' } };
+const capacityFormatRule = { fault: 'capacity-format', by: 'code', cite: {
+  path: 'elohim/epr-rea/src/feedback_store/generation.rs', line: 398,
+  quote: '"feedback capacity format requires explicit migrate --legacy-writers-quiesced",' } };
+function admit(input, policy, fault) {
+  const require = (rule, valid, message) => {
+    if (fault !== rule && !valid) throw new Error(message);
+  };
+  const automatic = input.automatic === true, r = input.record;
+  require('policy-deliberate', automatic || policy.deliberateEvidence, 'policy refuses deliberate evidence');
+  require('policy-automatic', !automatic || policy.automaticCapture, 'policy refuses automatic capture');
+  if (r.kind === 'occurrence') {
+    const message = 'invalid occurrence or producer outside policy';
+    require('admission-producer', policy.producers.includes(r.source.producer), message);
+    require('admission-count', r.count !== 0, message);
+    require('admission-run', r.source.run !== '', message);
+    require('admission-item', r.source.item !== '', message);
+    require('admission-subject', r.subject !== '', message);
+    require('admission-observed', r.observed_at !== '', message);
+    require('automatic-narrative', !automatic || r.message == null, 'automatic narrative capture refused');
+  } else require('deliberate-links', !automatic, 'interpretation and linking require deliberate authorship');
+  require('protected-migration', policy.capacity || !input.protected, 'protected capture needs capacity format migration');
+  require('legacy-record-limit', policy.capacity || input.bytes <= policy.recordBytes, 'feedback record retention limit');
+  require('legacy-migrated', policy.capacity || !policy.migrated, 'unsupported feedback format: legacy writer refuses migrated store');
+}
 function validateLinks(s, r, fault) {
   const require = (rule, valid, message) => {
     if (fault !== rule && !valid) throw new Error(message);
@@ -173,9 +225,15 @@ function admitClose(s, r, fault) {
     return original.record.participant !== r.author && fault !== 'close-non-author';
   })) throw new Error('only the named participant may close every named non-captured record');
 }
-function append(s, input, fault, currentStore = false, act = currentStore ? 'append-current-store' : 'append') {
+function append(s, input, fault, currentStore = false, act = currentStore ? 'append-current-store' : 'append', policy = admissionPolicy) {
+  admit(input, policy, fault);
+  if (policy.capacity && !policy.migrated && fault !== 'capacity-format')
+    throw new Error('feedback capacity format requires explicit migrate --legacy-writers-quiesced');
   // The proposed store admission applies to every append, before retry or mutation.
-  // currentStore is solely the explicitly labelled life of today's permissive Rust store.
+  // append-current-store is FeedbackStore::append -> append_protected, not raw decode.
+  // feedback_store.rs:62 `self.append_protected(record, deliberate, false)`.
+  // closing-interpretation-store-carrier and legacy-captured-close-tie-stays use it
+  // to expose today's absence of the proposed participant-only close rule.
   if (!currentStore && input.record.kind === 'interpretation' && input.record.objective === 'close')
     admitClose(s, input.record, fault);
   if (fault !== `unheld-${act}`) validateLinks(s, input.record, fault);
@@ -188,11 +246,13 @@ function append(s, input, fault, currentStore = false, act = currentStore ? 'app
       if (canonical(old.record) !== canonical(normalized)) {
         if (fault !== 'accept-conflict') throw new Error('source identity already retained with different evidence');
       } else {
-        if (e.protected && !old.protected) throw new Error('retry cannot change retained protection; author a protection evidence link');
+        if (e.protected && !old.protected && fault !== 'retry-protection') throw new Error('retry cannot change retained protection; author a protection evidence link');
         return old.address;
       }
     }
   }
+  if (!policy.capacity && fault !== 'legacy-store-limit' && bytes(s.records) + e.bytes > policy.maxBytes)
+    throw new Error('feedback store retention limit; retained evidence preserved');
   s.records.push(e);
   return e.address;
 }
@@ -427,6 +487,7 @@ export function apply(store, act, fault = null) {
   if (undecidedActs[act.type]) unresolved(undecidedActs[act.type]);
   s.clock = act.at ?? s.clock;
   let result = null;
+  const policy = { ...admissionPolicy, ...act.admission, ...(act.producers ? { producers: act.producers } : {}) };
   switch (act.type) {
     // The command gives the same refusal first; append independently enforces it.
     case 'close-kept': {
@@ -435,7 +496,13 @@ export function apply(store, act, fault = null) {
       result = 'admitted';
       break;
     }
-    case 'append-current-store': result = append(s, act.entry, fault, true); break;
+    case 'append-current-store': result = append(s, act.entry, fault, true, act.type, policy); break;
+    case 'decode-raw': {
+      // A line supplied by another writer: decode verifies links, not append admission.
+      const entry = copy(act.entry); entry.address = identity(entry);
+      if (fault !== 'read-validation') validateLinks(s, entry.record, fault);
+      s.records.push(entry); result = entry.address; break;
+    }
     case 'fulfil': {
       const event = act.flowEvent;
       if (!event?.fulfills?.includes(act.commitment)) throw new Error('fulfilment needs a flow event naming the commitment');
@@ -443,10 +510,10 @@ export function apply(store, act, fault = null) {
       result = s.links.filter(l => l.kind === 'commitment-link' && l.commitment === act.commitment).map(l => l.occurrence);
       break;
     }
-    case 'append': result = append(s, act.entry, fault); break;
+    case 'append': result = append(s, act.entry, fault, false, act.type, policy); break;
     case 'link': {
       const r = act.entry.record;
-      result = append(s, act.entry, fault, false, 'link');
+      result = append(s, act.entry, fault, false, 'link', policy);
       if (!s.links.some(l => l.address === result)) s.links.push({ ...r, address: result });
       break;
     }
@@ -456,9 +523,7 @@ export function apply(store, act, fault = null) {
       s.spool[act.file] = copy(act.note);
       if (fault === 'remove-before-append') delete s.spool[act.file];
       try {
-        if (act.producers && !act.producers.includes(act.note.record.source.producer))
-          throw new Error('invalid occurrence or producer outside policy');
-        result = append(s, act.note, fault, false, 'drain');
+        result = append(s, act.note, fault, false, 'drain', policy);
       }
       catch (error) { return { store: s, result: { error: error.message } }; }
       if (act.remove) delete s.spool[act.file];
@@ -603,6 +668,66 @@ function probeValidation(fault, label) {
   }
 }
 
+function probeAdmission(fault, label) {
+  const base = { policy: 'probe@1', automatic: false, protected: false, bytes: 10,
+    record: { kind: 'occurrence', source: { producer: 'brit', run: 'probe', item: 'one' },
+      observed_at: 0, count: 1, subject: 'probe', participant: null, message: null, outcome: 'passed' } };
+  const probes = [];
+  const add = (rule, change, error, admission = {}, state = start()) => {
+    const input = copy(base); change(input); probes.push({ rule, input, error, admission, state });
+  };
+  add('policy-deliberate', () => {}, 'policy refuses deliberate evidence', { deliberateEvidence: false });
+  add('policy-automatic', e => { e.automatic = true; }, 'policy refuses automatic capture', { automaticCapture: false });
+  for (const [rule, change] of [
+    ['admission-producer', e => { e.record.source.producer = 'unlisted'; }],
+    ['admission-count', e => { e.record.count = 0; }],
+    ['admission-run', e => { e.record.source.run = ''; }],
+    ['admission-item', e => { e.record.source.item = ''; }],
+    ['admission-subject', e => { e.record.subject = ''; }],
+    ['admission-observed', e => { e.record.observed_at = ''; }],
+  ]) add(rule, change, 'invalid occurrence or producer outside policy');
+  for (const message of ['', 'narrative']) add('automatic-narrative', e => {
+    e.automatic = true; e.record.message = message;
+  }, 'automatic narrative capture refused');
+  add('capacity-format', () => {}, 'feedback capacity format requires explicit migrate --legacy-writers-quiesced', { migrated: false });
+  const held = apply(start(), { type: 'append', entry: base });
+  for (const record of [
+    { kind: 'interpretation', occurrences: [held.result], author: 'alice', summary: 'Seen', objective: null, at: 1 },
+    { kind: 'commitment-link', occurrence: held.result, commitment: 'external:repair' },
+    { kind: 'evidence-link', occurrence: held.result, evidence: 'external:release', relation: 'available-release', observer: 'alice', outcome: 'passed', at: 1 },
+  ]) add('deliberate-links', e => { e.automatic = true; e.record = record; },
+    'interpretation and linking require deliberate authorship', {}, held.store);
+  add('protected-migration', e => { e.protected = true; }, 'protected capture needs capacity format migration', { capacity: false, migrated: false });
+  add('legacy-record-limit', () => {}, 'feedback record retention limit', { capacity: false, migrated: false, recordBytes: 9 });
+  add('legacy-migrated', () => {}, 'unsupported feedback format: legacy writer refuses migrated store', { capacity: false });
+  add('legacy-store-limit', e => { e.record.source.run = 'second'; },
+    'feedback store retention limit; retained evidence preserved', { capacity: false, migrated: false, maxBytes: 19 }, held.store);
+  add('retry-protection', e => { e.protected = true; },
+    'retry cannot change retained protection; author a protection evidence link', {}, held.store);
+  for (const { rule, input, error, admission, state } of probes) {
+    if (fault && fault !== rule) continue;
+    // Removing the empty-time predicate alone reaches validate_links next. Isolate the
+    // admission stage too, so a second legitimate refusal cannot hide a missing rule.
+    if (admissionRules.some(r => r.fault === rule) && rule !== 'legacy-store-limit')
+      assert.throws(() => admit(input, { ...admissionPolicy, ...admission }, fault), { message: error }, `${label}: ${rule}`);
+    for (const type of ['append', 'append-current-store', 'link', 'drain']) {
+      const before = read(state);
+      if (type === 'drain') {
+        const next = apply(state, { type, file: 'admission-probe', note: input, admission }, fault);
+        assert.deepEqual(next.result, { error }, `${label}: ${rule}/${type}`);
+        assert.deepEqual(read(next.store), { ...before, spool: { ...before.spool, 'admission-probe': input } });
+      } else assert.throws(() => apply(state, { type, entry: input, admission }, fault), { message: error }, `${label}: ${rule}/${type}`);
+      assert.deepEqual(read(state), before, `${label}: refusal preserves original state`);
+    }
+  }
+  if (!fault) {
+    // Both flags matter only to their respective authorship mode; empty narrative is still Some.
+    assert.doesNotThrow(() => apply(start(), { type: 'append', entry: base, admission: { automaticCapture: false } }));
+    assert.doesNotThrow(() => apply(start(), { type: 'append', entry: { ...base, automatic: true }, admission: { deliberateEvidence: false } }));
+    assert.doesNotThrow(() => apply(start(), { type: 'append', entry: base, admission: { capacity: false, migrated: false, recordBytes: 10, maxBytes: 10 } }));
+  }
+}
+
 function probeCompaction(fault, label) {
   // Direct probes of the designer rule isolate it from the separate native rules
   // and exercise exact release coverage independently of native link validity.
@@ -643,6 +768,7 @@ function compareCompaction(s, act) {
 function replay(life, fault = null) {
   probeCompaction(fault, life.name);
   probeValidation(fault, life.name);
+  probeAdmission(fault, life.name);
   let s = start(), judge = judgeStart(), judgeUnsupported = false;
   for (const [i, step] of life.steps.entries()) {
     const label = `${life.name} step ${i + 1}`, before = read(s);
@@ -738,7 +864,7 @@ test('every cite quotes words its source still holds, and every row of the decay
       if (c.path === SPEC) { assert.ok(c.section); quoted.push(c.quote); }
     }
   }
-  for (const c of [...linkCode, ...validationRules.map(r => r.cite)]) {
+  for (const c of [...linkCode, ...validationRules.map(r => r.cite), ...admissionRules.map(r => r.cite), retryRule.cite, capacityFormatRule.cite]) {
     verifyQuote(c);
     assert.equal(text(c.path).slice(0, text(c.path).indexOf(c.quote)).split('\n').length, c.line);
   }
@@ -831,6 +957,7 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 export const faults = [
+  ...[...admissionRules, retryRule, capacityFormatRule].map(r => [r.fault, 'held-retry', 'native admission removed; every life runs entrance probes']),
   ['compaction-release-cardinality', 'release-compaction', 'several aggregates accepted with only one release link'],
   ['compaction-release', 'two-session-count', 'a handed release uses an unrelated relation, target or cure'],
   ['read-validation', 'held-retry', 'decode omits validate_links; per-life corrupted read probe'],
@@ -889,6 +1016,598 @@ for (const [fault, name, description] of faults) test(`fault killed: ${fault} by
     assert.deepEqual(read(s), before);
   }
   if (description) t.diagnostic(description);
+});
+
+// WRITE-REFUSAL SWEEP (2026-11-30). A row groups functions sharing a boundary;
+// errors are exact native literals/templates or the propagated error family. All listed
+// functions are reachable before/during a write (some can also fail after commit; see rows).
+// NOT REPRESENTABLE means the stated datum is absent, not that native acceptance is trusted.
+// NOT MODELLED records an intentionally absent act/transaction, with life dependence stated.
+// Read-only exclusions: feedback.rs experiences/addresses; retention references/time/root
+// cannot return an error; response propose writes FLOWS, triage only reads; readings.rs and
+// judge.rs only project reads. spool remove_if_unchanged reports removal failure AFTER append,
+// never refuses that write. main.rs:18 only dispatches feedback::run. Pure helpers (dir, slot,
+// now, valid_claim, valid_emitter, session keys, measured_duration) do not return errors.
+// Qualification includes later-check failures because they prevent subsequent fixture writes.
+// Policy/Entry codec and IO errors propagate through the listed callers; external dependency
+// implementations (sidecar, Capacity, atom_cid, flow store, latch) are outside these files.
+// File pins cover even excluded functions: additions/changed conditions require redoing the
+// sweep, not silently accepting the old list. Pins are evidence, not a Rust execution claim.
+export const refusalInventory = [
+  {
+    "id": "S1",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store.rs:23 new",
+      "elohim/epr-rea/src/feedback.rs:139 validate",
+      "elohim/epr-rea/src/feedback.rs:176 new",
+      "elohim/epr-rea/src/feedback.rs:188 captured",
+      "elohim/epr-rea/src/feedback.rs:201 address",
+      "elohim/epr-rea/src/feedback.rs:209 verify",
+      "elohim/epr-rea/src/feedback.rs:225 invalid"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Invalid policy/capacity, mixed legacy limits, missing authority/bounds/producers/sharing; false protection marker; CID mismatch; codec failure. invalid merely wraps the supplied error.",
+    "errors": [
+      "capacity contract cannot coexist with legacy byte limits",
+      "missing policy authority, retention bounds, producers or sharing boundary",
+      "unprotected records omit the protection marker",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
+      "FabricError::Integrity { stored, computed } when computed CID differs"
+    ],
+    "reason": "Lives carry an admitted symbolic policy id, normalized false/absent protection and symbolic addresses, not native policy/capacity snapshots or serialized atoms. No life outcome depends on malformed policy/codec inputs."
+  },
+  {
+    "id": "S2",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store.rs:61 append",
+      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+    ],
+    "status": "MODELLED",
+    "condition": "Authorship policy flags; unlisted producer; zero count; empty run/item/subject/time; automatic narrative/non-occurrence; protected legacy append; legacy record/store limits; migrated legacy writer.",
+    "errors": [
+      "policy refuses deliberate evidence",
+      "policy refuses automatic capture",
+      "invalid occurrence or producer outside policy",
+      "automatic narrative capture refused",
+      "interpretation and linking require deliberate authorship",
+      "protected capture needs capacity format migration",
+      "feedback record retention limit",
+      "unsupported feedback format: legacy writer refuses migrated store",
+      "feedback store retention limit; retained evidence preserved"
+    ],
+    "reason": "Admission inputs default to the fixture policy; bytes include line terminator. Full policy/IO validation belongs to S1/S5.",
+    "model": "admit and append; probeAdmission on every life",
+    "faults": [
+      "policy-deliberate",
+      "policy-automatic",
+      "admission-producer",
+      "admission-count",
+      "admission-run",
+      "admission-item",
+      "admission-subject",
+      "admission-observed",
+      "automatic-narrative",
+      "deliberate-links",
+      "protected-migration",
+      "legacy-record-limit",
+      "legacy-store-limit",
+      "legacy-migrated"
+    ]
+  },
+  {
+    "id": "S3",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store.rs:172 occurrence",
+      "elohim/epr-rea/src/feedback_store.rs:182 validate_links"
+    ],
+    "status": "MODELLED",
+    "condition": "Unheld/wrong-kind target; malformed observation time; incomplete Interpretation; conflicting commitment; empty observer; invalid routine/recovery evidence.",
+    "errors": [
+      "occurrence reference is not retained",
+      "occurrence needs an RFC3339 observation time",
+      "interpretation needs evidence, author and summary",
+      "occurrence already linked to repair; inspect existing commitment",
+      "evidence link needs observer",
+      "routine-success classification needs a successful non-human command without narrative, self-reference and deliberate observer",
+      "recovery needs a later successful experience by the original participant on the same subject",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "Numeric days represent already parsed timestamps; the native RFC3339 spelling itself is not representable.",
+    "model": "validateLinks/probeValidation",
+    "faults": [
+      "occurrence-target",
+      "observation-time",
+      "interpretation-fields",
+      "commitment-conflict",
+      "observer",
+      "routine-success",
+      "recovery-outcome",
+      "recovery-participant",
+      "recovery-subject",
+      "recovery-producer",
+      "recovery-run",
+      "accept-earlier-recovery"
+    ]
+  },
+  {
+    "id": "S4",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store.rs:252 decode",
+      "elohim/epr-rea/src/feedback_store.rs:31 read",
+      "elohim/epr-rea/src/feedback_store.rs:39 read_locked",
+      "elohim/epr-rea/src/feedback_store/generation.rs:162 read"
+    ],
+    "status": "MODELLED",
+    "condition": "Retained entries with invalid links refuse decoding before a write.",
+    "errors": [
+      "validate_links and occurrence errors listed in S3, propagated unchanged",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "Raw decode does not enforce append admission. Serialization/CID faults remain S1/G1.",
+    "model": "read/probeValidation; decode-raw",
+    "faults": [
+      "read-validation"
+    ]
+  },
+  {
+    "id": "S5",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store.rs:143 coordinate",
+      "elohim/epr-rea/src/feedback_store.rs:163 coordination",
+      "elohim/epr-rea/src/feedback_store.rs:39 read_locked",
+      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Missing live coordination lock; log creation/locking/bounded read/append IO fails.",
+    "errors": [
+      "feedback coordination lock missing; store integrity unknown",
+      "feedback coordination lock missing; refuse replacement of a live lock",
+      "Propagated open_log/LockedLog IO, contents_bounded, decode, Entry and serde errors."
+    ],
+    "reason": "No files, lock inode, IO failures or bounded serialized log in model; all lives assume these succeed."
+  },
+  {
+    "id": "G1",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:34 address",
+      "elohim/epr-rea/src/feedback_store/generation.rs:43 verify",
+      "elohim/epr-rea/src/feedback_store/generation.rs:85 capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs:267 capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs:90 json_bytes",
+      "elohim/epr-rea/src/feedback_store/generation.rs:93 parse",
+      "elohim/epr-rea/src/feedback_store/generation.rs:96 digest",
+      "elohim/epr-rea/src/feedback_store/generation.rs:99 write_sync",
+      "elohim/epr-rea/src/feedback_store/generation.rs:117 sync",
+      "elohim/epr-rea/src/feedback_store/generation.rs:121 remove",
+      "elohim/epr-rea/src/feedback_store/generation.rs:128 read_bounded",
+      "elohim/epr-rea/src/feedback_store/generation.rs:135 checkpoint",
+      "elohim/epr-rea/src/feedback_store/generation.rs:147 contents",
+      "elohim/epr-rea/src/feedback_store/generation.rs:691 fault",
+      "elohim/epr-rea/src/feedback_store/generation.rs:697 fault"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Missing capacity/checkpoint; invalid version/slot/hash/size/termination; nonregular or oversized file; encode/decode/IO/test-injected StorageFull.",
+    "errors": [
+      "checkpoint is not an object",
+      "unsupported or corrupt feedback checkpoint",
+      "version-pinned capacity binding required",
+      "feedback file is not regular or exceeds declared allowance",
+      "capacity format not initialized; run migrate --legacy-writers-quiesced after stopping old writers",
+      "feedback generation integrity mismatch; no reclamation permitted",
+      "unterminated feedback generation",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
+      "IO: StorageFull (test fault injection); other create/write/sync/remove IO propagated"
+    ],
+    "reason": "No checkpoint, raw bytes, filesystem or failure injection state. No life depends on these preconditions."
+  },
+  {
+    "id": "G2",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:166 accounting"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Unknown/nonregular managed files, malformed signal, overflow, footprint over total/control bounds.",
+    "errors": [
+      "unknown feedback-owned filesystem entry; accounting unmeasured",
+      "unknown feedback-owned file; explicit review required",
+      "capacity signal state corrupt; measurement unknown",
+      "accounting overflow",
+      "feedback legacy/control path is not a regular file",
+      "managed feedback footprint exceeds resolved capacity; no implicit enlargement",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "Model bytes measure retained records only, not managed filesystem/control bytes; no life depends on these inputs."
+  },
+  {
+    "id": "G3",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:232 flow_refs",
+      "elohim/epr-rea/src/feedback_store/generation.rs:248 selection",
+      "elohim/epr-rea/src/feedback_store/retention.rs:48 select"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Flow log unavailable/undecodable, serialization failure, or downstream capacity/decode failure.",
+    "errors": [
+      "native reference information unavailable: {e}",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "Model has explicit readable flow refs and JSON records; selection semantics themselves are modelled by reclaim faults, but these error paths lack raw bytes/IO."
+  },
+  {
+    "id": "G4",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:85 capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs:267 capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs:271 reclaim",
+      "elohim/epr-rea/src/feedback_store/generation.rs:297 migrate",
+      "elohim/epr-rea/src/feedback_store/generation.rs:347 report",
+      "elohim/epr-rea/src/feedback_store/generation.rs:374 receipt"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Quiescence flag absent; missing native reference log with legacy data; invalid policy CID/bound; delegated recovery/report/selection/commit/observe failures.",
+    "errors": [
+      "version-pinned capacity binding required",
+      "migration requires --legacy-writers-quiesced",
+      "legacy evidence has no native reference log; restore reference information before migration",
+      "invalid policy CID",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No migration act, quiescence, native policy CID or physical capacity. Reclaim selection and receipts are modelled, but no life claims these refusal inputs."
+  },
+  {
+    "id": "G5",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:395 append",
+      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+    ],
+    "status": "MODELLED",
+    "condition": "Source retry differs after time normalization, or retry adds protection.",
+    "errors": [
+      "source identity already retained with different evidence",
+      "retry cannot change retained protection; author a protection evidence link"
+    ],
+    "reason": "Every life also probes the protection refusal.",
+    "model": "append/probeAdmission",
+    "faults": [
+      "accept-conflict",
+      "retry-protection"
+    ]
+  },
+  {
+    "id": "G6",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:395 append"
+    ],
+    "status": "MODELLED",
+    "condition": "Capacity writer has no initialized state.json.",
+    "errors": [
+      "feedback capacity format requires explicit migrate --legacy-writers-quiesced"
+    ],
+    "reason": "The admission migrated flag represents initialization only, not journal integrity.",
+    "model": "append/probeAdmission",
+    "faults": [
+      "capacity-format"
+    ]
+  },
+  {
+    "id": "G9",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:395 append"
+    ],
+    "status": "NOT MODELLED",
+    "condition": "Record exceeds recordBytes; survivors plus incoming line exceed activeBytes; automatic reclaim and rejection checkpoint may mutate even on refusal.",
+    "errors": [
+      "feedback record retention limit; retained evidence preserved",
+      "feedback store retention limit; protected evidence preserved"
+    ],
+    "reason": "Physical generation/checkpoint/rejectedCapture and automatic reclaim trigger are absent. Modelling only a throw would lie about refusal side effects. No life requests these outcomes; explicit reclaim probes reserve/selection, not append capacity."
+  },
+  {
+    "id": "G7",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:472 commit",
+      "elohim/epr-rea/src/feedback_store/generation.rs:525 recover",
+      "elohim/epr-rea/src/feedback_store/generation.rs:604 finish"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Active/replacement or transaction reserve exceeded; corrupt/unjoined journal; changed legacy source; delegated integrity/IO failures.",
+    "errors": [
+      "replacement generation exceeds declared reserve",
+      "insufficient declared transaction reserve; evidence preserved",
+      "unsupported or corrupt feedback transaction",
+      "legacy migration source changed",
+      "feedback transaction does not join active checkpoint",
+      "legacy source changed during cutover",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No two-slot journal, cutover, disk or crash state; no life depends on those inputs."
+  },
+  {
+    "id": "G8",
+    "functions": [
+      "elohim/epr-rea/src/feedback_store/generation.rs:636 observe"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Signal reserve unavailable; latch open/observe/durability failure.",
+    "errors": [
+      "capacity signal control reserve unavailable",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
+      "Latch EprError.to_string() or take_durability_warning() text (InvalidFeedback)"
+    ],
+    "reason": "No latch state; can refuse reclaim or rejection path, but successful append explicitly swallows postcommit signal failure. No life depends on signals."
+  },
+  {
+    "id": "C1",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:65 run",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:266 options",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:333 required"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Invalid/duplicate/unknown/missing options; invalid JSON/CID/enum/numeric input; missing spool directory; calls downstream command entrance.",
+    "errors": [
+      "unknown feedback option",
+      "--readings applies only to triage",
+      "--producer-view requires triage --readings",
+      "triage --readings accepts only --root, --json and --producer-view",
+      "--brit and --recorder-only apply only to qualify",
+      "duplicate option",
+      "expected named option",
+      "option requires value: --{key}",
+      "--{key} required",
+      "no spool directory: set XDG_STATE_HOME or HOME to an absolute path, or pass --dir",
+      "unknown feedback command: {command}",
+      "Propagated JSON/CID/enum/parser and called write-entrance errors. Read-only measure/show/triage errors do not refuse writes."
+    ],
+    "reason": "Lives supply typed store acts rather than argv/stdin/environment. All command cases are here (main.rs:18 dispatches); no separate feedback command implementation."
+  },
+  {
+    "id": "C2",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:342 load_policy",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:350 policy_root",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:364 input",
+      "elohim/eprfs/epr-cli/src/feedback/capacity.rs:13 resolve"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Policy/root unavailable or invalid, capacity registry resolution fails, stdin exceeds limit/read fails.",
+    "errors": [
+      "no contextual feedback policy; capture is unmeasured",
+      "feedback input limit exceeded",
+      "feedback capacity policy unavailable: {e}",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No policy file, registry, cwd, environment or stdin bytes. No life depends on them."
+  },
+  {
+    "id": "C3",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:422 capture"
+    ],
+    "status": "NOT MODELLED",
+    "condition": "Unregistered automatic adapter, unknown structured operation, invalid opaque invocation, outcome or elapsed-ms parse.",
+    "errors": [
+      "automatic producer requires a registered adapter",
+      "unknown structured operation",
+      "invocation must be an opaque alphanumeric token",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "This is the CLI adapter, not universal append: lives hand records directly (claim words need not be operation words). Adding those restrictions to append would reject legal evidence. No capture act exists; no life outcome depends on it."
+  },
+  {
+    "id": "C4",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs:30 declared",
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs:113 current_emitter",
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs:144 capture",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs:381 capture_carry_grant_unverified"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Non-Unicode/invalid claim or emitter, invalid opaque invocation, missing options or invalid outcome; executable IO; downstream append refuses.",
+    "errors": [
+      "EPR_FEEDBACK_CLAIM is not a claim id",
+      "EPR_FEEDBACK_CLAIM must be <producer>/<name>[:<param>] in lowercase letters, digits and '-' (param may add '.'), at most 128 characters",
+      "EPR_BIN_RECORD is not Unicode",
+      "EPR_BIN_RECORD is not a valid emitter identity",
+      "invocation must be an opaque alphanumeric token",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No claim/carry-grant command or env/executable data. Invalid optional emitter is dropped, not refused. No life depends on this adapter."
+  },
+  {
+    "id": "C5",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:12 identity",
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:15 count",
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:31 ingest"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Malformed report/run/time/findings/summary/fingerprint/source/severity/count/declared concern; zero finding count; skipped exceeds pending; CID or append failure.",
+    "errors": [
+      "invalid Genesis count: {key}",
+      "Genesis runId required",
+      "Genesis generatedAt required",
+      "Genesis findings required",
+      "Genesis summary.byConcern required",
+      "Genesis report must be an object",
+      "Genesis finding fingerprint required",
+      "Genesis finding source required",
+      "unknown Genesis finding source",
+      "Genesis finding severity required",
+      "unknown Genesis severity",
+      "Genesis finding count must be positive",
+      "invalid declared concern",
+      "Genesis skipped must remain a subset of pending",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No raw Genesis report/rollups; occurrence count is independently guarded at append. No ingest act or life depends on adapter parsing."
+  },
+  {
+    "id": "C6",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/response.rs:13 check_commitment"
+    ],
+    "status": "NOT MODELLED",
+    "condition": "No native flow store or requested commitment not present.",
+    "errors": [
+      "waiting: no existing development commitments",
+      "waiting: commitment is not in the existing flow store",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "CLI link/record/repair require a real Commitment. Model link is store.append, which permits external commitment addresses; fulfilment events do not establish native Commitment existence. Applying the CLI rule there would be false. No life calls CLI link."
+  },
+  {
+    "id": "C7",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/repair.rs:12 handoff"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Policy lacks repair delegation; contract outside workspace/oversize/not local-delivery/missing commitment or intent/not satisfying intent; unsupported runtime; parse/IO/commitment/append errors.",
+    "errors": [
+      "waiting: contextual policy does not delegate repair",
+      "waiting: repair contract must belong to this workspace",
+      "repair contract exceeds input limit",
+      "waiting: feedback handoff requires explicit local-delivery mode",
+      "waiting: contract commitment absent",
+      "waiting: contract intent absent",
+      "waiting: contract does not name the commitment's intent",
+      "unsupported shift runtime",
+      "waiting: native shift admission exited {:?}: {}",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "No handoff contract/runtime/authority data. Native shift failure happens AFTER the link write and is not rollback. No life invokes handoff."
+  },
+  {
+    "id": "C8",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs:86 scan",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs:131 read_bounded",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs:163 parse"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Directory IO; unreadable/nonregular/oversize note; invalid JSON/version/cause/claim/time/64-hex session.",
+    "errors": [
+      "scan: propagated directory IO; drain prefixes spool unreadable: {path}: {error}",
+      "read_bounded/parse: None, counted skipped, no error text"
+    ],
+    "reason": "Model drain starts with a supplied record, not a raw note. parse/read_bounded return None and skip (no textual error); scan propagates IO. No life asserts parser acceptance."
+  },
+  {
+    "id": "C9",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs:230 drain",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs:234 drain_with_remove"
+    ],
+    "status": "MODELLED",
+    "condition": "Store append refuses; note remains; successful append precedes attempted removal.",
+    "errors": [
+      "{path}: {store error}; store errors listed in S2/S3/G5",
+      "spool unreadable: {path}: {error} (C8, not modelled)"
+    ],
+    "reason": "Wrapper prefixes native errors with the path; model reports bare store error. Scan/parser errors are C8; removal errors occur after write, do not refuse it.",
+    "model": "apply drain/probeAdmission/probeReferences",
+    "faults": [
+      "remove-before-append",
+      "admission-producer",
+      "unheld-drain"
+    ]
+  },
+  {
+    "id": "C10",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:36 run",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:72 qualify",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:197 executable",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:216 prepare",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:265 invoke",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:277 feedback",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:293 brit",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:323 check_outcomes",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:355 check_private_bytes",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:378 check_proposal",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:396 check_triage"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Qualification prerequisites/options/policy/executable/fixture/process bounds fail, or earlier probe results fail checks before later fixture writes.",
+    "errors": [
+      "feedback qualification did not pass",
+      "Choose exactly one of --brit PATH or --recorder-only.",
+      "Unsupported qualification option.",
+      "Contextual feedback policy is unavailable; capture is unmeasured.",
+      "Contextual feedback policy or capacity binding is invalid.",
+      "Contextual policy does not authorize automatic feedback capture.",
+      "Contextual policy does not enable Brit's feedback producer.",
+      "Contextual policy does not authorize feedback proposals.",
+      "Version-pinned feedback capacity policy is required for qualification.",
+      "Recorder executable is unavailable.",
+      "Private qualification fixture could not be created.",
+      "Reopening changed retained experiences.",
+      "Proposal did not identify a native intent.",
+      "Proposal improperly admitted repair.",
+      "Recorder failure was not visible.",
+      "Recorder failure altered retained evidence.",
+      "Brit executable is unavailable; capture is unmeasured.",
+      "Resolve Brit to its immutable executable before qualification; a launcher can change session pins.",
+      "Private qualification fixture could not be prepared.",
+      "Selected executable could not be started; coverage is unmeasured.",
+      "Selected executable exceeded the qualification boundary; coverage is unmeasured.",
+      "Recorder refused the required native feedback interface.",
+      "Recorder returned an invalid native response.",
+      "Brit did not preserve the expected command exit.",
+      "The pair did not retain both command outcomes.",
+      "Retained invocation correlation does not match.",
+      "Retained command outcome does not match.",
+      "Probe capture created a commitment or claimed recovery.",
+      "Retained occurrence has no address.",
+      "Retained evidence is unavailable.",
+      "Retained evidence is unreadable.",
+      "Automatic capture retained the private command argument.",
+      "Native proposal evidence is unreadable.",
+      "Native proposal did not produce exactly one intent scoped to the refused occurrence.",
+      "Triage did not retain the measured occurrences.",
+      "Feedback proposal improperly admitted repair.",
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+    ],
+    "reason": "Qualification writes only a private temporary fixture, never the real store. Included for completeness; no life has qualification process/fixture inputs. failed/absent construct errors, command constructs Command (neither returns an error)."
+  }
+];
+const refusalSourcePins = {
+  "elohim/epr-rea/src/feedback_store.rs": "10b0318a2d67b60f3d7e6ce428756a839a5c1c16b933592da9359d3934ece1ee",
+  "elohim/epr-rea/src/feedback_store/generation.rs": "043882913aa8b59d64c24cd5b1812683c49a3c78dd65150f37c2b771f3c0a977",
+  "elohim/epr-rea/src/feedback_store/retention.rs": "b30d0050d7cfee5f3e0b96d7cada20ca092730639089ac7467d1b2f16baf2ce8",
+  "elohim/epr-rea/src/feedback.rs": "19f7712b873c20f8c8669ec6cca918b2be30a1d29176cddce1516c9ab3e317ad",
+  "elohim/eprfs/epr-cli/src/feedback/capacity.rs": "692c3be308e297c71047825e3cc56727a641d89335ea9d90b8e7998a3cf99935",
+  "elohim/eprfs/epr-cli/src/feedback/claim.rs": "f20b97eeb8ca6f50fa720dae9b750d708282d2b0b17ac2a7b3dd91693b49f41f",
+  "elohim/eprfs/epr-cli/src/feedback/genesis.rs": "8e51553bd2e4c2a34f1b3e01453400bd39dd105c00ad38ce4de7865523c71afe",
+  "elohim/eprfs/epr-cli/src/feedback/judge.rs": "c9575a19a714482f7920230789eccdc90a47f12cd62c9a0b2e9c1993986703f5",
+  "elohim/eprfs/epr-cli/src/feedback/mod.rs": "5b5a713b2ce5d9c8afd19f6bad7db3aa362f1a3da06106889a3916d6e168cb15",
+  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": "8fcd4281b479894d84a57dc802f7e411f1c3d10a6515d3217c92c053a9ae1e12",
+  "elohim/eprfs/epr-cli/src/feedback/readings.rs": "74c521b81724507c4ba7363d0569acec2efc1668f70cb45f7f600ba81df50a60",
+  "elohim/eprfs/epr-cli/src/feedback/repair.rs": "6055be430c0b9928c1da5d4164091ec9591a062841457bae84fabdf1a9bed4ee",
+  "elohim/eprfs/epr-cli/src/feedback/response.rs": "5cba764f2e9750985ca8f598bcd4755849253cd6519dd92c99e20fb7a916084e",
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": "ad98789113a6aa0b08874eb905df5b1067f23e08bbc728dfa19e2e3153921bad",
+  "elohim/eprfs/epr-cli/src/main.rs": "481032f9e551a1cca12ebaf2961f0657348b4b63f32ccdd245769123bf2096a3"
+};
+test('write-refusal inventory is source-pinned and every modelled row names a killed fault', () => {
+  const ids = new Set();
+  for (const row of refusalInventory) {
+    assert.ok(!ids.has(row.id)); ids.add(row.id);
+    assert.ok(row.condition && row.errors.length && row.reason && row.functions.length);
+    assert.ok(['MODELLED', 'NOT REPRESENTABLE', 'NOT MODELLED'].includes(row.status));
+    for (const location of row.functions) {
+      const [, path, line, name] = location.match(/^(.*):(\d+) (\w+)$/);
+      assert.match(text(path).split('\n')[Number(line) - 1], new RegExp(`\\bfn ${name}\\b`));
+    }
+    if (row.status === 'MODELLED') {
+      assert.ok(row.model && row.faults.length);
+      for (const fault of row.faults) assert.ok(faults.some(([id]) => id === fault), `${row.id}: missing fault ${fault}`);
+    }
+  }
+  assert.deepEqual(readdirSync(resolve(root, 'elohim/eprfs/epr-cli/src/feedback')).filter(p => p.endsWith('.rs')).sort(),
+    Object.keys(refusalSourcePins).filter(p => p.startsWith('elohim/eprfs/epr-cli/src/feedback/')).map(p => p.split('/').at(-1)).sort(),
+    'new feedback module requires a refusal sweep');
+  for (const [path, pin] of Object.entries(refusalSourcePins))
+    assert.equal(createHash('sha256').update(text(path)).digest('hex'), pin, `${path}: redo refusal sweep after source change`);
 });
 
 test('a judge step must state a reading or explain its absence', () => {
