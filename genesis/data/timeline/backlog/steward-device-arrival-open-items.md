@@ -3671,3 +3671,11 @@ Found 2026-11-30 from one line every brit command prints, which two sessions had
 - The steward's: where a worktree's captures should go (the main checkout's store, one store per device, or nowhere). It decides what is written into his store.
 - Separate, cause not measured: from the main checkout brit reports `recorder timeout`. brit gives the recorder a fixed 2 s; by the code one capture takes the store's exclusive coordination, reads and validates the whole active generation and rewrites it with several fsyncs. From brit 0.3.10 one timeout silences that session's captures until the spool is drained (the brit lane has logged a retry after a backoff).
 - The feedback plan's FB-1 entry carries both as missing nodes.
+
+## Row 150, delta (2026-11-30)
+
+Steps 1, 2 and 3 are on dev. Step 1 and step 2: the JavaScript and Rust readers accept `brit.build@3` and never write over a newer note; the two shared values live in `genesis/orchestrator/scripts/build-note-epochs.json`, and its `writer` value, 2, is the switch. Step 3, with this row's landing: brit 0.3.16 is pinned (tag `brit-v0.3.16`, commit `bb87dd952f48`). Its `build put` writes epoch 2 unless asked for 3, refuses to replace a note of a newer epoch (exit 3) and its readers refuse an `@3` note copied to another commit. Still owed: step 4 (every device's main checkout and installed brit follow; long-lived sessions restart) and step 5 (the `writer` value becomes 3; the brit lane is told).
+
+## Row 151, delta (2026-11-30)
+
+Cured in the test file, with this row's landing. The test set no `BERTH_OVERRIDE_POLL_S`, so the hook's override wait made its first check at its default of 10 s though the stubbed override was effective at 1.5 s; the fixture kills the child at 12 s. The test and one neighbour now set the poll to 1 s (about 1.8 s each over ten runs); two others shorten the wait's maximum. The hook is unchanged. A reviewing agent confirmed each test still enters the wait it is named for. Closed when two landings in a row on a loaded device pass it.
