@@ -6,37 +6,61 @@
 //     selection on a CPU with avx512ifma + avx512vl. Every build here is stable 1.100.0, so 4.x is not
 //     what this guard refuses.
 //   - 5.0.x: on STABLE rustc >= 1.89, given `--cfg curve25519_dalek_backend="avx512"`,
-//     `target_feature=+avx512ifma,+avx512vl`, or `-C target-cpu=native` on an AVX-512 host.
+//     `target_feature=+avx512ifma,+avx512vl`, `-C target-cpu=native` on an AVX-512 host, or a named
+//     target CPU that carries IFMA (znver4, sapphirerapids, icelake-server, tigerlake, ...).
 // ed25519-dalek 3 asks only for curve25519-dalek ^5.0.0, so elohim-epr and consent-grant carry a direct
 // `curve25519-dalek = "5.1"` floor. This guard holds both halves of the exposure shut:
-//   1. no TRACKED Cargo.lock of this repository resolves curve25519-dalek 5.0.x (pre-releases of 5.0
-//      and of 5.1.0 included: semver orders 5.1.0-pre.N before the patched 5.1.0), and
-//   2. no tracked build config selects the AVX-512 path: no `curve25519_dalek_backend`, no
-//      `target-cpu=native`, no avx512 target feature.
-// Submodules (elohim/brit, sophia, che-devworkspaces, elohim/holochain-conductor, elohim/rakia) are
-// gitlinks here, so `git ls-files` lists none of their files: they answer for their own locks.
+//   1. no Cargo.lock resolves curve25519-dalek 5.0.x (pre-releases of 5.0 and of 5.1.0 included:
+//      semver orders 5.1.0-pre.N before the patched 5.1.0): every TRACKED lock of this repository,
+//      and every lock in each submodule's PINNED commit (read from the pinned objects, since a
+//      gitlink lists none of its files), outside the named allowances below; and
+//   2. no tracked build config or build script selects the AVX-512 path: no
+//      `curve25519_dalek_backend`, no `target-cpu`/`target_cpu` of native or of a CPU with IFMA, no
+//      avx512 target feature, in any form (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, cargo config,
+//      a manifest's run.cargo.env, pool-policy's cargo_env_overrides).
+// A submodule pin whose objects this checkout does not hold is reported, not passed silently.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = rel => readFileSync(resolve(ROOT, rel), 'utf8');
 
-// ALLOWANCE, not a ruling: the one lock that resolves 5.0.x today, through third-party crates only.
-// elohim/holochain/tests/sweettest/Cargo.lock: elohim_sweettest -> holochain 0.7.0 -> holochain_p2p
-// -> kitsune2 0.5.1 -> kitsune2_transport_iroh -> iroh 1.0.2 / iroh-base 1.1.0 -> ed25519-dalek
-// 3.0.0-rc.0 -> curve25519-dalek 5.0.0. It is a test harness built on stable with no AVX-512 config
-// (half 2 below holds that). Listed here so the guard reports it on every run instead of hiding it;
-// the integrator decides its cure. The allowance is exact: another version in that lock, or the lock
-// no longer resolving 5.0.0 (then delete this entry), fails the guard.
+// ALLOWANCES, accepted by the integrator on 2026-11-30 on three conditions (backlog
+// genesis/data/timeline/backlog/steward-device-arrival-open-items.md, row 155):
+//   1. each entry names one lock and one version, and the list is pinned exactly by the test
+//      "the allowance names exactly ..." below: widening it is a ruling, not an edit;
+//   2. the config half below fails if any tracked config or script that builds these selects the
+//      AVX-512 backend (it scans every tracked build-type file, sweettest's builders included);
+//   3. each carries a retire-when, and the stale check fails the guard once its lock no longer
+//      resolves the named version, so the entry has to be deleted then.
+// Both reach 5.0.x only through third-party crates (holochain 0.7 -> kitsune2 0.5 -> iroh), built
+// on stable with no AVX-512 config (half 2 holds that; che-devworkspaces' edgenode Dockerfile sets
+// RUSTFLAGS="" at its pin a14b9bb39, read 2026-11-30, operator-owned and not edited here).
 export const ALLOWED_AFFECTED = [
   {
+    allowance: 'sweettest',
     lock: 'elohim/holochain/tests/sweettest/Cargo.lock',
     version: '5.0.0',
     via: 'holochain 0.7.0 -> holochain_p2p -> kitsune2 0.5.1 -> kitsune2_transport_iroh -> iroh 1.0.2 / iroh-base 1.1.0 -> ed25519-dalek 3.0.0-rc.0 (third-party)',
+    retireWhen: 'the holochain this lock resolves takes an iroh whose ed25519-dalek resolves curve25519-dalek >= 5.1.0',
+  },
+  {
+    allowance: 'holochain-conductor',
+    lock: 'elohim/holochain-conductor:Cargo.lock',
+    version: '5.0.0',
+    via: 'holochain 0.7.0 -> kitsune2_bootstrap_srv / kitsune2_transport_iroh 0.5.0 -> iroh 1.0.3 / iroh-base 1.0.3 -> ed25519-dalek 3.0.0 (third-party)',
+    retireWhen: 'the elohim/holochain-conductor pin resolves curve25519-dalek >= 5.1.0 in both of its locks',
+  },
+  {
+    allowance: 'holochain-conductor',
+    lock: 'elohim/holochain-conductor:patches/kitsune2_transport_iroh/Cargo.lock',
+    version: '5.0.0-rc.0',
+    via: 'kitsune2_transport_iroh 0.5.0 (patch crate) -> iroh 1.0.2 / iroh-base 1.0.2 -> ed25519-dalek 3.0.0-rc.0 (third-party)',
+    retireWhen: 'the elohim/holochain-conductor pin resolves curve25519-dalek >= 5.1.0 in both of its locks',
   },
 ];
 
@@ -62,26 +86,37 @@ export function isAffectedCurve(version) {
   return minor === 0 || (minor === 1 && patch === 0 && pre !== undefined);
 }
 
-/** Is this tracked path a build config the AVX-512 selection could live in? */
+/**
+ * Is this tracked path a build config or build script the AVX-512 selection could live in? Every
+ * build-type file, wherever it sits, so a script that builds sweettest (the pre-push hook, the
+ * justfiles, the DNA Jenkinsfile, sweettest's own scripts) cannot escape by its location.
+ */
 export function isBuildConfig(path) {
   const name = basename(path);
   return (
     /(^|\/)\.cargo\/config(\.toml)?$/.test(path) ||
-    name === 'Cargo.toml' ||
-    name === 'rust-toolchain' ||
-    name === 'rust-toolchain.toml' ||
+    ['Cargo.toml', 'rust-toolchain', 'rust-toolchain.toml', 'nextest.toml', 'justfile', 'Justfile'].includes(name) ||
+    ['build-manifest.json', 'pool-policy.json', 'gate-runner.mjs'].includes(name) ||
+    /\.(sh|bash|nix|just)$/.test(name) ||
     /^Jenkinsfile/.test(name) ||
-    /^scripts\/ci\/[^/]+\.sh$/.test(path) ||
-    /^genesis\/orchestrator\/[^/]+\.sh$/.test(path) ||
-    name.endsWith('.nix') ||
+    /^devfile.*\.ya?ml$/.test(name) ||
     (/^Dockerfile(\.[\w-]+)?$/.test(name) && !name.endsWith('.md')) ||
     name.endsWith('.Dockerfile')
   );
 }
 
+// LLVM's x86 CPUs whose feature set carries avx512ifma, which the 5.0.x backend selects on.
+const IFMA_CPUS = [
+  'cannonlake', 'icelake-client', 'icelake-server', 'tigerlake', 'rocketlake', 'sapphirerapids',
+  'emeraldrapids', 'graniterapids', 'graniterapids-d', 'diamondrapids', 'znver4', 'znver5',
+];
+
 const ADVISORY_CONFIG = [
   { what: 'curve25519_dalek_backend', re: /curve25519_dalek_backend/ },
-  { what: 'target-cpu=native', re: /target-cpu\s*=\s*["']?native/ },
+  {
+    what: 'a target CPU of native or one with IFMA',
+    re: new RegExp(`target[-_]cpu\\s*=\\s*["']?(native|${IFMA_CPUS.join('|')})(?![\\w-])`, 'i'),
+  },
   { what: 'an avx512 target feature', re: /\+avx512|target[-_]features?\b.*avx512/i },
 ];
 
@@ -102,6 +137,69 @@ function trackedFiles() {
     .split('\0')
     .filter(Boolean)
     .filter(path => existsSync(resolve(ROOT, path)) && statSync(resolve(ROOT, path)).isFile());
+}
+
+// A git environment a hook may carry (GIT_DIR, GIT_INDEX_FILE, ...) would point a read inside a
+// submodule back at the superproject, so the submodule reads run without it.
+const SUBMODULE_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+
+/** HEAD's submodule gitlinks, as { path, pin }. */
+function gitlinks() {
+  return execFileSync('git', ['ls-files', '-s', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    .split('\0')
+    .map(entry => /^160000 ([0-9a-f]{40}) \d\t(.+)$/.exec(entry))
+    .filter(Boolean)
+    .map(m => ({ path: m[2], pin: m[1] }));
+}
+
+/**
+ * A reader of the submodule's object store that holds its pinned commit, or null: the checked-out
+ * submodule, the absorbed store under <common git dir>/modules, or the main checkout's submodule
+ * (a worktree of the superproject usually has its submodules uninitialised).
+ */
+function submoduleReader(path, pin) {
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }).trim();
+  const candidates = [
+    existsSync(join(ROOT, path, '.git')) && ['-C', resolve(ROOT, path)],
+    existsSync(resolve(common, 'modules', path)) && [`--git-dir=${resolve(common, 'modules', path)}`],
+    existsSync(join(dirname(common), path, '.git')) && ['-C', resolve(dirname(common), path)],
+  ].filter(Boolean);
+  for (const at of candidates) {
+    const git = args =>
+      execFileSync('git', [...at, ...args], {
+        env: SUBMODULE_ENV,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    try {
+      git(['cat-file', '-e', `${pin}^{commit}`]);
+      return git;
+    } catch {
+      // this store does not hold the pin; try the next
+    }
+  }
+  return null;
+}
+
+/** Every Cargo.lock in each submodule's pinned commit, as { lock: '<path>:<file>', text }, and the pins not held here. */
+function pinnedLocks() {
+  const locks = [];
+  const unread = [];
+  for (const { path, pin } of gitlinks()) {
+    const git = submoduleReader(path, pin);
+    if (!git) {
+      unread.push({ path, pin });
+      continue;
+    }
+    for (const file of git(['ls-tree', '-r', '-z', '--name-only', pin]).split('\0')) {
+      if (basename(file) === 'Cargo.lock') locks.push({ lock: `${path}:${file}`, text: git(['show', `${pin}:${file}`]) });
+    }
+  }
+  return { locks, unread };
 }
 
 // ---- the checks proved against fixtures ----
@@ -138,11 +236,14 @@ test('fixture: build-config selection and advisory lines', () => {
     '.cargo/config.toml', 'x/.cargo/config', 'a/Cargo.toml', 'rust-toolchain', 'elohim/epr/rust-toolchain.toml',
     'Jenkinsfile', 'elohim/holochain/dna/Jenkinsfile', 'scripts/ci/build.sh', 'genesis/orchestrator/hc-mesh.sh',
     'elohim/epr/flake.nix', 'steward/node/Dockerfile', 'a/Dockerfile.mesh', 'x/storage.Dockerfile',
+    'scripts/ci/sub/x.sh', 'genesis/orchestrator/scripts/x.sh', '.husky/pre-push.bash', 'justfile',
+    'elohim/holochain/dna/node-registry/justfile', 'elohim/holochain/tests/sweettest/.config/nextest.toml',
+    'devfile.yaml', 'genesis/orchestrator/gate-runner.mjs', 'a/build-manifest.json', 'genesis/agentic/pool-policy.json',
   ]) {
     assert.equal(isBuildConfig(p), true, p);
   }
   for (const p of [
-    'genesis/orchestrator/rust-toolchain-pin.test.mjs', 'scripts/ci/sub/x.sh', 'genesis/orchestrator/scripts/x.sh',
+    'genesis/orchestrator/rust-toolchain-pin.test.mjs', 'genesis/orchestrator/gate-evidence.mjs', 'docs/devfile.md',
     'docs/Dockerfiles.md', 'docs/Dockerfile.md', 'cargo/config.toml', 'Cargo.lock', 'genesis/a2o/reports/x.json',
   ]) {
     assert.equal(isBuildConfig(p), false, p);
@@ -155,28 +256,40 @@ test('fixture: build-config selection and advisory lines', () => {
       'RUSTFLAGS="--cfg curve25519_dalek_backend=\\"avx512\\""',
       'export RUSTFLAGS="-C target-feature=+avx512ifma,+avx512vl"',
       'ENV CFLAGS=-march=x86-64',
+      'RUSTFLAGS="-C target_cpu=znver4"',
+      'export CARGO_ENCODED_RUSTFLAGS="-C\x1ftarget-cpu=sapphirerapids"',
+      '      "RUSTFLAGS": "-Ctarget-cpu=icelake-server",',
+      'RUSTFLAGS="-C target-cpu=znver3 -C target-cpu=x86-64-v3 -C target-cpu=haswell"',
     ].join('\n'),
   );
+  const cpu = 'a target CPU of native or one with IFMA';
   assert.deepEqual(
     hits.map(h => [h.n, h.what]),
-    [[2, 'target-cpu=native'], [3, 'curve25519_dalek_backend'], [4, 'an avx512 target feature']],
+    [[2, cpu], [3, 'curve25519_dalek_backend'], [4, 'an avx512 target feature'], [6, cpu], [7, cpu], [8, cpu]],
   );
 });
 
 // ---- the repository ----
 
 test('no tracked Cargo.lock resolves curve25519-dalek 5.0.x outside the listed allowance (RUSTSEC-2026-0620)', t => {
-  const locks = trackedFiles().filter(path => basename(path) === 'Cargo.lock');
-  assert.ok(locks.length > 0, 'git ls-files found no Cargo.lock to scan');
+  const tracked = trackedFiles().filter(path => basename(path) === 'Cargo.lock');
+  assert.ok(tracked.length > 0, 'git ls-files found no Cargo.lock to scan');
+  const { locks: pinned, unread } = pinnedLocks();
+  for (const { path, pin } of unread) {
+    t.diagnostic(`NOT READ: submodule ${path} at its pin ${pin.slice(0, 12)}: no object store here holds it`);
+  }
   const found = [];
-  for (const lock of locks) {
-    for (const version of lockedVersions(read(lock), 'curve25519-dalek')) {
+  for (const { lock, text } of [...tracked.map(lock => ({ lock, text: read(lock) })), ...pinned]) {
+    for (const version of lockedVersions(text, 'curve25519-dalek')) {
       if (isAffectedCurve(version)) found.push({ lock, version });
     }
   }
   const allowed = f => ALLOWED_AFFECTED.some(a => a.lock === f.lock && a.version === f.version);
   for (const a of ALLOWED_AFFECTED.filter(a => found.some(f => f.lock === a.lock && f.version === a.version))) {
-    t.diagnostic(`ALLOWED, open: ${a.lock} resolves curve25519-dalek ${a.version} via ${a.via}`);
+    t.diagnostic(
+      `ALLOWED (row 155, ${a.allowance}): ${a.lock} resolves curve25519-dalek ${a.version} via ${a.via}; ` +
+        `retire when ${a.retireWhen}`,
+    );
   }
   const unlisted = found.filter(f => !allowed(f)).map(f => `${f.lock}: curve25519-dalek ${f.version}`);
   assert.deepEqual(
@@ -185,7 +298,11 @@ test('no tracked Cargo.lock resolves curve25519-dalek 5.0.x outside the listed a
     `RUSTSEC-2026-0620: curve25519-dalek 5.0.x selects its miscalculating AVX-512 backend on stable rustc; ` +
       `resolve 5.1.0 or later (a direct \`curve25519-dalek = "5.1"\` floor does it).\n${unlisted.join('\n')}`,
   );
-  const stale = ALLOWED_AFFECTED.filter(a => !found.some(f => f.lock === a.lock && f.version === a.version)).map(
+  // A pinned lock this checkout could not read is neither stale nor present: it was reported above.
+  const unreadable = a => unread.some(({ path }) => a.lock.startsWith(`${path}:`));
+  const stale = ALLOWED_AFFECTED.filter(
+    a => !unreadable(a) && !found.some(f => f.lock === a.lock && f.version === a.version),
+  ).map(
     a => `${a.lock}: curve25519-dalek ${a.version}`,
   );
   assert.deepEqual(stale, [], `the allowance names a resolution the lock no longer holds; delete it:\n${stale.join('\n')}`);
@@ -206,4 +323,34 @@ test('no tracked build config selects the curve25519-dalek AVX-512 backend (RUST
       `target-cpu=native or an avx512 target feature), which 5.0.x compiles in on stable.\nhits:\n${hits.join('\n')}\n` +
       `scanned (${scanned.length})`,
   );
+});
+
+test('the allowance names exactly the lock-and-version pairs ruled in row 155 (RUSTSEC-2026-0620)', () => {
+  // Widening this list is the integrator's ruling, recorded in the backlog row first, never an edit here alone.
+  assert.deepEqual(
+    ALLOWED_AFFECTED.map(a => [a.allowance, a.lock, a.version]),
+    [
+      ['sweettest', 'elohim/holochain/tests/sweettest/Cargo.lock', '5.0.0'],
+      ['holochain-conductor', 'elohim/holochain-conductor:Cargo.lock', '5.0.0'],
+      ['holochain-conductor', 'elohim/holochain-conductor:patches/kitsune2_transport_iroh/Cargo.lock', '5.0.0-rc.0'],
+    ],
+  );
+  for (const a of ALLOWED_AFFECTED) {
+    assert.ok(a.via && a.retireWhen, `${a.lock}: an allowance names its path and its retire-when`);
+  }
+});
+
+test('every tracked script and config that builds sweettest is in the config scan (RUSTSEC-2026-0620)', () => {
+  const scanned = new Set(trackedFiles().filter(isBuildConfig));
+  for (const path of [
+    '.husky/pre-push.bash',
+    'justfile',
+    'elohim/holochain/dna/Jenkinsfile',
+    'elohim/holochain/tests/sweettest/Cargo.toml',
+    'elohim/holochain/tests/sweettest/.config/nextest.toml',
+    'elohim/holochain/tests/sweettest/scripts/build-nextest-filter.sh',
+    'genesis/agentic/bin/pool-lib.sh',
+  ]) {
+    assert.ok(scanned.has(path), `${path} builds or configures sweettest and must be scanned`);
+  }
 });
