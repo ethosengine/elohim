@@ -20,9 +20,57 @@ pub struct CommandSpec {
     pub cwd: Option<PathBuf>,
     /// Environment overrides; None removes a variable.
     pub env: BTreeMap<String, Option<String>>,
-    /// Maximum elapsed runtime before the process group is killed.
+    /// Maximum elapsed runtime before the process group is killed. With a
+    /// [`RunningClock`] it is instead the running budget that clock charges.
     pub timeout: Duration,
+    /// Opt-in: charge the command only for the time it could run. None keeps the plain
+    /// wall-clock deadline.
+    pub running_clock: Option<RunningClock>,
 }
+/// Charge a command only for the time it could run, under a ceiling on its whole wall time.
+///
+/// It has two callers, both through `Store::identity` (a candidate's `--version`): ingest, and
+/// landing's health check, which rewraps the refusal as `health-identity-mismatch`.
+///
+/// The rule: the interval between two poll ticks is charged in full, whatever state the
+/// command is in, unless the runner itself was not running across it. A stop collected while
+/// the runner keeps ticking is the command's own doing or a third party's, and is charged as
+/// running. The device's io-guard pauses a compile tree by sending `SIGSTOP` to each process of
+/// a snapshot of it (root first, then descendants) and resumes it with `SIGCONT` in reverse
+/// order, so the runner is frozen with the command, cannot see when the command stopped, and
+/// is continued after it. Poll ticks come 5 ms apart; ticks more than [`RUNNER_GAP`] apart mean
+/// the runner was frozen (a gap). A gap is charged what the command could have run in it, and
+/// never more than the gap: its own scheduler time (each thread's time on a CPU plus waiting
+/// on a runqueue, `/proc/<pid>/task/*/schedstat`, or its `utime + stime` when that is larger,
+/// which still holds threads that have exited) plus the CPU of the children it reaped
+/// (`cutime + cstime`). That is charged only when the gap ends with evidence about the command:
+/// - a stop or continue of it collected at that tick (`waitid`, `WSTOPPED | WCONTINUED`); or
+/// - its exit found at that tick, without reaping it (`waitid`, `WEXITED | WNOWAIT`), its usage
+///   then read from the zombie before `try_wait` reaps it. io-guard continues the command
+///   before the runner, so a fast command exits before the runner's first tick and leaves no
+///   stop or continue to collect (a zombie's continue is never reported). This is the one case
+///   where time goes uncharged without a stop being seen. It is bounded by the gap, which is
+///   the runner's freeze; a command that ran freely through a freeze of the runner alone is
+///   still charged its CPU and runqueue time; and its output was already complete.
+///
+/// With no evidence, with any other process in the command's process group (in any state,
+/// a zombie included), or with a reading unavailable, the whole gap is charged.
+///
+/// This is not a bound against a hostile command. The command runs as the runner's user and
+/// can stop the runner itself (`SIGSTOP` to its parent); then no tick runs and neither the
+/// budget nor the ceiling is checked. A real bound needs a supervising process or a sandbox.
+/// Nor is it bound in these ways: a helper that leaves the group (`setsid`) escapes the check
+/// for other members, as it escapes the group kill at the deadline; the gap rule trusts that
+/// the runner's freeze is not the command's doing; and a run that succeeds does not kill its
+/// group, so a helper that closed its pipes outlives it.
+#[derive(Clone, Copy, Debug)]
+pub struct RunningClock {
+    /// Ceiling on the run's whole wall time, uncharged time included, checked at every tick.
+    pub wall_ceiling: Duration,
+}
+/// Poll ticks further apart than this mean the runner was itself not running (the loop
+/// sleeps 5 ms between ticks).
+pub const RUNNER_GAP: Duration = Duration::from_millis(100);
 impl CommandSpec {
     pub(super) fn new(
         program: impl Into<String>,
@@ -34,6 +82,7 @@ impl CommandSpec {
             cwd: None,
             env: BTreeMap::new(),
             timeout: Duration::from_secs(60),
+            running_clock: None,
         }
     }
 }
@@ -144,33 +193,10 @@ impl Runner for SystemRunner {
         };
         let out = read(out.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
         let err = read(err.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-        let start = Instant::now();
-        let mut status = None;
-        loop {
-            if status.is_none() {
-                status = child.try_wait()?;
-            }
-            if status.is_some() && out.is_finished() && err.is_finished() {
-                break;
-            }
-            if start.elapsed() >= spec.timeout {
-                // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.wait();
-                return Err(Refusal::new(
-                    "command-timeout",
-                    format!(
-                        "{} exceeded {}ms including pipe drain",
-                        spec.program,
-                        spec.timeout.as_millis()
-                    ),
-                )
-                .into());
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let status = match spec.running_clock {
+            None => wall_deadline(&mut child, &out, &err, spec)?,
+            Some(clock) => running_deadline(&mut child, &out, &err, spec, clock)?,
+        };
         let stdout = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
         let stderr = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
         let status = status.ok_or_else(|| {
@@ -185,6 +211,354 @@ impl Runner for SystemRunner {
             stderr,
         })
     }
+}
+type Drain = std::thread::JoinHandle<Vec<u8>>;
+/// The plain deadline: elapsed wall time since spawn, including pipe drain.
+fn wall_deadline(
+    child: &mut std::process::Child,
+    out: &Drain,
+    err: &Drain,
+    spec: &CommandSpec,
+) -> std::result::Result<Option<std::process::ExitStatus>, CommandError> {
+    let start = Instant::now();
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if status.is_some() && out.is_finished() && err.is_finished() {
+            break;
+        }
+        if start.elapsed() >= spec.timeout {
+            // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.wait();
+            return Err(Refusal::new(
+                "command-timeout",
+                format!(
+                    "{} exceeded {}ms including pipe drain",
+                    spec.program,
+                    spec.timeout.as_millis()
+                ),
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(status)
+}
+/// The [`RunningClock`] deadline: the running budget is charged by [`RunningCharge`], and the
+/// wall ceiling, checked at every tick, bounds the whole run.
+fn running_deadline(
+    child: &mut std::process::Child,
+    out: &Drain,
+    err: &Drain,
+    spec: &CommandSpec,
+    clock: RunningClock,
+) -> std::result::Result<Option<std::process::ExitStatus>, CommandError> {
+    let start = Instant::now();
+    let mut last = start;
+    let mut charge = RunningCharge::default();
+    let pid = child.id();
+    let mut usage = Usage::read(pid);
+    let mut status = None;
+    loop {
+        let now = Instant::now();
+        let interval = now - last;
+        let (mut seen, mut ran, mut others) = (None, None, false);
+        if status.is_none() {
+            // Exit first, without reaping, so an exited command's usage is read from its
+            // zombie.
+            if child_exited(pid) {
+                seen = Some(Seen::Exited);
+            } else {
+                // A stop not yet collected is replaced by the continued state, which stays
+                // pending for the parent until collected.
+                for _ in 0..4 {
+                    match child_event(pid) {
+                        Some(event) => seen = Some(event),
+                        None => break,
+                    }
+                }
+            }
+            let next = Usage::read(pid);
+            ran = usage
+                .as_ref()
+                .zip(next.as_ref())
+                .map(|(before, after)| after.ran_since(before));
+            usage = next;
+            // A gap's charge covers the command and the children it reaped, nothing else.
+            others = interval > RUNNER_GAP && seen.is_some() && group_has_others(pid);
+            // Reap only an exit already found above: an exit that lands between that check
+            // and a reap here would be reaped unseen, and a gap ending there charged whole.
+            if seen == Some(Seen::Exited) {
+                status = child.try_wait()?;
+            }
+        }
+        charge.tick(interval, seen, ran, others);
+        last = now;
+        #[cfg(test)]
+        if let Some(mark) = TICK_MARK.get() {
+            let _ = fs::write(mark, pid.to_string());
+        }
+        if status.is_some() && out.is_finished() && err.is_finished() {
+            break;
+        }
+        let wall = now - start;
+        let over_budget = charge.charged >= spec.timeout;
+        if over_budget || wall >= clock.wall_ceiling {
+            // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.wait();
+            charge.finish();
+            let detail = if over_budget {
+                format!(
+                    "{} exceeded {} ms of running including pipe drain ({} ms wall, {} ms not \
+                     charged while the runner was stopped)",
+                    spec.program,
+                    spec.timeout.as_millis(),
+                    wall.as_millis(),
+                    charge.uncharged.as_millis()
+                )
+            } else {
+                format!(
+                    "{} reached the {} ms wall ceiling ({} ms of running charged of {} ms, {} \
+                     ms not charged while the runner was stopped)",
+                    spec.program,
+                    clock.wall_ceiling.as_millis(),
+                    charge.charged.as_millis(),
+                    spec.timeout.as_millis(),
+                    charge.uncharged.as_millis()
+                )
+            };
+            return Err(Refusal::new("command-timeout", detail).into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    charge.finish();
+    Ok(status)
+}
+/// What the command was seen to do at a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// A stop of it was collected.
+    Stopped,
+    /// A continue of it was collected.
+    Continued,
+    /// It had exited (found before it was reaped).
+    Exited,
+}
+#[cfg(test)]
+thread_local! {
+    /// The charge this thread's last [`RunningClock`] run finished with, for tests.
+    pub(super) static LAST_CHARGE: std::cell::RefCell<Option<RunningCharge>> =
+        const { std::cell::RefCell::new(None) };
+}
+/// For a test that freezes a runner process: a file each tick of its running clock writes
+/// the command's pid to, so the freeze can be timed to land inside the clock.
+#[cfg(test)]
+pub(super) static TICK_MARK: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// What the [`RunningClock`] has charged and left uncharged, tick by tick.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RunningCharge {
+    /// Time charged against the running budget.
+    pub(super) charged: Duration,
+    /// Wall time not charged: the part of a runner gap the command could not have run in.
+    pub(super) uncharged: Duration,
+    /// What each runner gap ended with, in order.
+    #[cfg(test)]
+    pub(super) gaps: Vec<Option<Seen>>,
+}
+impl RunningCharge {
+    /// Charge the interval since the previous tick. `wall` is its length, `seen` what was
+    /// collected or found about the command at this tick, `ran` what the command ran over the
+    /// interval (None when unreadable), and `others` whether another process was found in its
+    /// group at the end of a gap.
+    pub(super) fn tick(
+        &mut self,
+        wall: Duration,
+        seen: Option<Seen>,
+        ran: Option<Duration>,
+        others: bool,
+    ) {
+        let charged = if wall > RUNNER_GAP {
+            #[cfg(test)]
+            self.gaps.push(seen);
+            match (seen, ran) {
+                // The runner was frozen, and the gap ended with the command, alone in its
+                // group, seen stopped, continued or exited: charge what it ran or could have
+                // run, never more than the gap.
+                (Some(_), Some(ran)) if !others => ran.min(wall),
+                // Nothing seen (the command may have run on through a freeze of the runner
+                // alone), another process in its group, or a reading unavailable.
+                _ => wall,
+            }
+        } else {
+            // The runner kept ticking: the interval is charged whatever the command's state.
+            wall
+        };
+        self.charged += charged;
+        self.uncharged += wall - charged;
+    }
+    /// The run is over: hand the charge to the test seam (nothing outside tests).
+    fn finish(&self) {
+        #[cfg(test)]
+        LAST_CHARGE.with(|last| *last.borrow_mut() = Some(self.clone()));
+    }
+}
+/// The child's pending stop or continue, collected; None when none is pending. `WEXITED` is
+/// left out, so this never reaps: exit is collected by `try_wait`, and this is called only
+/// while the child is unreaped.
+pub(super) fn child_event(pid: u32) -> Option<Seen> {
+    // SAFETY: an all-zero siginfo_t is a valid value, and waitid writes only into it.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a valid, writable siginfo_t for the duration of the call.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WSTOPPED | libc::WCONTINUED | libc::WNOHANG,
+        )
+    };
+    // With WNOHANG and nothing pending, waitid returns 0 and leaves si_pid 0 (zeroed above,
+    // and Linux clears it too); an error (ECHILD, EINTR) is no observation.
+    // SAFETY: si_pid is read from the siginfo_t that waitid filled, or the zeroed value.
+    if rc != 0 || unsafe { info.si_pid() } == 0 {
+        return None;
+    }
+    match info.si_code {
+        libc::CLD_STOPPED => Some(Seen::Stopped),
+        libc::CLD_CONTINUED => Some(Seen::Continued),
+        _ => None,
+    }
+}
+/// Whether the child has exited, found without reaping it (`WNOWAIT`), so its zombie's usage
+/// stays readable until `try_wait` reaps it. Called only while the child is unreaped.
+pub(super) fn child_exited(pid: u32) -> bool {
+    // SAFETY: an all-zero siginfo_t is a valid value, and waitid writes only into it.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a valid, writable siginfo_t for the duration of the call.
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    // SAFETY: as in `child_event`.
+    rc == 0 && unsafe { info.si_pid() } != 0
+}
+/// What a command has run, read from `/proc`, in nanoseconds: each thread's scheduler time
+/// (on a CPU plus waiting on a runqueue, `/proc/<pid>/task/<tid>/schedstat`; per thread,
+/// because `/proc/<pid>/schedstat` holds the leader thread alone), its own CPU (`utime +
+/// stime`, which keeps the time of threads that have exited, as an exited command's zombie
+/// lists its leader thread alone), and the CPU of the children it has reaped (`cutime +
+/// cstime`).
+#[derive(Debug, Default)]
+pub(super) struct Usage {
+    pub(super) threads: BTreeMap<u32, u64>,
+    pub(super) cpu_ns: u64,
+    pub(super) reaped_ns: u64,
+}
+impl Usage {
+    /// None when any reading is unavailable.
+    pub(super) fn read(pid: u32) -> Option<Self> {
+        let mut threads = BTreeMap::new();
+        for entry in fs::read_dir(format!("/proc/{pid}/task")).ok()?.flatten() {
+            let Ok(tid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            // A thread that exited between the listing and the read has nothing to add.
+            let Ok(text) = fs::read_to_string(entry.path().join("schedstat")) else {
+                continue;
+            };
+            let mut fields = text.split_whitespace().map(str::parse::<u64>);
+            let (Some(Ok(on_cpu)), Some(Ok(waiting))) = (fields.next(), fields.next()) else {
+                return None;
+            };
+            threads.insert(tid, on_cpu.saturating_add(waiting));
+        }
+        if threads.is_empty() {
+            return None;
+        }
+        let stat = parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
+        // SAFETY: sysconf reads a configuration value and has no preconditions.
+        let ticks_per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+            .ok()
+            .filter(|ticks| *ticks > 0)?;
+        let ns = |ticks: u64| ticks.saturating_mul(1_000_000_000) / ticks_per_second;
+        Some(Self {
+            threads,
+            cpu_ns: ns(stat.cpu_ticks),
+            reaped_ns: ns(stat.reaped_ticks),
+        })
+    }
+    /// What was run between `before` and this reading: the larger of the threads' scheduler
+    /// time (a thread born between them counts from zero) and the command's own CPU, plus the
+    /// reaped children's CPU.
+    pub(super) fn ran_since(&self, before: &Self) -> Duration {
+        let threads = self
+            .threads
+            .iter()
+            .map(|(tid, ns)| ns.saturating_sub(before.threads.get(tid).copied().unwrap_or(0)))
+            .fold(0u64, u64::saturating_add);
+        let own = threads.max(self.cpu_ns.saturating_sub(before.cpu_ns));
+        Duration::from_nanos(own.saturating_add(self.reaped_ns.saturating_sub(before.reaped_ns)))
+    }
+}
+/// The fields of `/proc/<pid>/stat` the running clock reads.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ProcStat {
+    /// Field 5: the process group.
+    pub(super) pgrp: u32,
+    /// Fields 14 and 15, `utime + stime`: clock ticks of the process's own threads.
+    pub(super) cpu_ticks: u64,
+    /// Fields 16 and 17, `cutime + cstime`: clock ticks of reaped children.
+    pub(super) reaped_ticks: u64,
+}
+/// Parse `/proc/<pid>/stat`. The command name (field 2) is in parentheses and may itself
+/// hold spaces and `)`, so the fields are read after the LAST `)`.
+pub(super) fn parse_stat(text: &str) -> Option<ProcStat> {
+    let (_, rest) = text.rsplit_once(')')?;
+    // rest[0] is field 3 (state); field n is rest[n - 3].
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let field = |n: usize| fields.get(n - 3)?.parse::<u64>().ok();
+    Some(ProcStat {
+        pgrp: u32::try_from(field(5)?).ok()?,
+        cpu_ticks: field(14)?.saturating_add(field(15)?),
+        reaped_ticks: field(16)?.saturating_add(field(17)?),
+    })
+}
+/// Every process in group `pgrp`, from `/proc/*/stat`; None when `/proc` cannot be listed. A
+/// process that exits between the listing and the read is skipped.
+fn group_members(pgrp: u32) -> Option<Vec<u32>> {
+    let mut members = Vec::new();
+    for entry in fs::read_dir("/proc").ok()?.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Some(stat) = fs::read_to_string(entry.path().join("stat"))
+            .ok()
+            .and_then(|text| parse_stat(&text))
+        else {
+            continue;
+        };
+        if stat.pgrp == pgrp {
+            members.push(pid);
+        }
+    }
+    Some(members)
+}
+/// Whether any process other than the leader, in any state, is in group `pgrp`; true when it
+/// cannot be checked.
+fn group_has_others(pgrp: u32) -> bool {
+    group_members(pgrp).is_none_or(|members| members.iter().any(|pid| *pid != pgrp))
 }
 impl Store {
     pub(super) fn run(&self, spec: &CommandSpec) -> Result<CommandOutput> {
