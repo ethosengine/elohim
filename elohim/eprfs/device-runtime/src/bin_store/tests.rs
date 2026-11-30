@@ -3545,6 +3545,7 @@ fn f2_deadline_includes_descendant_pipe_drain() {
         cwd: None,
         env: BTreeMap::new(),
         timeout: Duration::from_millis(100),
+        running_clock: None,
     };
     let start = std::time::Instant::now();
     let result = SystemRunner.run(&spec);
@@ -3618,6 +3619,316 @@ fn identity_does_not_retry_other_spawn_errors() {
     assert_eq!(refusal.kind, "identity-failed");
     assert!(!refusal.detail.contains("ETXTBSY"), "{}", refusal.detail);
     assert_eq!(f.state.lock().unwrap().calls.len(), 1);
+}
+
+/// Row 159: the pids a candidate script appended to `file`, one per started run.
+fn started_pids(file: &Path) -> Vec<i32> {
+    fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+/// Row 159: stand in for the device's io-guard. The process group of the first run that
+/// appends its pid to `pids` (the runner makes the run its group's leader) is SIGSTOPped as
+/// soon as it is seen and, with a `hold`, SIGCONTed that long after. The thread ends once it
+/// has done so, or after a minute.
+fn stop_first_run(pids: PathBuf, hold: Option<Duration>) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
+            if let Some(&pid) = started_pids(&pids).first() {
+                // SAFETY: a signal to the group this test's candidate leads.
+                unsafe { libc::kill(-pid, libc::SIGSTOP) };
+                if let Some(hold) = hold {
+                    std::thread::sleep(hold);
+                    // SAFETY: as above; a group the runner already killed answers ESRCH.
+                    unsafe { libc::kill(-pid, libc::SIGCONT) };
+                }
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    })
+}
+
+/// Row 159: write a candidate script and wait out ETXTBSY on it before any run counts, as
+/// `tests/launcher.rs` `settle_exec` does: a sibling test thread that forks while the write
+/// descriptor is open holds it until that child execs. The `--settle` probe exits at once
+/// and appends no pid.
+fn settled_script(path: &Path, body: &str) {
+    let text = format!("#!/bin/sh\n[ \"$1\" = --settle ] && exit 0\n{body}");
+    atomic_bytes(path, text.as_bytes(), 0o755).unwrap();
+    for _ in 0..200 {
+        match std::process::Command::new(path).arg("--settle").status() {
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => return,
+        }
+    }
+    panic!("{} stayed busy for a second", path.display());
+}
+
+/// Row 159: a brit store over the real `SystemRunner`, with a short running budget and wall
+/// ceiling for `--version`.
+fn identity_store(f: &Fixture, budget: Duration, ceiling: Duration) -> Store {
+    let registry: Registry =
+        serde_json::from_value(json!({"version":1,"tools":{"brit":{"bins":["brit"]}}})).unwrap();
+    Store::new(f.path("identity-store"), "brit", &registry)
+        .unwrap()
+        .with_identity_clock(budget, ceiling)
+}
+
+#[test]
+fn identity_charges_no_running_time_while_the_candidate_is_stopped() {
+    let f = Fixture::new("brit");
+    let store = identity_store(&f, Duration::from_millis(1000), Duration::from_secs(30));
+    let pids = f.path("held.pids");
+    let candidate = f.path("held/brit");
+    settled_script(
+        &candidate,
+        &format!(
+            "echo $$ >> '{}'\nsleep 0.3\necho brit fixture\n",
+            pids.display()
+        ),
+    );
+    let stopper = stop_first_run(pids.clone(), Some(Duration::from_millis(2000)));
+    let options = IngestOptions {
+        source_commit: Some("fixture".into()),
+        tree_clean: Some(true),
+        ..Default::default()
+    };
+    let started = std::time::Instant::now();
+
+    let release = store.ingest(&candidate, &options).unwrap();
+
+    assert!(stopper.join().unwrap(), "the candidate never started");
+    assert!(started.elapsed() >= Duration::from_millis(2000));
+    assert_eq!(release.version.as_deref(), Some("brit fixture"));
+    assert_eq!(started_pids(&pids).len(), 1, "one run, never repeated");
+}
+
+#[test]
+fn identity_refuses_a_slow_candidate_at_its_running_budget() {
+    let f = Fixture::new("brit");
+    let store = identity_store(&f, Duration::from_millis(500), Duration::from_secs(30));
+    let pids = f.path("slow.pids");
+    settled_script(
+        &f.path("slow/brit"),
+        &format!("echo $$ >> '{}'\nsleep 30\n", pids.display()),
+    );
+    let started = std::time::Instant::now();
+
+    let refusal = store
+        .identity(&f.path("slow"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 500 ms of running"),
+        "{}",
+        refusal.detail
+    );
+    assert_eq!(started_pids(&pids).len(), 1);
+}
+
+#[test]
+fn identity_charges_a_candidate_that_keeps_stopping_itself() {
+    // A hostile candidate stops itself again and again and a forked helper continues it at
+    // once; between stops it busy-loops for less than a poll tick, so nearly every interval
+    // the runner charges holds a stop or a continue. Its running is still charged, so the
+    // budget ends it long before the wall ceiling.
+    let f = Fixture::new("brit");
+    let store = identity_store(&f, Duration::from_millis(1000), Duration::from_secs(30));
+    let pids = f.path("hostile.pids");
+    settled_script(
+        &f.path("hostile/brit"),
+        &format!(
+            "echo $$ >> '{}'\n\
+             ( while kill -CONT $$ 2>/dev/null; do :; done ) &\n\
+             while :; do i=0; while [ $i -lt 100 ]; do i=$((i+1)); done; kill -STOP $$; done\n",
+            pids.display()
+        ),
+    );
+    let started = std::time::Instant::now();
+
+    let refusal = store
+        .identity(&f.path("hostile"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
+fn identity_charges_a_helper_that_runs_while_the_candidate_is_stopped() {
+    // The candidate forks a busy-looping helper into its own process group and stops
+    // itself; nothing continues it. The clock stops only while the whole group is stopped,
+    // so the helper's running is charged and the budget ends it long before the ceiling.
+    let f = Fixture::new("brit");
+    let store = identity_store(&f, Duration::from_millis(1000), Duration::from_secs(30));
+    let pids = f.path("helper.pids");
+    settled_script(
+        &f.path("helper/brit"),
+        &format!(
+            "echo $$ >> '{}'\n( while :; do :; done ) &\nkill -STOP $$\necho brit fixture\n",
+            pids.display()
+        ),
+    );
+    let started = std::time::Instant::now();
+
+    let refusal = store
+        .identity(&f.path("helper"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
+fn identity_refuses_a_candidate_stopped_forever_at_the_wall_ceiling() {
+    let f = Fixture::new("brit");
+    let store = identity_store(&f, Duration::from_millis(1000), Duration::from_millis(2500));
+    let pids = f.path("frozen.pids");
+    settled_script(
+        &f.path("frozen/brit"),
+        &format!("echo $$ >> '{}'\nsleep 30\n", pids.display()),
+    );
+    let stopper = stop_first_run(pids.clone(), None);
+    let started = std::time::Instant::now();
+
+    let refusal = store
+        .identity(&f.path("frozen"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(stopper.join().unwrap(), "the candidate never started");
+    assert!(started.elapsed() >= Duration::from_millis(2500));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("reached the 2500 ms wall ceiling"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
+fn running_charge_counts_a_runner_gap_by_the_candidates_scheduler_time() {
+    // Synthetic ticks: the runner cannot be frozen inside the test harness without freezing
+    // the harness, so the gap accounting is driven directly.
+    let ms = Duration::from_millis;
+    let mut charge = super::source::RunningCharge::default();
+    // A running candidate is charged wall time, whatever it ran.
+    charge.tick(ms(5), None, Some(ms(1)), false);
+    assert_eq!((charge.charged, charge.uncharged), (ms(5), ms(0)));
+    // A stop collected without a gap: the candidate ran in that interval, charged in full.
+    charge.tick(ms(5), Some(true), Some(ms(1)), false);
+    assert_eq!((charge.charged, charge.uncharged), (ms(10), ms(0)));
+    assert!(charge.stopped);
+    // Known stopped, but a member of its group was found running: charged in full.
+    charge.tick(ms(5), None, Some(ms(0)), false);
+    assert_eq!(charge.charged, ms(15));
+    // The whole tree was frozen: a 40 s gap ends with the candidate's continue collected.
+    // Only what it ran over the gap is charged.
+    charge.tick(ms(40_000), Some(false), Some(ms(200)), false);
+    assert_eq!((charge.charged, charge.uncharged), (ms(215), ms(39_800)));
+    // A gap with no stop or continue collected: the runner alone was stopped and the
+    // candidate may have run through it, so the whole gap is charged.
+    charge.tick(ms(30_000), None, Some(ms(1)), false);
+    assert_eq!(charge.charged, ms(30_215));
+    // A gap ending in a collected stop with nothing readable (or another process in the
+    // group) is charged in full.
+    charge.tick(ms(10_000), Some(true), None, false);
+    assert_eq!(charge.charged, ms(40_215));
+    assert!(charge.stopped);
+    // Known stopped with the whole group stopped: nothing is charged, and a gap with
+    // nothing collected changes nothing.
+    charge.tick(ms(5), None, None, true);
+    charge.tick(ms(60_000), None, Some(ms(0)), true);
+    assert_eq!(charge.charged, ms(40_215));
+    // What it ran is never charged beyond the interval's wall time.
+    charge.tick(ms(200), Some(false), Some(ms(5_000)), true);
+    assert_eq!(charge.charged, ms(40_415));
+    assert!(!charge.stopped);
+    // A thread born between two readings counts from zero; one that exited adds nothing;
+    // reaped children's CPU is added.
+    let before = super::source::Usage {
+        threads: BTreeMap::from([(1, 1_000), (2, 5_000)]),
+        reaped_ns: 10_000,
+    };
+    let after = super::source::Usage {
+        threads: BTreeMap::from([(1, 4_000), (3, 2_000)]),
+        reaped_ns: 13_000,
+    };
+    assert_eq!(after.ran_since(&before), Duration::from_nanos(8_000));
+}
+
+#[test]
+fn proc_stat_fields_are_read_after_the_last_parenthesis() {
+    // Field 2 is the command name, which may hold spaces and ") ".
+    let line = "4242 (evil) S 1 2 (x) R 1 4242 4242 0 -1 0 0 0 0 0 7 8 30 12 20 0 1 0 100 0 0\n";
+    assert_eq!(
+        super::source::parse_stat(line),
+        Some(super::source::ProcStat {
+            state: 'R',
+            pgrp: 4242,
+            reaped_ticks: 42,
+        })
+    );
+    assert_eq!(super::source::parse_stat("4242 (no close paren R 1"), None);
+    let own = fs::read_to_string("/proc/self/stat").unwrap();
+    // SAFETY: getpgrp has no preconditions.
+    let group = unsafe { libc::getpgrp() } as u32;
+    assert!(super::source::parse_stat(&own).is_some_and(|stat| stat.pgrp == group));
+}
+
+#[test]
+fn a_child_stopped_and_continued_unobserved_is_collected_once() {
+    // The runner stopped with its child and continued with it: the child's stop was never
+    // collected, and its continued state is what the runner reads on resume.
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 5"])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    // SAFETY: signals to this test's own child.
+    unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+    let stat = format!("/proc/{pid}/stat");
+    let stopped = (0..1000).any(|_| {
+        let state = fs::read_to_string(&stat).unwrap_or_default();
+        let held = state
+            .rsplit_once(") ")
+            .is_some_and(|(_, rest)| rest.starts_with('T'));
+        if !held {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        held
+    });
+    assert!(stopped, "the child never stopped");
+    // SAFETY: as above.
+    unsafe { libc::kill(pid as i32, libc::SIGCONT) };
+
+    let first = super::source::child_event(pid);
+    let second = super::source::child_event(pid);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(first, Some(false), "the pending continue is collected");
+    assert_eq!(second, None, "and collected once");
 }
 
 #[test]
