@@ -1635,6 +1635,22 @@ export const refusalInventory = [
 // ?-propagation is not counted: a propagated error is another function's refusal,
 // counted where it is raised. This is a sweep alarm, not a Rust control-flow parser.
 const refusalSitePattern = /\b(?:invalid\s*\(|Err\s*\(|ok_or(?:_else)?\b|bail!|ensure!)|"waiting:/g;
+// Counts and text occurrences are taken over a file's production part: everything before its test
+// module, `#[cfg(test)]` followed by `mod tests`. An edit to a file's tests then moves no count. The
+// cut is NOT at the first `#[cfg(test)]`: generation.rs has inline `#[cfg(test)]` fault-injection
+// blocks near its top that are part of the write path's source.
+const productionPart = source => {
+  const at = source.search(/#\[cfg\(test\)\]\s*mod tests\b/);
+  return at < 0 ? source : source.slice(0, at);
+};
+const occurrences = (source, quote) => {
+  let count = 0;
+  for (let at = source.indexOf(quote); at >= 0; at = source.indexOf(quote, at + 1)) count++;
+  return count;
+};
+// A file excluded from the sweep because it refuses no write must contain no write call at all, so a
+// write arriving there is caught without a new read error turning this test red.
+const writeCallPattern = /\.append\s*\(|\bappend_protected\s*\(|\bfs::write\b|\bremove_file\b|\btx\.append\b/;
 const refusalSiteCounts = {
   "elohim/epr-rea/src/feedback_store.rs": 25,
   "elohim/epr-rea/src/feedback_store/generation.rs": 37,
@@ -1647,7 +1663,24 @@ const refusalSiteCounts = {
   "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 28,
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
   "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
-  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 14
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10
+};
+const refusalTextCounts = {
+  "G5": {
+    "source identity already retained with different evidence": 2
+  },
+  "C1": {
+    "unknown feedback option": 2,
+    "duplicate option": 2
+  },
+  "C4": {
+    "invocation must be an opaque alphanumeric token": 2
+  },
+  "C10": {
+    "Contextual feedback policy is unavailable; capture is unmeasured.": 2,
+    "Brit executable is unavailable; capture is unmeasured.": 3,
+    "Retained evidence is unreadable.": 2
+  }
 };
 const refusalExclusions = {
   'judge.rs': 'No write refusal: reads and judges.',
@@ -1661,11 +1694,15 @@ function assertRefusalRow(row, readSource) {
     sources.set(path, source);
     assert.match(source, new RegExp(`\\bfn ${name}\\b`), `${row.id}: ${path}: missing fn ${name}`);
   }
-  for (const quote of row.texts)
-    assert.ok([...sources.values()].some(source => source.includes(quote)), `${row.id}: missing error text: ${quote}`);
+  // Each searched text occurs a pinned number of times across its row's files (once, unless
+  // refusalTextCounts says otherwise), so removing one of two sites of the same text is caught.
+  for (const quote of row.texts) {
+    const found = [...sources.values()].reduce((n, source) => n + occurrences(productionPart(source), quote), 0);
+    assert.equal(found, refusalTextCounts[row.id]?.[quote] ?? 1, `${row.id}: occurrences of error text changed: ${quote}`);
+  }
 }
 function assertRefusalCount(source, count, path) {
-  assert.equal([...source.matchAll(refusalSitePattern)].length, count,
+  assert.equal([...productionPart(source).matchAll(refusalSitePattern)].length, count,
     `${path}: refusal count changed; redo refusal sweep`);
 }
 function assertModelledQuote(source, quote, path) {
@@ -1699,6 +1736,9 @@ test('write-refusal inventory is source-pinned and every modelled row names a ki
     'new feedback module requires a refusal sweep');
   for (const [path, count] of Object.entries(refusalSiteCounts))
     assertRefusalCount(text(path), count, path);
+  for (const name of Object.keys(refusalExclusions))
+    assert.doesNotMatch(productionPart(text(`elohim/eprfs/epr-cli/src/feedback/${name}`)), writeCallPattern,
+      `${name}: an excluded file now holds a write call; give it a row and a count`);
 });
 
 test('a judge step must state a reading or explain its absence', () => {
