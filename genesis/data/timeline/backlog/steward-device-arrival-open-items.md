@@ -3657,6 +3657,13 @@ Recorded 2026-11-30 with the `elohim-epr` 0.2.1 work (RUSTSEC-2026-0620). Versio
 - The guard names each lock and that one version, fails when an allowance is stale, and fails if a tracked config or CI script selects the backend.
 - Retire each allowance when its pin resolves 5.1.0 or later.
 
+## Row 155, delta (2026-11-30)
+
+What the guard (`genesis/orchestrator/dalek-advisory-guard.test.mjs`) does since the RUSTSEC-2026-0620 re-cut:
+- It reads every `Cargo.lock` in each submodule's pinned commit from the submodule's object store. The conductor allowance has two entries: 5.0.0 in its root lock, and 5.0.0-rc.0 in `patches/kitsune2_transport_iroh/Cargo.lock`, both through iroh 1.0.x. A pin no object store here holds is printed as `NOT READ`, not passed: on ethosengine that was the `elohim/brit` pin e15c5fff7.
+- A test pins the allowance list to exactly those three lock-and-version pairs; each entry names its path and its retire-when.
+- The config half scans every tracked build-type file (cargo config, Cargo.toml, toolchain files, nextest.toml, justfiles, shell scripts, Jenkinsfiles, nix, devfiles, Dockerfiles, build manifests, pool-policy, gate-runner.mjs: 406 files, none selecting the backend). A test asserts sweettest's builders are in that set. The CPU rule also takes `target_cpu`, `-Ctarget-cpu`, `CARGO_ENCODED_RUSTFLAGS` and LLVM's CPUs with IFMA (cannonlake through znver5).
+
 ## Row 156 — a test helper that writes a script and runs it can fail with "Text file busy" when a sibling test thread forks (OPEN; owner: ethosengine, from 2026-11-30)
 
 On 2026-11-30 one whole-crate run of `elohim-epr-cli` on shem, under load, failed one test: `a_berth_without_the_contract_leaves_presence_unavailable_and_the_read_answers` (`elohim/eprfs/epr-cli/tests/flow_participate.rs:964`). Its helper `fake_berth` (lines 260 to 274) writes a shell script with `std::fs::write` and the test then executes it; a sibling thread forking at that moment inherits the open descriptor until its own exec, and exec answers ETXTBSY. Alone the test passed five of five, and two further whole-crate runs were green. The same class was cured once for the lsp spawn.
