@@ -368,6 +368,7 @@ fn envelope_path_vector_per_domain() {
 // | small-order public key   | small-order-a-identity (A = identity)     | ed25519_strict.json    |
 // | non-canonical R encoding | non-canonical-r-identity (below)          | constructed here       |
 // | all-zero public key      | all-zero-public-key (below)               | constructed here       |
+// | non-canonical A, large   | non-canonical-a-y3 (below)                | constructed here       |
 // | mixed torsion            | mixed-torsion-a, -a-k-multiple-of-8, -r   | ed25519_strict.json    |
 //
 // Every message is the vector's transcript-v1 bytes under TEST_DOMAIN, epoch 0, scheme 0: the
@@ -415,8 +416,22 @@ type ConstructedEdge = (
 ///   R = identity, S = 0; the body's last byte was searched (0x06 is the first) so that 4 | k,
 ///   which makes [S]B − [k]A = identity = R hold uncofactored.
 ///
+/// - `non-canonical-a-y3` (added after the RUSTSEC-2026-0620 batch, beside the rows above,
+///   which are unchanged): A is encoded as y = p + 3 (`f0 ff … ff 7f`), a non-canonical encoding
+///   of the point with y = 3, sign bit clear. That point lies on the curve and is NOT of small
+///   order (it has a torsion component, so it is not torsion-free either); y = p + 2 is no
+///   point, so p + 3 is the first such encoding. dalek decodes it and `verify_strict` does not
+///   refuse it at the key; libsodium refuses it before any arithmetic (`ge25519_is_canonical` in
+///   `open.c`), and since that follow-up so does the raw path ([`proof::verify`], its new
+///   canonical-y check). The signature is seed [7; 32]'s RFC 8032 signature over the
+///   transcript: nobody holds the discrete log of that point, so no signature verifies under
+///   this A on any path, and every column reads reject. What the class asserts beyond that is
+///   that the raw path now refuses it at the key, as libsodium does.
+///
 /// Both were built with a pure-Python Edwards25519 model (field and group law from RFC 8032
 /// section 5.1), which first re-verified `valid-torsion-free` from the shared file.
+/// `non-canonical-a-y3` was built with the same model, which also signed for seed [7; 32] (and
+/// matched that seed's public key) and found y = 2 to be no curve point.
 const CONSTRUCTED_EDGE_VECTORS: &[ConstructedEdge] = &[
     (
         "non-canonical-r-identity",
@@ -436,6 +451,15 @@ const CONSTRUCTED_EDGE_VECTORS: &[ConstructedEdge] = &[
         false,
         // Raw path: ACCEPT when frozen on plain `verify`, reject since the RUSTSEC-2026-0620
         // follow-up moved it to `verify_strict`.
+        false,
+    ),
+    (
+        "non-canonical-a-y3",
+        "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "61626307",
+        "000f656c6f68696d3a746573743a76303a000000000022ed01f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f61626307",
+        "7ca8c1213de712069e2e6f50c553f579dca40f6cdd88bcae16f71183f11d85885ac187329e8091fbd1e5738c8a8df6258e3a70c22d28c2824ec0d157df81e10e",
+        false,
         false,
     ),
 ];
@@ -534,4 +558,28 @@ fn constructed_edge_encodings_are_what_they_claim() {
     let zero = [0u8; 32];
     assert_eq!(unhex(CONSTRUCTED_EDGE_VECTORS[1].1), zero);
     assert!(VerifyingKey::from_bytes(&zero).is_ok());
+}
+
+/// The non-canonical public key class, stated by value: `f0 ff … ff 7f` is y = p + 3; dalek
+/// decodes it, to a point that is not of small order, so `verify_strict` would go on to the
+/// equation; libsodium's `ge25519_is_canonical` refuses it, and so do `proof::weak_public_key`
+/// (where keys enter) and the raw path's canonical-y check (where signatures are read).
+#[test]
+fn non_canonical_public_key_is_refused_at_the_key_as_libsodium_does() {
+    let (label, pk, _, _, sig, _, _) = CONSTRUCTED_EDGE_VECTORS[2];
+    assert_eq!(label, "non-canonical-a-y3");
+    let pk: [u8; 32] = unhex(pk).try_into().unwrap();
+    let mut p_plus_3 = [0xffu8; 32];
+    p_plus_3[0] = 0xf0;
+    p_plus_3[31] = 0x7f;
+    assert_eq!(pk, p_plus_3);
+    let vk = VerifyingKey::from_bytes(&pk).expect("dalek decodes a non-canonical y");
+    assert!(!vk.is_weak(), "the point is not of small order");
+    assert!(proof::weak_public_key(&pk), "refused where keys enter");
+    // The signature is seed 7's: it verifies under seed 7's key over the same bytes, and under
+    // the non-canonical A on no path.
+    let transcript = unhex(CONSTRUCTED_EDGE_VECTORS[2].3);
+    let sig = unhex(sig);
+    assert_eq!(proof::sign(&seed7(), &transcript), sig);
+    assert!(!proof::verify(&pk, &transcript, &sig));
 }

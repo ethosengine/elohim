@@ -16,7 +16,10 @@ AVX-512 backend, affected 1.1.0 through 5.0.0, patched in 5.1.0).
   declarations, affiliations, device consent) now verifies strictly. It previously accepted a
   small-order R where the equation held, the identity as a public key, and the all-zero public
   key; all three are now refused, as `SignatureEnvelope::check` and libsodium already refused them.
-  No real tracked record is affected.
+  It also refuses a public key whose y is not reduced mod p before decoding it, as libsodium's
+  `ge25519_is_canonical` does (dalek decodes such bytes as the point y - p). No signature can
+  verify under such a key without the discrete log of that point, so no answer that could be
+  observed changes. No real tracked record is affected.
 - New `proof::weak_public_key`, used where keys enter (roster append, record signatures, consent
   and enrollment signers) to refuse degenerate keys before anything is written. Where a roster is
   READ, a stored row naming such a key is set aside, never refused: it is no part of any chain,
