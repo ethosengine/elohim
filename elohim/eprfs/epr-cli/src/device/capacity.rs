@@ -484,6 +484,9 @@ pub(super) fn run_build_role(args: &[String]) -> Result<ExitCode, String> {
         crate::actor::DeviceState::RootContested(_) => {
             return Err("this device's roster standing is contested; build role not written".into())
         }
+        crate::actor::DeviceState::ChainRefused(refusal) => {
+            return Err(format!("{}; build role not written", refusal.reason))
+        }
         crate::actor::DeviceState::Unwitnessed => {
             return Err(
                 "this device has no roster standing in this checkout; bind it before declaring a build role"
