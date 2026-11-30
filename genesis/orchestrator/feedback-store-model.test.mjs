@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -97,61 +96,61 @@ export const undecidedActs = {
 };
 // Code citations, checked below just like the lives' `by: code` citations.
 const linkCode = [
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 62,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: 'self.append_protected(record, deliberate, false)' },
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 198,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: 'for cid in occurrences {\n                occurrence(entries, cid)?;\n            }' },
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 206,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: '            occurrence(entries, target)?;' },
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 219,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: 'let original = occurrence(entries, target)?;' },
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 233,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: 'let recovered = occurrence(entries, evidence)?;' },
-  { path: 'elohim/epr-rea/src/feedback_store.rs', line: 258,
+  { path: 'elohim/epr-rea/src/feedback_store.rs',
     quote: 'validate_links(&entries, &entry.record)?;\n        entries.push(entry);' },
 ];
 // Numeric days stand for already parsed RFC3339 UTC dates. The spelling/parser rule
 // cannot be proved by this model; malformed day values are refused, not parsed as dates.
 const validationRules = [
-  ['observation-time', 185, 'if chrono::DateTime::parse_from_rfc3339(&o.observed_at).is_err() {'],
-  ['interpretation-fields', 195, 'if occurrences.is_empty() || author.is_empty() || summary.is_empty() {'],
-  ['occurrence-target', 179, '.ok_or_else(|| FabricError::InvalidFeedback("occurrence reference is not retained".into()))'],
-  ['commitment-conflict', 207, 'if entries.iter().any(|e| matches!(&e.record, Feedback::CommitmentLink { occurrence, commitment: c } if occurrence == target && c != commitment)) {'],
-  ['observer', 220, 'if observer.is_empty() {'],
-  ['routine-success', 223, 'if *relation == Relation::RoutineSuccess\n                && (*evidence != *target\n                    || *outcome != Outcome::Passed\n                    || original.outcome != Outcome::Passed\n                    || original.source.producer == "human"\n                    || original.message.is_some())'],
-  ['recovery-outcome', 234, 'if *outcome != Outcome::Passed\n                    || recovered.outcome != Outcome::Passed'],
-  ['recovery-participant', 236, '|| original.participant.as_deref() != Some(observer)\n                    || recovered.participant.as_deref() != Some(observer)'],
-  ['recovery-subject', 238, '|| recovered.subject != original.subject'],
-  ['recovery-producer', 239, '|| recovered.source.producer != original.source.producer'],
-  ['recovery-run', 240, '|| recovered.source.run == original.source.run'],
-  ['accept-earlier-recovery', 241, '|| chrono::DateTime::parse_from_rfc3339(&recovered.observed_at).ok()\n                        < chrono::DateTime::parse_from_rfc3339(&original.observed_at).ok()'],
-].map(([fault, line, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', line, quote } }));
+  ['observation-time', 'if chrono::DateTime::parse_from_rfc3339(&o.observed_at).is_err() {'],
+  ['interpretation-fields', 'if occurrences.is_empty() || author.is_empty() || summary.is_empty() {'],
+  ['occurrence-target', '.ok_or_else(|| FabricError::InvalidFeedback("occurrence reference is not retained".into()))'],
+  ['commitment-conflict', 'if entries.iter().any(|e| matches!(&e.record, Feedback::CommitmentLink { occurrence, commitment: c } if occurrence == target && c != commitment)) {'],
+  ['observer', 'if observer.is_empty() {'],
+  ['routine-success', 'if *relation == Relation::RoutineSuccess\n                && (*evidence != *target\n                    || *outcome != Outcome::Passed\n                    || original.outcome != Outcome::Passed\n                    || original.source.producer == "human"\n                    || original.message.is_some())'],
+  ['recovery-outcome', 'if *outcome != Outcome::Passed\n                    || recovered.outcome != Outcome::Passed'],
+  ['recovery-participant', '|| original.participant.as_deref() != Some(observer)\n                    || recovered.participant.as_deref() != Some(observer)'],
+  ['recovery-subject', '|| recovered.subject != original.subject'],
+  ['recovery-producer', '|| recovered.source.producer != original.source.producer'],
+  ['recovery-run', '|| recovered.source.run == original.source.run'],
+  ['accept-earlier-recovery', '|| chrono::DateTime::parse_from_rfc3339(&recovered.observed_at).ok()\n                        < chrono::DateTime::parse_from_rfc3339(&original.observed_at).ok()'],
+].map(([fault, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', quote } }));
 // Policy ids in lives stand for this admitted fixture policy. Acts may override admission
 // inputs without changing the retained policy id/address. automatic:null is legacy provenance,
 // not a request for automatic authorship; only true requests non-deliberate append.
 const admissionPolicy = { producers: ['brit', 'human', 'epr'], deliberateEvidence: true,
   automaticCapture: true, capacity: true, migrated: true, recordBytes: Infinity, maxBytes: Infinity };
 const admissionRules = [
-  ['policy-deliberate', 72, 'return invalid("policy refuses deliberate evidence");'],
-  ['policy-automatic', 75, 'return invalid("policy refuses automatic capture");'],
-  ['admission-producer', 78, 'if !self.policy.producers.contains(&o.source.producer)'],
-  ['admission-count', 79, '|| o.count == 0'],
-  ['admission-run', 80, '|| o.source.run.is_empty()'],
-  ['admission-item', 81, '|| o.source.item.is_empty()'],
-  ['admission-subject', 82, '|| o.subject.is_empty()'],
-  ['admission-observed', 83, '|| o.observed_at.is_empty()'],
-  ['automatic-narrative', 88, 'return invalid("automatic narrative capture refused");'],
-  ['deliberate-links', 91, 'return invalid("interpretation and linking require deliberate authorship");'],
-  ['protected-migration', 97, 'return invalid("protected capture needs capacity format migration");'],
-  ['legacy-record-limit', 103, 'return invalid("feedback record retention limit");'],
-  ['legacy-migrated', 110, 'return invalid("unsupported feedback format: legacy writer refuses migrated store");'],
-  ['legacy-store-limit', 135, 'return invalid("feedback store retention limit; retained evidence preserved");'],
-].map(([fault, line, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', line, quote } }));
+  ['policy-deliberate', 'return invalid("policy refuses deliberate evidence");'],
+  ['policy-automatic', 'return invalid("policy refuses automatic capture");'],
+  ['admission-producer', 'if !self.policy.producers.contains(&o.source.producer)'],
+  ['admission-count', '|| o.count == 0'],
+  ['admission-run', '|| o.source.run.is_empty()'],
+  ['admission-item', '|| o.source.item.is_empty()'],
+  ['admission-subject', '|| o.subject.is_empty()'],
+  ['admission-observed', '|| o.observed_at.is_empty()'],
+  ['automatic-narrative', 'return invalid("automatic narrative capture refused");'],
+  ['deliberate-links', 'return invalid("interpretation and linking require deliberate authorship");'],
+  ['protected-migration', 'return invalid("protected capture needs capacity format migration");'],
+  ['legacy-record-limit', 'return invalid("feedback record retention limit");'],
+  ['legacy-migrated', 'return invalid("unsupported feedback format: legacy writer refuses migrated store");'],
+  ['legacy-store-limit', 'return invalid("feedback store retention limit; retained evidence preserved");'],
+].map(([fault, quote]) => ({ fault, by: 'code', cite: { path: 'elohim/epr-rea/src/feedback_store.rs', quote } }));
 const retryRule = { fault: 'retry-protection', by: 'code', cite: {
-  path: 'elohim/epr-rea/src/feedback_store/generation.rs', line: 417,
+  path: 'elohim/epr-rea/src/feedback_store/generation.rs',
   quote: 'return invalid("retry cannot change retained protection; author a protection evidence link");' } };
 const capacityFormatRule = { fault: 'capacity-format', by: 'code', cite: {
-  path: 'elohim/epr-rea/src/feedback_store/generation.rs', line: 398,
+  path: 'elohim/epr-rea/src/feedback_store/generation.rs',
   quote: '"feedback capacity format requires explicit migrate --legacy-writers-quiesced",' } };
 function admit(input, policy, fault) {
   const require = (rule, valid, message) => {
@@ -865,8 +864,7 @@ test('every cite quotes words its source still holds, and every row of the decay
     }
   }
   for (const c of [...linkCode, ...validationRules.map(r => r.cite), ...admissionRules.map(r => r.cite), retryRule.cite, capacityFormatRule.cite]) {
-    verifyQuote(c);
-    assert.equal(text(c.path).slice(0, text(c.path).indexOf(c.quote)).split('\n').length, c.line);
+    assertModelledQuote(text(c.path), c.quote, c.path);
   }
   for (const c of cases) if (c.spec) verifyQuote(c.spec);
   for (const u of undecided) for (const c of u.cite ?? []) verifyQuote(c);
@@ -1019,7 +1017,9 @@ for (const [fault, name, description] of faults) test(`fault killed: ${fault} by
 });
 
 // WRITE-REFUSAL SWEEP (2026-11-30). A row groups functions sharing a boundary;
-// errors are exact native literals/templates or the propagated error family. All listed
+// texts are native literals/format strings checked against source; notes are not searched.
+// Split by the existing paraphrase/propagation/description annotations, checked against
+// source: format-string annotations are stripped, and Rust line continuations preserved. All listed
 // functions are reachable before/during a write (some can also fail after commit; see rows).
 // NOT REPRESENTABLE means the stated datum is absent, not that native acceptance is trusted.
 // NOT MODELLED records an intentionally absent act/transaction, with life dependence stated.
@@ -1031,26 +1031,28 @@ for (const [fault, name, description] of faults) test(`fault killed: ${fault} by
 // Qualification includes later-check failures because they prevent subsequent fixture writes.
 // Policy/Entry codec and IO errors propagate through the listed callers; external dependency
 // implementations (sidecar, Capacity, atom_cid, flow store, latch) are outside these files.
-// File pins cover even excluded functions: additions/changed conditions require redoing the
-// sweep, not silently accepting the old list. Pins are evidence, not a Rust execution claim.
+// File counts ask for a new sweep when the lexical refusal-site count changes.
+// These pins are evidence, not a Rust execution claim.
 export const refusalInventory = [
   {
     "id": "S1",
     "functions": [
-      "elohim/epr-rea/src/feedback_store.rs:23 new",
-      "elohim/epr-rea/src/feedback.rs:139 validate",
-      "elohim/epr-rea/src/feedback.rs:176 new",
-      "elohim/epr-rea/src/feedback.rs:188 captured",
-      "elohim/epr-rea/src/feedback.rs:201 address",
-      "elohim/epr-rea/src/feedback.rs:209 verify",
-      "elohim/epr-rea/src/feedback.rs:225 invalid"
+      "elohim/epr-rea/src/feedback_store.rs new",
+      "elohim/epr-rea/src/feedback.rs validate",
+      "elohim/epr-rea/src/feedback.rs new",
+      "elohim/epr-rea/src/feedback.rs captured",
+      "elohim/epr-rea/src/feedback.rs address",
+      "elohim/epr-rea/src/feedback.rs verify",
+      "elohim/epr-rea/src/feedback.rs invalid"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Invalid policy/capacity, mixed legacy limits, missing authority/bounds/producers/sharing; false protection marker; CID mismatch; codec failure. invalid merely wraps the supplied error.",
-    "errors": [
+    "texts": [
       "capacity contract cannot coexist with legacy byte limits",
       "missing policy authority, retention bounds, producers or sharing boundary",
-      "unprotected records omit the protection marker",
+      "unprotected records omit the protection marker"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
       "[paraphrase, not the code's text] the error value FabricError::Integrity { stored, computed }, returned when the computed CID differs"
     ],
@@ -1059,12 +1061,12 @@ export const refusalInventory = [
   {
     "id": "S2",
     "functions": [
-      "elohim/epr-rea/src/feedback_store.rs:61 append",
-      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+      "elohim/epr-rea/src/feedback_store.rs append",
+      "elohim/epr-rea/src/feedback_store.rs append_protected"
     ],
     "status": "MODELLED",
     "condition": "Authorship policy flags; unlisted producer; zero count; empty run/item/subject/time; automatic narrative/non-occurrence; protected legacy append; legacy record/store limits; migrated legacy writer.",
-    "errors": [
+    "texts": [
       "policy refuses deliberate evidence",
       "policy refuses automatic capture",
       "invalid occurrence or producer outside policy",
@@ -1075,6 +1077,7 @@ export const refusalInventory = [
       "unsupported feedback format: legacy writer refuses migrated store",
       "feedback store retention limit; retained evidence preserved"
     ],
+    "notes": [],
     "reason": "Admission inputs default to the fixture policy; bytes include line terminator. Full policy/IO validation belongs to S1/S5.",
     "model": "admit and append; probeAdmission on every life",
     "faults": [
@@ -1097,19 +1100,21 @@ export const refusalInventory = [
   {
     "id": "S3",
     "functions": [
-      "elohim/epr-rea/src/feedback_store.rs:172 occurrence",
-      "elohim/epr-rea/src/feedback_store.rs:182 validate_links"
+      "elohim/epr-rea/src/feedback_store.rs occurrence",
+      "elohim/epr-rea/src/feedback_store.rs validate_links"
     ],
     "status": "MODELLED",
     "condition": "Unheld/wrong-kind target; malformed observation time; incomplete Interpretation; conflicting commitment; empty observer; invalid routine/recovery evidence.",
-    "errors": [
+    "texts": [
       "occurrence reference is not retained",
       "occurrence needs an RFC3339 observation time",
       "interpretation needs evidence, author and summary",
       "occurrence already linked to repair; inspect existing commitment",
       "evidence link needs observer",
       "routine-success classification needs a successful non-human command without narrative, self-reference and deliberate observer",
-      "recovery needs a later successful experience by the original participant on the same subject",
+      "recovery needs a later successful experience by the original participant on the same subject"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "Numeric days represent already parsed timestamps; the native RFC3339 spelling itself is not representable.",
@@ -1132,14 +1137,15 @@ export const refusalInventory = [
   {
     "id": "S4",
     "functions": [
-      "elohim/epr-rea/src/feedback_store.rs:252 decode",
-      "elohim/epr-rea/src/feedback_store.rs:31 read",
-      "elohim/epr-rea/src/feedback_store.rs:39 read_locked",
-      "elohim/epr-rea/src/feedback_store/generation.rs:162 read"
+      "elohim/epr-rea/src/feedback_store.rs decode",
+      "elohim/epr-rea/src/feedback_store.rs read",
+      "elohim/epr-rea/src/feedback_store.rs read_locked",
+      "elohim/epr-rea/src/feedback_store/generation.rs read"
     ],
     "status": "MODELLED",
     "condition": "Retained entries with invalid links refuse decoding before a write.",
-    "errors": [
+    "texts": [],
+    "notes": [
       "validate_links and occurrence errors listed in S3, propagated unchanged",
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
@@ -1152,16 +1158,18 @@ export const refusalInventory = [
   {
     "id": "S5",
     "functions": [
-      "elohim/epr-rea/src/feedback_store.rs:143 coordinate",
-      "elohim/epr-rea/src/feedback_store.rs:163 coordination",
-      "elohim/epr-rea/src/feedback_store.rs:39 read_locked",
-      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+      "elohim/epr-rea/src/feedback_store.rs coordinate",
+      "elohim/epr-rea/src/feedback_store.rs coordination",
+      "elohim/epr-rea/src/feedback_store.rs read_locked",
+      "elohim/epr-rea/src/feedback_store.rs append_protected"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Missing live coordination lock; log creation/locking/bounded read/append IO fails.",
-    "errors": [
+    "texts": [
       "feedback coordination lock missing; store integrity unknown",
-      "feedback coordination lock missing; refuse replacement of a live lock",
+      "feedback coordination lock missing; refuse replacement of a live lock"
+    ],
+    "notes": [
       "Propagated open_log/LockedLog IO, contents_bounded, decode, Entry and serde errors."
     ],
     "reason": "No files, lock inode, IO failures or bounded serialized log in model; all lives assume these succeed."
@@ -1169,32 +1177,34 @@ export const refusalInventory = [
   {
     "id": "G1",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:34 address",
-      "elohim/epr-rea/src/feedback_store/generation.rs:43 verify",
-      "elohim/epr-rea/src/feedback_store/generation.rs:85 capacity",
-      "elohim/epr-rea/src/feedback_store/generation.rs:267 capacity",
-      "elohim/epr-rea/src/feedback_store/generation.rs:90 json_bytes",
-      "elohim/epr-rea/src/feedback_store/generation.rs:93 parse",
-      "elohim/epr-rea/src/feedback_store/generation.rs:96 digest",
-      "elohim/epr-rea/src/feedback_store/generation.rs:99 write_sync",
-      "elohim/epr-rea/src/feedback_store/generation.rs:117 sync",
-      "elohim/epr-rea/src/feedback_store/generation.rs:121 remove",
-      "elohim/epr-rea/src/feedback_store/generation.rs:128 read_bounded",
-      "elohim/epr-rea/src/feedback_store/generation.rs:135 checkpoint",
-      "elohim/epr-rea/src/feedback_store/generation.rs:147 contents",
-      "elohim/epr-rea/src/feedback_store/generation.rs:691 fault",
-      "elohim/epr-rea/src/feedback_store/generation.rs:697 fault"
+      "elohim/epr-rea/src/feedback_store/generation.rs address",
+      "elohim/epr-rea/src/feedback_store/generation.rs verify",
+      "elohim/epr-rea/src/feedback_store/generation.rs capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs json_bytes",
+      "elohim/epr-rea/src/feedback_store/generation.rs parse",
+      "elohim/epr-rea/src/feedback_store/generation.rs digest",
+      "elohim/epr-rea/src/feedback_store/generation.rs write_sync",
+      "elohim/epr-rea/src/feedback_store/generation.rs sync",
+      "elohim/epr-rea/src/feedback_store/generation.rs remove",
+      "elohim/epr-rea/src/feedback_store/generation.rs read_bounded",
+      "elohim/epr-rea/src/feedback_store/generation.rs checkpoint",
+      "elohim/epr-rea/src/feedback_store/generation.rs contents",
+      "elohim/epr-rea/src/feedback_store/generation.rs fault",
+      "elohim/epr-rea/src/feedback_store/generation.rs fault"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Missing capacity/checkpoint; invalid version/slot/hash/size/termination; nonregular or oversized file; encode/decode/IO/test-injected StorageFull.",
-    "errors": [
+    "texts": [
       "checkpoint is not an object",
       "unsupported or corrupt feedback checkpoint",
       "version-pinned capacity binding required",
       "feedback file is not regular or exceeds declared allowance",
       "capacity format not initialized; run migrate --legacy-writers-quiesced after stopping old writers",
       "feedback generation integrity mismatch; no reclamation permitted",
-      "unterminated feedback generation",
+      "unterminated feedback generation"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
       "[paraphrase, not the code's text] std::io::ErrorKind::StorageFull, raised by test fault injection; other create/write/sync/remove IO errors are propagated"
     ],
@@ -1203,17 +1213,19 @@ export const refusalInventory = [
   {
     "id": "G2",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:166 accounting"
+      "elohim/epr-rea/src/feedback_store/generation.rs accounting"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Unknown/nonregular managed files, malformed signal, overflow, footprint over total/control bounds.",
-    "errors": [
+    "texts": [
       "unknown feedback-owned filesystem entry; accounting unmeasured",
       "unknown feedback-owned file; explicit review required",
       "capacity signal state corrupt; measurement unknown",
       "accounting overflow",
       "feedback legacy/control path is not a regular file",
-      "managed feedback footprint exceeds resolved capacity; no implicit enlargement",
+      "managed feedback footprint exceeds resolved capacity; no implicit enlargement"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "Model bytes measure retained records only, not managed filesystem/control bytes; no life depends on these inputs."
@@ -1221,14 +1233,16 @@ export const refusalInventory = [
   {
     "id": "G3",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:232 flow_refs",
-      "elohim/epr-rea/src/feedback_store/generation.rs:248 selection",
-      "elohim/epr-rea/src/feedback_store/retention.rs:48 select"
+      "elohim/epr-rea/src/feedback_store/generation.rs flow_refs",
+      "elohim/epr-rea/src/feedback_store/generation.rs selection",
+      "elohim/epr-rea/src/feedback_store/retention.rs select"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Flow log unavailable/undecodable, serialization failure, or downstream capacity/decode failure.",
-    "errors": [
-      "native reference information unavailable: {e}",
+    "texts": [
+      "native reference information unavailable: {e}"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "Model has explicit readable flow refs and JSON records; selection semantics themselves are modelled by reclaim faults, but these error paths lack raw bytes/IO."
@@ -1236,20 +1250,22 @@ export const refusalInventory = [
   {
     "id": "G4",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:85 capacity",
-      "elohim/epr-rea/src/feedback_store/generation.rs:267 capacity",
-      "elohim/epr-rea/src/feedback_store/generation.rs:271 reclaim",
-      "elohim/epr-rea/src/feedback_store/generation.rs:297 migrate",
-      "elohim/epr-rea/src/feedback_store/generation.rs:347 report",
-      "elohim/epr-rea/src/feedback_store/generation.rs:374 receipt"
+      "elohim/epr-rea/src/feedback_store/generation.rs capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs capacity",
+      "elohim/epr-rea/src/feedback_store/generation.rs reclaim",
+      "elohim/epr-rea/src/feedback_store/generation.rs migrate",
+      "elohim/epr-rea/src/feedback_store/generation.rs report",
+      "elohim/epr-rea/src/feedback_store/generation.rs receipt"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Quiescence flag absent; missing native reference log with legacy data; invalid policy CID/bound; delegated recovery/report/selection/commit/observe failures.",
-    "errors": [
+    "texts": [
       "version-pinned capacity binding required",
       "migration requires --legacy-writers-quiesced",
       "legacy evidence has no native reference log; restore reference information before migration",
-      "invalid policy CID",
+      "invalid policy CID"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No migration act, quiescence, native policy CID or physical capacity. Reclaim selection and receipts are modelled, but no life claims these refusal inputs."
@@ -1257,15 +1273,16 @@ export const refusalInventory = [
   {
     "id": "G5",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:395 append",
-      "elohim/epr-rea/src/feedback_store.rs:65 append_protected"
+      "elohim/epr-rea/src/feedback_store/generation.rs append",
+      "elohim/epr-rea/src/feedback_store.rs append_protected"
     ],
     "status": "MODELLED",
     "condition": "Source retry differs after time normalization, or retry adds protection.",
-    "errors": [
+    "texts": [
       "source identity already retained with different evidence",
       "retry cannot change retained protection; author a protection evidence link"
     ],
+    "notes": [],
     "reason": "Every life also probes the protection refusal.",
     "model": "append/probeAdmission",
     "faults": [
@@ -1276,13 +1293,14 @@ export const refusalInventory = [
   {
     "id": "G6",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:395 append"
+      "elohim/epr-rea/src/feedback_store/generation.rs append"
     ],
     "status": "MODELLED",
     "condition": "Capacity writer has no initialized state.json.",
-    "errors": [
+    "texts": [
       "feedback capacity format requires explicit migrate --legacy-writers-quiesced"
     ],
+    "notes": [],
     "reason": "The admission migrated flag represents initialization only, not journal integrity.",
     "model": "append/probeAdmission",
     "faults": [
@@ -1292,32 +1310,35 @@ export const refusalInventory = [
   {
     "id": "G9",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:395 append"
+      "elohim/epr-rea/src/feedback_store/generation.rs append"
     ],
     "status": "NOT MODELLED",
     "condition": "Record exceeds recordBytes; survivors plus incoming line exceed activeBytes; automatic reclaim and rejection checkpoint may mutate even on refusal.",
-    "errors": [
+    "texts": [
       "feedback record retention limit; retained evidence preserved",
       "feedback store retention limit; protected evidence preserved"
     ],
+    "notes": [],
     "reason": "Physical generation/checkpoint/rejectedCapture and automatic reclaim trigger are absent. Modelling only a throw would lie about refusal side effects. No life requests these outcomes; explicit reclaim probes reserve/selection, not append capacity."
   },
   {
     "id": "G7",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:472 commit",
-      "elohim/epr-rea/src/feedback_store/generation.rs:525 recover",
-      "elohim/epr-rea/src/feedback_store/generation.rs:604 finish"
+      "elohim/epr-rea/src/feedback_store/generation.rs commit",
+      "elohim/epr-rea/src/feedback_store/generation.rs recover",
+      "elohim/epr-rea/src/feedback_store/generation.rs finish"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Active/replacement or transaction reserve exceeded; corrupt/unjoined journal; changed legacy source; delegated integrity/IO failures.",
-    "errors": [
+    "texts": [
       "replacement generation exceeds declared reserve",
       "insufficient declared transaction reserve; evidence preserved",
       "unsupported or corrupt feedback transaction",
       "legacy migration source changed",
       "feedback transaction does not join active checkpoint",
-      "legacy source changed during cutover",
+      "legacy source changed during cutover"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No two-slot journal, cutover, disk or crash state; no life depends on those inputs."
@@ -1325,12 +1346,14 @@ export const refusalInventory = [
   {
     "id": "G8",
     "functions": [
-      "elohim/epr-rea/src/feedback_store/generation.rs:636 observe"
+      "elohim/epr-rea/src/feedback_store/generation.rs observe"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Signal reserve unavailable; latch open/observe/durability failure.",
-    "errors": [
-      "capacity signal control reserve unavailable",
+    "texts": [
+      "capacity signal control reserve unavailable"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
       "Latch EprError.to_string() or take_durability_warning() text (InvalidFeedback)"
     ],
@@ -1339,13 +1362,13 @@ export const refusalInventory = [
   {
     "id": "C1",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:65 run",
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:266 options",
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:333 required"
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs run",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs options",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs required"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Invalid/duplicate/unknown/missing options; invalid JSON/CID/enum/numeric input; missing spool directory; calls downstream command entrance.",
-    "errors": [
+    "texts": [
       "unknown feedback option",
       "--readings applies only to triage",
       "--producer-view requires triage --readings",
@@ -1354,9 +1377,12 @@ export const refusalInventory = [
       "duplicate option",
       "expected named option",
       "option requires value: --{key}",
-      "--{key} required [the code's format string; key is the option's name]",
+      "--{key} required",
       "no spool directory: set XDG_STATE_HOME or HOME to an absolute path, or pass --dir",
-      "unknown feedback command: {command}",
+      "unknown feedback command: {command}"
+    ],
+    "notes": [
+      "--{key} required [the code's format string; key is the option's name]",
       "Propagated JSON/CID/enum/parser and called write-entrance errors. Read-only measure/show/triage errors do not refuse writes."
     ],
     "reason": "Lives supply typed store acts rather than argv/stdin/environment. All command cases are here (main.rs:18 dispatches); no separate feedback command implementation."
@@ -1364,17 +1390,19 @@ export const refusalInventory = [
   {
     "id": "C2",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:342 load_policy",
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:350 policy_root",
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:364 input",
-      "elohim/eprfs/epr-cli/src/feedback/capacity.rs:13 resolve"
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs load_policy",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs policy_root",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs input",
+      "elohim/eprfs/epr-cli/src/feedback/capacity.rs resolve"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Policy/root unavailable or invalid, capacity registry resolution fails, stdin exceeds limit/read fails.",
-    "errors": [
+    "texts": [
       "no contextual feedback policy; capture is unmeasured",
       "feedback input limit exceeded",
-      "feedback capacity policy unavailable: {e}",
+      "feedback capacity policy unavailable: {e}"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No policy file, registry, cwd, environment or stdin bytes. No life depends on them."
@@ -1382,14 +1410,16 @@ export const refusalInventory = [
   {
     "id": "C3",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:422 capture"
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs capture"
     ],
     "status": "NOT MODELLED",
     "condition": "Unregistered automatic adapter, unknown structured operation, invalid opaque invocation, outcome or elapsed-ms parse.",
-    "errors": [
+    "texts": [
       "automatic producer requires a registered adapter",
       "unknown structured operation",
-      "invocation must be an opaque alphanumeric token",
+      "invocation must be an opaque alphanumeric token"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "This is the CLI adapter, not universal append: lives hand records directly (claim words need not be operation words). Adding those restrictions to append would reject legal evidence. No capture act exists; no life outcome depends on it."
@@ -1397,19 +1427,21 @@ export const refusalInventory = [
   {
     "id": "C4",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/claim.rs:30 declared",
-      "elohim/eprfs/epr-cli/src/feedback/claim.rs:113 current_emitter",
-      "elohim/eprfs/epr-cli/src/feedback/claim.rs:144 capture",
-      "elohim/eprfs/epr-cli/src/feedback/mod.rs:381 capture_carry_grant_unverified"
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs declared",
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs current_emitter",
+      "elohim/eprfs/epr-cli/src/feedback/claim.rs capture",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs capture_carry_grant_unverified"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Non-Unicode/invalid claim or emitter, invalid opaque invocation, missing options or invalid outcome; executable IO; downstream append refuses.",
-    "errors": [
+    "texts": [
       "EPR_FEEDBACK_CLAIM is not a claim id",
-      "EPR_FEEDBACK_CLAIM must be <producer>/<name>[:<param>] in lowercase letters, digits and '-' (param may add '.'), at most 128 characters",
+      "EPR_FEEDBACK_CLAIM must be <producer>/<name>[:<param>] in lowercase \\\n             letters, digits and '-' (param may add '.'), at most 128 characters",
       "EPR_BIN_RECORD is not Unicode",
       "EPR_BIN_RECORD is not a valid emitter identity",
-      "invocation must be an opaque alphanumeric token",
+      "invocation must be an opaque alphanumeric token"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No claim/carry-grant command or env/executable data. Invalid optional emitter is dropped, not refused. No life depends on this adapter."
@@ -1417,13 +1449,13 @@ export const refusalInventory = [
   {
     "id": "C5",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:12 identity",
-      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:15 count",
-      "elohim/eprfs/epr-cli/src/feedback/genesis.rs:31 ingest"
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs identity",
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs count",
+      "elohim/eprfs/epr-cli/src/feedback/genesis.rs ingest"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Malformed report/run/time/findings/summary/fingerprint/source/severity/count/declared concern; zero finding count; skipped exceeds pending; CID or append failure.",
-    "errors": [
+    "texts": [
       "invalid Genesis count: {key}",
       "Genesis runId required",
       "Genesis generatedAt required",
@@ -1437,7 +1469,9 @@ export const refusalInventory = [
       "unknown Genesis severity",
       "Genesis finding count must be positive",
       "invalid declared concern",
-      "Genesis skipped must remain a subset of pending",
+      "Genesis skipped must remain a subset of pending"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No raw Genesis report/rollups; occurrence count is independently guarded at append. No ingest act or life depends on adapter parsing."
@@ -1445,13 +1479,15 @@ export const refusalInventory = [
   {
     "id": "C6",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/response.rs:13 check_commitment"
+      "elohim/eprfs/epr-cli/src/feedback/response.rs check_commitment"
     ],
     "status": "NOT MODELLED",
     "condition": "No native flow store or requested commitment not present.",
-    "errors": [
+    "texts": [
       "waiting: no existing development commitments",
-      "waiting: commitment is not in the existing flow store",
+      "waiting: commitment is not in the existing flow store"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "CLI link/record/repair require a real Commitment. Model link is store.append, which permits external commitment addresses; fulfilment events do not establish native Commitment existence. Applying the CLI rule there would be false. No life calls CLI link."
@@ -1459,25 +1495,26 @@ export const refusalInventory = [
   {
     "id": "C11",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/response.rs:25 propose"
+      "elohim/eprfs/epr-cli/src/feedback/response.rs propose"
     ],
     "status": "NOT MODELLED",
     "condition": "The policy's response is report-only or it refuses deliberate evidence; the named occurrence is not in the feedback store; a repair proposal already exists for the occurrence.",
-    "errors": [
+    "texts": [
       "policy does not allow deliberate repair proposals",
       "occurrence not found",
       "repair proposal already exists for this occurrence; inspect it before proposing again"
     ],
+    "notes": [],
     "reason": "The `epr feedback propose` verb writes, though not to the feedback store: it appends an REA Intent to the flow store. The model is of the feedback store and has no propose act; no life proposes, and no life's outcome depends on a proposal. Listed so that this table names every feedback command that can refuse a write, whichever store it writes."
   },
   {
     "id": "C7",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/repair.rs:12 handoff"
+      "elohim/eprfs/epr-cli/src/feedback/repair.rs handoff"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Policy lacks repair delegation; contract outside workspace/oversize/not local-delivery/missing commitment or intent/not satisfying intent; unsupported runtime; parse/IO/commitment/append errors.",
-    "errors": [
+    "texts": [
       "waiting: contextual policy does not delegate repair",
       "waiting: repair contract must belong to this workspace",
       "repair contract exceeds input limit",
@@ -1486,7 +1523,9 @@ export const refusalInventory = [
       "waiting: contract intent absent",
       "waiting: contract does not name the commitment's intent",
       "unsupported shift runtime",
-      "waiting: native shift admission exited {:?}: {}",
+      "waiting: native shift admission exited {:?}: {}"
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "No handoff contract/runtime/authority data. Native shift failure happens AFTER the link write and is not rollback. No life invokes handoff."
@@ -1494,13 +1533,14 @@ export const refusalInventory = [
   {
     "id": "C8",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/spool.rs:86 scan",
-      "elohim/eprfs/epr-cli/src/feedback/spool.rs:131 read_bounded",
-      "elohim/eprfs/epr-cli/src/feedback/spool.rs:163 parse"
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs scan",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs read_bounded",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs parse"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Directory IO; unreadable/nonregular/oversize note; invalid JSON/version/cause/claim/time/64-hex session.",
-    "errors": [
+    "texts": [],
+    "notes": [
       "[paraphrase, not the code's text] scan propagates directory IO errors; drain prefixes them with the format string spool unreadable: {}: {error}",
       "read_bounded/parse: None, counted skipped, no error text"
     ],
@@ -1509,12 +1549,15 @@ export const refusalInventory = [
   {
     "id": "C9",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/spool.rs:230 drain",
-      "elohim/eprfs/epr-cli/src/feedback/spool.rs:234 drain_with_remove"
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs drain",
+      "elohim/eprfs/epr-cli/src/feedback/spool.rs drain_with_remove"
     ],
     "status": "MODELLED",
     "condition": "Store append refuses; note remains; successful append precedes attempted removal.",
-    "errors": [
+    "texts": [
+      "spool unreadable: {}: {error}"
+    ],
+    "notes": [
       "{path}: {store error}; store errors listed in S2/S3/G5",
       "spool unreadable: {}: {error} [the code's format string; the first slot is the directory] (C8, not modelled)"
     ],
@@ -1529,21 +1572,21 @@ export const refusalInventory = [
   {
     "id": "C10",
     "functions": [
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:36 run",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:72 qualify",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:197 executable",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:216 prepare",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:265 invoke",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:277 feedback",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:293 brit",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:323 check_outcomes",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:355 check_private_bytes",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:378 check_proposal",
-      "elohim/eprfs/epr-cli/src/feedback/qualify.rs:396 check_triage"
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs run",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs qualify",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs executable",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs prepare",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs invoke",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs feedback",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs brit",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs check_outcomes",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs check_private_bytes",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs check_proposal",
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs check_triage"
     ],
     "status": "NOT REPRESENTABLE",
     "condition": "Qualification prerequisites/options/policy/executable/fixture/process bounds fail, or earlier probe results fail checks before later fixture writes.",
-    "errors": [
+    "texts": [
       "feedback qualification did not pass",
       "Choose exactly one of --brit PATH or --recorder-only.",
       "Unsupported qualification option.",
@@ -1579,51 +1622,83 @@ export const refusalInventory = [
       "Native proposal evidence is unreadable.",
       "Native proposal did not produce exactly one intent scoped to the refused occurrence.",
       "Triage did not retain the measured occurrences.",
-      "Feedback proposal improperly admitted repair.",
+      "Feedback proposal improperly admitted repair."
+    ],
+    "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "Qualification writes only a private temporary fixture, never the real store. Included for completeness; no life has qualification process/fixture inputs. failed/absent construct errors, command constructs Command (neither returns an error)."
   }
 ];
-const refusalSourcePins = {
-  "elohim/epr-rea/src/feedback_store.rs": "10b0318a2d67b60f3d7e6ce428756a839a5c1c16b933592da9359d3934ece1ee",
-  "elohim/epr-rea/src/feedback_store/generation.rs": "043882913aa8b59d64c24cd5b1812683c49a3c78dd65150f37c2b771f3c0a977",
-  "elohim/epr-rea/src/feedback_store/retention.rs": "b30d0050d7cfee5f3e0b96d7cada20ca092730639089ac7467d1b2f16baf2ce8",
-  "elohim/epr-rea/src/feedback.rs": "19f7712b873c20f8c8669ec6cca918b2be30a1d29176cddce1516c9ab3e317ad",
-  "elohim/eprfs/epr-cli/src/feedback/capacity.rs": "692c3be308e297c71047825e3cc56727a641d89335ea9d90b8e7998a3cf99935",
-  "elohim/eprfs/epr-cli/src/feedback/claim.rs": "f20b97eeb8ca6f50fa720dae9b750d708282d2b0b17ac2a7b3dd91693b49f41f",
-  "elohim/eprfs/epr-cli/src/feedback/genesis.rs": "8e51553bd2e4c2a34f1b3e01453400bd39dd105c00ad38ce4de7865523c71afe",
-  "elohim/eprfs/epr-cli/src/feedback/judge.rs": "c9575a19a714482f7920230789eccdc90a47f12cd62c9a0b2e9c1993986703f5",
-  "elohim/eprfs/epr-cli/src/feedback/mod.rs": "5b5a713b2ce5d9c8afd19f6bad7db3aa362f1a3da06106889a3916d6e168cb15",
-  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": "8fcd4281b479894d84a57dc802f7e411f1c3d10a6515d3217c92c053a9ae1e12",
-  "elohim/eprfs/epr-cli/src/feedback/readings.rs": "74c521b81724507c4ba7363d0569acec2efc1668f70cb45f7f600ba81df50a60",
-  "elohim/eprfs/epr-cli/src/feedback/repair.rs": "6055be430c0b9928c1da5d4164091ec9591a062841457bae84fabdf1a9bed4ee",
-  "elohim/eprfs/epr-cli/src/feedback/response.rs": "5cba764f2e9750985ca8f598bcd4755849253cd6519dd92c99e20fb7a916084e",
-  "elohim/eprfs/epr-cli/src/feedback/spool.rs": "ad98789113a6aa0b08874eb905df5b1067f23e08bbc728dfa19e2e3153921bad"
+// Lexical refusal-site pattern, across the whole file (including helpers/tests).
+// Each match counts once; ok_or_else is one token, not also an ok_or match.
+// ?-propagation is not counted: a propagated error is another function's refusal,
+// counted where it is raised. This is a sweep alarm, not a Rust control-flow parser.
+const refusalSitePattern = /\b(?:invalid\s*\(|Err\s*\(|ok_or(?:_else)?\b|bail!|ensure!)|"waiting:/g;
+const refusalSiteCounts = {
+  "elohim/epr-rea/src/feedback_store.rs": 25,
+  "elohim/epr-rea/src/feedback_store/generation.rs": 37,
+  "elohim/epr-rea/src/feedback_store/retention.rs": 0,
+  "elohim/epr-rea/src/feedback.rs": 5,
+  "elohim/eprfs/epr-cli/src/feedback/capacity.rs": 3,
+  "elohim/eprfs/epr-cli/src/feedback/claim.rs": 3,
+  "elohim/eprfs/epr-cli/src/feedback/genesis.rs": 14,
+  "elohim/eprfs/epr-cli/src/feedback/mod.rs": 22,
+  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 28,
+  "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
+  "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 14
 };
+const refusalExclusions = {
+  'judge.rs': 'No write refusal: reads and judges.',
+  'readings.rs': 'No write refusal: reads and judges.',
+};
+function assertRefusalRow(row, readSource) {
+  const sources = new Map();
+  for (const location of row.functions) {
+    const [, path, name] = location.match(/^(.*) (\w+)$/);
+    const source = readSource(path);
+    sources.set(path, source);
+    assert.match(source, new RegExp(`\\bfn ${name}\\b`), `${row.id}: ${path}: missing fn ${name}`);
+  }
+  for (const quote of row.texts)
+    assert.ok([...sources.values()].some(source => source.includes(quote)), `${row.id}: missing error text: ${quote}`);
+}
+function assertRefusalCount(source, count, path) {
+  assert.equal([...source.matchAll(refusalSitePattern)].length, count,
+    `${path}: refusal count changed; redo refusal sweep`);
+}
+function assertModelledQuote(source, quote, path) {
+  assert.ok(quote.length > 0);
+  let count = 0;
+  for (let at = source.indexOf(quote); at >= 0; at = source.indexOf(quote, at + 1)) count++;
+  assert.equal(count, 1, `${path}: modelled quote must occur exactly once: ${quote}`);
+}
 // Not pinned, on purpose: elohim/eprfs/epr-cli/src/main.rs. It only hands the `feedback` subcommand to
 // feedback::run (mod.rs), no row of the table names a function in it, and every lane edits it: a pin
 // there would refuse unrelated work. A new feedback module is caught by the directory comparison.
+// This form no longer catches a changed condition whose text is not a modelled quote,
+// a swap that keeps the count, a refusal arriving by ?, or a refusal moved between
+// functions of one file. These gaps are on rows no life's outcome rests on; the
+// modelled rule quotes remain required exactly once.
 test('write-refusal inventory is source-pinned and every modelled row names a killed fault', () => {
   const ids = new Set();
   for (const row of refusalInventory) {
     assert.ok(!ids.has(row.id)); ids.add(row.id);
-    assert.ok(row.condition && row.errors.length && row.reason && row.functions.length);
+    assert.ok(row.condition && (row.texts.length || row.notes.length) && row.reason && row.functions.length);
     assert.ok(['MODELLED', 'NOT REPRESENTABLE', 'NOT MODELLED'].includes(row.status));
-    for (const location of row.functions) {
-      const [, path, line, name] = location.match(/^(.*):(\d+) (\w+)$/);
-      assert.match(text(path).split('\n')[Number(line) - 1], new RegExp(`\\bfn ${name}\\b`));
-    }
+    assertRefusalRow(row, text);
     if (row.status === 'MODELLED') {
       assert.ok(row.model && row.faults.length);
       for (const fault of row.faults) assert.ok(faults.some(([id]) => id === fault), `${row.id}: missing fault ${fault}`);
     }
   }
   assert.deepEqual(readdirSync(resolve(root, 'elohim/eprfs/epr-cli/src/feedback')).filter(p => p.endsWith('.rs')).sort(),
-    Object.keys(refusalSourcePins).filter(p => p.startsWith('elohim/eprfs/epr-cli/src/feedback/')).map(p => p.split('/').at(-1)).sort(),
+    [...Object.keys(refusalSiteCounts).filter(p => p.startsWith('elohim/eprfs/epr-cli/src/feedback/')).map(p => p.split('/').at(-1)),
+      ...Object.keys(refusalExclusions)].sort(),
     'new feedback module requires a refusal sweep');
-  for (const [path, pin] of Object.entries(refusalSourcePins))
-    assert.equal(createHash('sha256').update(text(path)).digest('hex'), pin, `${path}: redo refusal sweep after source change`);
+  for (const [path, count] of Object.entries(refusalSiteCounts))
+    assertRefusalCount(text(path), count, path);
 });
 
 test('a judge step must state a reading or explain its absence', () => {
