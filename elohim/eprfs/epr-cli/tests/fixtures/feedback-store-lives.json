@@ -1474,6 +1474,2067 @@
           }
         }
       ]
+    },
+    {
+      "name": "oversized-retry",
+      "reclaimDay": 20,
+      "drivenSteps": 5,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "seed",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "oversized",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 10001
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback record retention limit; retained evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "oversized",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 10001
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback record retention limit; retained evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 2,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 2,
+            "receiptFields": []
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 16000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "automatic-reclaim-fits",
+      "reclaimDay": 20,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "old",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "protected",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              2,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  2
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              2,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  2
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 10000,
+        "recordBytes": 10000,
+        "triggerPercent": 90,
+        "resetPercent": 80,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "reclaim-then-refuse",
+      "reclaimDay": 20,
+      "drivenSteps": 6,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "protected",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 8000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "eligible",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 3000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 11000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 2,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 6,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 2,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "refusal-then-smaller-success",
+      "reclaimDay": 20,
+      "drivenSteps": 5,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "protected",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 8000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "large",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "small",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "incoming-reference-survives",
+      "reclaimDay": 20,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "target",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "other",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "target": {
+                    "ordinal": 1
+                  }
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 9000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 9000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "exact-fit-held-retry",
+      "reclaimDay": 20,
+      "drivenSteps": 6,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "exact",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 12000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "exact",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 12000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": false
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "exact",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 2,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 12000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: source identity already retained with different evidence",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "fresh",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 6,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 12000,
+            "rejectedCapture": 1,
+            "receiptFields": []
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 12000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "near-bound-success-reclaims",
+      "reclaimDay": 20,
+      "drivenSteps": 4,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "old",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 4000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "protected",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": true,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 4000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              2,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  2
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              2,
+              3
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 8000,
+                "afterBytes": 4000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  2
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 16000,
+        "recordBytes": 10000,
+        "triggerPercent": 50,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
+    },
+    {
+      "name": "reset-target-leaves-eligible",
+      "reclaimDay": 20,
+      "drivenSteps": 5,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "newest",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 2,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 3000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 3000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "oldest",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 3000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 6000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "middle",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 1,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 3000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 9000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 20,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 2000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 4,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              3,
+              4
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 9000,
+                "afterBytes": 6000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2,
+                  3
+                ],
+                "after": [
+                  1,
+                  3
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1,
+              3,
+              4
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": [
+              {
+                "beforeBytes": 9000,
+                "afterBytes": 6000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2,
+                  3
+                ],
+                "after": [
+                  1,
+                  3
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 16000,
+        "recordBytes": 10000,
+        "triggerPercent": 55,
+        "resetPercent": 50,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes"
     }
   ],
   "partlyDriven": [
@@ -3372,6 +5433,339 @@
         "step": 4,
         "reason": "The first designer step is outside the code-fixed prefix."
       }
+    },
+    {
+      "name": "refused-after-reclaim-then-retried",
+      "reclaimDay": 20,
+      "drivenSteps": 6,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "young",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 18,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 8000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 8000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "eligible",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 3000
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 0,
+            "receipts": 0,
+            "retainedBytes": 11000,
+            "rejectedCapture": 0,
+            "receiptFields": []
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 4,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 1,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 5,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "capacity-fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "incoming",
+                  "item": "capacity"
+                },
+                "participant": "alice",
+                "subject": "capacity",
+                "outcome": "passed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": null,
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false,
+              "bytes": 5000
+            }
+          },
+          "expected": {
+            "returned": null,
+            "refusal": "invalid feedback: feedback store retention limit; protected evidence preserved",
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 2,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "step": 6,
+          "act": {
+            "type": "read"
+          },
+          "expected": {
+            "returned": null,
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 1,
+            "retainedBytes": 8000,
+            "rejectedCapture": 2,
+            "receiptFields": [
+              {
+                "beforeBytes": 11000,
+                "afterBytes": 8000,
+                "removedRecords": 1,
+                "before": [
+                  1,
+                  2
+                ],
+                "after": [
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
+      "sizing": "pad-detail-to-exact-entry-line-bytes",
+      "notDriven": {
+        "step": 7,
+        "reason": "Step 7 needs day 30 after day 20; the public store uses Utc::now and has no clock injection."
+      }
     }
   ],
   "notDriven": [
@@ -3728,83 +6122,21 @@
       }
     },
     {
-      "name": "oversized-retry",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "automatic-reclaim-fits",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "reclaim-then-refuse",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "refusal-then-smaller-success",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "incoming-reference-survives",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "exact-fit-held-retry",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
       "name": "capacity-spool-refusal",
+      "capacity": {
+        "policyCid": "capacity-policy",
+        "activeBytes": 12000,
+        "recordBytes": 10000,
+        "triggerPercent": 100,
+        "resetPercent": 0,
+        "routineDays": 7,
+        "resolvedDays": 30,
+        "recentReceipts": 1
+      },
       "drivenSteps": 0,
       "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Also requires native spool parsing/removal adapter. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "refused-after-reclaim-then-retried",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Also requires controlled ageing between attempts. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "near-bound-success-reclaims",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
-      }
-    },
-    {
-      "name": "reset-target-leaves-eligible",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+        "step": 2,
+        "reason": "Drain requires a native spool parsing/removal adapter; this leg does not drive drain."
       }
     }
   ]

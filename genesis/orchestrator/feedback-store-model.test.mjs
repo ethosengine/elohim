@@ -1435,7 +1435,7 @@ export const refusalInventory = [
     ],
     "notes": [],
     "reason": "Completed capacity commands return symbolic checkpoint state, including committed refusal effects; selection is current-code, never prospective fulfilment.",
-    "model": "capacityAppend/expectedAct/capacity lives",
+    "model": "driven on the real store for 8 of 10 lives; modelled from the code for the rest: capacity-spool-refusal (no drain adapter); refused-after-reclaim-then-retried (steps 1–6 driven; step 7 requires advancing the native clock)",
     "faults": capacityFaults.map(([id]) => id)
   },
   {
@@ -1903,12 +1903,9 @@ export function projectStoreLives() {
   };
   for (const life of lives) {
     let s = start(life), stop;
-    if (life.capacity) {
-      fixture.notDriven.push({ name: life.name, drivenSteps: 0, notDriven: { step: 1,
-        reason: 'Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. ' +
-          (life.name === 'capacity-spool-refusal' ? 'Also requires native spool parsing/removal adapter. ' : '') +
-          (life.name === 'refused-after-reclaim-then-retried' ? 'Also requires controlled ageing between attempts. ' : '') +
-          'Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes.' } });
+    if (life.name === 'capacity-spool-refusal') {
+      fixture.notDriven.push({ name: life.name, capacity: copy(life.capacity), drivenSteps: 0,
+        notDriven: { step: 2, reason: 'Drain requires a native spool parsing/removal adapter; this leg does not drive drain.' } });
       continue;
     }
     const clocks = [...new Set(life.steps.filter(s => s.act.type === 'reclaim').map(s => s.act.at))];
@@ -1917,7 +1914,7 @@ export function projectStoreLives() {
         notDriven: { step: 1, reason: `Different reclaim clocks (${clocks.join(', ')}); the real clock cannot move between them.` } });
       continue;
     }
-    const reclaimDay = clocks[0] ?? 0;
+    const reclaimDay = life.capacity ? life.steps[0].act.at : (clocks[0] ?? 0);
     const ordinals = new Map(), steps = [];
     const ref = value => ordinals.has(value) ? { ordinal: ordinals.get(value) } : { external: value };
     const record = r => {
@@ -1926,18 +1923,28 @@ export function projectStoreLives() {
       if ('duration_ms' in out) { out.durationMs = out.duration_ms; delete out.duration_ms; }
       for (const key of ['occurrence', 'evidence', 'commitment']) if (key in out) out[key] = ref(out[key]);
       if (out.occurrences) out.occurrences = out.occurrences.map(ref);
+      const detailRefs = v => typeof v === 'string' && ordinals.has(v) ? ref(v)
+        : Array.isArray(v) ? v.map(detailRefs)
+          : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, detailRefs(x)])) : v;
+      if (life.capacity) out.detail = detailRefs(out.detail);
       out.kind = { 'evidence-link': 'evidenceLink', 'commitment-link': 'commitmentLink' }[out.kind] ?? out.kind;
       return out;
     };
     for (const [i, step] of life.steps.entries()) {
       const a = step.act, e = a.entry, r = e?.record;
       let reason;
-      if (step.by !== 'code') reason = `The first ${step.by} step is outside the code-fixed prefix.`;
+      if (life.capacity && a.at !== reclaimDay) reason = `Step ${i + 1} needs day ${a.at} after day ${reclaimDay}; the public store uses Utc::now and has no clock injection.`;
+      else if (step.by !== 'code') reason = `The first ${step.by} step is outside the code-fixed prefix.`;
       else if (a.type === 'drain') reason = 'The model supplies an admitted record and a removal switch, but native drain parses a 64-hex session note and owns file removal.';
       else if (e?.automatic && r.message != null) reason = 'Native append refuses automatic narrative capture before the admitted-record model runs.';
       else if (e) {
         const actualRefs = ['occurrence', 'evidence', 'commitment'].filter(k => k in r).map(k => r[k]);
         actualRefs.push(...(r.occurrences ?? []));
+        if (life.capacity) {
+          const collect = v => { if (typeof v === 'string' && ordinals.has(v)) actualRefs.push(v);
+            else if (v && typeof v === 'object') Object.values(v).forEach(collect); };
+          collect(r.detail);
+        }
         if (canonical([...new Set(actualRefs)].sort()) !== canonical([...new Set(e.refs ?? [])].sort()))
           reason = 'Explicit model refs differ from the addresses present in the serialized native record.';
       }
@@ -1974,15 +1981,24 @@ export function projectStoreLives() {
         returned = { ordinal: ordinals.get(result), new: isNew };
       }
       const act = e ? { type: a.type === 'append-current-store' ? 'append' : a.type, entry: { policy: { ...copy(fixture.policy), id: e.policy },
-        record: record(r), automatic: e.automatic, protected: !!e.protected } }
+        record: record(r), automatic: e.automatic, protected: !!e.protected,
+        ...(life.capacity ? { bytes: e.bytes } : {}) } }
         : a.type === 'reclaim' ? copy(a) : { type: a.type };
       const ordinal = address => { assert.ok(ordinals.has(address), life.name); return ordinals.get(address); };
       steps.push({ step: i + 1, act, expected: { returned,
         refusal: step.error ? `invalid feedback: ${step.error}` : null,
         held: s.records.map(e => ordinal(e.address)), links: s.links.length, receipts: s.receipts.length,
+        ...(life.capacity ? { retainedBytes: step.checkpoint.bytes,
+          rejectedCapture: Number(step.checkpoint.rejectedCapture),
+          receiptFields: step.checkpoint.receipts.map(receipt => ({
+            beforeBytes: receipt.beforeBytes, afterBytes: receipt.afterBytes, removedRecords: receipt.removedRecords,
+            before: JSON.parse(receipt.beforeDigest.slice('address:'.length)).map(ordinal),
+            after: JSON.parse(receipt.afterDigest.slice('address:'.length)).map(ordinal),
+          })) } : {}),
         ...(a.type === 'reclaim' ? { selected: before.filter(id => !s.records.some(e => e.address === id)).map(ordinal) } : {}) } });
     }
-    const row = { name: life.name, reclaimDay, drivenSteps: steps.length, steps };
+    const row = { name: life.name, reclaimDay, drivenSteps: steps.length, steps,
+      ...(life.capacity ? { capacity: copy(life.capacity), sizing: 'pad-detail-to-exact-entry-line-bytes' } : {}) };
     if (!stop) fixture.driven.push(row);
     else if (steps.some(s => s.act.type !== 'append' || s.expected.refusal || s.expected.returned?.new === false)) fixture.partlyDriven.push({ ...row, notDriven: stop });
     else fixture.notDriven.push({ name: life.name, drivenSteps: 0, notDriven: { ...stop, reason: `${stop.reason} Omitted prefix contains only plain first-time appends (or is empty).` } });
@@ -1993,6 +2009,33 @@ export function projectStoreLives() {
   assert.ok(!JSON.stringify(fixture).includes('address:'), 'no symbolic addresses escape the projection');
   return fixture;
 }
+test('capacity projection drives eight complete lives and pins both remaining boundaries and G9', () => {
+  const fixture = projectStoreLives();
+  const driven = fixture.driven.filter(l => l.capacity);
+  assert.equal(driven.length, 8);
+  assert.deepEqual(driven.map(l => l.name).sort(), [
+    'oversized-retry', 'automatic-reclaim-fits', 'reclaim-then-refuse',
+    'refusal-then-smaller-success', 'incoming-reference-survives', 'exact-fit-held-retry',
+    'near-bound-success-reclaims', 'reset-target-leaves-eligible',
+  ].sort());
+  assert.deepEqual(fixture.partlyDriven.filter(l => l.capacity).map(l => [l.name, l.drivenSteps, l.notDriven.step]),
+    [['refused-after-reclaim-then-retried', 6, 7]]);
+  assert.deepEqual(fixture.notDriven.filter(l => l.capacity).map(l => l.name), ['capacity-spool-refusal']);
+  const g9 = refusalInventory.find(r => r.id === 'G9');
+  assert.ok(g9.model.includes(`driven on the real store for ${driven.length} of 10 lives; modelled from the code for the rest`));
+  for (const life of [...fixture.partlyDriven, ...fixture.notDriven].filter(l => l.capacity))
+    assert.ok(g9.model.includes(life.name));
+  for (const life of [...driven, ...fixture.partlyDriven.filter(l => l.capacity)]) {
+    assert.equal(life.sizing, 'pad-detail-to-exact-entry-line-bytes');
+    for (const step of life.steps) {
+      const source = lives.find(l => l.name === life.name).steps[step.step - 1];
+      assert.equal(step.expected.retainedBytes, source.checkpoint.bytes);
+      assert.equal(step.expected.rejectedCapture, Number(source.checkpoint.rejectedCapture));
+      assert.equal(step.expected.receiptFields.length, source.checkpoint.receipts.length);
+      if (step.act.entry) assert.equal(step.act.entry.bytes, source.act.entry.bytes);
+    }
+  }
+});
 test('native store fixture equals the code-fixed projection and accounts for every life', () => {
   const expected = `${JSON.stringify(projectStoreLives(), null, 2)}\n`;
   const path = resolve(root, fixturePath);

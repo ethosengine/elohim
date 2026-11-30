@@ -5,7 +5,7 @@ use chrono::{Duration, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     atom_cid,
-    feedback::{Feedback, Policy},
+    feedback::{Entry, Feedback, Policy},
     feedback_capacity::Capacity,
     feedback_store::FeedbackStore,
 };
@@ -47,6 +47,115 @@ fn setup(fixture: &Value, context: &str) -> (tempfile::TempDir, FeedbackStore) {
     // Establishes the empty flows log, so unknown references are observable, not unreadable.
     checked(store.migrate(true), context);
     (root, store)
+}
+
+// Keep the small precedent in every reopened store and every serialized entry.
+fn life_fixture(fixture: &Value, life: &Value) -> Value {
+    let mut fixture = fixture.clone();
+    if let Some(capacity) = life.get("capacity").and_then(Value::as_object) {
+        for (key, value) in capacity {
+            if key != "policyCid" {
+                fixture["capacity"]["measure"][key] = value.clone();
+            }
+        }
+        fixture["capacity"]["measure"]["replacementBytes"] = capacity["activeBytes"].clone();
+        fixture["capacity"]["measure"]["controlBytes"] = json!(80000);
+        fixture["capacity"]["measure"]["totalBytes"] =
+            json!(2 * capacity["activeBytes"].as_u64().expect("active bytes") + 80000);
+        fixture["capacity"]["why"] = json!("test");
+        fixture["capacity"]["permitted-local-parameters"] = json!([]);
+    }
+    fixture
+}
+
+// Option (a): preserve source identity, narrative absence and existing detail references.
+// CID JSON encoding can change length when padding changes the CID. Search deterministically;
+// an identical retry gets identical bytes. Failure to reach the stated size fails the test.
+fn padded_record(mut value: Value, entry: &Value, policy: &Policy, context: &str) -> Feedback {
+    let target = entry["bytes"].as_u64().expect(context);
+    assert_eq!(value["kind"], "occurrence", "{context}: padding kind");
+    if value["detail"].is_null() {
+        value["detail"] = json!({});
+    }
+    assert!(value["detail"].is_object(), "{context}: detail object");
+    assert!(value["detail"].get("fixturePadding").is_none());
+    let automatic = entry["automatic"].as_bool().expect(context);
+    let protected = entry["protected"].as_bool().expect(context);
+    let mut padding = 0_usize;
+    for attempt in 0..1000 {
+        value["detail"]["fixturePadding"] = json!(format!("{attempt:04}:{}", "x".repeat(padding)));
+        let record: Feedback = checked(serde_json::from_value(value.clone()), context);
+        let captured = checked(
+            Entry::captured(policy.clone(), record.clone(), automatic, protected),
+            context,
+        );
+        let size = checked(serde_json::to_vec(&captured), context).len() as u64 + 1;
+        if size == target {
+            return record;
+        }
+        padding = checked(
+            usize::try_from((padding as u64 + target).checked_sub(size).expect(context)),
+            context,
+        );
+    }
+    panic!("{context}: could not pad serialized entry plus newline to {target}");
+}
+
+fn generation_bytes(held: &Value, entries: &BTreeMap<u64, Entry>, context: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for ordinal in ordinals(held, context) {
+        bytes.extend(checked(
+            serde_json::to_vec(entries.get(&ordinal).expect(context)),
+            context,
+        ));
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+fn compare_capacity(
+    store: &FeedbackStore,
+    expected: &Value,
+    entries: &BTreeMap<u64, Entry>,
+    context: &str,
+) {
+    let report = checked(store.capacity(), context);
+    assert_eq!(
+        json!(report.retained_bytes),
+        expected["retainedBytes"],
+        "{context}: bytes"
+    );
+    assert_eq!(
+        json!(report.rejected_capture),
+        expected["rejectedCapture"],
+        "{context}: refusals"
+    );
+    let receipts = expected["receiptFields"].as_array().expect(context);
+    assert_eq!(
+        report.recent_receipts.len(),
+        receipts.len(),
+        "{context}: receipt count"
+    );
+    for (actual, expected) in report.recent_receipts.iter().zip(receipts) {
+        for field in ["beforeBytes", "afterBytes", "removedRecords"] {
+            assert_eq!(actual[field], expected[field], "{context}: receipt {field}");
+        }
+        assert_eq!(
+            actual["policyCid"],
+            json!(report.policy.policy_cid),
+            "{context}: receipt policy"
+        );
+        for (side, digest) in [("before", "beforeDigest"), ("after", "afterDigest")] {
+            let bytes = generation_bytes(&expected[side], entries, context);
+            assert_eq!(
+                actual[digest],
+                json!(checked(atom_cid(&bytes.as_slice()), context).to_string()),
+                "{context}: receipt {digest}"
+            );
+        }
+    }
+    // Checkpoint active slot, checkpoint CID/digest and observation-call count are private.
+    // The public report exposes the committed bytes, rejection count and full receipts above.
 }
 
 fn materialize(value: &Value, ids: &BTreeMap<u64, Cid>, context: &str) -> Value {
@@ -134,6 +243,8 @@ fn a_bare_address_in_a_record_is_a_reference_a_kind_prefixed_one_is_not() {
 #[test]
 fn code_fixed_lives_use_the_real_store() {
     let fixture = fixture();
+    let mut capacity_driven = 0;
+    let mut capacity_partial = 0;
     for life in fixture["driven"]
         .as_array()
         .expect("driven list")
@@ -144,12 +255,32 @@ fn code_fixed_lives_use_the_real_store() {
                 .expect("partly driven list"),
         )
     {
+        let fixture = life_fixture(&fixture, life);
+        let is_capacity = life.get("capacity").is_some();
+        if is_capacity {
+            if life.get("notDriven").is_some() {
+                capacity_partial += 1;
+                assert_eq!(life["name"], "refused-after-reclaim-then-retried");
+                assert_eq!(life["drivenSteps"], 6);
+                assert_eq!(life["notDriven"]["step"], 7);
+            } else {
+                capacity_driven += 1;
+            }
+        }
         let now = Utc::now();
         let reclaim_day = life["reclaimDay"].as_i64().expect("reclaim day");
         let name = life["name"].as_str().expect("life name");
         let (root, mut store) = setup(&fixture, name);
         let mut ids = BTreeMap::<u64, Cid>::new();
-        for step in life["steps"].as_array().expect(name) {
+        let mut captured = BTreeMap::<u64, Entry>::new();
+        let steps = life["steps"].as_array().expect(name);
+        assert!(!steps.is_empty(), "{name}: driven life must execute steps");
+        assert_eq!(
+            json!(steps.len()),
+            life["drivenSteps"],
+            "{name}: step count"
+        );
+        for step in steps {
             let context = format!("{name} step {}", step["step"]);
             let act = &step["act"];
             let expected = &step["expected"];
@@ -157,13 +288,8 @@ fn code_fixed_lives_use_the_real_store() {
             match act["type"].as_str().expect(&context) {
                 "append" | "link" => {
                     let entry = &act["entry"];
-                    store = checked(
-                        FeedbackStore::new(
-                            root.path(),
-                            policy(&fixture, &entry["policy"], json!({}), &context),
-                        ),
-                        &context,
-                    );
+                    let policy = policy(&fixture, &entry["policy"], json!({}), &context);
+                    store = checked(FeedbackStore::new(root.path(), policy.clone()), &context);
                     let mut value = materialize(&entry["record"], &ids, &context);
                     for key in ["observedAt", "at"] {
                         if let Some(day) = value.get(key).and_then(Value::as_i64) {
@@ -171,9 +297,24 @@ fn code_fixed_lives_use_the_real_store() {
                                 json!((now - Duration::days(reclaim_day - day)).to_rfc3339());
                         }
                     }
-                    let record: Feedback = checked(serde_json::from_value(value), &context);
+                    let record: Feedback = if is_capacity {
+                        padded_record(value, entry, &policy, &context)
+                    } else {
+                        checked(serde_json::from_value(value), &context)
+                    };
                     let automatic = entry["automatic"].as_bool().expect(&context);
                     let protected = entry["protected"].as_bool().expect(&context);
+                    if is_capacity {
+                        let measured = checked(
+                            Entry::captured(policy, record.clone(), automatic, protected),
+                            &context,
+                        );
+                        assert_eq!(
+                            json!(checked(serde_json::to_vec(&measured), &context).len() + 1),
+                            entry["bytes"],
+                            "{context}: exact serialized incoming line"
+                        );
+                    }
                     let result = store.append_protected(record.clone(), !automatic, protected);
                     if let Some(refusal) = expected["refusal"].as_str() {
                         let error = result.expect_err(&context);
@@ -190,6 +331,7 @@ fn code_fixed_lives_use_the_real_store() {
                             );
                             let entries = checked(store.read(), &context);
                             let held = entries.iter().find(|e| e.cid == cid).expect(&context);
+                            captured.insert(ordinal, held.clone());
                             assert_eq!(held.record, record, "{context}: exact new record");
                             assert_eq!(held.automatic, Some(automatic), "{context}: provenance");
                             assert_eq!(
@@ -274,8 +416,16 @@ fn code_fixed_lives_use_the_real_store() {
                 expected["receipts"],
                 "{context}: receipts"
             );
+            if is_capacity {
+                compare_capacity(&store, expected, &captured, &context);
+            }
         }
     }
+    assert_eq!(
+        capacity_driven, 8,
+        "complete capacity lives actually driven"
+    );
+    assert_eq!(capacity_partial, 1, "capacity prefix actually driven");
 }
 
 fn occurrence(run: &str, item: &str, outcome: &str, at: &str) -> Feedback {
