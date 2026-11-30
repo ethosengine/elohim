@@ -3728,3 +3728,19 @@ The adversarial reader of the signing-library batch named two more plain verifie
 ## Row 148, delta (2026-11-30)
 
 The `GATE_TASK` line is reworded in the package body and re-projected, with this row's landing: the gate decides reuse itself and asks ark never to reuse, and an unasked hit runs direct. The same landing adds the `GATE_CARRY_ADMIT` and `GATE_RECIPE_SELECT` knobs and the paused-cargo trap to the root instructions. Still owed: the `@wip` scenario, and the unreachable block in `gate-runner.mjs`.
+
+## Row 159, delta (2026-11-30)
+
+Cause measured, and it is not load. This device's io-guard ledger shows one pause of the eprfs workspace `cargo test` tree inside the red run: stopped at 08:55:09Z, resumed at 08:55:45Z, 36 s. `IDENTITY_TIMEOUT` is wall-clock, so an ingest whose candidate was stopped across the pause refuses on resume; the two failed cases took 38 s each. On ethosengine the candidate's `--version` takes 0.17 s alone and at most 2.41 s thirty-one wide with a cold cache, so load alone does not reach fifteen seconds. The row's first reading, load, was wrong.
+
+- Ruled by the integrator: time in which the measuring process was itself stopped is not the candidate's time. The candidate never gets more than fifteen seconds of running, and the cure is not a longer budget. Its own batch, with an adversarial read. Owner: ethosengine.
+- Not taken: narrowing what the guards pause; one ingest for the whole suite (each case binds its release row to its own fixture commit, and one probe would still be exposed).
+
+## Row 152, delta 2 (2026-11-30)
+
+The re-cut's author names two places outside its scope that still accept a non-canonical public key, read as unexploitable: `SignatureEnvelope::check` (`signature.rs:349`) and consent-grant's `dpop.rs:199` (consent-grant's `verify.rs` refuses before it verifies). Same cure as `proof::verify` took in the re-cut.
+
+## Row 155, delta 2 (2026-11-30)
+
+The advisory guard prints `NOT READ` and passes when a submodule pin is not checked out. Wanted: on a push to dev or main an unread pin is a red; elsewhere it may pass. Owner: ethosengine, small.
+
