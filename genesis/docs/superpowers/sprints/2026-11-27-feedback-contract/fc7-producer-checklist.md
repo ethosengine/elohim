@@ -8,7 +8,7 @@ author: shem session 3d494616 (Claude Fable 5.2), orchestrating; checklist and w
 serves: [private-feedback-loop]
 cites:
   - "feedback-loop-contract-plan | the plan whose station FC-7 this checklist delivers, and whose condition it finds unmet | sha256:e1ab449edd083be1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the design most checklist lines come from, cited in rows as L | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-as-a-lifecycle-item-design | the design most checklist lines come from, cited in rows as L | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion whose sections 4 and 6 say what a producer declares and calls, cited as O | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
   - "feedback-contract-fc5-acts-and-authority | the table of acts that shows which things a producer is asked for have no command yet | sha256:f243475a0de4973a | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc5-acts-and-authority.md"
   - "feedback-contract-fc9-observer-safeguards | the safeguards table whose three headings this checklist shares | sha256:36b9313a84e6fa30 | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc9-observer-safeguards.md"
@@ -190,9 +190,10 @@ For brit this is the emitter. The design's seam (section 12) now has the launche
 `EPR_BIN_RECORD` as `release:` and the release record's address. The integrator's reader read
 brit's `feedback/markers.rs` (lines 246 to 247) on 2026-11-28 and reports that brit uses the
 value as it arrives, so brit needs no change if the launcher exports the prefixed form; no
-launcher in this repository sets the variable yet. That was not checked here against a brit
+launcher in this repository set the variable when this was written. That was not checked here against a brit
 checkout, and brit's `unrecorded:` fallback already carries a kind. The integrator relays this
-to the brit lane.
+to the brit lane. Since commit `ddc4a7ff54` of 2026-11-30 the device's launcher sets the variable
+in that form.
 
 ## Not read
 
