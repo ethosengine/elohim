@@ -166,6 +166,6 @@
         "holds": "Stay with P5: a cure, which names a release by version, cannot be related to any brit emitter until one of the others is done."
       }
     ],
-    "note": "Nothing waits on it today, because whether an emitter is known, is the head or is behind needs no label (positions P1 to P4), and brit's list of cures is empty; it must be settled before a cure by version can be related to an emitter."
+    "note": "The version is taken per tool in ingest.rs: for epr the `version` field of the JSON it prints (the crate's version, parseable, shared by many builds); for brit the whole first line of its output (`brit 0.3.5` on this device, not parseable). So the parse to fix is on this side, whatever brit pins about its layout. Nothing waits on it today, because whether an emitter is known, is the head or is behind needs no label (positions P1 to P4), and brit's list of cures is empty; it must be settled before a cure by version can be related to an emitter."
   }
 ]
