@@ -3690,3 +3690,34 @@ Found on 2026-11-30 by the integrating session's reviewing agent while it read `
 - Landing the same address and commit again takes the maintenance path, which returns before the mark is written, so it does not repair it.
 - What depends on the mark: the store's own uses of `head_was_published`, and the reader of station FB-2d, which would read a failure seen by such a release as not behind the head, and give a person no word that their session runs an old release.
 - Wanted: a native test that makes the save after the rename fail; then a repair, for which the candidates are `repair_heads_locked` or the maintenance path writing the mark when `current.json` already names the release; and a decision on whether a refusal recorded on the head in that case should be withdrawn.
+
+## Row 159 — `epr bin ingest` refuses a candidate whose `--version` takes longer than fifteen seconds, and the eprfs gate ingests thirty-one times in parallel (OPEN; owner: ethosengine, from 2026-11-30, beside row 156)
+
+On 2026-11-30 one run of `just gate eprfs` on shem failed one test of 162: `session_envelope_native_facets_and_hook_pin_regressions` (`elohim/eprfs/epr-cli/tests/session_envelope.rs:119`), which runs `genesis/agentic/session_envelope_test.py` (31 cases, 4 at a time). Two cases failed in the fixture's setup, on the same line: `epr bin ingest <candidate> --tool epr` answered `REFUSED command-timeout: …/stores/epr/.staging.<pid>.0/epr exceeded 14999ms including pipe drain`. That is ingest's budget for running the staged candidate's `--version` (`IDENTITY_TIMEOUT` in `ingest.rs`). A landing's gate and a lane's gate were running on the device at the time. The other 29 cases made the same ingest and passed.
+
+- Cause read, not measured: load. The same test binary alone, twice, on the same commit with no other cargo on the device: 12 passed each time, in 153 s and 159 s. In the red run the two failed cases took 38 s each, fifteen of them the refusal; a passing run prints no per-case seconds, so whether those two cases are the slow ones is not known.
+- Wanted first: the candidate's `--version` seconds alone and beside a second gate, on two devices; then whether the fixture can ingest once for the suite and not once per case.
+- The fifteen-second budget is a guard on a run that is not confined and inherits the environment (the FB-2d survey names the same run). Raising it is the integrator's ruling, not a test fix.
+- Cycle-time: a red here costs a whole eprfs gate.
+
+## Row 160 — a change to a hook under `.claude/hooks` does not select the gate that runs the hook's tests (OPEN; owner: unassigned, the integrator assigns with the next gate-selection batch)
+
+Found 2026-11-30 landing the dialogue-stasis hook's timing change (dev 9436661fe): the pushed range touched `.claude/hooks/dialogue-stasis-sense.py` with its package body and projections, and gate selection named no project whose recipe runs the hook's own tests. The tests were run by hand and reported with the landing.
+
+- Wanted: the path walk and the oracle agree on which gate project owns `.claude/hooks/**` and the package bodies they are projected from, and a selection test with one such path.
+- Until then a hook change's hand-over carries the hook's test run by name.
+
+## Row 161 — `brit-attest.mjs` reads `build-note-epochs.json` without checking its shape (OPEN; small)
+
+`genesis/orchestrator/scripts/build-note-epochs.json` holds the two values every reader and writer of build notes shares (`epochs`, `writer`). The JavaScript reader takes the parsed values as given; the Rust drift tests compare against the same file, so a malformed file is one both sides agree on.
+
+- Wanted: on load, refuse unless `epochs` is a non-empty list of positive integers and `writer` is one of them; a test with a bad file.
+- Do it with row 150's step 5, which edits that file.
+
+## Row 152, delta (2026-11-30)
+
+The adversarial reader of the signing-library batch named two more plain verifies, both LOW: the transport-manifest gossip check in `elohim-storage` and the doorway's signed-route check. Neither is in the hardening batch. Same cure as the two this row already names: the strict verify, and weak keys refused at entry.
+
+## Row 148, delta (2026-11-30)
+
+The `GATE_TASK` line is reworded in the package body and re-projected, with this row's landing: the gate decides reuse itself and asks ark never to reuse, and an unasked hit runs direct. The same landing adds the `GATE_CARRY_ADMIT` and `GATE_RECIPE_SELECT` knobs and the paused-cargo trap to the root instructions. Still owed: the `@wip` scenario, and the unreachable block in `gate-runner.mjs`.
