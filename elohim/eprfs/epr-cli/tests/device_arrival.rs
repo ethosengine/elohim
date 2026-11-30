@@ -850,3 +850,86 @@ fn status_is_a_read_that_leaves_the_fixture_byte_identical() {
     );
     assert!(changed.is_empty(), "a status run changed {changed:?}");
 }
+
+/// RUSTSEC-2026-0620 follow-up: `device status` over a roster whose chain a refused row takes
+/// down says why on its roster line (refused, the exit the refusals set), never "no roster
+/// standing"; a refused peer endpoint beside a chain that stands is one warning, and the roster
+/// line still answers.
+#[test]
+fn roster_bound_says_why_a_chain_is_refused_and_warns_of_a_refused_endpoint() {
+    use elohim_epr_rea::{ParticipantRow, Roster};
+    let roster_path = ".eprfs/status/participants/matthew.jsonl";
+    let degenerate = |identity: bool| {
+        let mut key = [0u8; 32];
+        key[0] = u8::from(identity);
+        did_bridge::codec::core32_to_did_key(&key)
+    };
+    let line_of = |row: &ParticipantRow| {
+        (
+            row.cid().unwrap().to_string(),
+            Roster::line_for(row).unwrap(),
+        )
+    };
+
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let honest = fs::read_to_string(base.join("repo").join(roster_path)).unwrap();
+    let zero = degenerate(true);
+    let (cid, genesis) = line_of(&ParticipantRow::Genesis {
+        handle: "matthew".into(),
+        chain_root: zero.clone(),
+        record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
+        signer: zero.clone(),
+        signature: "01".repeat(64),
+    });
+    fs::write(
+        base.join("repo").join(roster_path),
+        format!("{genesis}\n{honest}"),
+    )
+    .unwrap();
+    let (output, rows) = checks(base);
+    let roster = rows.iter().find(|c| c["name"] == "roster bound").unwrap();
+    assert_eq!(roster["state"], "refused", "{roster}");
+    let detail = roster["detail"].as_str().unwrap();
+    for needle in [cid.as_str(), zero.as_str(), "cannot be used to sign safely"] {
+        assert!(detail.contains(needle), "names {needle}: {detail}");
+    }
+    assert!(!detail.contains("no roster standing"), "{detail}");
+    assert_eq!(output.status.code(), Some(1), "the refusals set the exit");
+
+    // The honest roster again, with a refused endpoint appended: the chain stands.
+    let device = elohim_epr_cli::device_key::DeviceKey::load(&base.join("device/seed")).unwrap();
+    let zero = degenerate(false);
+    let (cid, endpoint) = line_of(&ParticipantRow::PeerEndpoint {
+        handle: "matthew".into(),
+        chain_root: device.did_key(),
+        device: zero.clone(),
+        node_id: "b1b2b3b4b5b6b7b8b9c0c1c2c3c4c5c6c7c8c9d0d1d2d3d4d5d6d7d8d9e0e1e2".into(),
+        seq: 1,
+        nonce: "cd".repeat(16),
+        signature: "01".repeat(64),
+    });
+    fs::write(
+        base.join("repo").join(roster_path),
+        format!("{honest}{endpoint}\n"),
+    )
+    .unwrap();
+    let (output, rows) = checks(base);
+    let roster = rows.iter().find(|c| c["name"] == "roster bound").unwrap();
+    assert_ne!(roster["state"], "refused", "{roster}");
+    assert!(roster["detail"]
+        .as_str()
+        .unwrap()
+        .contains("standing human:matthew"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning: roster row"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "one warning: {stderr}");
+    assert!(
+        warnings[0].contains(&cid) && warnings[0].contains(&zero),
+        "{stderr}"
+    );
+}

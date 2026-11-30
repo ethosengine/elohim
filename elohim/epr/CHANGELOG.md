@@ -19,5 +19,8 @@ AVX-512 backend, affected 1.1.0 through 5.0.0, patched in 5.1.0).
   No real tracked record is affected.
 - New `proof::weak_public_key`, used where keys enter (roster append, record signatures, consent
   and enrollment signers) to refuse degenerate keys before anything is written.
+- A stated limit: request admission refuses a device key that is a small-order or
+  non-canonically encoded point; bytes that decode to no point stay as before, since they can
+  never verify a signature.
 
 No type from ed25519-dalek crosses this crate's public API.

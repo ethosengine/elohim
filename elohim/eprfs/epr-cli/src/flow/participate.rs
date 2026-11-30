@@ -1162,6 +1162,10 @@ fn standing(root: &Path, probes: &Probes) -> Known<String> {
             "{}'s roster roots elsewhere than this device pinned; standing is contested",
             contest.subject
         )),
+        Ok(crate::actor::DeviceState::ChainRefused(refusal)) => Known::unknown(format!(
+            "{}'s roster chain is refused: {}",
+            refusal.handle, refusal.reason
+        )),
         Ok(crate::actor::DeviceState::Unwitnessed) => {
             Known::unknown("this device stands on no roster here")
         }

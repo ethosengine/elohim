@@ -43,8 +43,8 @@ use elohim_epr_rea::{
     endpoint_admission, parse_acting_participant, parse_participant_ref, record_signing_message,
     refuse_degenerate_did_key, standing_human_pinned, verify_binding, verify_peer_endpoint,
     ActorClaim, ActorRecord, ActorStore, ActorWitness, FabricError, ParticipantRef, ParticipantRow,
-    RecordSignature, Roster, RosterStanding, RosterVia, SidecarActorStore, SidecarRoster,
-    SignatureVerifier,
+    RecordSignature, RefusedRow, Roster, RosterStanding, RosterVia, SidecarActorStore,
+    SidecarRoster, SignatureVerifier,
 };
 use eprfs_meta::hex_lower;
 use rand_core::{OsRng, RngCore};
@@ -170,7 +170,7 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
                 // `--device`: the device's standing alone, consulting no session at all — the
                 // read a hook makes beside an agent's own claim. A session label would be
                 // claimable, and a claimed label would hide the device (finding M8).
-                (true, None) => device_current(&opts.root, key_file.as_deref()),
+                (true, None) => device_current(&opts.root, key_file.as_deref())?,
                 (true, Some(_)) => {
                     return Err(ActorError::InvalidArguments(
                         "current takes --session <id> or --device, not both".into(),
@@ -831,7 +831,7 @@ pub(crate) fn current_on_device_scoped(
         (None, Some(key_file)) => device_state(root, key_file),
         _ => DeviceState::Unwitnessed,
     };
-    let (standing, contested) = state.split();
+    let (standing, contested) = state.split()?;
     Ok(CurrentOutcome {
         session: Some(session.to_string()),
         claim,
@@ -841,15 +841,16 @@ pub(crate) fn current_on_device_scoped(
 }
 
 /// `epr actor current --device`: this device's standing alone, consulting no session (M8).
-pub fn device_current(root: &Path, key_file: Option<&Path>) -> CurrentOutcome {
+/// Refused, with the reason, when a roster's chain root is refused ([`DeviceState::ChainRefused`]).
+pub fn device_current(root: &Path, key_file: Option<&Path>) -> ActorResult<CurrentOutcome> {
     let state = key_file.map_or(DeviceState::Unwitnessed, |k| device_state(root, k));
-    let (standing, contested) = state.split();
-    CurrentOutcome {
+    let (standing, contested) = state.split()?;
+    Ok(CurrentOutcome {
         session: None,
         claim: None,
         standing,
         contested,
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -925,15 +926,32 @@ pub enum DeviceState {
     Standing(Standing),
     /// A roster this device is pinned to now roots elsewhere — contested, never standing.
     RootContested(RootContest),
+    /// A roster under `root` set aside a row its chain root is computed from, because a key the
+    /// row names cannot be used to sign safely ([`Roster::chain_root_checked`]): nobody's standing
+    /// can be read from that chain, so this is a refusal with its reason, never "unwitnessed"
+    /// (RUSTSEC-2026-0620 follow-up). It outranks a standing on another roster: which handles
+    /// this device speaks for cannot be answered while one of the chains it might be on is
+    /// unreadable.
+    ChainRefused(ChainRefusal),
     Unwitnessed,
 }
 
+/// A roster whose chain root is refused, and why: the reason names the refused row's CID, the
+/// key, its role, and that the key cannot be used to sign safely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainRefusal {
+    pub handle: String,
+    pub reason: String,
+}
+
 impl DeviceState {
-    fn split(self) -> (Option<Standing>, Option<RootContest>) {
+    /// The two answers `current` prints, or the refusal a refused chain is.
+    fn split(self) -> ActorResult<(Option<Standing>, Option<RootContest>)> {
         match self {
-            DeviceState::Standing(standing) => (Some(standing), None),
-            DeviceState::RootContested(contest) => (None, Some(contest)),
-            DeviceState::Unwitnessed => (None, None),
+            DeviceState::Standing(standing) => Ok((Some(standing), None)),
+            DeviceState::RootContested(contest) => Ok((None, Some(contest))),
+            DeviceState::ChainRefused(refusal) => Err(ActorError::Refused(refusal.reason)),
+            DeviceState::Unwitnessed => Ok((None, None)),
         }
     }
 }
@@ -1078,12 +1096,21 @@ fn device_state_with(
     let plain: Vec<ActorRecord> = records.iter().map(|(_, r)| r.clone()).collect();
     let mut best: Option<(usize, Standing)> = None;
     let mut contested: Option<RootContest> = None;
+    let mut refused: Option<ChainRefusal> = None;
     for handle in handles {
         let Ok(roster) = read_roster(root, handle) else {
             continue;
         };
-        let Some(chain_root) = roster.chain_root(&verifier) else {
-            continue;
+        let chain_root = match checked_chain_root(&roster, &verifier) {
+            Ok(Some(chain_root)) => chain_root,
+            Ok(None) => continue,
+            Err(reason) => {
+                refused.get_or_insert(ChainRefusal {
+                    handle: handle.clone(),
+                    reason,
+                });
+                continue;
+            }
         };
         let pin = match key_file.map(|k| device_key::read_root_pin(k, handle)) {
             Some(Ok(pin)) => pin,
@@ -1130,10 +1157,11 @@ fn device_state_with(
             }
         }
     }
-    match (best, contested) {
-        (Some((_, standing)), _) => DeviceState::Standing(standing),
-        (None, Some(contest)) => DeviceState::RootContested(contest),
-        (None, None) => DeviceState::Unwitnessed,
+    match (refused, best, contested) {
+        (Some(refusal), _, _) => DeviceState::ChainRefused(refusal),
+        (None, Some((_, standing)), _) => DeviceState::Standing(standing),
+        (None, None, Some(contest)) => DeviceState::RootContested(contest),
+        (None, None, None) => DeviceState::Unwitnessed,
     }
 }
 
@@ -1318,9 +1346,46 @@ fn chain_root_for_verb(
     roster: &Roster,
     verifier: &dyn SignatureVerifier,
 ) -> ActorResult<Option<String>> {
-    roster
+    checked_chain_root(roster, verifier).map_err(ActorError::Refused)
+}
+
+/// [`Roster::chain_root_checked`] as every read here takes it: `Err` is the refusal's text (it
+/// names the refused row's CID, the key and why). On `Ok` the chain stands, and each row the
+/// read set aside anyway ([`Roster::refused`]: a peer endpoint, a contest, a binding under
+/// another root) is printed once as a warning naming the row and its key, and the read carries
+/// on (RUSTSEC-2026-0620 follow-up). Prints to stderr only; writes nothing.
+fn checked_chain_root(
+    roster: &Roster,
+    verifier: &dyn SignatureVerifier,
+) -> Result<Option<String>, String> {
+    let root = roster
         .chain_root_checked(verifier)
-        .map_err(|e| ActorError::Refused(e.to_string()))
+        .map_err(|e| e.to_string())?;
+    for refused in roster.refused() {
+        warn_refused_row_once(roster.handle(), refused);
+    }
+    Ok(root)
+}
+
+/// Print a refused row that the chain does not read, at most once per process: one verb may
+/// read the same roster several times.
+fn warn_refused_row_once(handle: &str, refused: &RefusedRow) {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    let warned = WARNED.get_or_init(Default::default);
+    let first = warned
+        .lock()
+        .map(|mut warned| warned.insert(refused.cid.clone()))
+        // A poisoned set only means another thread panicked mid-insert: warn again rather than
+        // stay silent.
+        .unwrap_or(true);
+    if first {
+        eprintln!(
+            "warning: {}; the chain root of `{handle}` is not computed from it, so the chain \
+             stands and only this row is set aside",
+            refused.reason()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1511,12 +1576,19 @@ pub fn witness_answering(
     let signed_cid = signed.cid()?;
     let did = device.did_key();
 
+    // A refused chain refuses before either store is opened (opening creates them), and again
+    // under the locks below.
+    chain_root_for_verb(&read_roster(root, &handle)?, &verifier())?;
+
     // ── Phase 2: the actor sidecar's lock, then the roster's — held together to the end. ──
     let mut store = SidecarActorStore::open(root)?.transaction()?;
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let records = store.records()?;
     let roster = roster_tx.read()?;
     let verifier = verifier();
+    // A refused chain is not an empty roster: refuse before a genesis could be appended beside
+    // the refused one (RUSTSEC-2026-0620 follow-up).
+    chain_root_for_verb(&roster, &verifier)?;
 
     let prior =
         prior_witness_on_device(&records, subject, &did).or_else(|| prior_on_roster(&roster, &did));
@@ -1863,7 +1935,8 @@ fn standing_for_handle(
             true,
         ) {
             DeviceState::Standing(standing) => Some(standing),
-            _ => None,
+            DeviceState::ChainRefused(refusal) => return Err(ActorError::Refused(refusal.reason)),
+            DeviceState::RootContested(_) | DeviceState::Unwitnessed => None,
         },
     )
 }
@@ -2091,9 +2164,10 @@ pub struct StewardLineage {
 /// The lineage `did` (this device) stands on in the checkout at `root`, for `epr peer`. Without
 /// `handle` it is the one roster this device stands on.
 ///
-/// Refused when the handle has no roster here, when this device does not stand on it, or when
-/// its chain root is not the root this device pinned (R-P15) — the same refusals `device
-/// endpoint` makes before it names an endpoint.
+/// Refused when the handle has no roster here, when its chain root is refused (a row the chain
+/// needs names a key that cannot sign safely: the reason says which), when this device does not
+/// stand on it, or when its chain root is not the root this device pinned (R-P15) — the same
+/// refusals `device endpoint` makes before it names an endpoint.
 pub fn steward_lineage(
     root: &Path,
     handle: Option<&str>,
@@ -2115,14 +2189,14 @@ pub fn steward_lineage(
         )));
     }
     let roster = read_roster(root, &handle)?;
+    let checked_root = chain_root_for_verb(&roster, &verifier)?;
     if roster.device_standing_row(did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — witness it or bind it first",
             short_did(did)
         )));
     }
-    let chain_root = roster
-        .chain_root(&verifier)
+    let chain_root = checked_root
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     if let Some(pin) = device_key::read_root_pin(key_file, &handle)? {
         if pin != chain_root {
@@ -2159,7 +2233,8 @@ pub enum ChannelStanding {
 ///
 /// # Errors
 ///
-/// [`ActorError`] when a roster cannot be read or the device is a member of more than one and no
+/// [`ActorError`] when a roster cannot be read, when a candidate roster's chain root is refused
+/// (`Refused`, naming the row and the key), or the device is a member of more than one and no
 /// handle names which.
 pub fn channel_standing(
     root: &Path,
@@ -2170,6 +2245,12 @@ pub fn channel_standing(
         Some(handle) => vec![handle.to_string()],
         None => roster_handles(root),
     };
+    // A refused chain lists nobody: say why rather than answer "not a device".
+    for candidate in &candidates {
+        if let Ok(roster) = read_roster(root, candidate) {
+            chain_root_for_verb(&roster, &verifier())?;
+        }
+    }
     let member: Vec<String> = candidates
         .into_iter()
         .filter(|handle| device_enrolled(root, handle, did))
@@ -2431,6 +2512,7 @@ pub fn device_contest(
     }
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let roster = roster_tx.read()?;
+    chain_root_for_verb(&roster, &verifier)?;
     if roster.device_standing_row(&did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — only a standing device's \
