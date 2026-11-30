@@ -15,8 +15,9 @@ system-originated task-notification exclusion. No remote push/deny-relay claim.
 Authoritative bytes: elohim-agent HookPackage dialogue-stasis-sense.
 STASIS_JOURNAL_ROOT overrides the stasis root; STASIS_SEGMENT_BYTES overrides
 5 MB for replay tests. STASIS_SENSE_DEADLINE_S overrides the synchronous hook's
-2.0 s inner deadline for measurement and replay tests. None changes authority or
-enables session decisions.
+1.4 s inner deadline for measurement and replay tests. STASIS_LOCK_WAIT_S bounds the
+journal lock wait (0.25 s); STASIS_BASELINE_TAIL_BYTES bounds a first scan to the
+transcript's tail (8 MB). None changes authority or enables session decisions.
 """
 import datetime as dt
 import fcntl
@@ -29,14 +30,24 @@ import shlex
 
 # The transcript scan is the only phase that grows with the session (measured 2.4-3.5 s for a first
 # scan of 64 MB at load 18; every other phase is under 0.1 s). It stops at SCAN_UNTIL seconds after
-# process start and resumes from its cursor on the next call.
-SCAN_UNTIL = float(os.environ.get("STASIS_SCAN_UNTIL_S", 2.2))
+# process start and resumes from its cursor on the next call. The whole run (scan, lock, commit)
+# ends inside DEADLINE_S, well under the registered 3 s: interpreter start under load (0.1-0.5 s)
+# and the harness's own spawn latency (the 3020-3040 ms timeouts of 2026-11-29) need the margin.
+SCAN_UNTIL = float(os.environ.get("STASIS_SCAN_UNTIL_S", 1.0))
 try:
-    DEADLINE_S = max(0.001, float(os.environ.get("STASIS_SENSE_DEADLINE_S", "2.0")))
+    DEADLINE_S = max(0.001, float(os.environ.get("STASIS_SENSE_DEADLINE_S", "1.4")))
 except ValueError:
-    DEADLINE_S = 2.0
+    DEADLINE_S = 1.4
 DEADLINE_AT = START + DEADLINE_S
-DEADLINE_FINISH_RESERVE_S = 0.5
+DEADLINE_FINISH_RESERVE_S = 0.3
+try:
+    LOCK_WAIT_S = max(0.0, float(os.environ.get("STASIS_LOCK_WAIT_S", "0.25")))
+except ValueError:
+    LOCK_WAIT_S = 0.25
+try:
+    BASELINE_TAIL_BYTES = max(0, int(os.environ.get("STASIS_BASELINE_TAIL_BYTES", 8 * 1024 * 1024)))
+except ValueError:
+    BASELINE_TAIL_BYTES = 8 * 1024 * 1024
 
 
 class InnerDeadlineExceeded(Exception):
@@ -44,6 +55,7 @@ class InnerDeadlineExceeded(Exception):
 
 
 _DISARMED = False
+_RAW_STDIN = ""
 
 
 def disarm():
@@ -65,21 +77,44 @@ def deadline_check():
     deadline_remaining()
 
 
-def say_deadline(phase):
-    print(f"dialogue-stasis-sense: inner deadline ({DEADLINE_S:g} s) reached {phase}; nothing more "
-          "recorded this call", file=sys.stderr)
+class LockBusy(Exception):
+    pass
+
+
+def record_early_stop(directory, reason, **fields):
+    """Leave one line saying this call stopped early. Never locks, never raises, never prints:
+    a single O_APPEND write of a short line is atomic, so it is safe beside the lock holder."""
+    try:
+        line = json.dumps({"wall": wall(), "reason": reason, "deadlineS": DEADLINE_S,
+                           "elapsedS": round(time.monotonic() - START, 3), **fields},
+                          separators=(",", ":")) + "\n"
+        fd = os.open(str(directory / "early-stops.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
+def say_deadline(phase, directory=None):
+    # Quiet by design: nothing reaches the session. The record is on disk beside the journal.
+    if directory is not None:
+        record_early_stop(directory, "inner-deadline", phase=phase)
 
 
 def lock_journal(stream, live):
-    """Wait only inside the inner deadline; live mode keeps its nonblocking contract."""
+    """Try the lock for at most LOCK_WAIT_S (and never past the inner deadline), then give up.
+    A contended call skips its journal turn rather than block the harness."""
+    until = time.monotonic() + LOCK_WAIT_S
     while True:
         deadline_check()
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            if live:
-                raise
+            if live or time.monotonic() >= until:
+                raise LockBusy()
             time.sleep(min(0.01, deadline_remaining()))
 
 RETIRE_WHEN = "Native session runtimes provide private observation and exception context."
@@ -199,6 +234,14 @@ def clock():
 def initial_state():
     return {"schemaVersion": 1, "nextSeq": 1, "lastPreToolUse": {}, "activeCalls": {},
             "openPrompts": {}, "presence": {}, "exceptions": {}, "transcripts": {}}
+
+
+def sync_path(path):
+    fd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class Journal:
@@ -351,12 +394,13 @@ class Journal:
                                   key=lambda p: int(p.name.split(".")[1]))
                 index = max(self.state.get("nextSegment", 1),
                             int(segments[-1].name.split(".")[1]) + 1 if segments else 1)
+                sync_path(self.path)
                 self.path.rename(self.directory / f"events.{index}.jsonl")
                 self.state["nextSegment"] = index + 1
             with self.path.open("ab") as stream:
                 stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
+        if self.pending:
+            sync_path(self.path)  # one fsync for the whole batch, not one per event
         temp = self.directory / "state.json.tmp"
         with temp.open("w") as stream:
             json.dump(self.state, stream, separators=(",", ":"), allow_nan=False)
@@ -513,6 +557,14 @@ def transcript(j):
                 # `baselineEnd` persists with the cursor: a scan stopped by its budget resumes with
                 # everything before it still historical, so old exceptions never alert as new.
                 cursor = {"offset": 0, "identity": identity, "partial": False, "baselineEnd": stat.st_size}
+                if stat.st_size > BASELINE_TAIL_BYTES:
+                    # A first scan reads only the transcript's tail: everything before it is
+                    # historical by definition, so skipping it costs the baseline exception counts
+                    # of that older stretch (they would only have been marked baseline) and nothing else.
+                    stream.seek(stat.st_size - BASELINE_TAIL_BYTES)
+                    stream.readline()  # drop the partial line the seek landed in
+                    cursor["offset"] = stream.tell()
+                    j.state["baselineSkippedBytes"] = cursor["offset"]
                 cursors[key] = cursor
             baseline_end = cursor.get("baselineEnd", 0)
             stream.seek(cursor["offset"])
@@ -523,8 +575,9 @@ def transcript(j):
                     # deadline, and stopping here still saves the cursor so the next call resumes.
                     if time.monotonic() >= min(START + SCAN_UNTIL,
                                                DEADLINE_AT - DEADLINE_FINISH_RESERVE_S):
-                        print("dialogue-stasis-sense: skipped the rest of the transcript scan — internal budget reached; it resumes next call",
-                              file=sys.stderr)
+                        stops = j.state.setdefault("scanStops", {"count": 0})
+                        stops.update(count=stops["count"] + 1, wall=wall(), offset=cursor["offset"],
+                                     size=stat.st_size)
                         break
                 at = cursor["offset"]
                 cursor["offset"] += len(raw)
@@ -590,7 +643,9 @@ def relay(j):
 
 
 def main():
-    payload = json.load(sys.stdin)
+    global _RAW_STDIN
+    _RAW_STDIN = sys.stdin.read()
+    payload = json.loads(_RAW_STDIN)
     deadline_check()
     if not isinstance(payload, dict):
         return
@@ -621,7 +676,11 @@ def main():
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     output, normalized = None, None
     with (directory / "journal.lock").open("a") as lock:
-        lock_journal(lock, control.mode() == "live")
+        try:
+            lock_journal(lock, control.mode() == "live")
+        except LockBusy:
+            record_early_stop(directory, "journal-lock-busy", lockWaitS=LOCK_WAIT_S)
+            return
         j = Journal(directory, payload)
         try:
             if runtime == "codex" and not j.state.get("codexCoverageRecorded"):
@@ -649,7 +708,7 @@ def main():
                 transcript(j)
                 output = relay(j)
         except InnerDeadlineExceeded:
-            say_deadline("before the journal commit")
+            say_deadline("before the journal commit", directory)
             return
         except Exception:
             # Never persist the exception text: it can contain raw tool arguments.
@@ -698,17 +757,28 @@ def main():
                 except Exception:
                     pass
     except InnerDeadlineExceeded:
-        say_deadline("before the decision")
+        say_deadline("before the decision", directory)
     except Exception:
         pass
     if output:
         print(output)
 
 
+def _early_dir():
+    """Best-effort journal directory for an early-stop record when main() never got that far."""
+    try:
+        payload = json.loads(_RAW_STDIN) if _RAW_STDIN else {}
+        root = Path(os.environ.get("STASIS_JOURNAL_ROOT") or Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2]) / ".eprfs/status/stasis")
+        directory = root / payload["session_id"]
+        return directory if re.fullmatch(r"[A-Za-z0-9._-]+", payload["session_id"]) and directory.is_dir() else None
+    except Exception:
+        return None
+
+
 if __name__ == "__main__":
     try:
         main()
     except InnerDeadlineExceeded:
-        say_deadline("before the journal opened")
+        say_deadline("before the journal opened", _early_dir())
     except Exception:
         pass  # Fail open even when no safe journal append is possible.

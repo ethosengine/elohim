@@ -213,5 +213,68 @@ class ResolverBudgetTest(unittest.TestCase):
         self.assertIn('"permissionDecision": "deny"', out.getvalue())
 
 
+class SensorEarlyStopTest(unittest.TestCase):
+    """The sensor's whole run ends inside its inner deadline, quietly, and records that it stopped."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def run_sensor(self, session, transcript, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('STASIS_') and k != 'EPR_BIN'}
+        env.update(CLAUDE_PROJECT_DIR=str(REPO), STASIS_JOURNAL_ROOT=str(self.root / 'journal'), **extra)
+        event = {'session_id': session, 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash',
+                 'tool_use_id': 't1', 'prompt_id': 'p1', 'tool_input': {'command': 'true'},
+                 'transcript_path': str(transcript)}
+        started = time.monotonic()
+        result = subprocess.run([sys.executable, str(SENSE)], input=json.dumps(event), text=True,
+                                capture_output=True, env=env, timeout=30)
+        return result, time.monotonic() - started
+
+    def big_transcript(self, megabytes):
+        path = self.root / 'transcript.jsonl'
+        line = json.dumps({'type': 'assistant', 'message': {'content': 'x' * 100}}) + '\n'
+        path.write_text(line * (megabytes * 1024 * 1024 // len(line)))
+        return path
+
+    def early_stops(self, session):
+        path = self.root / 'journal' / session / 'early-stops.jsonl'
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_large_scan_stops_at_the_deadline_exits_zero_and_records_where(self):
+        transcript = self.big_transcript(48)
+        result, seconds = self.run_sensor('early-scan', transcript, STASIS_BASELINE_TAIL_BYTES=str(1 << 40),
+                                          STASIS_SENSE_DEADLINE_S='0.8', STASIS_SCAN_UNTIL_S='0.3')
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''), result.stderr)
+        self.assertLess(seconds, BUDGET - 1.0, f'{seconds:.2f}s')
+        state = json.loads((self.root / 'journal' / 'early-scan' / 'state.json').read_text())
+        stops = state['scanStops']
+        self.assertGreaterEqual(stops['count'], 1)
+        self.assertLess(stops['offset'], stops['size'], 'the scan was meant to be cut short')
+
+    def test_a_held_journal_lock_does_not_block_and_the_skip_is_recorded(self):
+        directory = self.root / 'journal' / 'early-lock'
+        directory.mkdir(parents=True)
+        transcript = self.root / 'small.jsonl'
+        transcript.write_text('')
+        with (directory / 'journal.lock').open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result, seconds = self.run_sensor('early-lock', transcript, STASIS_SENSE_DEADLINE_S='1.4')
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''), result.stderr)
+        self.assertLess(seconds, 1.4, f'{seconds:.2f}s')
+        reasons = [r['reason'] for r in self.early_stops('early-lock')]
+        self.assertEqual(reasons, ['journal-lock-busy'])
+
+    def test_a_first_scan_reads_only_the_tail_and_says_how_much_it_skipped(self):
+        transcript = self.big_transcript(8)
+        result, _ = self.run_sensor('early-tail', transcript, STASIS_BASELINE_TAIL_BYTES=str(1 << 20))
+        self.assertEqual((result.returncode, result.stderr), (0, ''), result.stderr)
+        state = json.loads((self.root / 'journal' / 'early-tail' / 'state.json').read_text())
+        size = transcript.stat().st_size
+        self.assertGreater(state['baselineSkippedBytes'], size - (1 << 20) - 1)
+        self.assertEqual(max(c['offset'] for c in state['transcripts'].values()), size)
+
+
 if __name__ == '__main__':
     unittest.main()
