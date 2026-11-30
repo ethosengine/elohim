@@ -60,7 +60,16 @@ pub fn sign(kp: &AgentKeypair, message: &[u8]) -> Vec<u8> {
 /// what libsodium's `crypto_sign_verify_detached` refuses too (ref10 `open.c`, default build),
 /// so this path and the conductor agree on every degenerate class (RUSTSEC-2026-0620 follow-up;
 /// before it this was plain `verify`, which admitted three of them).
+///
+/// A public key whose y is not reduced mod p (the sign bit masked, y >= p) is refused before it
+/// is decoded, as libsodium's `ge25519_is_canonical` pre-check refuses it (`open.c`). dalek
+/// decodes such bytes as the point y - p, so without this check the two disagree on the
+/// non-canonical encodings of the points y = 2..18 that lie on the curve (none of small order);
+/// p and p + 1 encode small-order points and were refused already.
 pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8]) -> bool {
+    if !canonical_y(public_key) {
+        return false;
+    }
     let Ok(vk) = VerifyingKey::from_bytes(public_key) else {
         return false;
     };
