@@ -1599,9 +1599,11 @@ const refusalSourcePins = {
   "elohim/eprfs/epr-cli/src/feedback/readings.rs": "74c521b81724507c4ba7363d0569acec2efc1668f70cb45f7f600ba81df50a60",
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": "6055be430c0b9928c1da5d4164091ec9591a062841457bae84fabdf1a9bed4ee",
   "elohim/eprfs/epr-cli/src/feedback/response.rs": "5cba764f2e9750985ca8f598bcd4755849253cd6519dd92c99e20fb7a916084e",
-  "elohim/eprfs/epr-cli/src/feedback/spool.rs": "ad98789113a6aa0b08874eb905df5b1067f23e08bbc728dfa19e2e3153921bad",
-  "elohim/eprfs/epr-cli/src/main.rs": "481032f9e551a1cca12ebaf2961f0657348b4b63f32ccdd245769123bf2096a3"
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": "ad98789113a6aa0b08874eb905df5b1067f23e08bbc728dfa19e2e3153921bad"
 };
+// Not pinned, on purpose: elohim/eprfs/epr-cli/src/main.rs. It only hands the `feedback` subcommand to
+// feedback::run (mod.rs), no row of the table names a function in it, and every lane edits it: a pin
+// there would refuse unrelated work. A new feedback module is caught by the directory comparison.
 test('write-refusal inventory is source-pinned and every modelled row names a killed fault', () => {
   const ids = new Set();
   for (const row of refusalInventory) {
