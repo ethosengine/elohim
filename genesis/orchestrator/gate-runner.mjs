@@ -30,7 +30,7 @@ import {
 } from './gate-grant.mjs';
 import { deviceEpr } from './device-epr.mjs';
 import { recipeKeyShadow } from './gate-recipe-key.mjs';
-import { recipeSelectProjects } from './gate-recipe-select.mjs';
+import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import {
   fenceScopeLine, fenceScopeMode, fenceScopeShadow, fenceScopeStep,
@@ -206,14 +206,29 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
     if (!registered) throw new Error(`Detected unregistered gate project: ${project.name}`);
     return { ...registered, reasons: project.reasons };
   });
-  return recipeSelectProjects({
-    root, changedFiles: files, today, registry, env, spawn,
-    log: opts.recipeLog || (opts.announce === false ? () => {} : inputsLog),
-    ...(opts.recipeRanges ? { ranges: opts.recipeRanges } : {}),
-    ...(opts.recipeBase ? { base: opts.recipeBase } : {}),
-    ...(opts.recipeHead ? { head: opts.recipeHead } : {}),
-    ...(opts.recipeSelect || {}),
-  });
+  const recipeLog = opts.recipeLog || (opts.announce === false ? () => {} : inputsLog);
+  try {
+    return recipeSelectProjects({
+      root, changedFiles: files, today, registry, env, spawn, log: recipeLog,
+      ...(opts.recipeRanges ? { ranges: opts.recipeRanges } : {}),
+      ...(opts.recipeBase ? { base: opts.recipeBase } : {}),
+      ...(opts.recipeHead ? { head: opts.recipeHead } : {}),
+      ...(opts.recipeSelect || {}),
+    });
+  } catch (error) {
+    // Recipe-scoped selection must never fail the selection it shadows: one unexpected throw
+    // would refuse every push that touches the justfile. Shadow keeps today's set; a mode that
+    // enforces anything fails safe to today plus every root-just gate.
+    const mode = recipeSelectMode(env);
+    const why = String(error?.message || error).split('\n')[0];
+    const names = new Set(today.map(project => project.name));
+    const extra = mode === 'add' || mode === 'on'
+      ? [...registry.values()].filter(project => project.run?.kind === 'root-just' && !names.has(project.name))
+        .map(project => ({ ...project, reasons: ['recipe-select failed: every root-just gate'] }))
+      : [];
+    recipeLog(`[gate] recipe-select (${mode}): failed (${why}); selection is today's${extra.length ? ` plus every root-just gate (${extra.length})` : ''}`);
+    return [...today, ...extra];
+  }
 }
 
 /**

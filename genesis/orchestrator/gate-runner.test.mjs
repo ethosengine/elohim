@@ -1451,6 +1451,37 @@ test('recipe-scoped selection modes preserve, add, and narrow projectsForChanges
   assert.match(on.lines[0], /dialogue-stasis \(recipe unchanged\)/);
 });
 
+test('a throw inside recipe-scoped selection never fails selection: shadow keeps today, add and on fail safe', () => {
+  const select = mode => {
+    const lines = [];
+    const projects = projectsForChanges(MANIFESTS, ['justfile'], {
+      oracle: 'path', inputs: LEGACY_ALL, log: () => {}, inputsLog: () => {},
+      env: { GATE_RECIPE_SELECT: mode }, recipeLog: line => lines.push(line),
+      recipeSelect: {
+        ranges: [{ base: 'base', head: 'head' }], holder: () => ({}),
+        closureAt: () => { throw new Error('closure reader exploded'); },
+        run: () => ({ status: 0, stdout: '' }), budgetExhausted: () => false,
+      },
+    });
+    return { names: projects.map(project => project.name), lines };
+  };
+  const today = [
+    'epr-app-package', 'eprfs-live-corpus', 'seam-guidance-contracts', 'memory-ceremony',
+    'dialogue-stasis', 'agentic-shift', 'rust-style-checker',
+  ];
+  const shadow = select('shadow');
+  assert.deepEqual(shadow.names, today);
+  assert.equal(shadow.lines.length, 1);
+  assert.match(shadow.lines[0], /recipe-select \(shadow\): failed \(closure reader exploded\); selection is today's$/);
+  for (const mode of ['add', 'on']) {
+    const enforced = select(mode);
+    assert.deepEqual(enforced.names.slice(0, today.length), today);
+    assert.ok(enforced.names.length > today.length, `${mode} adds every root-just gate`);
+    assert.ok(enforced.names.includes('eprfs'), `${mode} includes eprfs (a root-just gate)`);
+    assert.match(enforced.lines[0], /plus every root-just gate \(\d+\)$/);
+  }
+});
+
 test('the rust-style-checker step adds no CI dispatch: lint-jenkinsfiles already watches every source', () => {
   const manifest = JSON.parse(readFileSync(resolve(ROOT, 'genesis/orchestrator/build-manifest.json'), 'utf8'));
   const step = manifest.steps['rust-style-checker'];
