@@ -1779,10 +1779,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-11-29 (a check added to this habit's declaration, on the steward's word; status unchanged): `cargo test -p elohim-epr-cli --test feedback_store_lives` joins `checks:`. On 2026-11-29 the steward, asked whether the Rust test that runs the store model's lives on the real store should be added to this habit's list of checks, picked "Add it (Recommended)"; the other option offered was "Leave the checks as they are". The option he picked read: "'cargo test -p elohim-epr-cli --test feedback_store_lives' joins the habit's checks. The habit's status stays green; the projection is regenerated." The test is on dev since 883c903bb8 and runs in the eprfs gate: seven tests, among them that a record naming a bare content address the store does not hold is not reclaimed and the same record with the address's kind in front is. Nothing else in the declaration changes.
-    evidence-fingerprint: sha256:959efb18d1b4524e
-    evidence-bytes: 16358
-    evidence-entries: 14
+      DELTA 2026-11-30 (two acts on a record are designed as lives of the store's model; nothing of them is built, status unchanged): station FC-12 of `genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md` is marked, on a reader's item-by-item reading with four limits that the plan states. The author's closing record and a commitment's fulfilment, both ruled by the steward on 2026-11-29, are scripted in `genesis/orchestrator/feedback-store-model.test.mjs` and its lives (67 lives, 285 steps; `node --test`: 158 of 158), on working positions of the designer that are not the steward's rulings. Four faults were found in the station after it was handed over and are cured on dev (through `24e66e39a48b68e36f1c194c0c0eeea2c35bfa5f`); with the cure the model states the real store's link and admission rules and lists every place the code can refuse a write. What this does not show: the real store refuses neither a close by another person nor a captured record's close, real retention reads no fulfilment, and no command performs either act. The landing's gate ran this habit's check `feedback_store_lives` on the fixture generated from the lives: `test code_fixed_lives_use_the_real_store ... ok`.
+    evidence-fingerprint: sha256:e6e900c68befa4f0
+    evidence-bytes: 17574
+    evidence-entries: 15
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
