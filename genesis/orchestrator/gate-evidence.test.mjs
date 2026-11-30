@@ -2045,7 +2045,7 @@ test('a governance-class change refuses a sibling verdict and runs the gate', as
 
 // GATE_TASK on: the proving gate runs as an ark Task, whose own look-up reads only this
 // workspace's attestations. A local miss asks the sibling channel before the Task runs.
-function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], admit = null, extraEnv = {} } = {}) {
+function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], admit = null, extraEnv = {}, arkHit = false } = {}) {
   const { root, env } = evidenceFixture(t);
   mkdirSync(join(root, 'genesis/agentic'), { recursive: true });
   writeFileSync(join(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: [project.name] } }));
@@ -2057,6 +2057,7 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
   writeFileSync(ark, '#!/bin/sh\nexit 0\n');
   chmodSync(ark, 0o755);
   const isArk = verb => (bin, args) => bin === ark && args[0] === 'task' && args[1] === verb;
+  const reuseRequests = [];
   const { spawn, calls } = fakeSpawn([
     [isFingerprint, fingerprintReply('bafy-a')],
     [(bin, args) => isRevParse(bin, args) && args[1] === '--git-common-dir', { status: 0, stdout: '.git\n' }],
@@ -2066,9 +2067,11 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
     signerReply,
     [isGet, getMiss],
     [isArk('spec'), { status: 0, stdout: JSON.stringify({ spec: {}, derivation: { method: 'bafymethod', input: 'bafyinput' } }) }],
-    // ark's own look-up misses (no attestation here) and runs the gate: an answered non-hit.
+    // ark's own look-up misses (no attestation here) and runs the gate: an answered non-hit
+    // (`arkHit` answers a hit instead). The reuse request it was handed is kept.
     [isArk('run'), (_bin, args) => {
-      writeFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'answered', value: { hit: false } })}\n`);
+      reuseRequests.push(JSON.parse(readFileSync(args[args.indexOf('--reuse') + 1], 'utf8')));
+      writeFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'answered', value: { hit: arkHit } })}\n`);
       return { status: 0, stdout: '', stderr: '' };
     }],
     [isPeerVerdicts, (_bin, args) => ({ status: 0, stdout: JSON.stringify([{
@@ -2088,8 +2091,23 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
     write: line => lines.push(line), warn: () => {},
   });
   const taskRuns = () => calls.filter(isArkCall => isArk('run')(isArkCall.bin, isArkCall.args)).length;
-  return { status, calls, lines, taskRuns };
+  return { status, calls, lines, taskRuns, reuseRequests };
 }
+
+test('the Task is asked to run, never to reuse: its reuse request has mode null and enabled false, under every GATE_CARRY_ADMIT', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  // The Task path's own `reused: derivation hit` (gate-runner.mjs) does not pass through
+  // decideReuse or the grant check; it stays unreachable only because ark is never asked to reuse.
+  for (const mode of ['shadow', 'on', 'on-own', 'off']) {
+    const f = taskSiblingFixture(t, { sibling: { ...siblingGreen, success: false }, extraEnv: { GATE_CARRY_ADMIT: mode } });
+    assert.equal(f.status(runProject), 0, mode);
+    assert.equal(f.taskRuns(), 1, `${mode}: the Task runs`);
+    assert.equal(f.reuseRequests.length, 1, mode);
+    assert.equal(f.reuseRequests[0].mode, null, `${mode}: ark is not asked to reuse`);
+    assert.equal(f.reuseRequests[0].enabled, false, mode);
+    assert.equal(f.reuseRequests[0].selfId, null, mode);
+  }
+});
 
 test('a Task gate on a local miss stands on an admitted sibling green and does not run', async t => {
   const { runProject } = await import('./gate-runner.mjs');
