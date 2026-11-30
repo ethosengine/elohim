@@ -610,13 +610,13 @@ test('a note this device could not read is named, and its write is deferred rath
   assert.equal(report.deferred.length, 2, 'the harvest retries both notes');
 });
 
-test('the harvest writes at the held build-note epoch: every brit-build-ref call carries BRIT_BUILD_EPOCH from pool-policy', async t => {
+test('the harvest writes at the held build-note epoch: every brit-build-ref call carries BRIT_BUILD_EPOCH=2, over a shell value', async t => {
   const w = workspace();
   const stub = installStub(t);
   stub.set({ GET: 'miss', PUT: 'ok' });
-  await attest(w, stub);
+  await attest(w, stub, { BRIT_BUILD_EPOCH: '3' });
   assert.deepEqual(puts(stub), ['ci:elohim-edge', 'ci:elohim']);
-  assert.ok(stub.epochs().length >= 4 && stub.epochs().every(e => e === '2'), 'no policy in the fixture: held at 2');
+  assert.ok(stub.epochs().length >= 4 && stub.epochs().every(e => e === '2'), 'WRITER_BUILD_EPOCH, not the shell\'s 3');
 });
 
 test('the harvest never writes over a newer note: held @3, a verified @3 above the writer epoch, or a misplaced @3', async t => {
@@ -651,6 +651,8 @@ test('brit 0.3.16 refusing to replace a newer note (exit 3) is an expected refus
   assert.deepEqual(run.report.refused.map(r => r.refusal), ['newer note', 'newer note']);
   assert.deepEqual(expectedRefusal(`brit build put: refusing to replace a brit.build@3 note on ${'a'.repeat(40)} with brit.build@2; the existing note is newer\n`),
     { kind: 'newer note', line: `brit build put: refusing to replace a brit.build@3 note on ${'a'.repeat(40)} with brit.build@2; the existing note is newer` });
+  assert.deepEqual(expectedRefusal('anything\n', 3), { kind: 'newer note', line: 'anything' }, 'exit 3 alone is that refusal');
+  assert.equal(expectedRefusal('anything\n', 1), null);
 });
 
 test('REFUSED concurrent update and refusing-to-write are expected refusals: warned, counted, never a failure', async t => {

@@ -188,34 +188,47 @@ export function noteSignature(note) {
 }
 
 /**
- * The build-note epoch this repository's writers write, and the environment that holds them to
- * it: pool-policy.json `brit_build_epoch` (2 during the brit.build@3 rollout, so readers land and
- * every device runs a brit that reads @3 before anything writes it), exported as BRIT_BUILD_EPOCH
- * to every `build put` a repository writer spawns. An older brit ignores the variable and writes
- * @2. The later switch is that one key. A missing or unknown value holds at 2.
+ * The build-note epoch this repository's writers write: held at 2 during the brit.build@3
+ * rollout, so readers land and every device runs a brit that reads @3 before anything writes it.
+ * THE SWITCH IS THIS CONSTANT (ruled 2026-11-30: not a pool-policy key, which would re-key every
+ * gate that reads that file; only gates whose closure reads this file re-key when it changes).
+ * The Rust writers pin the same value with a test that reads this file.
  */
+export const WRITER_BUILD_EPOCH = 2;
 export const BUILD_EPOCH_ENV = 'BRIT_BUILD_EPOCH';
-const HELD_WRITER_EPOCH = 2;
-export function writerEpoch(root) {
-  try {
-    const declared = JSON.parse(readFileSync(join(root, 'genesis/agentic/pool-policy.json'), 'utf8')).brit_build_epoch;
-    return Number.isInteger(declared) && BUILD_NOTE_EPOCHS.includes(declared) && declared >= 2 ? declared : HELD_WRITER_EPOCH;
-  } catch {
-    return HELD_WRITER_EPOCH;
-  }
-}
-export function britWriterEnv(root, env = process.env) {
-  return { ...env, [BUILD_EPOCH_ENV]: String(writerEpoch(root)) };
-}
 
 /**
- * Why writing at `epoch` over the note `existing` (a readBuildNote result) would replace a newer
- * note, or null: a note this reader cannot read (held: by definition newer or foreign), or a
- * verified note at an epoch above the writer's. Under an older brit this is the only guard; brit
- * 0.3.16's put refuses the same itself (expectedRefusal kind `newer note`).
+ * `env` for a `build put`, with BRIT_BUILD_EPOCH set to WRITER_BUILD_EPOCH. A BRIT_BUILD_EPOCH
+ * already in the environment does not override it: the repository decides, not a shell. brit
+ * 0.3.16 defaults to 2 and opts in to 3 by this variable; an older brit ignores it and writes 2.
  */
-export function newerNoteThan(existing, epoch) {
-  if (existing?.state === 'held') return `a note this reader does not implement (${existing.reason})`;
+export function britWriterEnv(env = process.env) {
+  return { ...env, [BUILD_EPOCH_ENV]: String(WRITER_BUILD_EPOCH) };
+}
+
+// The two reasons brit's `held:` line carries (lookup_out::held, byte-identical 0.3.1 to 0.3.16;
+// N is a u16 in decimal). A held view this reader made itself uses the first spelling too.
+const HELD_EPOCH = /^note epoch (\d+) is not implemented by this reader$/;
+const HELD_SCHEME = /^signature scheme (\d+) is not implemented by this reader$/;
+
+/**
+ * Why writing at `epoch` over the note `existing` (a readBuildNote result) must not happen, or
+ * null. Refused: (a) a held note whose reason is `note epoch N …` with N above the writer's epoch
+ * (an older brit's answer for @3); (b) a held note under a signature scheme this reader cannot
+ * check (`signature scheme N …`: not ours to replace); (c) a verified view whose epoch is above the
+ * writer's; (d) a misplaced @3 under a writer at 2. Any other held note (`note epoch N` with N at
+ * or below the writer's, epoch 0 included; a malformed envelope) is not refused, and the gate writes
+ * over it as before. Under an older brit this is the only guard; brit 0.3.16's put refuses (a) and
+ * (c) itself (expectedRefusal kind `newer note`).
+ */
+export function newerNoteThan(existing, epoch = WRITER_BUILD_EPOCH) {
+  if (existing?.state === 'held') {
+    const reason = String(existing.reason || '');
+    const held = HELD_EPOCH.exec(reason);
+    if (held) return Number(held[1]) > epoch ? `a brit.build@${held[1]} note this reader does not implement, newer than this writer's brit.build@${epoch}` : null;
+    const scheme = HELD_SCHEME.exec(reason);
+    return scheme ? `a note under signature scheme ${scheme[1]}, which this reader cannot check` : null;
+  }
   // Only an epoch-3 note names the commit it was signed for, so a misplaced note is @3.
   if (existing?.state === 'misplaced') {
     return 3 > epoch ? `a misplaced brit.build@3 note (signed for ${existing.signed}), newer than this writer's brit.build@${epoch}` : null;
@@ -225,19 +238,24 @@ export function newerNoteThan(existing, epoch) {
   return Number.isInteger(at) && at > epoch ? `a brit.build@${at} note, newer than this writer's brit.build@${epoch}` : null;
 }
 
+/** brit 0.3.16's own exit status for a put that would replace a note of a newer epoch. */
+export const NEWER_NOTE_EXIT = 3;
+
 /**
- * A `build put` stderr that is one of brit's expected refusals, or null for any other failure.
- * `kind` names the class; `line` is brit's own line without the anyhow `Error: ` prefix.
+ * A `build put` stderr (and, when given, its exit status) that is one of brit's expected
+ * refusals, or null for any other failure. `kind` names the class; `line` is brit's own line
+ * without the anyhow `Error: ` prefix. brit 0.3.16 refuses to replace a note of a newer epoch
+ * with exit 3 and a line saying "refusing to replace": either one is that refusal.
  */
-export function expectedRefusal(stderr) {
-  for (const raw of String(stderr || '').split('\n')) {
-    const line = raw.replace(/^Error: /, '').trim();
+export function expectedRefusal(stderr, status = null) {
+  const lines = String(stderr || '').split('\n').map(raw => raw.replace(/^Error: /, '').trim());
+  for (const line of lines) {
     if (line.startsWith('REFUSED concurrent update:')) return { kind: 'concurrent update', line };
     if (line.startsWith('refusing to write ')) return { kind: 'would not verify', line };
-    // brit 0.3.16: a put never replaces a note of a newer epoch than it writes.
-    if (/^brit build put: refusing to replace a brit\.build@\d+ note on \S+ with brit\.build@\d+; the existing note is newer/.test(line)) {
-      return { kind: 'newer note', line };
-    }
+  }
+  const replacing = lines.find(line => line.includes('refusing to replace'));
+  if (replacing || status === NEWER_NOTE_EXIT) {
+    return { kind: 'newer note', line: replacing || lines.filter(Boolean).pop() || `exit ${status}` };
   }
   return null;
 }
@@ -478,7 +496,7 @@ export async function main(argv, { env = process.env } = {}) {
         // The selected path consumes this override. Passing it to bin-launch again
         // asks the launcher to execute itself and is correctly refused as launcher-alias.
         // The put writes at the repository's held build-note epoch (britWriterEnv).
-        const childEnv = britWriterEnv(repo, env);
+        const childEnv = britWriterEnv(env);
         delete childEnv.BRIT_BUILD_REF_BIN;
         const options = { cwd: repo, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' };
         // Read before write: what does the commit's note already say, verified by brit?
@@ -491,9 +509,14 @@ export async function main(argv, { env = process.env } = {}) {
           defer(`${ref} on ${short} could not be read (${existing.reason}); ${p.step} not written`);
           continue;
         }
-        // A note in a newer epoch than this writer writes is not ours to overwrite: one this reader
-        // does not implement, or a verified one above the held writer epoch.
-        const newer = newerNoteThan(existing, writerEpoch(repo));
+        if (existing.state === 'held') {
+          // A note this reader does not implement is not ours to overwrite blind (unchanged).
+          defer(`${ref} on ${short} holds a note this reader does not implement (${existing.reason}); ${p.step} not written`);
+          continue;
+        }
+        // Nor one of a newer epoch than this writer writes: a verified view above it, or a
+        // misplaced @3 under a writer at 2.
+        const newer = newerNoteThan(existing);
         if (newer) {
           defer(`${ref} on ${short} holds ${newer}; ${p.step} not written`);
           continue;
@@ -520,7 +543,7 @@ export async function main(argv, { env = process.env } = {}) {
           console.error(`[brit-attest] ${rewritten ? 'rewritten' : 'written'} ${p.step} ${verdict} → ${cid}`);
           continue;
         }
-        const refusal = expectedRefusal(r.stderr);
+        const refusal = expectedRefusal(r.stderr, r.status);
         if (refusal) {
           report.refused.push({ ...entry, refusal: refusal.kind, why: refusal.line });
           warn(`build put ${p.step} refused (${refusal.kind}, expected; not a failure): ${refusal.line}`);

@@ -34,7 +34,7 @@ import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, isReadPattern,
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
-  readBuildNote, signedFor, unverifiableNotes, writerEpoch,
+  readBuildNote, signedFor, unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr } from './device-epr.mjs';
@@ -528,6 +528,13 @@ export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', 
  * step's ref — whatever closure it claims — is listed in `unverifiable` and named once on `warn`
  * with the ref, commit and brit's reason; it is never a row. A non-zero exit is a failed read.
  */
+// The misplaced notes this process has already named (by ref and attached commit).
+const misplacedSaid = new Set();
+/** Forget which misplaced notes were named (tests; a gate process runs once). */
+export function clearMisplacedSaid() {
+  misplacedSaid.clear();
+}
+
 export function findEvidence(project, key, { buildRefBin, root, spawn = spawnSync, warn = stderrWarn }) {
   // `--repo` is a top-level option of brit-build-ref: it precedes the subcommand.
   const r = spawn(
@@ -564,7 +571,13 @@ export function findEvidence(project, key, { buildRefBin, root, spawn = spawnSyn
     else if (signed) misplaced.push({ commit: row.commit, signed });
     else admitted.push(row);
   }
-  for (const note of misplaced) warn(`[gate] ${project.name} evidence: ${misplacedLine(attestationRef(project), note)}\n`);
+  // Named once per gate process for each note, however many times this closure is read.
+  for (const note of misplaced) {
+    const said = `${attestationRef(project)}\0${note.commit}`;
+    if (misplacedSaid.has(said)) continue;
+    misplacedSaid.add(said);
+    warn(`[gate] ${project.name} evidence: ${misplacedLine(attestationRef(project), note)}\n`);
+  }
   for (const note of held) {
     warn(`[gate] ${project.name} evidence: held note on ${attestationRef(project)} at ${note.commit}: ${note.reason}; this reader does not admit it\n`);
   }
@@ -1220,9 +1233,10 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
  * a known-red closure is information). The commit's note is read first (brit's verified
  * `build get`): an unverifiable note, a note for another closure, or a failed read is named on
  * `warn` before the write replaces it; the same closure and verdict is refreshed silently. A note
- * of a newer epoch than this writer writes (held, a verified note above pool-policy
- * brit_build_epoch, or a misplaced @3 under a writer at 2) is never replaced: the result is
- * status 1, `refused: 'newer note'`, and the run's verdict is unrecorded, said on its line.
+ * that names a newer epoch than this writer writes (newerNoteThan: an older brit's held "note
+ * epoch N" above WRITER_BUILD_EPOCH, a verified view above it, or a misplaced @3 under a writer at
+ * 2) is never replaced: the result is status 1, `refused: 'newer note'`, and the run's verdict is
+ * unrecorded, said on its line. Any other held note is named and written over, as before.
  * brit's expected refusals come back as `status` 1 with `refused` naming the class and a
  * one-line `stderr` that says so; any other failure passes through. Returns the spawn result
  * shape; never throws. A successful put is read back so its signed `builtAt` can date the
@@ -1253,19 +1267,21 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
   // The warn names the commit brit read, not the caller's rev (`HEAD` under `just gate`): the
   // unverifiable line carries brit's resolved sha; the other two resolve it here.
   const sha = existing.state === 'unverifiable' ? existing.commit : resolvedCommit(root, commit, spawn);
-  // Never written over a note of a newer epoch than this writer writes (pool-policy
-  // brit_build_epoch): one this reader does not implement, or a verified one above it. The run's
-  // verdict is then unrecorded, and the line says so; under brit 0.3.16 its own put refuses the
-  // same (expectedRefusal kind `newer note`), and this check also covers an older brit.
-  const writing = writerEpoch(root);
-  const newer = newerNoteThan(existing, writing);
+  // Never written over a note that names a newer epoch than this writer writes
+  // (WRITER_BUILD_EPOCH in scripts/brit-attest.mjs): an older brit's held "note epoch N", a
+  // verified view above it, or a misplaced @3. The run's verdict is then unrecorded, and the line
+  // says so; under brit 0.3.16 its own put refuses the same (expectedRefusal kind `newer note`),
+  // and this check also covers an older brit. Any other held note is written over, as before.
+  const newer = newerNoteThan(existing);
   if (newer) {
     return {
       status: 1, stdout: '', refused: 'newer note',
       stderr: `${ref} at ${sha} holds ${newer}; this run's ${success ? 'green' : 'red'} verdict is unrecorded, not written over it`,
     };
   }
-  if (existing.state === 'misplaced') {
+  if (existing.state === 'held') {
+    warn(`[gate] ${project.name} evidence: ${ref} at ${sha} holds a note this reader does not implement (${existing.reason}); writing anyway\n`);
+  } else if (existing.state === 'misplaced') {
     // Reached only when this writer writes @3: brit replaces a same-epoch note (last writer wins).
     warn(`[gate] ${project.name} evidence: ${misplacedLine(ref, existing)}; replacing it\n`);
   } else if (existing.state === 'unverifiable') {
@@ -1294,8 +1310,8 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
   ];
   let r;
   try {
-    // At the repository's held build-note epoch (BRIT_BUILD_EPOCH from pool-policy brit_build_epoch).
-    r = spawn(buildRefBin, args, { cwd: root, encoding: 'utf8', timeout: 60_000, env: britWriterEnv(root, env) });
+    // At the repository's held build-note epoch (BRIT_BUILD_EPOCH = WRITER_BUILD_EPOCH, scripts/brit-attest.mjs).
+    r = spawn(buildRefBin, args, { cwd: root, encoding: 'utf8', timeout: 60_000, env: britWriterEnv(env) });
   } catch (error) {
     return { status: 1, stdout: '', stderr: String(error) };
   }
@@ -1309,7 +1325,7 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
       ? recorded.node.builtAt : null;
     return builtAt ? { ...r, builtAt } : r;
   }
-  const refusal = expectedRefusal(r.stderr);
+  const refusal = expectedRefusal(r.stderr, r.status);
   if (refusal?.kind === 'newer note') {
     return { ...r, status: 1, refused: refusal.kind, stderr: `a newer note stands (${refusal.line}); this run's ${success ? 'green' : 'red'} verdict is unrecorded, not written over it` };
   }
