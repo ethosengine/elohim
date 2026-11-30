@@ -204,21 +204,12 @@ impl ParticipantRow {
 
     /// The first key this row names that cannot be used to sign safely (small-order, all-zero,
     /// or no canonical curve point), with its role: `None` when every key is sound. A row that
-    /// names one is refused where it would enter a roster ([`Roster::append`]) and set aside,
-    /// with its reason, where a roster is read ([`Roster::from_jsonl`], [`Roster::refused`]).
+    /// names one is refused where it would enter a roster ([`Roster::append`]) and set aside
+    /// where a roster is read ([`Roster::from_jsonl`], [`Roster::set_aside`]).
     pub fn degenerate_key(&self) -> Option<(&'static str, &str)> {
         self.keys()
             .into_iter()
             .find(|(_, key)| degenerate_did_key(key))
-    }
-
-    /// Whether the chain-root computation reads this row: a genesis (the root is the first
-    /// verifying one) or a binding (it admits the lineage's members).
-    fn is_chain_row(&self) -> bool {
-        matches!(
-            self,
-            ParticipantRow::Genesis { .. } | ParticipantRow::Binding { .. }
-        )
     }
 
     /// The row's identity: the atom CID of the whole row, signatures included.
@@ -617,10 +608,9 @@ fn lineage_roster(
             && row.validate_shape().is_ok()
     });
     for row in in_lineage {
-        // Read as a roster read reads a line: a row naming a degenerate key is set aside with
-        // its reason and, when the chain reads it, takes the chain root down (`chain_root` is
-        // then `None`, so nobody is admitted). Nothing else can fail after the filter above; if
-        // it ever does, admit nobody rather than guess.
+        // Read as a roster read reads a line: a row naming a degenerate key is set aside, and
+        // the chain is computed exactly as if it were absent. Nothing else can fail after the
+        // filter above; if it ever does, admit nobody rather than guess.
         let cid = row.cid().ok()?;
         roster.read_row(cid, row.clone()).ok()?;
     }
@@ -628,22 +618,31 @@ fn lineage_roster(
 }
 
 /// One handle's roster: its rows in append order, each with its CID, and the rows a read set
-/// aside because they name a degenerate key ([`Roster::refused`]).
+/// aside because they name a degenerate key ([`Roster::set_aside`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roster {
     handle: String,
     rows: Vec<(Cid, ParticipantRow)>,
-    refused: Vec<RefusedRow>,
+    set_aside: Vec<SetAsideRow>,
 }
 
-/// A stored row a roster read refused because a key it names cannot be used to sign safely
-/// (small-order, all-zero, or no canonical curve point). It is not among [`Roster::rows`], so it
-/// confers nothing; when the chain-root computation reads it (a genesis or a binding),
-/// [`Roster::chain_root_checked`] refuses the chain with this row's reason rather than compute a
-/// root without it.
+/// A stored row a roster read set aside because a key it names can never sign (small-order,
+/// all-zero, or no canonical curve point; RUSTSEC-2026-0620 follow-up).
+///
+/// It is not among [`Roster::rows`]: it is never part of a chain, never a reason to refuse one,
+/// and touches the standing of no handle. Every answer the roster gives (chain root, members,
+/// contests, standing, admission) is exactly the answer it gives without the row. A read verb
+/// reports it once, as a warning ([`Self::notice`]), and its exit is unchanged. Under strict
+/// verification such a key can never verify a signature, so before this read it already counted
+/// for nothing; setting it aside says so instead of refusing anyone.
+///
+/// One set-aside row is a refusal rather than an oversight: a binding whose `authorized_by`
+/// half verifies over a degenerate controller ([`Self::vouched_by`]), where a real signer vouched
+/// for a key that can never sign. That binding is refused (it admits nobody, as it would not
+/// anyway), the chain is otherwise as computed without it, and the notice says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefusedRow {
-    /// The refused row's CID.
+pub struct SetAsideRow {
+    /// The set-aside row's CID.
     pub cid: String,
     /// The role the key holds in the row ("the chain root", "the signing device", …).
     pub role: &'static str,
@@ -653,16 +652,59 @@ pub struct RefusedRow {
     pub row: ParticipantRow,
 }
 
-impl RefusedRow {
-    /// Why the row is refused: the row's CID, the key and its role, in words a person can act on.
-    pub fn reason(&self) -> String {
-        format!(
-            "roster row {} is refused and confers nothing: {}",
-            self.cid,
-            degenerate_key_reason(self.role, &self.key)
-        )
+impl SetAsideRow {
+    /// The device that vouched for a key that can never sign: `authorized_by` when this row is a
+    /// binding whose controller is degenerate and whose `authorized_by` half (a sound key)
+    /// verifies over the binding's body. `None` for every other set-aside row.
+    pub fn vouched_by(&self, verifier: &dyn SignatureVerifier) -> Option<&str> {
+        let ParticipantRow::Binding {
+            controller,
+            authorized_by,
+            sig_a,
+            ..
+        } = &self.row
+        else {
+            return None;
+        };
+        (degenerate_did_key(controller)
+            && !degenerate_did_key(authorized_by)
+            && row_signature_verifies(verifier, &self.row, authorized_by, sig_a))
+        .then_some(authorized_by.as_str())
+    }
+
+    /// What a read verb says of this row, once, naming `file` (the roster file it was read
+    /// from): `ignored: …` for a row set aside, `refused: …` for a vouched binding
+    /// ([`Self::vouched_by`]). Either way the chain and every standing are as computed without
+    /// the row, and the cure is to remove it, never to generate a key.
+    pub fn notice(&self, file: &str, verifier: &dyn SignatureVerifier) -> String {
+        let handle = self.row.handle();
+        match (self.vouched_by(verifier), &self.row) {
+            (Some(by), ParticipantRow::Binding { controller, .. }) => format!(
+                "refused: roster row {cid} in {file} is a binding in which `{by}` vouched (its \
+                 half verifies) for the enrolling device (controller) key `{controller}`, {never}; \
+                 that binding is refused and admits nobody, and the chain of `{handle}` stands \
+                 as computed without it; remove the row, and ask the holder of `{by}` why it \
+                 signed it",
+                cid = self.cid,
+                never = NEVER_SIGNS,
+            ),
+            _ => format!(
+                "ignored: roster row {cid} in {file} names {role} key `{key}`, {never}; the row \
+                 is set aside: it is no part of the chain of `{handle}` and touches no one's \
+                 standing; remove the row; it was not written by this checkout's verbs",
+                cid = self.cid,
+                role = self.role,
+                key = self.key,
+                never = NEVER_SIGNS,
+            ),
+        }
     }
 }
+
+/// Why a set-aside row's key counts for nothing, in the words every read notice uses.
+const NEVER_SIGNS: &str = "a key that can never sign (a small-order or non-canonical Ed25519 \
+                           key: the identity, the all-zero key, a point of order dividing 8, or \
+                           bytes that are no canonical curve point)";
 
 /// One roster line: the row and its CID, re-verified on read.
 #[derive(Serialize, Deserialize)]
@@ -678,7 +720,7 @@ impl Roster {
         Ok(Self {
             handle: handle.to_string(),
             rows: Vec::new(),
-            refused: Vec::new(),
+            set_aside: Vec::new(),
         })
     }
 
@@ -690,10 +732,10 @@ impl Roster {
         &self.rows
     }
 
-    /// The rows a read set aside because a key they name cannot be used to sign safely, in line
-    /// order. Empty for every roster this crate's own appends wrote.
-    pub fn refused(&self) -> &[RefusedRow] {
-        &self.refused
+    /// The rows a read set aside because a key they name can never sign, in line order
+    /// ([`SetAsideRow`]). Empty for every roster this crate's own appends wrote.
+    pub fn set_aside(&self) -> &[SetAsideRow] {
+        &self.set_aside
     }
 
     /// Append a row after its shape check; refuses a row about another handle, and a row naming
@@ -726,12 +768,12 @@ impl Roster {
     }
 
     /// Take one stored row (`cid` already its own): after the shape and handle checks, a row
-    /// naming a degenerate key is set aside in [`Self::refused`] rather than failing the read,
-    /// so the rest of the roster still reads.
+    /// naming a degenerate key is set aside in [`Self::set_aside`] rather than failing the read,
+    /// so the rest of the roster reads exactly as if the row were absent.
     fn read_row(&mut self, cid: Cid, row: ParticipantRow) -> Result<()> {
         self.admit_shape(&row)?;
         match row.degenerate_key() {
-            Some((role, key)) => self.refused.push(RefusedRow {
+            Some((role, key)) => self.set_aside.push(SetAsideRow {
                 cid: cid.to_string(),
                 role,
                 key: key.to_string(),
@@ -753,10 +795,9 @@ impl Roster {
 
     /// Read a roster from its JSONL text. Every stored CID is recomputed — a line whose payload
     /// no longer matches its CID is an integrity error, never silent drift — and every row
-    /// passes the same shape check [`Self::append`] applies. A row naming a key that cannot be
-    /// used to sign safely does not fail the read: it is set aside in [`Self::refused`] with its
-    /// reason, and when it is a genesis or a binding the chain root is refused
-    /// ([`Self::chain_root_checked`]).
+    /// passes the same shape check [`Self::append`] applies. A row naming a key that can never
+    /// sign does not fail the read: it is set aside in [`Self::set_aside`], and every answer the
+    /// roster gives is the answer it gives without that row.
     pub fn from_jsonl(handle: &str, text: &str) -> Result<Self> {
         let mut roster = Self::new(handle)?;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -774,40 +815,9 @@ impl Roster {
         Ok(roster)
     }
 
-    /// The handle's chain root: the did:key of the first genesis row that verifies. `None` until
-    /// the handle has a genesis — and `None` when the chain is refused ([`Self::chain_root_checked`]
-    /// says why), so no member, standing or admission is read from a chain missing a row it needs.
+    /// The handle's chain root: the did:key of the first genesis row that verifies, set-aside
+    /// rows ([`Self::set_aside`]) being no part of it. `None` until the handle has a genesis.
     pub fn chain_root(&self, verifier: &dyn SignatureVerifier) -> Option<String> {
-        self.chain_root_checked(verifier).ok().flatten()
-    }
-
-    /// [`Self::chain_root`], with the refusal said: `Err` when a refused row ([`Self::refused`])
-    /// is one the chain-root computation needs — any genesis (it may be the root, or precede the
-    /// root), or a binding naming this lineage's root (or any binding when no root verifies) —
-    /// naming that row and its key. The root is then refused rather than computed without the
-    /// row, which could produce a different root. A refused row the chain does not read (a peer
-    /// endpoint, a contest, a binding under another root) is refused alone: the root stands.
-    pub fn chain_root_checked(&self, verifier: &dyn SignatureVerifier) -> Result<Option<String>> {
-        let root = self.root_of_rows(verifier);
-        let needed = self.refused.iter().find(|refused| match &refused.row {
-            ParticipantRow::Binding { chain_root, .. } => {
-                root.as_deref().is_none_or(|root| root == chain_root)
-            }
-            row => row.is_chain_row(),
-        });
-        if let Some(refused) = needed {
-            return Err(FabricError::DegenerateKey(format!(
-                "{}; it is a row the chain root of `{}` is computed from, so that chain root is \
-                 refused rather than computed without it",
-                refused.reason(),
-                self.handle
-            )));
-        }
-        Ok(root)
-    }
-
-    /// The first verifying genesis among the read rows, refused rows aside.
-    fn root_of_rows(&self, verifier: &dyn SignatureVerifier) -> Option<String> {
         self.rows.iter().find_map(|(_, row)| match row {
             ParticipantRow::Genesis {
                 chain_root,
@@ -2696,69 +2706,189 @@ mod tests {
         assert_eq!(std::fs::read(roster.log_path()).unwrap(), before);
     }
 
-    #[test]
-    fn a_read_refuses_a_degenerate_genesis_and_the_chain_root_with_it() {
-        let a = device("DeviceA", 1);
-        let v = verifier(&[&a]);
-        let w = ActorRecord::Witness(witness("s1"));
-        let zero = degenerate(false);
-        let weak = degenerate_genesis(&zero);
-        let weak_cid = weak.cid().unwrap().to_string();
-        // The degenerate genesis is first, then an honest one: computing the root without the
-        // refused row would silently answer A.
-        let roster = Roster::from_jsonl("matthew", &jsonl(&[weak, genesis(&w, &a)]))
-            .expect("the read does not fail on a refused row");
-        assert_eq!(roster.rows().len(), 1);
-        assert_eq!(roster.refused().len(), 1);
-        assert_eq!(roster.refused()[0].cid, weak_cid);
-        assert_eq!(roster.refused()[0].key, zero);
-        let reason = roster.refused()[0].reason();
-        assert!(
-            reason.contains(&weak_cid) && reason.contains(&zero),
-            "{reason}"
-        );
-
-        let err = roster
-            .chain_root_checked(&v)
-            .expect_err("the chain root is refused, not recomputed")
-            .to_string();
-        assert!(
-            err.contains(&weak_cid) && err.contains(&zero) && err.contains("chain root"),
-            "{err}"
-        );
-        assert_eq!(roster.chain_root(&v), None, "no different root is produced");
-        assert!(roster.members(&v).is_empty());
-        assert!(roster.device_standing_row(&a.did, &v).is_none());
-        assert!(!roster.chain_root_matches(&a.did, &v));
+    /// Every answer the two rosters give, side by side: equal means the set-aside rows changed
+    /// nothing.
+    fn answers(
+        roster: &Roster,
+        v: &dyn SignatureVerifier,
+        devices: &[&Device],
+    ) -> (
+        Option<String>,
+        BTreeSet<String>,
+        BTreeSet<String>,
+        Vec<Option<RosterStanding>>,
+    ) {
+        (
+            roster.chain_root(v),
+            roster.members(v),
+            roster.contested(v),
+            devices
+                .iter()
+                .map(|d| roster.device_standing_row(&d.did, v))
+                .collect(),
+        )
     }
 
     #[test]
-    fn a_read_refuses_a_degenerate_binding_on_the_chain_and_the_chain_root_with_it() {
+    fn a_read_sets_aside_a_degenerate_genesis_and_the_chain_is_as_without_it() {
         let a = device("DeviceA", 1);
         let b = device("DeviceB", 2);
         let v = verifier(&[&a, &b]);
         let w = ActorRecord::Witness(witness("s1"));
-        let mut weak = binding(&a, &a, &b, (true, true));
-        if let ParticipantRow::Binding { authorized_by, .. } = &mut weak {
-            *authorized_by = degenerate(true);
+        let honest = [
+            genesis(&w, &a),
+            binding(&a, &a, &b, (true, true)),
+            endpoint(&a, &a, NODE_A, 1),
+        ];
+        let without = Roster::from_jsonl("matthew", &jsonl(&honest)).unwrap();
+        for zero in [degenerate(false), degenerate(true)] {
+            let weak = degenerate_genesis(&zero);
+            let weak_cid = weak.cid().unwrap().to_string();
+            // Ahead of the honest genesis, among the rows and after them: never part of the
+            // chain, never a reason to refuse it.
+            for at in 0..=honest.len() {
+                let mut rows = honest.to_vec();
+                rows.insert(at, weak.clone());
+                let roster = Roster::from_jsonl("matthew", &jsonl(&rows))
+                    .expect("the read does not fail on a set-aside row");
+                assert_eq!(roster.rows(), without.rows(), "at {at}: the same rows read");
+                assert_eq!(roster.set_aside().len(), 1);
+                assert_eq!(roster.set_aside()[0].cid, weak_cid);
+                assert_eq!(roster.set_aside()[0].key, zero);
+                assert_eq!(
+                    answers(&roster, &v, &[&a, &b]),
+                    answers(&without, &v, &[&a, &b]),
+                    "at {at}: every answer is the answer without the row"
+                );
+                assert_eq!(roster.chain_root(&v), Some(a.did.clone()));
+                assert!(roster.chain_root_matches(&a.did, &v));
+                assert_eq!(roster.set_aside()[0].vouched_by(&v), None);
+                let notice = roster.set_aside()[0].notice("participants/matthew.jsonl", &v);
+                for needle in [
+                    "ignored: ",
+                    weak_cid.as_str(),
+                    zero.as_str(),
+                    "participants/matthew.jsonl",
+                    "can never sign",
+                    "remove the row; it was not written by this checkout's verbs",
+                ] {
+                    assert!(notice.contains(needle), "names {needle}: {notice}");
+                }
+                assert!(!notice.contains("generate a new device key"), "{notice}");
+            }
         }
-        let roster = Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a), weak.clone()]))
-            .expect("the read does not fail on a refused row");
-        assert_eq!(roster.refused()[0].cid, weak.cid().unwrap().to_string());
-        assert!(roster.chain_root_checked(&v).is_err());
+        // Alone in a brand-new file: an empty roster, no chain, nobody refused.
+        let mut alone = degenerate_genesis(&degenerate(true));
+        if let ParticipantRow::Genesis { handle, .. } = &mut alone {
+            *handle = "stranger".into();
+        }
+        let roster = Roster::from_jsonl("stranger", &jsonl(&[alone])).unwrap();
+        assert!(roster.rows().is_empty());
+        assert_eq!(roster.set_aside().len(), 1);
         assert_eq!(roster.chain_root(&v), None);
-
-        // A binding under some other root is not on this chain: refused alone.
-        if let ParticipantRow::Binding { chain_root, .. } = &mut weak {
-            *chain_root = b.did.clone();
-        }
-        let roster = Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a), weak])).unwrap();
-        assert_eq!(roster.refused().len(), 1);
-        assert_eq!(roster.chain_root_checked(&v).unwrap(), Some(a.did.clone()));
+        assert!(roster.members(&v).is_empty());
     }
 
     #[test]
-    fn a_read_refuses_a_degenerate_endpoint_alone_and_the_root_stands() {
+    fn a_read_sets_aside_a_degenerate_binding_and_the_chain_stands() {
+        let a = device("DeviceA", 1);
+        let b = device("DeviceB", 2);
+        let v = verifier(&[&a, &b]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let without = Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a)])).unwrap();
+        // A degenerate authorizer (it can never verify) and a degenerate chain root: set aside.
+        for field in ["authorized_by", "chain_root"] {
+            let mut weak = binding(&a, &a, &b, (true, true));
+            if let ParticipantRow::Binding {
+                authorized_by,
+                chain_root,
+                ..
+            } = &mut weak
+            {
+                match field {
+                    "authorized_by" => *authorized_by = degenerate(true),
+                    _ => *chain_root = degenerate(false),
+                }
+            }
+            let roster =
+                Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a), weak.clone()])).unwrap();
+            assert_eq!(roster.set_aside()[0].cid, weak.cid().unwrap().to_string());
+            assert_eq!(roster.set_aside()[0].vouched_by(&v), None, "{field}");
+            assert_eq!(
+                answers(&roster, &v, &[&a, &b]),
+                answers(&without, &v, &[&a, &b]),
+                "{field}: the chain is A's alone, as without the row"
+            );
+            assert!(roster.set_aside()[0]
+                .notice("f", &v)
+                .starts_with("ignored: "));
+        }
+    }
+
+    #[test]
+    fn a_binding_vouching_for_a_degenerate_controller_is_refused_and_the_chain_stands() {
+        let a = device("DeviceA", 1);
+        let b = device("DeviceB", 2);
+        let v = verifier(&[&a, &b]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let zero = degenerate(true);
+        // A, a member, signs its half over a body naming the degenerate controller: a real
+        // signer vouched for a key that can never sign. The controller's half is any bytes.
+        let mut vouched = ParticipantRow::Binding {
+            handle: "matthew".into(),
+            chain_root: a.did.clone(),
+            controller: zero.clone(),
+            authorized_by: a.did.clone(),
+            sig_a: String::new(),
+            sig_b: ANY_SIG.into(),
+            nonce: "nonce-1".into(),
+        };
+        let message = vouched.signing_message().unwrap();
+        if let ParticipantRow::Binding { sig_a, .. } = &mut vouched {
+            *sig_a = sign(&a, &message);
+        }
+        let vouched_cid = vouched.cid().unwrap().to_string();
+        let honest = [genesis(&w, &a), binding(&a, &a, &b, (true, true))];
+        let without = Roster::from_jsonl("matthew", &jsonl(&honest)).unwrap();
+        let roster = Roster::from_jsonl(
+            "matthew",
+            &jsonl(&[honest[0].clone(), vouched, honest[1].clone()]),
+        )
+        .unwrap();
+        assert_eq!(roster.set_aside().len(), 1);
+        assert_eq!(roster.set_aside()[0].cid, vouched_cid);
+        assert_eq!(roster.set_aside()[0].vouched_by(&v), Some(a.did.as_str()));
+        assert_eq!(
+            answers(&roster, &v, &[&a, &b]),
+            answers(&without, &v, &[&a, &b]),
+            "that binding admits nobody; the chain (A, then B) is as computed without it"
+        );
+        assert!(!roster.members(&v).contains(&zero));
+        let notice = roster.set_aside()[0].notice("participants/matthew.jsonl", &v);
+        for needle in [
+            "refused: ",
+            vouched_cid.as_str(),
+            zero.as_str(),
+            a.did.as_str(),
+            "vouched",
+            "that binding is refused",
+            "stands",
+            "remove the row",
+        ] {
+            assert!(notice.contains(needle), "names {needle}: {notice}");
+        }
+        assert!(!notice.contains("generate a new device key"), "{notice}");
+
+        // Unknown to this verifier, A's half does not verify: an ordinary set-aside row.
+        let stranger = verifier(&[&b]);
+        assert_eq!(roster.set_aside()[0].vouched_by(&stranger), None);
+        assert!(roster.set_aside()[0]
+            .notice("f", &stranger)
+            .starts_with("ignored: "));
+    }
+
+    #[test]
+    fn a_read_sets_aside_a_degenerate_endpoint_and_the_root_stands() {
         let a = device("DeviceA", 1);
         let v = verifier(&[&a]);
         let w = ActorRecord::Witness(witness("s1"));
@@ -2772,9 +2902,8 @@ mod tests {
             2,
             "the genesis and the honest endpoint read"
         );
-        assert_eq!(roster.refused().len(), 1);
-        assert_eq!(roster.refused()[0].cid, weak_cid);
-        assert_eq!(roster.chain_root_checked(&v).unwrap(), Some(a.did.clone()));
+        assert_eq!(roster.set_aside().len(), 1);
+        assert_eq!(roster.set_aside()[0].cid, weak_cid);
         assert_eq!(roster.chain_root(&v), Some(a.did.clone()), "root unchanged");
         assert_eq!(roster.members(&v), set(&[&a]));
 

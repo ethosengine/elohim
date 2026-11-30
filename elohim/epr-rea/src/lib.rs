@@ -112,8 +112,8 @@ pub use model::{
 };
 pub use participants::{
     admitted_endpoints, endpoint_admission, standing_human, standing_human_pinned, verify_binding,
-    verify_peer_endpoint, AdmittedEndpoint, EndpointAdmission, ParticipantRow, RefusedRow, Roster,
-    RosterStanding, RosterVia,
+    verify_peer_endpoint, AdmittedEndpoint, EndpointAdmission, ParticipantRow, Roster,
+    RosterStanding, RosterVia, SetAsideRow,
 };
 #[cfg(feature = "sidecar")]
 pub use participants::{RosterTransaction, SidecarRoster};

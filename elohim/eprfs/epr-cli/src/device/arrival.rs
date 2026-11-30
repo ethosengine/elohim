@@ -2035,6 +2035,20 @@ fn roster_check(
     handle: &str,
     published: &[String],
 ) -> Check {
+    let mut check = roster_standing_check(root, current, handle, published);
+    // A roster row naming a key that can never sign is set aside on read: the line keeps the
+    // state the roster without it earns, and says so (RUSTSEC-2026-0620 follow-up).
+    for notice in actor::set_aside_notices(root) {
+        check.detail = format!("{}; warning: {notice}", check.detail);
+    }
+    check
+}
+fn roster_standing_check(
+    root: &Path,
+    current: &actor::DeviceState,
+    handle: &str,
+    published: &[String],
+) -> Check {
     if let actor::DeviceState::Standing(standing) = current {
         if !actor::device_enrolled(root, &standing.handle, &standing.device) {
             // Standing read from this checkout's records with no row of its own: nothing to publish.
@@ -2042,21 +2056,6 @@ fn roster_check(
         }
         let found = publication(root, &standing.handle, &standing.device, published);
         return publication_check(standing, found);
-    }
-    if let actor::DeviceState::ChainRefused(refusal) = current {
-        // A refused chain says why, never "no roster standing" (RUSTSEC-2026-0620 follow-up).
-        return Check::new(
-            ROSTER_CHECK,
-            State::Refused,
-            refusal.reason.clone(),
-            Some(format!(
-                "the chain of {} stays refused while {}/{}.jsonl holds that row; the device that \
-                 holds the key generates a new device key",
-                refusal.handle,
-                actor::PARTICIPANTS_REL,
-                refusal.handle
-            )),
-        );
     }
     let pending = root
         .join(actor::PARTICIPANTS_REL)

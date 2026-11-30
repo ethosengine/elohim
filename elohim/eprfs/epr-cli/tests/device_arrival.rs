@@ -851,85 +851,153 @@ fn status_is_a_read_that_leaves_the_fixture_byte_identical() {
     assert!(changed.is_empty(), "a status run changed {changed:?}");
 }
 
-/// RUSTSEC-2026-0620 follow-up: `device status` over a roster whose chain a refused row takes
-/// down says why on its roster line (refused, the exit the refusals set), never "no roster
-/// standing"; a refused peer endpoint beside a chain that stands is one warning, and the roster
-/// line still answers.
+/// RUSTSEC-2026-0620 follow-up, the ruling on read: `device status` over a degenerate genesis
+/// planted in a second, brand-new roster file and in the steward's own file keeps the roster
+/// line's state and the exit it has without the row, names the row on that line as a warning
+/// (ignored: remove the row), and says it once on stderr. A binding in which a real signer
+/// vouched for a degenerate controller is refused alone and said the same way.
 #[test]
-fn roster_bound_says_why_a_chain_is_refused_and_warns_of_a_refused_endpoint() {
+fn roster_bound_is_ok_with_a_warning_for_a_set_aside_row() {
     use elohim_epr_rea::{ParticipantRow, Roster};
     let roster_path = ".eprfs/status/participants/matthew.jsonl";
+    let stranger_path = ".eprfs/status/participants/stranger.jsonl";
     let degenerate = |identity: bool| {
         let mut key = [0u8; 32];
         key[0] = u8::from(identity);
         did_bridge::codec::core32_to_did_key(&key)
     };
-    let line_of = |row: &ParticipantRow| {
+    let genesis_of = |handle: &str, key: &str| {
+        let row = ParticipantRow::Genesis {
+            handle: handle.into(),
+            chain_root: key.into(),
+            record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
+            signer: key.into(),
+            signature: "01".repeat(64),
+        };
         (
             row.cid().unwrap().to_string(),
-            Roster::line_for(row).unwrap(),
+            Roster::line_for(&row).unwrap(),
         )
     };
+    let stderr_lines = |output: &std::process::Output, prefix: &str| -> Vec<String> {
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|line| line.starts_with(prefix))
+            .map(str::to_owned)
+            .collect()
+    };
 
+    for steward_file in [false, true] {
+        let temp = fixture();
+        let base = temp.path();
+        first_device(base);
+        let (without_output, without) = checks(base);
+        let without_line = without
+            .iter()
+            .find(|c| c["name"] == "roster bound")
+            .unwrap()
+            .clone();
+        let honest = fs::read_to_string(base.join("repo").join(roster_path)).unwrap();
+        let (cid, key, file) = if steward_file {
+            let key = degenerate(true);
+            let (cid, line) = genesis_of("matthew", &key);
+            fs::write(
+                base.join("repo").join(roster_path),
+                format!("{line}\n{honest}"),
+            )
+            .unwrap();
+            (cid, key, roster_path)
+        } else {
+            let key = degenerate(false);
+            let (cid, line) = genesis_of("stranger", &key);
+            fs::write(base.join("repo").join(stranger_path), format!("{line}\n")).unwrap();
+            (cid, key, stranger_path)
+        };
+        let (output, rows) = checks(base);
+        let roster = rows.iter().find(|c| c["name"] == "roster bound").unwrap();
+        assert_eq!(
+            roster["state"], without_line["state"],
+            "{file}: the state it has without the row: {roster}"
+        );
+        assert_ne!(roster["state"], "refused", "{roster}");
+        let detail = roster["detail"].as_str().unwrap();
+        assert!(
+            detail.starts_with(without_line["detail"].as_str().unwrap()),
+            "{file}: the answer first, as without the row: {detail}"
+        );
+        for needle in [
+            "warning: ignored: ",
+            cid.as_str(),
+            key.as_str(),
+            file,
+            "can never sign",
+            "remove the row; it was not written by this checkout's verbs",
+        ] {
+            assert!(detail.contains(needle), "names {needle}: {detail}");
+        }
+        assert!(!detail.contains("generate a new device key"), "{detail}");
+        assert_eq!(
+            output.status.code(),
+            without_output.status.code(),
+            "{file}: the exit it has without the row"
+        );
+        let warnings = stderr_lines(&output, "warning: ignored: ");
+        assert_eq!(warnings.len(), 1, "said once on stderr: {warnings:?}");
+        assert!(warnings[0].contains(&cid), "{warnings:?}");
+    }
+
+    // A binding A vouched for over a degenerate controller: refused alone, the line still ok.
     let temp = fixture();
     let base = temp.path();
     first_device(base);
-    let honest = fs::read_to_string(base.join("repo").join(roster_path)).unwrap();
-    let zero = degenerate(true);
-    let (cid, genesis) = line_of(&ParticipantRow::Genesis {
-        handle: "matthew".into(),
-        chain_root: zero.clone(),
-        record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
-        signer: zero.clone(),
-        signature: "01".repeat(64),
-    });
-    fs::write(
-        base.join("repo").join(roster_path),
-        format!("{genesis}\n{honest}"),
-    )
-    .unwrap();
-    let (output, rows) = checks(base);
-    let roster = rows.iter().find(|c| c["name"] == "roster bound").unwrap();
-    assert_eq!(roster["state"], "refused", "{roster}");
-    let detail = roster["detail"].as_str().unwrap();
-    for needle in [cid.as_str(), zero.as_str(), "cannot be used to sign safely"] {
-        assert!(detail.contains(needle), "names {needle}: {detail}");
-    }
-    assert!(!detail.contains("no roster standing"), "{detail}");
-    assert_eq!(output.status.code(), Some(1), "the refusals set the exit");
-
-    // The honest roster again, with a refused endpoint appended: the chain stands.
+    let (without_output, without) = checks(base);
+    let without_state = without
+        .iter()
+        .find(|c| c["name"] == "roster bound")
+        .unwrap()["state"]
+        .clone();
     let device = elohim_epr_cli::device_key::DeviceKey::load(&base.join("device/seed")).unwrap();
-    let zero = degenerate(false);
-    let (cid, endpoint) = line_of(&ParticipantRow::PeerEndpoint {
+    let key = degenerate(true);
+    let mut row = ParticipantRow::Binding {
         handle: "matthew".into(),
         chain_root: device.did_key(),
-        device: zero.clone(),
-        node_id: "b1b2b3b4b5b6b7b8b9c0c1c2c3c4c5c6c7c8c9d0d1d2d3d4d5d6d7d8d9e0e1e2".into(),
-        seq: 1,
-        nonce: "cd".repeat(16),
-        signature: "01".repeat(64),
-    });
+        controller: key.clone(),
+        authorized_by: device.did_key(),
+        sig_a: String::new(),
+        sig_b: "01".repeat(64),
+        nonce: "ef".repeat(16),
+    };
+    let half: String = device
+        .sign(&row.signing_message().unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if let ParticipantRow::Binding { sig_a, .. } = &mut row {
+        *sig_a = half;
+    }
+    let cid = row.cid().unwrap().to_string();
     fs::write(
         base.join("repo").join(roster_path),
-        format!("{honest}{endpoint}\n"),
+        format!(
+            "{}{}\n",
+            fs::read_to_string(base.join("repo").join(roster_path)).unwrap(),
+            Roster::line_for(&row).unwrap()
+        ),
     )
     .unwrap();
     let (output, rows) = checks(base);
     let roster = rows.iter().find(|c| c["name"] == "roster bound").unwrap();
-    assert_ne!(roster["state"], "refused", "{roster}");
-    assert!(roster["detail"]
-        .as_str()
-        .unwrap()
-        .contains("standing human:matthew"));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let warnings: Vec<&str> = stderr
-        .lines()
-        .filter(|line| line.starts_with("warning: roster row"))
-        .collect();
-    assert_eq!(warnings.len(), 1, "one warning: {stderr}");
-    assert!(
-        warnings[0].contains(&cid) && warnings[0].contains(&zero),
-        "{stderr}"
-    );
+    assert_eq!(roster["state"], without_state, "{roster}");
+    let detail = roster["detail"].as_str().unwrap();
+    for needle in [
+        "warning: refused: ",
+        cid.as_str(),
+        key.as_str(),
+        device.did_key().as_str(),
+        "that binding is refused",
+    ] {
+        assert!(detail.contains(needle), "names {needle}: {detail}");
+    }
+    assert_eq!(output.status.code(), without_output.status.code());
+    assert_eq!(stderr_lines(&output, "warning: refused: ").len(), 1);
 }

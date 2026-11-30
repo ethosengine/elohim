@@ -1,9 +1,9 @@
 //! RUSTSEC-2026-0620 follow-up: a key that cannot be used to sign safely (small-order, the
-//! identity, the all-zero key) is refused where it ENTERS a device verb, and a roster whose chain
-//! needs a row naming one is refused rather than read with a different root.
+//! identity, the all-zero key) is refused where it ENTERS a device verb; a stored roster row that
+//! names one is SET ASIDE where a roster is read (the integrator's ruling on read).
 //!
 //! Each verb runs through the built `epr` binary with the device key named on the CHILD only (as
-//! `tests/actor_witness.rs` does), and each refusal is checked three ways: a non-zero exit, a
+//! `tests/actor_witness.rs` does). Each entry refusal is checked three ways: a non-zero exit, a
 //! message naming the key and why, and the `.eprfs/` tree byte for byte unchanged.
 //!
 //! What is not driven here, and why: this device's OWN key cannot be degenerate (its point is a
@@ -12,10 +12,12 @@
 //! through `RecordSignature::new`) are proved at the predicate (`elohim-epr` `proof` tests and
 //! `elohim-epr-rea`'s `a_record_signature_refuses_a_degenerate_signer`), not through a key file.
 //!
-//! The read verbs (`actor current`, `witness`, `contest`, `device contest`, `device endpoint`,
-//! `peer status`; `device status` in `tests/device_arrival.rs`) are driven twice: over a chain a
-//! refused row takes down (a refusal that says why, once, and never "unwitnessed"), and over a
-//! standing chain with a refused peer endpoint beside it (one warning, then the verb's answer).
+//! The read verbs (`actor current`, `witness`, `contest`, `device enroll`, `device contest`,
+//! `device endpoint`, `peer status`; `device status` in `tests/device_arrival.rs`) are driven over
+//! a degenerate genesis planted in a second, brand-new roster file and in the steward's own file:
+//! the verb gives the answer it gives without the row, warns once naming the file, the row and
+//! its key, and exits as it would. A binding in which a real signer vouched for a degenerate
+//! controller is refused on its own, said once, and the chain stands.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -130,21 +132,6 @@ fn assert_refused(out: &Output, named: &[&str]) {
     }
 }
 
-/// A genesis row under a degenerate key, shape-valid, as a future import could carry it.
-fn degenerate_genesis_line(key: &str) -> (String, String) {
-    let row = ParticipantRow::Genesis {
-        handle: "matthew".into(),
-        chain_root: key.into(),
-        record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
-        signer: key.into(),
-        signature: "01".repeat(64),
-    };
-    (
-        row.cid().unwrap().to_string(),
-        Roster::line_for(&row).unwrap(),
-    )
-}
-
 #[test]
 fn authorize_refuses_a_degenerate_controller_and_signs_nothing() {
     let dir = fixture();
@@ -201,74 +188,32 @@ fn bind_refuses_a_degenerate_authorizer_or_chain_root_and_keeps_the_enrolment() 
     }
 }
 
-#[test]
-fn enroll_refuses_a_roster_whose_genesis_names_a_degenerate_key() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file_b, _) = device(&keys, "b");
-    let zero = degenerate(false);
-    let (cid, line) = degenerate_genesis_line(&zero);
-    std::fs::create_dir_all(root.join(".eprfs/status/participants")).unwrap();
-    std::fs::write(root.join(ROSTER), format!("{line}\n")).unwrap();
-    let before = eprfs_tree(root);
-    let out = epr(
-        root,
-        &key_file_b,
-        &["actor", "device", "enroll", "--handle", "matthew"],
-    );
-    assert_refused(&out, &[&zero, &cid, "chain root"]);
-    assert_eq!(eprfs_tree(root), before, "no pending enrolment written");
-}
-
-#[test]
-fn endpoint_refuses_a_chain_that_needs_a_degenerate_row_and_appends_nothing() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
-    // A degenerate genesis ahead of the honest one: read without it, the root would be A's.
-    let zero = degenerate(true);
-    let (cid, line) = degenerate_genesis_line(&zero);
-    let honest = std::fs::read_to_string(root.join(ROSTER)).unwrap();
-    std::fs::write(root.join(ROSTER), format!("{line}\n{honest}")).unwrap();
-    let before = eprfs_tree(root);
-    // Named and found: the handle given, and the one roster this device would stand on.
-    for args in [
-        &[
-            "actor",
-            "device",
-            "endpoint",
-            "--node-id",
-            NODE_A,
-            "--handle",
-            "matthew",
-        ][..],
-        &["actor", "device", "endpoint", "--node-id", NODE_A][..],
-    ] {
-        let out = epr(root, &key_file, args);
-        assert_refused(&out, &[&zero, &cid, "chain root"]);
-        assert_eq!(eprfs_tree(root), before, "{args:?}: nothing appended");
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Read verbs: a refused chain says why; a refused row off the chain is a warning.
+// Read verbs: a degenerate row is set aside, said once, and the answer is unchanged.
 // ---------------------------------------------------------------------------
 
-const NODE_B: &str = "b1b2b3b4b5b6b7b8b9c0c1c2c3c4c5c6c7c8c9d0d1d2d3d4d5d6d7d8d9e0e1e2";
+const PARTICIPANTS: &str = ".eprfs/status/participants";
+const STRANGER: &str = ".eprfs/status/participants/stranger.jsonl";
 
-/// A peer endpoint under a degenerate device key, filed under the honest lineage `chain_root`:
-/// a row the chain-root computation never reads.
-fn degenerate_endpoint_line(chain_root: &str, key: &str) -> (String, String) {
-    let row = ParticipantRow::PeerEndpoint {
-        handle: "matthew".into(),
-        chain_root: chain_root.into(),
-        device: key.into(),
-        node_id: NODE_B.into(),
-        seq: 1,
-        nonce: "cd".repeat(16),
+/// Where a degenerate genesis is planted.
+#[derive(Clone, Copy, Debug)]
+enum Plant {
+    /// A second, brand-new roster file, `stranger.jsonl`, holding only that row.
+    NewFile,
+    /// The steward's own `matthew.jsonl`, ahead of its honest rows.
+    StewardFile,
+}
+
+const PLANTS: [Plant; 2] = [Plant::NewFile, Plant::StewardFile];
+
+/// A genesis row about `handle` under a degenerate key, shape-valid, signed with any 64 bytes:
+/// what anyone who can land a commit could put in a roster file.
+fn degenerate_genesis_of(handle: &str, key: &str) -> (String, String) {
+    let row = ParticipantRow::Genesis {
+        handle: handle.into(),
+        chain_root: key.into(),
+        record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
+        signer: key.into(),
         signature: "01".repeat(64),
     };
     (
@@ -277,125 +222,102 @@ fn degenerate_endpoint_line(chain_root: &str, key: &str) -> (String, String) {
     )
 }
 
-/// The roster `endpoint_refuses_a_chain_that_needs_a_degenerate_row_and_appends_nothing`
-/// builds: a degenerate genesis ahead of A's honest one. Returns the refused row and its key.
-fn refused_chain(root: &Path, a: &DeviceKey) -> (String, String) {
-    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, a).unwrap();
-    let zero = degenerate(true);
-    let (cid, line) = degenerate_genesis_line(&zero);
-    let honest = std::fs::read_to_string(root.join(ROSTER)).unwrap();
-    std::fs::write(root.join(ROSTER), format!("{line}\n{honest}")).unwrap();
-    (cid, zero)
-}
-
-/// A's honest roster with one degenerate peer endpoint appended. Returns that row and its key.
-fn refused_endpoint(root: &Path, a: &DeviceKey) -> (String, String) {
-    if !root.join(ROSTER).is_file() {
-        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, a).unwrap();
-    }
-    let zero = degenerate(false);
-    let (cid, line) = degenerate_endpoint_line(&a.did_key(), &zero);
-    let mut roster = std::fs::read_to_string(root.join(ROSTER)).unwrap();
-    roster.push_str(&line);
-    roster.push('\n');
-    std::fs::write(root.join(ROSTER), roster).unwrap();
-    (cid, zero)
-}
-
-/// A refused chain: a non-zero exit, nothing on stdout, the reason naming the row and the key,
-/// and never the word for "nobody signed".
-fn assert_chain_refused(out: &Output, cid: &str, key: &str) {
-    assert_refused(out, &[cid, key, "chain root"]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !stderr.contains("unwitnessed"),
-        "a refusal, not unwitnessed: {stderr}"
-    );
-    assert_eq!(
-        stderr.matches(cid).count(),
-        1,
-        "the reason is said once: {stderr}"
-    );
-}
-
-/// A refused row off the chain: the verb answered (exit 0) and one warning names the row and
-/// its key.
-fn assert_warned_once(out: &Output, cid: &str, key: &str) {
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "the verb answers: {stderr}\n{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    let warnings: Vec<&str> = stderr
-        .lines()
-        .filter(|line| line.starts_with("warning: roster row"))
-        .collect();
-    assert_eq!(warnings.len(), 1, "one warning: {stderr}");
-    for needle in [
-        cid,
-        key,
-        "cannot be used to sign safely",
-        "the chain stands",
-    ] {
-        assert!(warnings[0].contains(needle), "names {needle}: {stderr}");
-    }
-}
-
-#[test]
-fn current_says_why_a_chain_is_refused_and_never_unwitnessed() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    let (cid, zero) = refused_chain(root, &a);
-    let before = eprfs_tree(root);
-    for args in [
-        &["actor", "current", "--device"][..],
-        &["actor", "current", "--device", "--json"][..],
-        &["actor", "current", "--session", "a-fresh-session"][..],
-    ] {
-        let out = epr(root, &key_file, args);
-        assert_chain_refused(&out, &cid, &zero);
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "{args:?}: the actor refusal exit"
-        );
-        if args.contains(&"--device") {
-            assert_eq!(eprfs_tree(root), before, "{args:?}: a read writes nothing");
+/// Plant one degenerate genesis `at`. Returns its CID, its key and the file it is in.
+fn plant(root: &Path, at: Plant) -> (String, String, &'static str) {
+    std::fs::create_dir_all(root.join(PARTICIPANTS)).unwrap();
+    match at {
+        Plant::NewFile => {
+            let zero = degenerate(false);
+            let (cid, line) = degenerate_genesis_of("stranger", &zero);
+            std::fs::write(root.join(STRANGER), format!("{line}\n")).unwrap();
+            (cid, zero, STRANGER)
+        }
+        Plant::StewardFile => {
+            let identity = degenerate(true);
+            let (cid, line) = degenerate_genesis_of("matthew", &identity);
+            let honest = std::fs::read_to_string(root.join(ROSTER)).unwrap_or_default();
+            std::fs::write(root.join(ROSTER), format!("{line}\n{honest}")).unwrap();
+            (cid, identity, ROSTER)
         }
     }
 }
 
-#[test]
-fn current_warns_once_of_a_refused_endpoint_and_still_answers() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    let (cid, zero) = refused_endpoint(root, &a);
-    let out = epr(root, &key_file, &["actor", "current", "--device"]);
-    assert_warned_once(&out, &cid, &zero);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("standing human:matthew"), "{stdout}");
-    assert!(!stdout.contains("unwitnessed"), "{stdout}");
+/// The stderr lines that start with `prefix`.
+fn lines_starting<'a>(stderr: &'a str, prefix: &str) -> Vec<&'a str> {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with(prefix))
+        .collect()
+}
+
+/// The set-aside row was said exactly once, in the ruling's words, naming its file, CID and key,
+/// and nothing about it is a refusal.
+fn assert_ignored_once(out: &Output, cid: &str, key: &str, file: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warnings = lines_starting(&stderr, "warning: ignored: ");
+    assert_eq!(warnings.len(), 1, "one warning: {stderr}");
+    for needle in [
+        cid,
+        key,
+        file,
+        "can never sign",
+        "remove the row; it was not written by this checkout's verbs",
+    ] {
+        assert!(warnings[0].contains(needle), "names {needle}: {stderr}");
+    }
+    assert_eq!(stderr.matches(cid).count(), 1, "said once: {stderr}");
+    for absent in [
+        "cannot be used to sign safely",
+        "generate a new device key",
+        "unwitnessed",
+    ] {
+        assert!(!stderr.contains(absent), "never {absent:?}: {stderr}");
+    }
+}
+
+/// The verb answered (exit 0).
+fn assert_answered(out: &Output) {
+    assert!(
+        out.status.success(),
+        "the verb answers: {}\n{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 #[test]
-fn witness_refuses_a_refused_chain_and_writes_nothing() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (_, a) = device(&keys, "a");
-    let (key_file_b, _) = device(&keys, "b");
-    // Only the degenerate genesis: read without it the roster would look empty, and a witness
-    // would found a second chain beside the refused one.
-    let zero = degenerate(false);
-    let (cid, line) = degenerate_genesis_line(&zero);
-    std::fs::create_dir_all(root.join(".eprfs/status/participants")).unwrap();
-    std::fs::write(root.join(ROSTER), format!("{line}\n")).unwrap();
-    let before = eprfs_tree(root);
+fn current_answers_as_without_a_set_aside_genesis_and_warns_once() {
+    let forms: [&[&str]; 3] = [
+        &["actor", "current", "--device"],
+        &["actor", "current", "--device", "--json"],
+        &["actor", "current", "--session", "a-fresh-session"],
+    ];
+    for at in PLANTS {
+        let dir = fixture();
+        let keys = TempDir::new().unwrap();
+        let root = dir.path();
+        let (key_file, a) = device(&keys, "a");
+        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+        let without: Vec<Output> = forms.iter().map(|f| epr(root, &key_file, f)).collect();
+        let (cid, zero, file) = plant(root, at);
+        let before = eprfs_tree(root);
+        for (args, without) in forms.iter().zip(&without) {
+            let out = epr(root, &key_file, args);
+            assert_answered(&out);
+            assert_eq!(out.status.code(), without.status.code(), "{at:?} {args:?}");
+            assert_eq!(
+                out.stdout, without.stdout,
+                "{at:?} {args:?}: the answer it gives without the row"
+            );
+            assert!(String::from_utf8_lossy(&out.stdout).contains("human:matthew"));
+            assert_ignored_once(&out, &cid, &zero, file);
+        }
+        assert_eq!(eprfs_tree(root), before, "{at:?}: a read writes nothing");
+    }
+}
+
+#[test]
+fn witness_answers_as_without_a_set_aside_genesis() {
     let witness_args = [
         "actor",
         "witness",
@@ -408,25 +330,42 @@ fn witness_refuses_a_refused_chain_and_writes_nothing() {
         "--basis",
         BASIS,
     ];
-    let out = epr(root, &key_file_b, &witness_args);
-    assert_chain_refused(&out, &cid, &zero);
-    assert_eq!(
-        eprfs_tree(root),
-        before,
-        "no genesis, no witness, no sidecar"
-    );
-
-    // The same verb over a chain that stands, with a refused endpoint beside it: it answers.
+    // A steward file holding only the degenerate genesis reads as no roster: the witness founds
+    // the honest chain beside the set-aside row, and A stands on it.
     let dir = fixture();
+    let keys = TempDir::new().unwrap();
     let root = dir.path();
-    let (cid, zero) = refused_endpoint(root, &a);
-    let out = epr(root, &key_file_b, &witness_args);
-    assert_warned_once(&out, &cid, &zero);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("unbound"));
+    let (key_file, _) = device(&keys, "a");
+    let (cid, zero, file) = plant(root, Plant::StewardFile);
+    let out = epr(root, &key_file, &witness_args);
+    assert_answered(&out);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("genesis"));
+    assert_ignored_once(&out, &cid, &zero, file);
+    let current = epr(root, &key_file, &["actor", "current", "--device"]);
+    assert_answered(&current);
+    assert!(String::from_utf8_lossy(&current.stdout).contains("standing human:matthew"));
+
+    // Over A's chain, B (not bound) witnesses: unbound, as without the row.
+    for at in PLANTS {
+        let dir = fixture();
+        let keys = TempDir::new().unwrap();
+        let root = dir.path();
+        let (_, a) = device(&keys, "a");
+        let (key_file_b, _) = device(&keys, "b");
+        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+        let (cid, zero, file) = plant(root, at);
+        let out = epr(root, &key_file_b, &witness_args);
+        assert_answered(&out);
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("unbound"),
+            "{at:?}"
+        );
+        assert_ignored_once(&out, &cid, &zero, file);
+    }
 }
 
 #[test]
-fn contest_refuses_a_refused_chain_and_warns_of_a_refused_endpoint() {
+fn contest_answers_as_without_a_set_aside_genesis() {
     let contest_args = [
         "actor",
         "contest",
@@ -439,98 +378,200 @@ fn contest_refuses_a_refused_chain_and_warns_of_a_refused_endpoint() {
         "--basis",
         BASIS,
     ];
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    let (cid, zero) = refused_chain(root, &a);
-    let before = eprfs_tree(root);
-    let out = epr(root, &key_file, &contest_args);
-    assert_chain_refused(&out, &cid, &zero);
-    assert_eq!(eprfs_tree(root), before, "no contest appended");
-
-    let dir = fixture();
-    let root = dir.path();
-    let (cid, zero) = refused_endpoint(root, &a);
-    let out = epr(root, &key_file, &contest_args);
-    assert_warned_once(&out, &cid, &zero);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("contest"));
+    for at in PLANTS {
+        let dir = fixture();
+        let keys = TempDir::new().unwrap();
+        let root = dir.path();
+        let (key_file, a) = device(&keys, "a");
+        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+        let (cid, zero, file) = plant(root, at);
+        let out = epr(root, &key_file, &contest_args);
+        assert_answered(&out);
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("contest"),
+            "{at:?}"
+        );
+        assert_ignored_once(&out, &cid, &zero, file);
+    }
 }
 
 #[test]
-fn device_contest_refuses_a_refused_chain_and_warns_of_a_refused_endpoint() {
+fn enroll_answers_as_without_a_set_aside_genesis() {
+    for at in PLANTS {
+        let dir = fixture();
+        let keys = TempDir::new().unwrap();
+        let root = dir.path();
+        let (_, a) = device(&keys, "a");
+        let (key_file_b, _) = device(&keys, "b");
+        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+        let (cid, zero, file) = plant(root, at);
+        let out = epr(
+            root,
+            &key_file_b,
+            &["actor", "device", "enroll", "--handle", "matthew"],
+        );
+        assert_answered(&out);
+        assert!(
+            root.join(PARTICIPANTS)
+                .join(".enroll-matthew.json")
+                .is_file(),
+            "{at:?}: the pending enrolment is written"
+        );
+        assert_ignored_once(&out, &cid, &zero, file);
+    }
+}
+
+#[test]
+fn device_contest_answers_as_without_a_set_aside_genesis() {
+    for at in PLANTS {
+        for named in [true, false] {
+            let dir = fixture();
+            let keys = TempDir::new().unwrap();
+            let root = dir.path();
+            let (key_file, a) = device(&keys, "a");
+            let (_, b) = device(&keys, "b");
+            witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+            let request = device_enroll(root, "matthew", &b).unwrap();
+            let authorization =
+                device_authorize(root, &serde_json::to_string(&request).unwrap(), &a).unwrap();
+            device_bind(root, &serde_json::to_string(&authorization).unwrap(), &b).unwrap();
+            let (cid, zero, file) = plant(root, at);
+            let target = b.did_key();
+            let mut args = vec![
+                "actor", "device", "contest", "--device", &target, "--basis", BASIS,
+            ];
+            if named {
+                args.extend(["--handle", "matthew"]);
+            }
+            let out = epr(root, &key_file, &args);
+            assert_answered(&out);
+            assert_ignored_once(&out, &cid, &zero, file);
+        }
+    }
+}
+
+#[test]
+fn endpoint_answers_as_without_a_set_aside_genesis_and_appends_its_own() {
+    for at in PLANTS {
+        for named in [true, false] {
+            let dir = fixture();
+            let keys = TempDir::new().unwrap();
+            let root = dir.path();
+            let (key_file, a) = device(&keys, "a");
+            witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+            let (cid, zero, file) = plant(root, at);
+            let mut args = vec!["actor", "device", "endpoint", "--node-id", NODE_A];
+            if named {
+                args.extend(["--handle", "matthew"]);
+            }
+            let out = epr(root, &key_file, &args);
+            assert_answered(&out);
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("\"appended\": true"),
+                "{at:?} {args:?}"
+            );
+            assert_ignored_once(&out, &cid, &zero, file);
+        }
+    }
+}
+
+/// A binding in which A (a member) signed its half over a body naming a degenerate controller:
+/// a real signer vouched for a key that can never sign. Appended to A's roster; returns its CID
+/// and the key.
+fn plant_vouched_binding(root: &Path, a: &DeviceKey) -> (String, String) {
+    let identity = degenerate(true);
+    let mut row = ParticipantRow::Binding {
+        handle: "matthew".into(),
+        chain_root: a.did_key(),
+        controller: identity.clone(),
+        authorized_by: a.did_key(),
+        sig_a: String::new(),
+        sig_b: "01".repeat(64),
+        nonce: "ef".repeat(16),
+    };
+    let half: String = a
+        .sign(&row.signing_message().unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if let ParticipantRow::Binding { sig_a, .. } = &mut row {
+        *sig_a = half;
+    }
+    let mut roster = std::fs::read_to_string(root.join(ROSTER)).unwrap();
+    roster.push_str(&Roster::line_for(&row).unwrap());
+    roster.push('\n');
+    std::fs::write(root.join(ROSTER), roster).unwrap();
+    (row.cid().unwrap().to_string(), identity)
+}
+
+/// The vouched binding was refused on its own and said once, naming the row, the key and who
+/// vouched; the chain stands.
+fn assert_vouched_refused_once(out: &Output, cid: &str, key: &str, by: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warnings = lines_starting(&stderr, "warning: refused: ");
+    assert_eq!(warnings.len(), 1, "one notice: {stderr}");
+    for needle in [
+        cid,
+        key,
+        by,
+        ROSTER,
+        "vouched",
+        "that binding is refused and admits nobody",
+        "stands",
+        "remove the row",
+    ] {
+        assert!(warnings[0].contains(needle), "names {needle}: {stderr}");
+    }
+    assert!(
+        lines_starting(&stderr, "warning: ignored: ").is_empty(),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("generate a new device key"), "{stderr}");
+}
+
+#[test]
+fn a_binding_vouching_for_a_degenerate_controller_is_refused_alone_and_said() {
     let dir = fixture();
     let keys = TempDir::new().unwrap();
     let root = dir.path();
     let (key_file, a) = device(&keys, "a");
-    let (_, b) = device(&keys, "b");
-    let (cid, zero) = refused_chain(root, &a);
-    let before = eprfs_tree(root);
-    let target = b.did_key();
-    for args in [
-        &[
-            "actor", "device", "contest", "--device", &target, "--basis", BASIS, "--handle",
-            "matthew",
-        ][..],
-        &[
-            "actor", "device", "contest", "--device", &target, "--basis", BASIS,
-        ][..],
-    ] {
-        let out = epr(root, &key_file, args);
-        assert_chain_refused(&out, &cid, &zero);
-        assert_eq!(eprfs_tree(root), before, "{args:?}: nothing appended");
-    }
-
-    // B bound to A's lineage, then a refused endpoint beside it: A retires B and is warned.
-    let dir = fixture();
-    let root = dir.path();
     witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
-    let request = device_enroll(root, "matthew", &b).unwrap();
-    let authorization =
-        device_authorize(root, &serde_json::to_string(&request).unwrap(), &a).unwrap();
-    device_bind(root, &serde_json::to_string(&authorization).unwrap(), &b).unwrap();
-    let (cid, zero) = refused_endpoint(root, &a);
+    let without = epr(root, &key_file, &["actor", "current", "--device", "--json"]);
+    let (cid, key) = plant_vouched_binding(root, &a);
+    let out = epr(root, &key_file, &["actor", "current", "--device", "--json"]);
+    assert_answered(&out);
+    assert_eq!(
+        out.stdout, without.stdout,
+        "A still stands, as without the row"
+    );
+    assert_vouched_refused_once(&out, &cid, &key, &a.did_key());
+
+    // The degenerate controller is no member: contesting it as a device of the chain is the
+    // ordinary refusal for a device that is not bound, and the notice is still said once.
     let out = epr(
         root,
         &key_file,
         &[
-            "actor", "device", "contest", "--device", &target, "--basis", BASIS,
+            "actor", "device", "contest", "--device", &key, "--basis", BASIS,
         ],
     );
-    assert_warned_once(&out, &cid, &zero);
-}
-
-#[test]
-fn endpoint_warns_once_of_a_refused_endpoint_and_appends_its_own() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    let (cid, zero) = refused_endpoint(root, &a);
-    let out = epr(
-        root,
-        &key_file,
-        &["actor", "device", "endpoint", "--node-id", NODE_A],
+    assert!(
+        !out.status.success(),
+        "the degenerate controller is bound to nothing"
     );
-    assert_warned_once(&out, &cid, &zero);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("\"appended\": true"));
+    assert_vouched_refused_once(&out, &cid, &key, &a.did_key());
 }
 
 #[cfg(feature = "peer")]
 #[test]
-fn peer_status_refuses_a_refused_chain_and_warns_of_a_refused_endpoint() {
-    let dir = fixture();
-    let keys = TempDir::new().unwrap();
-    let root = dir.path();
-    let (key_file, a) = device(&keys, "a");
-    let config = keys.path().join("config");
-    let peer = |root: &Path, args: &[&str]| -> Output {
+fn peer_status_answers_as_without_a_set_aside_genesis_and_says_a_vouched_binding() {
+    let peer = |root: &Path, key_file: &Path, config: &Path, args: &[&str]| -> Output {
         Command::new(env!("CARGO_BIN_EXE_epr"))
             .args(args)
             .arg("--root")
             .arg(root)
-            .env(device_key::DEVICE_KEY_ENV, &key_file)
-            .env("XDG_CONFIG_HOME", &config)
+            .env(device_key::DEVICE_KEY_ENV, key_file)
+            .env("XDG_CONFIG_HOME", config)
             .env("XDG_CACHE_HOME", config.join("cache"))
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CLAUDE_SESSION_ID")
@@ -538,25 +579,48 @@ fn peer_status_refuses_a_refused_chain_and_warns_of_a_refused_endpoint() {
             .output()
             .expect("epr runs")
     };
-    let (cid, zero) = refused_chain(root, &a);
-    let before = eprfs_tree(root);
-    for args in [
-        &["peer", "status", "--handle", "matthew"][..],
-        &["peer", "status"][..],
-    ] {
-        let out = peer(root, args);
-        assert_chain_refused(&out, &cid, &zero);
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "{args:?}: the peer refusal exit"
-        );
-        assert_eq!(eprfs_tree(root), before, "{args:?}: a read writes nothing");
+    let forms: [&[&str]; 2] = [
+        &["peer", "status", "--handle", "matthew"],
+        &["peer", "status"],
+    ];
+    for at in PLANTS {
+        let dir = fixture();
+        let keys = TempDir::new().unwrap();
+        let root = dir.path();
+        let (key_file, a) = device(&keys, "a");
+        let config = keys.path().join("config");
+        witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+        let without: Vec<Output> = forms
+            .iter()
+            .map(|f| peer(root, &key_file, &config, f))
+            .collect();
+        let (cid, zero, file) = plant(root, at);
+        for (args, without) in forms.iter().zip(&without) {
+            let out = peer(root, &key_file, &config, args);
+            assert_eq!(
+                out.status.code(),
+                without.status.code(),
+                "{at:?} {args:?}: the exit it has without the row: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_answered(&out);
+            assert_ignored_once(&out, &cid, &zero, file);
+        }
     }
 
     let dir = fixture();
+    let keys = TempDir::new().unwrap();
     let root = dir.path();
-    let (cid, zero) = refused_endpoint(root, &a);
-    let out = peer(root, &["peer", "status", "--handle", "matthew"]);
-    assert_warned_once(&out, &cid, &zero);
+    let (key_file, a) = device(&keys, "a");
+    let config = keys.path().join("config");
+    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+    let (cid, key) = plant_vouched_binding(root, &a);
+    let out = peer(
+        root,
+        &key_file,
+        &config,
+        &["peer", "status", "--handle", "matthew"],
+    );
+    assert_answered(&out);
+    assert_vouched_refused_once(&out, &cid, &key, &a.did_key());
 }
