@@ -387,7 +387,7 @@ impl Store {
         _cid: &str,
         commit: &str,
     ) -> Result<Option<String>> {
-        const IDENTITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+        let (running_budget, wall_ceiling) = self.identity_clock();
         const ETXTBSY_BACKOFFS: [std::time::Duration; 4] = [
             std::time::Duration::from_millis(10),
             std::time::Duration::from_millis(20),
@@ -399,8 +399,11 @@ impl Store {
         let started = std::time::Instant::now();
         let mut retries = 0;
         let out = loop {
-            let remaining = IDENTITY_TIMEOUT.saturating_sub(started.elapsed());
-            spec.timeout = remaining;
+            let remaining = running_budget.saturating_sub(started.elapsed());
+            // A spawn refused with ETXTBSY ran nothing, so each spawn is given the whole
+            // running budget; `remaining` bounds only the ETXTBSY retries.
+            spec.timeout = running_budget;
+            spec.running_clock = Some(super::source::RunningClock { wall_ceiling });
             match self.run_with_spawn_error(&spec) {
                 Ok(out) => break out,
                 Err(error)

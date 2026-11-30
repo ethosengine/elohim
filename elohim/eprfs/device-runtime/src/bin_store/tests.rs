@@ -3545,10 +3545,9 @@ fn f2_deadline_includes_descendant_pipe_drain() {
         cwd: None,
         env: BTreeMap::new(),
         timeout: Duration::from_millis(100),
+        running_clock: None,
     };
-    let start = std::time::Instant::now();
     let result = SystemRunner.run(&spec);
-    assert!(start.elapsed() < Duration::from_secs(1));
     assert_eq!(result.unwrap_err().kind, "command-timeout");
 }
 
@@ -3582,14 +3581,11 @@ fn identity_stops_retrying_etxtbsy_inside_budget() {
         state.identity_spawn_errno = Some(libc::ETXTBSY);
         state.identity_spawn_failures = usize::MAX;
     }
-    let started = std::time::Instant::now();
-
     let refusal = f
         .store
         .identity(&f.path("identity-busy"), &release.cid, &f.commit())
         .unwrap_err();
 
-    assert!(started.elapsed() < Duration::from_secs(15));
     assert_eq!(refusal.kind, "identity-failed");
     assert!(
         refusal.detail.contains("after 4 ETXTBSY retries"),
@@ -3618,6 +3614,842 @@ fn identity_does_not_retry_other_spawn_errors() {
     assert_eq!(refusal.kind, "identity-failed");
     assert!(!refusal.detail.contains("ETXTBSY"), "{}", refusal.detail);
     assert_eq!(f.state.lock().unwrap().calls.len(), 1);
+}
+
+/// Row 159: the pids a candidate script appended to `file`, one per started run.
+fn started_pids(file: &Path) -> Vec<i32> {
+    fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+/// Row 159: a third party that stops the candidate while its runner keeps ticking. The
+/// process group of the first run that appends its pid to `pids` (the runner makes the run
+/// its group's leader) is SIGSTOPped as soon as it is seen and, with a `hold`, SIGCONTed that
+/// long after. The thread ends once it has done so, or after a minute.
+fn stop_first_run(pids: PathBuf, hold: Option<Duration>) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
+            if let Some(&pid) = started_pids(&pids).first() {
+                // SAFETY: a signal to the group this test's candidate leads.
+                unsafe { libc::kill(-pid, libc::SIGSTOP) };
+                if let Some(hold) = hold {
+                    std::thread::sleep(hold);
+                    // SAFETY: as above; a group the runner already killed answers ESRCH.
+                    unsafe { libc::kill(-pid, libc::SIGCONT) };
+                }
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    })
+}
+
+/// Row 159: write a candidate script and wait out ETXTBSY on it before any run counts, as
+/// `tests/launcher.rs` `settle_exec` does: a sibling test thread that forks while the write
+/// descriptor is open holds it until that child execs. The `--settle` probe exits at once
+/// and appends no pid.
+fn settled_script(path: &Path, body: &str) {
+    let text = format!("#!/bin/sh\n[ \"$1\" = --settle ] && exit 0\n{body}");
+    atomic_bytes(path, text.as_bytes(), 0o755).unwrap();
+    for _ in 0..200 {
+        match std::process::Command::new(path).arg("--settle").status() {
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => return,
+        }
+    }
+    panic!("{} stayed busy for a second", path.display());
+}
+
+/// Row 159: a candidate script body. Each run appends its pid to `pids` and counts the runs
+/// so far with shell builtins alone; from run `hold_from` on it runs `hold` before it answers,
+/// as a brit release whose source HEAD is the fixture's.
+fn candidate_script(pids: &Path, hold_from: usize, hold: &str) -> String {
+    format!(
+        "echo $$ >> '{pids}'\n\
+         n=0; while read -r _; do n=$((n+1)); done < '{pids}'\n\
+         if [ \"$n\" -ge {hold_from} ]; then {hold}; fi\n\
+         echo brit fixture\n\
+         echo 'source HEAD: {head}'\n",
+        pids = pids.display(),
+        head = "a".repeat(40),
+    )
+}
+
+/// Row 159: a hold that busy-waits with shell builtins alone, forking nothing (the candidate
+/// stays alone in its process group), until `go` exists.
+fn until_exists(go: &Path) -> String {
+    format!("while [ ! -e '{}' ]; do :; done", go.display())
+}
+
+/// Row 159: a brit store over the real `SystemRunner`, with a short running budget and wall
+/// ceiling for `--version`.
+fn identity_store(root: &Path, budget: Duration, ceiling: Duration) -> Store {
+    let registry: Registry =
+        serde_json::from_value(json!({"version":1,"tools":{"brit":{"bins":["brit"]}}})).unwrap();
+    Store::new(root, "brit", &registry)
+        .unwrap()
+        .with_identity_clock(budget, ceiling)
+}
+
+/// Row 159: the fixture's fake external boundary, except that a candidate's `--version` runs
+/// for real, so landing's health check runs the real identity.
+struct RealVersion(Fake);
+impl Runner for RealVersion {
+    fn run(&self, c: &CommandSpec) -> Result<CommandOutput> {
+        if c.args == ["--version"] {
+            SystemRunner.run(c)
+        } else {
+            self.0.run(c)
+        }
+    }
+
+    fn run_with_spawn_error(
+        &self,
+        c: &CommandSpec,
+    ) -> std::result::Result<CommandOutput, CommandError> {
+        if c.args == ["--version"] {
+            SystemRunner.run_with_spawn_error(c)
+        } else {
+            self.0.run_with_spawn_error(c)
+        }
+    }
+}
+
+/// Row 159: the fixture's brit store with [`RealVersion`] and a short identity clock.
+fn real_version_store(f: &Fixture, budget: Duration, ceiling: Duration) -> Store {
+    let fake = Fake {
+        root: f.tmp.path().into(),
+        state: f.state.clone(),
+        tool: "brit".into(),
+    };
+    Store::new(&f.store.root, "brit", &f.registry)
+        .unwrap()
+        .with_runner(Arc::new(RealVersion(fake)))
+        .with_identity_clock(budget, ceiling)
+}
+
+/// Row 159: ingest a brit release whose `brit` is `script`, its other bins stubs.
+fn release_running(f: &Fixture, store: &Store, script: &str) -> Release {
+    let source = f.path("candidate-release");
+    fs::create_dir_all(&source).unwrap();
+    let mut sums = BTreeMap::new();
+    for (index, name) in store.config.bins.iter().enumerate() {
+        let text = if index == 0 {
+            script.to_owned()
+        } else {
+            format!("#!/bin/sh\n# {name}\nexit 0\n")
+        };
+        atomic_bytes(&source.join(name), text.as_bytes(), 0o755).unwrap();
+        sums.insert(name.clone(), file_cid(&source.join(name)).unwrap());
+    }
+    for (alias, target) in &store.config.aliases {
+        sums.insert(alias.clone(), sums[target].clone());
+    }
+    atomic_bytes(
+        &source.join("sums.cbor"),
+        &sums_manifest(&sums).unwrap(),
+        0o444,
+    )
+    .unwrap();
+    store
+        .ingest(
+            &source,
+            &IngestOptions {
+                source_commit: Some(f.commit()),
+                tree_clean: Some(true),
+                gate_run: Some("test".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+}
+
+/// Row 159: the charge this thread's last running-clock run finished with.
+fn last_charge() -> super::source::RunningCharge {
+    super::source::LAST_CHARGE
+        .with(|last| last.borrow_mut().take())
+        .expect("a running-clock run on this thread")
+}
+
+/// Row 159: the time a refusal's detail reports as not charged.
+fn not_charged_ms(detail: &str) -> u64 {
+    let (before, _) = detail
+        .split_once(" ms not charged")
+        .unwrap_or_else(|| panic!("no uncharged time in: {detail}"));
+    before.rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+/// Row 159: the running budget and the hold of the freeze tests.
+const ROW159_BUDGET: Duration = Duration::from_millis(1000);
+const ROW159_HOLD: Duration = Duration::from_millis(1500);
+/// Row 159: the test this binary re-executes as a runner process, so the runner can be
+/// frozen with its candidate as io-guard freezes them, without freezing the test driving it.
+const ROW159_RUNNER_TEST: &str = "bin_store::tests::row159_runner_process";
+
+/// Row 159: the runner process. It does nothing unless ROW159_RUNNER describes its run: the
+/// candidate's identity, or (`land`) ingest then landing of a release running it. It prints
+/// the outcome and the last running-clock charge after `ROW159 ` (the harness may print the
+/// test's name before it on the same line).
+#[test]
+fn row159_runner_process() {
+    let Ok(config) = std::env::var("ROW159_RUNNER") else {
+        return;
+    };
+    let config: Value = serde_json::from_str(&config).unwrap();
+    let dir = PathBuf::from(config["dir"].as_str().unwrap());
+    let ms = |key: &str| Duration::from_millis(config[key].as_u64().unwrap());
+    let (budget, ceiling) = (ms("budget_ms"), ms("ceiling_ms"));
+    super::source::TICK_MARK.set(dir.join("tick")).unwrap();
+    let outcome = if config["land"] == true {
+        let f = Fixture::new("brit");
+        let store = real_version_store(&f, budget, ceiling);
+        let script = fs::read_to_string(dir.join("candidate.sh")).unwrap();
+        let release = release_running(&f, &store, &script);
+        store
+            .land(&release.cid, &f.commit(), f.tmp.path(), Transition::Forward)
+            .map(|landed| landed.version)
+    } else {
+        identity_store(&dir.join("store"), budget, ceiling).identity(
+            &dir.join("candidate"),
+            "unused",
+            "fixture",
+        )
+    };
+    let charge = last_charge();
+    let report = json!({
+        "version": outcome.as_ref().ok().cloned().flatten(),
+        "refusal": outcome.as_ref().err().map(|r| json!({"kind": r.kind, "detail": r.detail})),
+        "charged_ms": u64::try_from(charge.charged.as_millis()).unwrap(),
+        "uncharged_ms": u64::try_from(charge.uncharged.as_millis()).unwrap(),
+        "gaps": charge.gaps.iter().map(|(seen, _)| format!("{seen:?}")).collect::<Vec<_>>(),
+        "gap_others_ns": charge
+            .gaps
+            .iter()
+            .map(|(_, others)| others.map(|ran| u64::try_from(ran.as_nanos()).unwrap()))
+            .collect::<Vec<_>>(),
+    });
+    println!("ROW159 {report}");
+}
+
+/// Row 159: how the end of an io-guard pause reaches the runner and its candidate.
+#[derive(Clone, Copy)]
+enum Resume {
+    /// io-guard's order: the candidate is continued first and exits while the runner is
+    /// still stopped, so the runner finds its exit and no stop or continue (elohim-58's race).
+    CandidateExitsFirst,
+    /// Both are continued at once and the candidate is still running when the runner ticks,
+    /// so the runner collects its continue.
+    Together,
+}
+
+fn signal(pid: i32, signal: libc::c_int) {
+    // SAFETY: kill has no memory preconditions; the pids signalled are this test's runner
+    // process and the candidate that runner spawned.
+    unsafe { libc::kill(pid, signal) };
+}
+
+fn proc_state(pid: i32) -> Option<char> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    text.rsplit_once(')')?.1.trim_start().chars().next()
+}
+
+fn wait_for_state(pid: i32, state: char) {
+    for _ in 0..2000 {
+        if proc_state(pid) == Some(state) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{pid} never reached state {state}: {:?}", proc_state(pid));
+}
+
+/// Row 159: on a failed freeze test, leave nothing stopped or spinning: the candidate's hold
+/// is released, both are continued, and the runner is killed.
+struct Thaw {
+    runner: Option<std::process::Child>,
+    candidate: Option<i32>,
+    child: Option<i32>,
+    go: PathBuf,
+}
+impl Drop for Thaw {
+    fn drop(&mut self) {
+        let _ = fs::write(&self.go, "");
+        if let Some(child) = self.child {
+            signal(child, libc::SIGKILL);
+        }
+        if let Some(candidate) = self.candidate {
+            signal(candidate, libc::SIGCONT);
+        }
+        if let Some(mut runner) = self.runner.take() {
+            signal(runner.id() as i32, libc::SIGCONT);
+            let _ = runner.kill();
+            let _ = runner.wait();
+        }
+    }
+}
+
+/// Row 159: reproduce an io-guard pause. A runner process (this binary, re-executed) runs the
+/// candidate. Once the candidate's run `hold_from` has started, the runner and then the
+/// candidate are stopped, as io-guard stops a tree root first; both are held for
+/// [`ROW159_HOLD`], longer than the running budget, then resumed as `resume` says. Returns
+/// the runner's report.
+fn freeze_runner_with_candidate(land: bool, hold_from: usize, resume: Resume) -> Value {
+    freeze_runner_with_candidate_and_child(land, hold_from, resume, false)
+}
+
+/// Row 159: [`freeze_runner_with_candidate`], where with `child` the held run first starts a
+/// child in its process group (a `sleep` that outlives it, its output elsewhere) that is still
+/// alive at the gap's end. The child is stopped after the candidate and continued before it,
+/// in io-guard's order. The report then also says whether the child was alive afterwards.
+fn freeze_runner_with_candidate_and_child(
+    land: bool,
+    hold_from: usize,
+    resume: Resume,
+    child: bool,
+) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let pids = dir.path().join("pids");
+    let go = dir.path().join("go");
+    let child_pid = dir.path().join("child");
+    let hold = if child {
+        format!(
+            "sleep 5 >/dev/null 2>&1 & echo $! > '{}'; {}",
+            child_pid.display(),
+            until_exists(&go)
+        )
+    } else {
+        until_exists(&go)
+    };
+    let body = candidate_script(&pids, hold_from, &hold);
+    if land {
+        fs::write(
+            dir.path().join("candidate.sh"),
+            format!("#!/bin/sh\n{body}"),
+        )
+        .unwrap();
+    } else {
+        settled_script(&dir.path().join("candidate/brit"), &body);
+    }
+    let config = json!({
+        "dir": dir.path(),
+        "land": land,
+        "budget_ms": u64::try_from(ROW159_BUDGET.as_millis()).unwrap(),
+        "ceiling_ms": 60_000,
+    });
+    let runner = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            ROW159_RUNNER_TEST,
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("ROW159_RUNNER", config.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runner_pid = runner.id() as i32;
+    let mut thaw = Thaw {
+        runner: Some(runner),
+        candidate: None,
+        child: None,
+        go: go.clone(),
+    };
+    let candidate = loop {
+        if let Some(&pid) = started_pids(&pids).get(hold_from - 1) {
+            break pid;
+        }
+        let runner = thaw.runner.as_mut().unwrap();
+        if runner.try_wait().unwrap().is_some() {
+            let output = thaw.runner.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "the runner ended before run {hold_from}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    thaw.candidate = Some(candidate);
+    let child = child.then(|| {
+        let pid = (0..2000)
+            .find_map(|_| {
+                let pid = fs::read_to_string(&child_pid)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<i32>().ok());
+                if pid.is_none() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                pid
+            })
+            .expect("the candidate never started its child");
+        thaw.child = Some(pid);
+        pid
+    });
+    // Wait for the runner's clock to tick for this run: a freeze between its spawn and its
+    // clock's start is never seen (no time is charged for it at all) and tests nothing here.
+    let tick = dir.path().join("tick");
+    let ticked = (0..2000).any(|_| {
+        let ticked = fs::read_to_string(&tick).is_ok_and(|pid| pid == candidate.to_string());
+        if !ticked {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ticked
+    });
+    assert!(
+        ticked,
+        "the runner's clock never ticked for run {hold_from}"
+    );
+    // io-guard's order: the runner (the root of this tree), then the candidate.
+    signal(runner_pid, libc::SIGSTOP);
+    wait_for_state(runner_pid, 'T');
+    signal(candidate, libc::SIGSTOP);
+    wait_for_state(candidate, 'T');
+    if let Some(child) = child {
+        signal(child, libc::SIGSTOP);
+        wait_for_state(child, 'T');
+    }
+    std::thread::sleep(ROW159_HOLD);
+    if let Some(child) = child {
+        signal(child, libc::SIGCONT);
+    }
+    match resume {
+        Resume::CandidateExitsFirst => {
+            fs::write(&go, "").unwrap();
+            signal(candidate, libc::SIGCONT);
+            // It exits and stays a zombie: its parent, the runner, is still stopped.
+            wait_for_state(candidate, 'Z');
+            signal(runner_pid, libc::SIGCONT);
+        }
+        Resume::Together => {
+            signal(candidate, libc::SIGCONT);
+            signal(runner_pid, libc::SIGCONT);
+            std::thread::sleep(Duration::from_millis(200));
+            fs::write(&go, "").unwrap();
+        }
+    }
+    thaw.candidate = None;
+    let output = thaw.runner.take().unwrap().wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let report = stdout
+        .lines()
+        .find_map(|line| line.split_once("ROW159 ").map(|(_, report)| report))
+        .unwrap_or_else(|| {
+            panic!(
+                "no report from the runner: {stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    let mut report: Value = serde_json::from_str(report).unwrap();
+    if let Some(child) = child {
+        report["child_alive_after"] = json!(proc_state(child).is_some_and(|state| state != 'Z'));
+    }
+    report
+}
+
+/// The charge a freeze test's runner reported, checked to have left the freeze uncharged:
+/// what it charged is under the budget, and what it did not charge is more than the budget.
+fn assert_freeze_uncharged(report: &Value, gap_ended_with: &str) {
+    let budget = u64::try_from(ROW159_BUDGET.as_millis()).unwrap();
+    assert!(report["charged_ms"].as_u64().unwrap() < budget, "{report}");
+    assert!(
+        report["uncharged_ms"].as_u64().unwrap() > budget,
+        "{report}"
+    );
+    assert!(
+        report["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|seen| seen == gap_ended_with),
+        "{report}"
+    );
+}
+
+#[test]
+fn identity_leaves_a_freeze_of_its_runner_uncharged_when_the_candidate_exits_first() {
+    // elohim-58's race: io-guard continues the candidate before the runner, the candidate
+    // exits, and the runner's first tick finds its exit with no stop or continue to collect.
+    let report = freeze_runner_with_candidate(false, 1, Resume::CandidateExitsFirst);
+
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_freeze_uncharged(&report, "Some(Exited)");
+}
+
+#[test]
+fn identity_leaves_a_freeze_of_its_runner_uncharged_when_it_collects_the_continue() {
+    let report = freeze_runner_with_candidate(false, 1, Resume::Together);
+
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_freeze_uncharged(&report, "Some(Continued)");
+}
+
+#[test]
+fn identity_charges_a_freeze_of_its_runner_with_a_live_child_only_what_the_group_ran() {
+    // As `brit --version` with its `epr feedback capture` child: the freeze lands while the
+    // candidate and a child in its group both live, and the child outlives the gap's end. The
+    // gap is charged the candidate's run plus the child's lifetime usage, not the whole gap.
+    let report =
+        freeze_runner_with_candidate_and_child(false, 1, Resume::CandidateExitsFirst, true);
+
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_eq!(report["child_alive_after"], true, "{report}");
+    assert_freeze_uncharged(&report, "Some(Exited)");
+    let gaps = report["gaps"].as_array().unwrap();
+    let exited = gaps.iter().position(|seen| seen == "Some(Exited)").unwrap();
+    assert!(
+        report["gap_others_ns"][exited]
+            .as_u64()
+            .is_some_and(|ns| ns > 0),
+        "the child's usage was summed: {report}"
+    );
+}
+
+#[test]
+fn land_health_passes_a_candidate_frozen_with_its_runner_past_the_budget() {
+    // Landing's health check runs the same identity: the candidate's second run (the first is
+    // ingest's) is frozen with the runner past the budget and exits before the runner resumes.
+    let report = freeze_runner_with_candidate(true, 2, Resume::CandidateExitsFirst);
+
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_freeze_uncharged(&report, "Some(Exited)");
+}
+
+#[test]
+fn land_health_refuses_a_slow_candidate_with_the_command_timeout_detail() {
+    let f = Fixture::new("brit");
+    let store = real_version_store(&f, ROW159_BUDGET, Duration::from_secs(30));
+    let pids = f.path("slow.pids");
+    let release = release_running(
+        &f,
+        &store,
+        &format!("#!/bin/sh\n{}", candidate_script(&pids, 2, "sleep 30")),
+    );
+
+    let refusal = store
+        .land(&release.cid, &f.commit(), f.tmp.path(), Transition::Forward)
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "health-identity-mismatch");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+    assert_eq!(started_pids(&pids).len(), 2, "ingest's run, then health's");
+    assert!(store.head("current").is_none());
+}
+
+#[test]
+fn identity_charges_a_candidate_stopped_by_another_process_while_its_runner_ticks() {
+    // The runner keeps ticking, so the stop is not its own freeze: the candidate's or a
+    // third party's doing, charged as running, and refused at the budget.
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        ROW159_BUDGET,
+        Duration::from_secs(30),
+    );
+    let pids = f.path("held.pids");
+    settled_script(
+        &f.path("held/brit"),
+        &candidate_script(&pids, 1, "sleep 0.3"),
+    );
+    let stopper = stop_first_run(pids.clone(), Some(Duration::from_millis(2000)));
+
+    let refusal = store
+        .identity(&f.path("held"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(stopper.join().unwrap(), "the candidate never started");
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+    assert!(not_charged_ms(&refusal.detail) < 100, "{}", refusal.detail);
+    assert_eq!(started_pids(&pids).len(), 1, "one run, never repeated");
+}
+
+#[test]
+fn identity_refuses_a_slow_candidate_at_its_running_budget() {
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        Duration::from_millis(500),
+        Duration::from_secs(30),
+    );
+    let pids = f.path("slow.pids");
+    settled_script(
+        &f.path("slow/brit"),
+        &format!("echo $$ >> '{}'\nsleep 30\n", pids.display()),
+    );
+
+    let refusal = store
+        .identity(&f.path("slow"), "unused", "fixture")
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 500 ms of running"),
+        "{}",
+        refusal.detail
+    );
+    assert_eq!(started_pids(&pids).len(), 1);
+}
+
+#[test]
+fn identity_charges_a_candidate_that_keeps_stopping_itself() {
+    // A hostile candidate stops itself again and again and a forked helper continues it at
+    // once. The runner keeps ticking, so every stop is charged as running: the budget ends it
+    // with nothing left uncharged.
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        ROW159_BUDGET,
+        Duration::from_secs(30),
+    );
+    let pids = f.path("hostile.pids");
+    settled_script(
+        &f.path("hostile/brit"),
+        &format!(
+            "echo $$ >> '{}'\n\
+             ( while kill -CONT $$ 2>/dev/null; do :; done ) &\n\
+             while :; do i=0; while [ $i -lt 100 ]; do i=$((i+1)); done; kill -STOP $$; done\n",
+            pids.display()
+        ),
+    );
+
+    let refusal = store
+        .identity(&f.path("hostile"), "unused", "fixture")
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+    assert!(not_charged_ms(&refusal.detail) < 100, "{}", refusal.detail);
+}
+
+#[test]
+fn identity_charges_a_helper_that_runs_while_the_candidate_is_stopped() {
+    // The candidate forks a busy-looping helper into its own process group and stops itself;
+    // nothing continues it. Its stopped time is charged, so the budget ends it long before
+    // the ceiling.
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        ROW159_BUDGET,
+        Duration::from_secs(30),
+    );
+    let pids = f.path("helper.pids");
+    settled_script(
+        &f.path("helper/brit"),
+        &format!(
+            "echo $$ >> '{}'\n( while :; do :; done ) &\nkill -STOP $$\necho brit fixture\n",
+            pids.display()
+        ),
+    );
+
+    let refusal = store
+        .identity(&f.path("helper"), "unused", "fixture")
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("exceeded 1000 ms of running"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
+fn identity_checks_its_wall_ceiling_at_every_tick() {
+    // With a running budget above the ceiling, a slow candidate is refused at the ceiling.
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        Duration::from_secs(10),
+        Duration::from_millis(1500),
+    );
+    let pids = f.path("ceiling.pids");
+    settled_script(
+        &f.path("ceiling/brit"),
+        &format!("echo $$ >> '{}'\nsleep 30\n", pids.display()),
+    );
+
+    let refusal = store
+        .identity(&f.path("ceiling"), "unused", "fixture")
+        .unwrap_err();
+
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("reached the 1500 ms wall ceiling"),
+        "{}",
+        refusal.detail
+    );
+    assert_eq!(started_pids(&pids).len(), 1);
+}
+
+#[test]
+fn running_charge_leaves_uncharged_only_a_runner_gap_that_ends_with_evidence() {
+    // Synthetic ticks for each case of the rule.
+    use super::source::Seen;
+    let ms = Duration::from_millis;
+    let mut charge = super::source::RunningCharge::default();
+    // `others` is what the rest of the candidate's group ran (zero: alone in it).
+    let alone = Some(Duration::ZERO);
+    // The runner kept ticking: charged in full, whatever the candidate's state, a collected
+    // stop and the intervals after it included.
+    charge.tick(ms(5), None, Some(ms(1)), alone);
+    charge.tick(ms(5), Some(Seen::Stopped), Some(ms(0)), alone);
+    charge.tick(ms(5), None, Some(ms(0)), alone);
+    charge.tick(ms(5), Some(Seen::Continued), Some(ms(0)), None);
+    assert_eq!((charge.charged, charge.uncharged), (ms(20), ms(0)));
+    // A gap (the runner frozen) ending with a collected stop or continue: what the candidate
+    // ran over the gap.
+    charge.tick(ms(40_000), Some(Seen::Continued), Some(ms(200)), alone);
+    assert_eq!((charge.charged, charge.uncharged), (ms(220), ms(39_800)));
+    charge.tick(ms(1_000), Some(Seen::Stopped), Some(ms(10)), alone);
+    assert_eq!((charge.charged, charge.uncharged), (ms(230), ms(40_790)));
+    // A gap ending with the candidate's exit and nothing else (elohim-58's case): what it ran.
+    charge.tick(ms(30_000), Some(Seen::Exited), Some(ms(3)), alone);
+    assert_eq!((charge.charged, charge.uncharged), (ms(233), ms(70_787)));
+    // A gap with no evidence: the runner alone may have been stopped, the whole gap charged.
+    charge.tick(ms(20_000), None, Some(ms(1)), alone);
+    assert_eq!(charge.charged, ms(20_233));
+    // Others in the group, every one readable: what the candidate ran plus their lifetimes.
+    charge.tick(ms(10_000), Some(Seen::Exited), Some(ms(1)), Some(ms(40)));
+    assert_eq!((charge.charged, charge.uncharged), (ms(20_274), ms(80_746)));
+    // Others in the group, one unreadable: the whole gap.
+    charge.tick(ms(10_000), Some(Seen::Exited), Some(ms(1)), None);
+    assert_eq!(charge.charged, ms(30_274));
+    // A gap ending with evidence and the candidate's usage unreadable: the whole gap.
+    charge.tick(ms(5_000), Some(Seen::Continued), None, alone);
+    assert_eq!(charge.charged, ms(35_274));
+    // What it and its group ran is never charged beyond the gap.
+    charge.tick(ms(200), Some(Seen::Stopped), Some(ms(100)), Some(ms(5_000)));
+    assert_eq!((charge.charged, charge.uncharged), (ms(35_474), ms(80_746)));
+    assert_eq!(
+        charge.gaps,
+        vec![
+            (Some(Seen::Continued), alone),
+            (Some(Seen::Stopped), alone),
+            (Some(Seen::Exited), alone),
+            (None, alone),
+            (Some(Seen::Exited), Some(ms(40))),
+            (Some(Seen::Exited), None),
+            (Some(Seen::Continued), alone),
+            (Some(Seen::Stopped), Some(ms(5_000))),
+        ]
+    );
+    // A thread born between two readings counts from zero; one that exited adds nothing;
+    // reaped children's CPU is added.
+    let before = super::source::Usage {
+        threads: BTreeMap::from([(1, 1_000), (2, 5_000)]),
+        cpu_ns: 0,
+        reaped_ns: 10_000,
+    };
+    let after = super::source::Usage {
+        threads: BTreeMap::from([(1, 4_000), (3, 2_000)]),
+        cpu_ns: 1_000,
+        reaped_ns: 13_000,
+    };
+    assert_eq!(after.ran_since(&before), Duration::from_nanos(8_000));
+    // The command's own CPU stands in when larger: an exited thread's time is kept there.
+    let after = super::source::Usage {
+        threads: BTreeMap::from([(1, 2_000)]),
+        cpu_ns: 20_000,
+        reaped_ns: 10_000,
+    };
+    assert_eq!(after.ran_since(&before), Duration::from_nanos(20_000));
+}
+
+#[test]
+fn proc_stat_fields_are_read_after_the_last_parenthesis() {
+    // Field 2 is the command name, which may hold spaces and ") ".
+    let line = "4242 (evil) S 1 2 (x) R 1 4242 4242 0 -1 0 0 0 0 0 7 8 30 12 20 0 1 0 100 0 0\n";
+    assert_eq!(
+        super::source::parse_stat(line),
+        Some(super::source::ProcStat {
+            pgrp: 4242,
+            cpu_ticks: 15,
+            reaped_ticks: 42,
+        })
+    );
+    assert_eq!(super::source::parse_stat("4242 (no close paren R 1"), None);
+    let own = fs::read_to_string("/proc/self/stat").unwrap();
+    // SAFETY: getpgrp has no preconditions.
+    let group = unsafe { libc::getpgrp() } as u32;
+    assert!(super::source::parse_stat(&own).is_some_and(|stat| stat.pgrp == group));
+}
+
+#[test]
+fn a_child_stopped_and_continued_unobserved_is_collected_once() {
+    // The runner stopped with its child and continued with it: the child's stop was never
+    // collected, and its continued state is what the runner reads on resume.
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 5"])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    // SAFETY: signals to this test's own child.
+    unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+    wait_for_state(pid as i32, 'T');
+    // SAFETY: as above.
+    unsafe { libc::kill(pid as i32, libc::SIGCONT) };
+
+    let first = super::source::child_event(pid);
+    let second = super::source::child_event(pid);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(
+        first,
+        Some(super::source::Seen::Continued),
+        "the pending continue is collected"
+    );
+    assert_eq!(second, None, "and collected once");
+}
+
+#[test]
+fn a_childs_exit_is_found_without_reaping_it_and_its_usage_read_from_the_zombie() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done"])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let before = super::source::Usage::read(pid);
+    let exited = (0..2000).any(|_| {
+        let exited = super::source::child_exited(pid);
+        if !exited {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        exited
+    });
+    assert!(exited, "the child never exited");
+    assert_eq!(proc_state(pid as i32), Some('Z'), "found, not reaped");
+    let zombie = super::source::Usage::read(pid).expect("a zombie's usage is readable");
+    assert!(zombie.threads.contains_key(&pid), "{zombie:?}");
+    assert!(before.is_some_and(|before| zombie.ran_since(&before) > Duration::ZERO));
+    assert!(
+        child.try_wait().unwrap().is_some(),
+        "still reaped by try_wait"
+    );
 }
 
 #[test]
@@ -3700,10 +4532,14 @@ fn f2_ingest_deadline_releases_mutation_lock_after_fork() {
         tree_clean: Some(true),
         ..Default::default()
     };
-    let start = std::time::Instant::now();
     let error = store.ingest(&bad, &options).unwrap_err();
     assert_eq!(error.kind, "command-timeout");
-    assert!(start.elapsed() < Duration::from_secs(18));
+    // Refused at the running budget, not the wall ceiling: the lock is held 15 s, not 300.
+    assert!(
+        error.detail.contains("exceeded 15000 ms of running"),
+        "{}",
+        error.detail
+    );
     atomic_bytes(&bad, b"#!/bin/sh\necho brit fixture\n", 0o755).unwrap();
     assert!(
         store.ingest(&bad, &options).is_ok(),

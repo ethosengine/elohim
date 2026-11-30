@@ -19,7 +19,10 @@ pub use landing::{PeerServing, Transition};
 pub use launch::{launch, launch_os, Resolution};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-pub use source::{is_local_ref, CommandError, CommandOutput, CommandSpec, Runner, SystemRunner};
+pub use source::{
+    is_local_ref, CommandError, CommandOutput, CommandSpec, Runner, RunningClock, SystemRunner,
+    RUNNER_GAP,
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -426,7 +429,16 @@ pub struct Store {
     before_ingest_lock: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     after_ingest_lock: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    identity_clock: Option<(std::time::Duration, std::time::Duration)>,
 }
+/// The running time a candidate's `--version` is given, at ingest and at landing's health
+/// check: fifteen seconds, charged as [`source::RunningClock`] describes.
+const IDENTITY_RUNNING_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
+/// The ceiling on the whole `--version` run's wall time, uncharged time included, checked at
+/// every tick: freezes of the runner, each left uncharged, cannot hold ingest or landing open
+/// past it. It is above the device io-guard's longest observed pause (193 s).
+const IDENTITY_WALL_CEILING: std::time::Duration = std::time::Duration::from_secs(300);
 impl Store {
     /// Open a store description without mutating it.
     pub fn new(root: impl AsRef<Path>, tool: &str, registry: &Registry) -> Result<Self> {
@@ -443,6 +455,8 @@ impl Store {
             before_ingest_lock: None,
             #[cfg(test)]
             after_ingest_lock: None,
+            #[cfg(test)]
+            identity_clock: None,
         })
     }
     /// Select TOOL_STORE, else `<bin_store>/tool` from the device layout
@@ -486,6 +500,25 @@ impl Store {
         self.before_ingest_lock = Some(before);
         self.after_ingest_lock = Some(after);
         self
+    }
+    /// Shorten the `--version` running budget and wall ceiling for a test.
+    #[cfg(test)]
+    fn with_identity_clock(
+        mut self,
+        running_budget: std::time::Duration,
+        wall_ceiling: std::time::Duration,
+    ) -> Self {
+        self.identity_clock = Some((running_budget, wall_ceiling));
+        self
+    }
+    /// The `--version` running budget and wall ceiling: [`IDENTITY_RUNNING_BUDGET`] and
+    /// [`IDENTITY_WALL_CEILING`], outside tests always.
+    pub(super) fn identity_clock(&self) -> (std::time::Duration, std::time::Duration) {
+        #[cfg(test)]
+        if let Some(clock) = self.identity_clock {
+            return clock;
+        }
+        (IDENTITY_RUNNING_BUDGET, IDENTITY_WALL_CEILING)
     }
     pub(crate) fn now(&self) -> String {
         (self.now)()
