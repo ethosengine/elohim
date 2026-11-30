@@ -365,11 +365,11 @@
       },
       {
         "name": "act-output",
-        "holds": "Each compaction or move writes its own Interpretation dated at the act and naming what that act wrote; a move writing no aggregate names the newest aggregate it moves."
+        "holds": "Each compaction or move writes its own Interpretation dated at the act and naming what that act wrote; a move writing no aggregate names the newest aggregate it moves. A retry creating and moving nothing is handed nothing and writes nothing. Interpretation targets equal all newly created aggregates, or the newest moved aggregate if none is created; interpretation time equals the act time. Release-link targets equal all newly created aggregates, one each, under compaction-release-cardinality."
       }
     ],
     "whoDecides": "designer, with a recommendation to the steward",
-    "note": "Registered 2026-11-28; decided together with `read-back`, because the second option is one way to answer it. The code fixes three things the design's section 7 does not allow for. An Interpretation must name at least one held occurrence, so a move with no covered record can only name aggregates compacted under an earlier cure. Entries equal in every field are the one already held, and entries that differ only in their time are both held. And a link's `evidence` is an address: retention treats any record that names an address the store does not hold, and no flow record holds, as protecting its whole group, so a link whose evidence is a release held outside the store would keep its aggregate from ever being reclaimed, as the design's section 7 now explicitly allows for in its condition on reclaim. That last is read from the code and not yet run; the Rust test of this station is to pin it. The lives hand complete entries to the act as the caller's inputs and decide none of this.",
+    "note": "Registered 2026-11-28; decided together with `read-back`, because the second option is one way to answer it. The code fixes three things the design's section 7 does not allow for. An Interpretation must name at least one held occurrence, so a move with no covered record can only name aggregates compacted under an earlier cure. Entries equal in every field are the one already held, and entries that differ only in their time are both held. And a link's `evidence` is an address: retention treats any record that names an address the store does not hold, and no flow record holds, as protecting its whole group, so a link whose evidence is a release held outside the store would keep its aggregate from ever being reclaimed, as the design's section 7 now explicitly allows for in its condition on reclaim. That last is read from the code and not yet run; the Rust test of this station is to pin it. Complete entries are caller inputs; the positioned act-output rule fixes their targets and interpretation time. The model now enforces the positioned act-output and act-time rules. The multi-aggregate link conflict is positioned as per-aggregate in compaction-release-cardinality; its three lives execute with one link per aggregate.",
     "cite": [
       {
         "path": "elohim/epr-rea/src/feedback_store/generation.rs",
@@ -745,6 +745,43 @@
         "for": "The link that names the record stays valid, which every later read of the store checks.",
         "against": "A released record is never replaced by a count.",
         "why": "It is the cautious option: the record stays."
+      }
+    }
+  },
+  {
+    "id": "compaction-release-cardinality",
+    "cases": [
+      "C4"
+    ],
+    "question": "Section 7 says one AvailableRelease link per compaction, but a native EvidenceLink has one occurrence target. How should a compaction creating several aggregates link every output to its release?",
+    "options": [
+      {
+        "name": "per-aggregate",
+        "holds": "One interpretation names every created aggregate; one AvailableRelease link per aggregate names the release. Amend section 7’s one-link wording."
+      },
+      {
+        "name": "one-link",
+        "holds": "Keep one AvailableRelease link as section 7 says; decide which output it names and explicitly relax the requirement that release links name every created aggregate."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Positioned by the designer on 2026-11-30: one release link per aggregate, and one interpretation naming all created aggregates. The three stopped compactions and their later steps execute again.",
+    "cite": [
+      {
+        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+        "section": "7",
+        "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
+      }
+    ],
+    "position": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "per-aggregate",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "A link names one occurrence, so each aggregate needs its own link to be resolved, and each then ages and is reclaimed as the store's existing rule allows.",
+        "against": "A compaction that covers several participants writes several links where the design's section 7 said one.",
+        "why": "The store's own link type names one occurrence, and an aggregate left without a link is never resolved; the sentence in section 7 is to be corrected to one link per aggregate."
       }
     }
   }

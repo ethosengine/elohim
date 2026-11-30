@@ -1177,15 +1177,21 @@
    "protected": false,
    "record": {
     "kind": "interpretation",
-    "occurrences": [
-     {"$": "address:aggregate:failed/alice/2"}
-    ],
+    "occurrences": {"$": "list:address:aggregate:failed/alice/2"},
     "author": "fixture-author",
     "at": 0,
     "summary": "The producer fixed the claim.",
     "objective": null
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2"}
   },
+  "list:address:aggregate:failed/alice/2": [
+   {"$": "address:aggregate:failed/alice/2"},
+   {"$": "address:aggregate:failed/bob/1"},
+   {"$": "address:aggregate:failed/null/1"},
+   {"$": "address:aggregate:refused/alice/1"},
+   {"$": "address:aggregate:failed/alice/1"}
+  ],
   "address:aggregate:failed/alice/2": {
    "@address": {
     "count": 2,
@@ -1221,6 +1227,161 @@
     }
    ]
   },
+  "address:aggregate:failed/bob/1": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "brit:1",
+     "first-day": 2,
+     "last-day": 2,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 2,
+    "outcome": "failed",
+    "participant": "bob",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#2"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#2": {
+   "@compacted": [
+    "claim",
+    "failed",
+    "bob",
+    "brit:1",
+    "brit:2",
+    {
+     "@address": [
+      {"$": "address:occ:failed/bob/s3"}
+     ]
+    }
+   ]
+  },
+  "address:aggregate:failed/null/1": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "brit:1",
+     "first-day": 3,
+     "last-day": 3,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 3,
+    "outcome": "failed",
+    "participant": null,
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#3"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#3": {
+   "@compacted": [
+    "claim",
+    "failed",
+    null,
+    "brit:1",
+    "brit:2",
+    {
+     "@address": [
+      {"$": "address:occ:failed/null/s4"}
+     ]
+    }
+   ]
+  },
+  "address:aggregate:refused/alice/1": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "brit:1",
+     "first-day": 4,
+     "last-day": 4,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 4,
+    "outcome": "refused",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#4"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#4": {
+   "@compacted": [
+    "claim",
+    "refused",
+    "alice",
+    "brit:1",
+    "brit:2",
+    {
+     "@address": [
+      {"$": "address:occ:refused/alice/s5"}
+     ]
+    }
+   ]
+  },
+  "address:aggregate:failed/alice/1": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "brit:1.1",
+     "first-day": 5,
+     "last-day": 5,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 5,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#5"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#5": {
+   "@compacted": [
+    "claim",
+    "failed",
+    "alice",
+    "brit:1.1",
+    "brit:2",
+    {
+     "@address": [
+      {"$": "address:occ:failed/alice/s6"}
+     ]
+    }
+   ]
+  },
+  "list:entry:evidence-link:address:aggregate:failed/alice/2/brit:2": [
+   {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"},
+   {"$": "entry:evidence-link:address:aggregate:failed/bob/1/brit:2"},
+   {"$": "entry:evidence-link:address:aggregate:failed/null/1/brit:2"},
+   {"$": "entry:evidence-link:address:aggregate:refused/alice/1/brit:2"},
+   {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+  ],
   "entry:evidence-link:address:aggregate:failed/alice/2/brit:2": {
    "policy": "fixture@1",
    "automatic": false,
@@ -1228,6 +1389,62 @@
    "record": {
     "kind": "evidence-link",
     "occurrence": {"$": "address:aggregate:failed/alice/2"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   }
+  },
+  "entry:evidence-link:address:aggregate:failed/bob/1/brit:2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/bob/1"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   }
+  },
+  "entry:evidence-link:address:aggregate:failed/null/1/brit:2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/null/1"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   }
+  },
+  "entry:evidence-link:address:aggregate:refused/alice/1/brit:2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:refused/alice/1"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   }
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/alice/1"},
     "evidence": "brit:2",
     "relation": "available-release",
     "observer": "fixture-author",
@@ -1256,24 +1473,11 @@
    },
    "protected": false
   },
-  "aggregate:failed/bob/1": {
+  "aggregate:failed/bob/1#2": {
    "source": {
     "producer": "brit",
     "run": "compacted",
-    "item": {
-     "@compacted": [
-      "claim",
-      "failed",
-      "bob",
-      "brit:1",
-      "brit:2",
-      {
-       "@address": [
-        {"$": "address:occ:failed/bob/s3"}
-       ]
-      }
-     ]
-    }
+    "item": {"$": "batch#2"}
    },
    "subject": "claim",
    "outcome": "failed",
@@ -1290,24 +1494,11 @@
    },
    "protected": false
   },
-  "aggregate:failed/null/1": {
+  "aggregate:failed/null/1#2": {
    "source": {
     "producer": "brit",
     "run": "compacted",
-    "item": {
-     "@compacted": [
-      "claim",
-      "failed",
-      null,
-      "brit:1",
-      "brit:2",
-      {
-       "@address": [
-        {"$": "address:occ:failed/null/s4"}
-       ]
-      }
-     ]
-    }
+    "item": {"$": "batch#3"}
    },
    "subject": "claim",
    "outcome": "failed",
@@ -1324,24 +1515,11 @@
    },
    "protected": false
   },
-  "aggregate:refused/alice/1": {
+  "aggregate:refused/alice/1#2": {
    "source": {
     "producer": "brit",
     "run": "compacted",
-    "item": {
-     "@compacted": [
-      "claim",
-      "refused",
-      "alice",
-      "brit:1",
-      "brit:2",
-      {
-       "@address": [
-        {"$": "address:occ:refused/alice/s5"}
-       ]
-      }
-     ]
-    }
+    "item": {"$": "batch#4"}
    },
    "subject": "claim",
    "outcome": "refused",
@@ -1358,24 +1536,11 @@
    },
    "protected": false
   },
-  "aggregate:failed/alice/1": {
+  "aggregate:failed/alice/1#2": {
    "source": {
     "producer": "brit",
     "run": "compacted",
-    "item": {
-     "@compacted": [
-      "claim",
-      "failed",
-      "alice",
-      "brit:1.1",
-      "brit:2",
-      {
-       "@address": [
-        {"$": "address:occ:failed/alice/s6"}
-       ]
-      }
-     ]
-    }
+    "item": {"$": "batch#5"}
    },
    "subject": "claim",
    "outcome": "failed",
@@ -1486,6 +1651,11 @@
   "cite:generation.rs:if old.cid == entry.cid {": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
    "quote": "if old.cid == entry.cid {\n            return Ok(old.cid);\n        }"
+  },
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |#2": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "section": "7",
+   "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
   },
   "occ:failed/alice/auto": {
    "kind": "occurrence",
@@ -1735,16 +1905,18 @@
    "protected": false,
    "record": {
     "kind": "interpretation",
-    "occurrences": [
-     {"$": "address:aggregate:failed/alice/1"}
-    ],
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1"},
     "author": "fixture-author",
     "at": 0,
     "summary": "The producer fixed the claim.",
     "objective": null
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1"}
   },
-  "address:aggregate:failed/alice/1": {
+  "list:address:aggregate:failed/alice/1": [
+   {"$": "address:aggregate:failed/alice/1#2"}
+  ],
+  "address:aggregate:failed/alice/1#2": {
    "@address": {
     "count": 1,
     "detail": {
@@ -1781,26 +1953,31 @@
     }
    ]
   },
-  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2": {
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#2": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
-   "record": {
-    "kind": "evidence-link",
-    "occurrence": {"$": "address:aggregate:failed/alice/1"},
-    "evidence": "brit:2",
-    "relation": "available-release",
-    "observer": "fixture-author",
-    "at": 0,
-    "outcome": "passed"
-   }
+   "record": {"$": "evidence-link:address:aggregate:failed/alice/1/brit:2#2"},
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#2"},
+    "brit:2"
+   ]
+  },
+  "evidence-link:address:aggregate:failed/alice/1/brit:2#2": {
+   "kind": "evidence-link",
+   "occurrence": {"$": "address:aggregate:failed/alice/1#2"},
+   "evidence": "brit:2",
+   "relation": "available-release",
+   "observer": "fixture-author",
+   "at": 0,
+   "outcome": "passed"
   },
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "quote": "- Session records, of two kinds. A covered record is one captured automatically that no commitment is tied to: at most one per session in which the claim did not pass, however many times that session captures it. A kept record comes about in two ways. A person writes one: every such record is its own record whenever it is written, it does not change or replace the session's covered record, and it is held whether or not that covered record has already been compacted. Two in one session are two records when their author gives them different sources: the store folds an exact repeat of one source and refuses different evidence under one (section 5.2). Or a commitment is tied to a covered record: it is the same record, kept from then on. The tie is a link in the store; it adds no occurrence and no observation. The link names one occurrence, and a session at the device writes it with `epr feedback link --id <occurrence> --commitment <commitment>`; the model names the tied record by its session. Compaction (section 7) replaces covered records and touches no kept one. A record a person writes that passed is among the things not designed below. `[R1]`",
    "section": "6"
   },
-  "aggregate:failed/alice/1#3": {
+  "aggregate:failed/alice/1#4": {
    "source": {
     "producer": "brit",
     "run": "compacted",
@@ -1938,7 +2115,8 @@
     "at": 0,
     "summary": "The producer fixed the claim.",
     "objective": null
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2#2"}
   },
   "list:address:aggregate:failed/alice/2#2": [
    {"$": "address:aggregate:failed/alice/2#2"}
@@ -1993,7 +2171,11 @@
     "observer": "fixture-author",
     "at": 0,
     "outcome": "passed"
-   }
+   },
+   "refs": [
+    {"$": "address:aggregate:failed/alice/2#2"},
+    "brit:2"
+   ]
   },
   "aggregate:failed/alice/2#4": {
    "source": {
@@ -2286,6 +2468,47 @@
     null
    ]
   },
+  "entry:interpretation#4": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#3"},
+    "author": "fixture-author",
+    "at": 0,
+    "summary": "The producer fixed the claim.",
+    "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#3"}
+  },
+  "list:address:aggregate:failed/alice/1#3": [
+   {"$": "address:aggregate:failed/alice/1#2"},
+   {"$": "address:aggregate:failed/bob/1#2"}
+  ],
+  "address:aggregate:failed/bob/1#2": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "brit:1",
+     "first-day": 1,
+     "last-day": 1,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 1,
+    "outcome": "failed",
+    "participant": "bob",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#8"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
   "batch#8": {
    "@compacted": [
     "claim",
@@ -2299,6 +2522,26 @@
      ]
     }
    ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#3": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {"$": "evidence-link:address:aggregate:failed/alice/1/brit:2#2"}
+  },
+  "entry:evidence-link:address:aggregate:failed/bob/1/brit:2#2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/bob/1#2"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   }
   },
   "occ:passed/alice/session-pass": {
    "kind": "occurrence",
@@ -3191,7 +3434,80 @@
     null
    ]
   },
-  "aggregate:failed/alice/1#4": {
+  "entry:interpretation#5": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#4"},
+    "author": "fixture-author",
+    "at": 0,
+    "summary": "The producer fixed the claim.",
+    "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#4"}
+  },
+  "list:address:aggregate:failed/alice/1#4": [
+   {"$": "address:aggregate:failed/alice/1#3"}
+  ],
+  "address:aggregate:failed/alice/1#3": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 23,
+     "emitter": "brit:1",
+     "first-day": 7,
+     "last-day": 7,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 7,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#9"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#9": {
+   "@compacted": [
+    "claim",
+    "failed",
+    "alice",
+    "brit:1",
+    "brit:2",
+    {"$": "address:list:address:occ:failed/alice/session-3"}
+   ]
+  },
+  "address:list:address:occ:failed/alice/session-3": {
+   "@address": [
+    {"$": "address:occ:failed/alice/session-3"}
+   ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#4": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#3"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   },
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#3"},
+    "brit:2"
+   ]
+  },
+  "aggregate:failed/alice/1#6": {
    "source": {
     "producer": "brit",
     "run": "compacted",
@@ -3211,21 +3527,6 @@
     "bytes": 23
    },
    "protected": false
-  },
-  "batch#9": {
-   "@compacted": [
-    "claim",
-    "failed",
-    "alice",
-    "brit:1",
-    "brit:2",
-    {"$": "address:list:address:occ:failed/alice/session-3"}
-   ]
-  },
-  "address:list:address:occ:failed/alice/session-3": {
-   "@address": [
-    {"$": "address:occ:failed/alice/session-3"}
-   ]
   },
   "occ:passed/alice/session-pass#4": {
    "kind": "occurrence",
@@ -3362,12 +3663,157 @@
     null
    ]
   },
+  "entry:interpretation#6": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#6"},
+    "author": "fixture-author",
+    "at": 40,
+    "summary": "The producer fixed the claim.",
+    "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#6"}
+  },
+  "list:address:aggregate:failed/alice/1#6": [
+   {"$": "address:aggregate:failed/alice/1#4"}
+  ],
+  "address:aggregate:failed/alice/1#4": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 23,
+     "emitter": "brit:1",
+     "first-day": 50,
+     "last-day": 50,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 50,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#10"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#10": {
+   "@compacted": [
+    "claim",
+    "failed",
+    "alice",
+    "brit:1",
+    "brit:2",
+    {
+     "@address": [
+      {"$": "address:occ:failed/alice/session-after-note"}
+     ]
+    }
+   ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#5": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#4"},
+    "evidence": "brit:2",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 40,
+    "outcome": "passed"
+   },
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#4"},
+    "brit:2"
+   ]
+  },
   "release": {
    "kind": "release",
    "name": "brit:3",
    "sentence": "The later release fixed the claim."
   },
-  "entry:interpretation#4": {
+  "entry:interpretation#7": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "interpretation",
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#8"},
+    "author": "fixture-author",
+    "at": 0,
+    "summary": "The later release fixed the claim.",
+    "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#8"}
+  },
+  "list:address:aggregate:failed/alice/1#8": [
+   {"$": "address:aggregate:failed/alice/1#5"}
+  ],
+  "address:aggregate:failed/alice/1#5": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 23,
+     "emitter": "brit:1",
+     "first-day": 7,
+     "last-day": 7,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 7,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#11"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
+   }
+  },
+  "batch#11": {
+   "@compacted": [
+    "claim",
+    "failed",
+    "alice",
+    "brit:1",
+    "brit:3",
+    {"$": "address:list:address:occ:failed/alice/session-3"}
+   ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:3": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#5"},
+    "evidence": "brit:3",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 0,
+    "outcome": "passed"
+   },
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#5"},
+    "brit:3"
+   ]
+  },
+  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:The aggregates the unit already#2": {
+   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+   "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure.",
+   "section": "6"
+  },
+  "entry:interpretation#8": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -3378,7 +3824,8 @@
     "at": 0,
     "summary": "The later release fixed the claim.",
     "objective": null
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2#2"}
   },
   "entry:evidence-link:address:aggregate:failed/alice/2/brit:3": {
    "policy": "fixture@1",
@@ -3392,13 +3839,13 @@
     "observer": "fixture-author",
     "at": 0,
     "outcome": "passed"
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2#4"}
   },
-  "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:The aggregates the unit already#2": {
-   "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "quote": "The aggregates\nthe unit already holds are left exactly as they are: each keeps the cure its batch was compacted\nunder, and from then on the unit counts them under its current cure.",
-   "section": "6"
-  },
+  "list:address:aggregate:failed/alice/2#4": [
+   {"$": "address:aggregate:failed/alice/2#2"},
+   "brit:3"
+  ],
   "evidence-link:address:aggregate:failed/alice/2/[object Object]#2": {
    "kind": "evidence-link",
    "occurrence": {"$": "address:aggregate:failed/alice/2#2"},
@@ -3453,34 +3900,47 @@
     null
    ]
   },
-  "entry:interpretation#5": {
+  "entry:interpretation#9": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
    "record": {
     "kind": "interpretation",
-    "occurrences": {"$": "list:address:aggregate:failed/alice/2#2"},
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#10"},
     "author": "fixture-author",
     "at": 40,
     "summary": "The later release fixed the claim.",
     "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#10"}
+  },
+  "list:address:aggregate:failed/alice/1#10": [
+   {"$": "address:aggregate:failed/alice/1#6"}
+  ],
+  "address:aggregate:failed/alice/1#6": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 23,
+     "emitter": "brit:1",
+     "first-day": 50,
+     "last-day": 50,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 50,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#12"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "claim"
    }
   },
-  "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2": {
-   "policy": "fixture@1",
-   "automatic": false,
-   "protected": false,
-   "record": {
-    "kind": "evidence-link",
-    "occurrence": {"$": "address:aggregate:failed/alice/2#2"},
-    "evidence": "brit:3",
-    "relation": "available-release",
-    "observer": "fixture-author",
-    "at": 40,
-    "outcome": "passed"
-   }
-  },
-  "batch#10": {
+  "batch#12": {
    "@compacted": [
     "claim",
     "failed",
@@ -3492,6 +3952,24 @@
       {"$": "address:occ:failed/alice/session-3#2"}
      ]
     }
+   ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/brit:3#2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "record": {
+    "kind": "evidence-link",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#6"},
+    "evidence": "brit:3",
+    "relation": "available-release",
+    "observer": "fixture-author",
+    "at": 40,
+    "outcome": "passed"
+   },
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#6"},
+    "brit:3"
    ]
   },
   "occ:passed/alice/session-pass-B": {
@@ -3567,7 +4045,7 @@
    },
    "protected": true
   },
-  "entry:interpretation#6": {
+  "entry:interpretation#10": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
@@ -3575,24 +4053,26 @@
     "kind": "interpretation",
     "occurrences": {"$": "list:address:aggregate:failed/alice/2#2"},
     "author": "fixture-author",
-    "at": 10,
-    "summary": "The producer fixed the claim.",
+    "at": 40,
+    "summary": "The later release fixed the claim.",
     "objective": null
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2#2"}
   },
-  "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#3": {
+  "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
    "record": {
     "kind": "evidence-link",
     "occurrence": {"$": "address:aggregate:failed/alice/2#2"},
-    "evidence": "brit:2",
+    "evidence": "brit:3",
     "relation": "available-release",
     "observer": "fixture-author",
-    "at": 10,
+    "at": 40,
     "outcome": "passed"
-   }
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/2#4"}
   },
   "occ:failed/alice/K": {
    "kind": "occurrence",
@@ -3648,7 +4128,7 @@
    },
    "subject": "brit/claim"
   },
-  "interpretation#7": {
+  "interpretation#11": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/K"},
    "author": "alice",
@@ -3664,12 +4144,12 @@
    "section": "16",
    "quote": "the author writes a closing record, that the claim may then be noted as closed, that the original report stays stored as it was"
   },
-  "entry:interpretation#7": {
+  "entry:interpretation#11": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
    "bytes": 10,
-   "record": {"$": "interpretation#7"},
+   "record": {"$": "interpretation#11"},
    "refs": {"$": "list:address:occ:failed/alice/K"},
    "address": {"$": "address:list:values#7"}
   },
@@ -3738,44 +4218,47 @@
    "name": "release:two",
    "sentence": "The producer fixed the claim."
   },
-  "entry:interpretation#8": {
+  "entry:interpretation#12": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
    "record": {
     "kind": "interpretation",
-    "occurrences": [
-     {
-      "@address": {
-       "count": 1,
-       "detail": {
-        "bytes": 10,
-        "emitter": "release:one",
-        "first-day": 0,
-        "last-day": 0,
-        "sessions": 1
-       },
-       "duration_ms": null,
-       "observed_at": 0,
-       "outcome": "failed",
-       "participant": "alice",
-       "protected": false,
-       "source": {
-        "item": {"$": "batch#11"},
-        "producer": "brit",
-        "run": "compacted"
-       },
-       "subject": "brit/claim"
-      }
-     }
-    ],
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#12"},
     "author": "alice",
     "at": 4,
     "summary": "The producer fixed the claim.",
     "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#12"}
+  },
+  "list:address:aggregate:failed/alice/1#12": [
+   {"$": "address:aggregate:failed/alice/1#7"}
+  ],
+  "address:aggregate:failed/alice/1#7": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "release:one",
+     "first-day": 0,
+     "last-day": 0,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 0,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#13"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "brit/claim"
    }
   },
-  "batch#11": {
+  "batch#13": {
    "@compacted": [
     "brit/claim",
     "failed",
@@ -3789,12 +4272,31 @@
     }
    ]
   },
+  "entry:evidence-link:address:aggregate:failed/alice/1/release:two": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#7"},
+    "release:two"
+   ],
+   "record": {
+    "kind": "evidence-link",
+    "observer": "alice",
+    "at": 4,
+    "outcome": "passed",
+    "relation": "available-release",
+    "evidence": "release:two",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#7"}
+   }
+  },
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "section": "7",
    "quote": "| `source.item` | `compacted:` and the address of (claim id, outcome, participant, failing emitter, cure, batch). The cure is the one the batch was compacted under; the batch is the address of the sorted addresses of the records the aggregate replaces | `retired:` and the address of (claim id, failing emitter, cure) |"
   },
-  "interpretation#10": {
+  "interpretation#14": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/K"},
    "author": "bob",
@@ -3858,7 +4360,7 @@
     null
    ]
   },
-  "interpretation#11": {
+  "interpretation#15": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/K#2"},
    "author": "alice",
@@ -4077,7 +4579,7 @@
     null
    ]
   },
-  "interpretation#13": {
+  "interpretation#17": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/T#4"},
    "author": "alice",
@@ -4209,7 +4711,7 @@
     null
    ]
   },
-  "interpretation#16": {
+  "interpretation#20": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/K"},
    "author": "alice",
@@ -4268,7 +4770,7 @@
    "commitment": "commitment",
    "address": {"$": "address:list:values#13"}
   },
-  "interpretation#18": {
+  "interpretation#22": {
    "kind": "interpretation",
    "occurrences": {"$": "list:address:occ:failed/alice/T#2"},
    "author": "alice",
@@ -4336,44 +4838,47 @@
     null
    ]
   },
-  "entry:interpretation#9": {
+  "entry:interpretation#13": {
    "policy": "fixture@1",
    "automatic": false,
    "protected": false,
    "record": {
     "kind": "interpretation",
-    "occurrences": [
-     {
-      "@address": {
-       "count": 1,
-       "detail": {
-        "bytes": 10,
-        "emitter": "release:one",
-        "first-day": 0,
-        "last-day": 0,
-        "sessions": 1
-       },
-       "duration_ms": null,
-       "observed_at": 0,
-       "outcome": "failed",
-       "participant": "alice",
-       "protected": false,
-       "source": {
-        "item": {"$": "batch#12"},
-        "producer": "brit",
-        "run": "compacted"
-       },
-       "subject": "brit/claim"
-      }
-     }
-    ],
+    "occurrences": {"$": "list:address:aggregate:failed/alice/1#14"},
     "author": "alice",
-    "at": 4,
+    "at": 0,
     "summary": "The producer fixed the claim.",
     "objective": null
+   },
+   "refs": {"$": "list:address:aggregate:failed/alice/1#14"}
+  },
+  "list:address:aggregate:failed/alice/1#14": [
+   {"$": "address:aggregate:failed/alice/1#8"}
+  ],
+  "address:aggregate:failed/alice/1#8": {
+   "@address": {
+    "count": 1,
+    "detail": {
+     "bytes": 10,
+     "emitter": "release:one",
+     "first-day": 0,
+     "last-day": 0,
+     "sessions": 1
+    },
+    "duration_ms": null,
+    "observed_at": 0,
+    "outcome": "failed",
+    "participant": "alice",
+    "protected": false,
+    "source": {
+     "item": {"$": "batch#14"},
+     "producer": "brit",
+     "run": "compacted"
+    },
+    "subject": "brit/claim"
    }
   },
-  "batch#12": {
+  "batch#14": {
    "@compacted": [
     "brit/claim",
     "failed",
@@ -4386,6 +4891,25 @@
      ]
     }
    ]
+  },
+  "entry:evidence-link:address:aggregate:failed/alice/1/release:two#2": {
+   "policy": "fixture@1",
+   "automatic": false,
+   "protected": false,
+   "bytes": 10,
+   "refs": [
+    {"$": "address:aggregate:failed/alice/1#8"},
+    "release:two"
+   ],
+   "record": {
+    "kind": "evidence-link",
+    "observer": "alice",
+    "at": 0,
+    "outcome": "passed",
+    "relation": "available-release",
+    "evidence": "release:two",
+    "occurrence": {"$": "address:aggregate:failed/alice/1#8"}
+   }
   }
  },
  "lives": [
@@ -6046,17 +6570,17 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {"$": "entry:interpretation"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
+      "releaseLinks": {"$": "list:entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
      },
      "holds": {
       "records": [],
       "aggregates": {
        "@append": [
         {"$": "aggregate:failed/alice/2#2"},
-        {"$": "aggregate:failed/bob/1"},
-        {"$": "aggregate:failed/null/1"},
-        {"$": "aggregate:refused/alice/1"},
-        {"$": "aggregate:failed/alice/1"}
+        {"$": "aggregate:failed/bob/1#2"},
+        {"$": "aggregate:failed/null/1#2"},
+        {"$": "aggregate:refused/alice/1#2"},
+        {"$": "aggregate:failed/alice/1#2"}
        ]
       },
       "interpretations": {
@@ -6066,13 +6590,17 @@
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/bob/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/null/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:refused/alice/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
        ]
       },
       "addresses": [],
       "count": 0
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -6090,9 +6618,14 @@
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- A second aggregate for"},
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"},
-      {"$": "cite:generation.rs:if old.cid == entry.cid {"}
+      {"$": "cite:generation.rs:if old.cid == entry.cid {"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |#2"}
      ],
-     "oracle": {"$": "object#22"}
+     "oracle": {"$": "object#22"},
+     "amends": "compaction-release-cardinality",
+     "positions": [
+      "compaction-evidence-identity"
+     ]
     }
    ]
   },
@@ -6429,17 +6962,17 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {"$": "entry:interpretation"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
+      "releaseLinks": {"$": "list:entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
      },
      "holds": {
       "records": [],
       "aggregates": {
        "@append": [
         {"$": "aggregate:failed/alice/2#2"},
-        {"$": "aggregate:failed/bob/1"},
-        {"$": "aggregate:failed/null/1"},
-        {"$": "aggregate:refused/alice/1"},
-        {"$": "aggregate:failed/alice/1"}
+        {"$": "aggregate:failed/bob/1#2"},
+        {"$": "aggregate:failed/null/1#2"},
+        {"$": "aggregate:refused/alice/1#2"},
+        {"$": "aggregate:failed/alice/1#2"}
        ]
       },
       "interpretations": {
@@ -6449,13 +6982,17 @@
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/bob/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/null/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:refused/alice/1/brit:2"},
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
        ]
       },
       "addresses": [],
       "count": 0
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -6473,9 +7010,14 @@
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- A second aggregate for"},
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"},
-      {"$": "cite:generation.rs:if old.cid == entry.cid {"}
+      {"$": "cite:generation.rs:if old.cid == entry.cid {"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |#2"}
      ],
-     "oracle": {"$": "object#22"}
+     "oracle": {"$": "object#22"},
+     "amends": "compaction-release-cardinality",
+     "positions": [
+      "compaction-evidence-identity"
+     ]
     },
     {
      "act": {
@@ -6567,7 +7109,7 @@
   },
   {
    "name": "captured-pass-stays",
-   "about": "R1 leaves a captured pass beside the failure that compaction replaces. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "R1 leaves a captured pass beside the failure that compaction replaces. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H1"
    ],
@@ -6644,9 +7186,9 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {"$": "entry:interpretation#2"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -6671,7 +7213,7 @@
       ],
       "aggregates": {
        "@append": [
-        {"$": "aggregate:failed/alice/1#3"}
+        {"$": "aggregate:failed/alice/1#4"}
        ]
       },
       "interpretations": {
@@ -6681,7 +7223,7 @@
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#2"}
        ]
       },
       "addresses": [
@@ -6689,13 +7231,14 @@
       ],
       "count": 1
      },
-     "result": null
+     "result": null,
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
   {
    "name": "two-session-count",
-   "about": "Two failing sessions become one aggregate with sessions 2. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Two failing sessions become one aggregate with sessions 2. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H1"
    ],
@@ -6774,7 +7317,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -6813,7 +7356,8 @@
       "addresses": [],
       "count": 0
      },
-     "result": null
+     "result": null,
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
@@ -7315,10 +7859,13 @@
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
       },
-      "interpretation": {"$": "entry:interpretation#2"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+      "interpretation": {"$": "entry:interpretation#4"},
+      "releaseLinks": [
+       {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#3"},
+       {"$": "entry:evidence-link:address:aggregate:failed/bob/1/brit:2#2"}
+      ]
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -7335,13 +7882,14 @@
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- A second aggregate for"},
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"},
-      {"$": "cite:generation.rs:if old.cid == entry.cid {"}
+      {"$": "cite:generation.rs:if old.cid == entry.cid {"},
+      {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| Cured, on watch |#2"}
      ],
      "holds": {
       "records": [],
       "aggregates": {
        "@append": [
-        {"$": "aggregate:failed/alice/1#3"},
+        {"$": "aggregate:failed/alice/1#4"},
         {
          "source": {
           "producer": "brit",
@@ -7367,18 +7915,23 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#2"}
+        {"$": "entry:interpretation#4"}
        ]
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#3"},
+        {"$": "entry:evidence-link:address:aggregate:failed/bob/1/brit:2#2"}
        ]
       },
       "addresses": [],
       "count": 0
      },
-     "result": null
+     "result": null,
+     "amends": "compaction-release-cardinality",
+     "positions": [
+      "compaction-evidence-identity"
+     ]
     },
     {
      "act": {
@@ -7523,7 +8076,7 @@
        "@append": [
         {
          "kind": "evidence-link",
-         "occurrence": {"$": "address:aggregate:failed/alice/1"},
+         "occurrence": {"$": "address:aggregate:failed/alice/1#2"},
          "evidence": {"$": "address:occ:passed/alice/session-pass"},
          "relation": "experienced-recovery",
          "observer": "alice",
@@ -7532,29 +8085,7 @@
         },
         {
          "kind": "evidence-link",
-         "occurrence": {
-          "@address": {
-           "count": 1,
-           "detail": {
-            "bytes": 10,
-            "emitter": "brit:1",
-            "first-day": 1,
-            "last-day": 1,
-            "sessions": 1
-           },
-           "duration_ms": null,
-           "observed_at": 1,
-           "outcome": "failed",
-           "participant": "bob",
-           "protected": false,
-           "source": {
-            "item": {"$": "batch#8"},
-            "producer": "brit",
-            "run": "compacted"
-           },
-           "subject": "claim"
-          }
-         },
+         "occurrence": {"$": "address:aggregate:failed/bob/1#2"},
          "evidence": {"$": "address:occ:passed/bob/session-bpass"},
          "relation": "experienced-recovery",
          "observer": "bob",
@@ -7576,7 +8107,7 @@
   },
   {
    "name": "retirement-needs-read-back",
-   "about": "Without a supplied session boundary the store cannot recover compaction time from aggregate observation days. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Without a supplied session boundary the store cannot recover compaction time from aggregate observation days. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H3"
    ],
@@ -7622,9 +8153,9 @@
        "sentence": "The producer fixed the claim."
       },
       "interpretation": {"$": "entry:interpretation#2"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -7647,7 +8178,7 @@
       "records": [],
       "aggregates": {
        "@append": [
-        {"$": "aggregate:failed/alice/1#3"}
+        {"$": "aggregate:failed/alice/1#4"}
        ]
       },
       "interpretations": {
@@ -7657,13 +8188,14 @@
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#2"}
        ]
       },
       "addresses": [],
       "count": 0
      },
-     "result": null
+     "result": null,
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -9299,7 +9831,7 @@
   },
   {
    "name": "batch-compaction-retry",
-   "about": "Repeating the same compaction act with no new covered record writes nothing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Repeating the same compaction act with no new covered record writes nothing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H1"
    ],
@@ -9378,7 +9910,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9416,7 +9948,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -9426,11 +9959,9 @@
        "kind": "release",
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
-      },
-      "interpretation": {"$": "entry:interpretation#3"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
+      }
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9452,13 +9983,15 @@
      ],
      "holds": {
       "@unchanged": true
-     }
+     },
+     "amends": "compaction-evidence-identity",
+     "about": "Retry: creates and moves nothing, so hands no interpretation or release link and writes neither."
     }
    ]
   },
   {
    "name": "late-batch-appends",
-   "about": "A late failure under the same cure appends a distinct aggregate; counts are 2 and 1. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A late failure under the same cure appends a distinct aggregate; counts are 2 and 1. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H1"
    ],
@@ -9537,7 +10070,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9575,7 +10108,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -9617,10 +10151,10 @@
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
       },
-      "interpretation": {"$": "entry:interpretation#3"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
+      "interpretation": {"$": "entry:interpretation#5"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#4"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9644,18 +10178,29 @@
       "records": [],
       "aggregates": {
        "@append": [
-        {"$": "aggregate:failed/alice/1#4"}
+        {"$": "aggregate:failed/alice/1#6"}
+       ]
+      },
+      "interpretations": {
+       "@append": [
+        {"$": "entry:interpretation#5"}
+       ]
+      },
+      "releaseLinks": {
+       "@append": [
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#4"}
        ]
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
   {
    "name": "two-batch-natural-retirement",
-   "about": "Natural retirement combines count, sessions, earliest day, latest day and bytes across both batches. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Natural retirement combines count, sessions, earliest day, latest day and bytes across both batches. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H3",
     "H12",
@@ -9736,7 +10281,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9774,7 +10319,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -9816,10 +10362,10 @@
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
       },
-      "interpretation": {"$": "entry:interpretation#3"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
+      "interpretation": {"$": "entry:interpretation#5"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#4"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -9843,12 +10389,23 @@
       "records": [],
       "aggregates": {
        "@append": [
-        {"$": "aggregate:failed/alice/1#4"}
+        {"$": "aggregate:failed/alice/1#6"}
+       ]
+      },
+      "interpretations": {
+       "@append": [
+        {"$": "entry:interpretation#5"}
+       ]
+      },
+      "releaseLinks": {
+       "@append": [
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#4"}
        ]
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -9918,29 +10475,7 @@
         {"$": "evidence-link:address:aggregate:failed/alice/2/[object Object]"},
         {
          "kind": "evidence-link",
-         "occurrence": {
-          "@address": {
-           "count": 1,
-           "detail": {
-            "bytes": 23,
-            "emitter": "brit:1",
-            "first-day": 7,
-            "last-day": 7,
-            "sessions": 1
-           },
-           "duration_ms": null,
-           "observed_at": 7,
-           "outcome": "failed",
-           "participant": "alice",
-           "protected": false,
-           "source": {
-            "item": {"$": "batch#9"},
-            "producer": "brit",
-            "run": "compacted"
-           },
-           "subject": "claim"
-          }
-         },
+         "occurrence": {"$": "address:aggregate:failed/alice/1#3"},
          "evidence": {"$": "address:occ:passed/alice/session-pass#2"},
          "relation": "experienced-recovery",
          "observer": "alice",
@@ -9962,7 +10497,7 @@
   },
   {
    "name": "late-batch-after-note",
-   "about": "A late covered record compacted after the unit’s note exists leaves that note’s totals unchanged: they do not include the late batch (the design’s section 6 limitation). By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A late covered record compacted after the unit’s note exists leaves that note’s totals unchanged: they do not include the late batch (the design’s section 6 limitation). By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H3"
    ],
@@ -10041,7 +10576,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10079,7 +10614,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -10205,10 +10741,10 @@
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
       },
-      "interpretation": {"$": "entry:interpretation#3"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
+      "interpretation": {"$": "entry:interpretation#6"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#5"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10238,20 +10774,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {
-           "@compacted": [
-            "claim",
-            "failed",
-            "alice",
-            "brit:1",
-            "brit:2",
-            {
-             "@address": [
-              {"$": "address:occ:failed/alice/session-after-note"}
-             ]
-            }
-           ]
-          }
+          "item": {"$": "batch#10"}
          },
          "subject": "claim",
          "outcome": "failed",
@@ -10270,11 +10793,22 @@
         }
        ]
       },
+      "interpretations": {
+       "@append": [
+        {"$": "entry:interpretation#6"}
+       ]
+      },
+      "releaseLinks": {
+       "@append": [
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:2#5"}
+       ]
+      },
       "addresses": [
        {"$": "address:occ:passed/alice/session-pass#2"}
       ],
       "count": 1
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -10321,7 +10855,7 @@
   },
   {
    "name": "same-batch-held-aggregate",
-   "about": "Replaying the original records in reverse order and compacting yields the held aggregate. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Replaying the original records in reverse order and compacting yields the held aggregate. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "H1"
    ],
@@ -10400,7 +10934,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10438,7 +10972,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -10510,11 +11045,9 @@
        "kind": "release",
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
-      },
-      "interpretation": {"$": "entry:interpretation#3"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
+      }
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10538,13 +11071,15 @@
       "records": [],
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity",
+     "about": "Retry: creates and moves nothing, so hands no interpretation or release link and writes neither."
     }
    ]
   },
   {
    "name": "move-with-new-batch",
-   "about": "A new covered failure compacts under B into a second aggregate; A stays byte-for-byte unchanged. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "A new covered failure compacts under B into a second aggregate; A stays byte-for-byte unchanged. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "C5"
    ],
@@ -10623,7 +11158,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10661,7 +11196,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -10699,10 +11235,10 @@
       "type": "compact",
       "claim": "claim",
       "cure": {"$": "release"},
-      "interpretation": {"$": "entry:interpretation#4"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3"}
+      "interpretation": {"$": "entry:interpretation#7"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:3"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10730,16 +11266,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {
-           "@compacted": [
-            "claim",
-            "failed",
-            "alice",
-            "brit:1",
-            "brit:3",
-            {"$": "address:list:address:occ:failed/alice/session-3"}
-           ]
-          }
+          "item": {"$": "batch#11"}
          },
          "subject": "claim",
          "outcome": "failed",
@@ -10760,23 +11287,24 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#4"}
+        {"$": "entry:interpretation#7"}
        ]
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:3"}
        ]
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
   {
    "name": "move-without-covered-record",
-   "about": "Moving to B with no covered record retains A and writes the explicitly supplied B interpretation and release link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Moving to B with no covered record retains A and writes the explicitly supplied B interpretation and release link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "C5"
    ],
@@ -10855,7 +11383,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10893,17 +11421,18 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
       "type": "compact",
       "claim": "claim",
       "cure": {"$": "release"},
-      "interpretation": {"$": "entry:interpretation#4"},
+      "interpretation": {"$": "entry:interpretation#8"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -10926,7 +11455,7 @@
      "holds": {
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#4"}
+        {"$": "entry:interpretation#8"}
        ]
       },
       "releaseLinks": {
@@ -10934,13 +11463,14 @@
         {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3"}
        ]
       }
-     }
+     },
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
   {
    "name": "second-life-retirement",
-   "about": "Two natural retirements retain notes A and B. B totals both held aggregates and adds a later recovery link for A as well as B. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Two natural retirements retain notes A and B. B totals both held aggregates and adds a later recovery link for A as well as B. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "C5"
    ],
@@ -11019,7 +11549,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -11057,7 +11587,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -11177,10 +11708,10 @@
       "type": "compact",
       "claim": "claim",
       "cure": {"$": "release"},
-      "interpretation": {"$": "entry:interpretation#5"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2"}
+      "interpretation": {"$": "entry:interpretation#9"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:3#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -11210,7 +11741,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {"$": "batch#10"}
+          "item": {"$": "batch#12"}
          },
          "subject": "claim",
          "outcome": "failed",
@@ -11231,19 +11762,20 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#5"}
+        {"$": "entry:interpretation#9"}
        ]
       },
       "releaseLinks": {
        "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2"}
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/brit:3#2"}
        ]
       },
       "addresses": [
        {"$": "address:occ:passed/alice/session-pass"}
       ],
       "count": 1
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -11326,29 +11858,7 @@
         },
         {
          "kind": "evidence-link",
-         "occurrence": {
-          "@address": {
-           "count": 1,
-           "detail": {
-            "bytes": 23,
-            "emitter": "brit:1",
-            "first-day": 50,
-            "last-day": 50,
-            "sessions": 1
-           },
-           "duration_ms": null,
-           "observed_at": 50,
-           "outcome": "failed",
-           "participant": "alice",
-           "protected": false,
-           "source": {
-            "item": {"$": "batch#10"},
-            "producer": "brit",
-            "run": "compacted"
-           },
-           "subject": "claim"
-          }
-         },
+         "occurrence": {"$": "address:aggregate:failed/alice/1#6"},
          "evidence": {"$": "address:occ:passed/alice/session-pass-B"},
          "relation": "experienced-recovery",
          "observer": "alice",
@@ -11370,7 +11880,7 @@
   },
   {
    "name": "move-after-note-without-covered-record",
-   "about": "Moving after note A with no covered record retains that note and aggregate and writes the explicitly supplied B interpretation and link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. Complete interpretation and release-link entries are explicit fixture inputs, repeated exactly for a cure; this does not decide how a command supplies their identity fields.",
+   "about": "Moving after note A with no covered record retains that note and aggregate and writes the explicitly supplied B interpretation and link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Also By the design's rule (section 6, R5, decided 2026-11-28): an aggregate already held is never rewritten and gets no successor when the unit moves to a later cure; its source.item keeps the cure its batch was compacted under. The designer position requires complete act-specific interpretation and release entries; a retry creates neither.",
    "cases": [
     "C5"
    ],
@@ -11449,7 +11959,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -11487,7 +11997,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -11569,10 +12080,10 @@
       "type": "compact",
       "claim": "claim",
       "cure": {"$": "release"},
-      "interpretation": {"$": "entry:interpretation#5"},
+      "interpretation": {"$": "entry:interpretation#10"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -11595,7 +12106,7 @@
      "holds": {
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#5"}
+        {"$": "entry:interpretation#10"}
        ]
       },
       "releaseLinks": {
@@ -11603,13 +12114,14 @@
         {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:3#2"}
        ]
       }
-     }
+     },
+     "amends": "compaction-evidence-identity"
     }
    ]
   },
   {
    "name": "compaction-identity-not-in-projection",
-   "about": "Equal summaries and release projections cannot establish equal native entries: author, time and occurrence references are missing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
+   "about": "Equal summaries and release projections cannot establish equal native entries: author, time and occurrence references are missing. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one. Both attempts without complete native entries are refused before changing the store; the retry assertion remains executable.",
    "cases": [
     "H1"
    ],
@@ -11702,32 +12214,9 @@
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- A second aggregate for"},
       {"$": "cite:generation.rs:return invalid(\"source identity already retained"}
      ],
+     "error": "undecided: compaction-evidence-identity",
      "holds": {
-      "records": [],
-      "aggregates": {
-       "@append": [
-        {"$": "aggregate:failed/alice/2#4"}
-       ]
-      },
-      "interpretations": {
-       "@append": [
-        {
-         "claim": "claim",
-         "summary": "The producer fixed the claim."
-        }
-       ]
-      },
-      "releaseLinks": {
-       "@append": [
-        {
-         "claim": "claim",
-         "relation": "available-release",
-         "evidence": "brit:2"
-        }
-       ]
-      },
-      "addresses": [],
-      "count": 0
+      "@unchanged": true
      }
     },
     {
@@ -11753,7 +12242,7 @@
   },
   {
    "name": "compaction-changed-entry-time",
-   "about": "Complete fixture entries differing only in time have different native addresses: both interpretations and links are held even under the same cure, with no covered records left. The complete entries are caller inputs, not a command identity rule. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
+   "about": "Changing entry time cannot turn a no-output retry into a compaction or move. With no covered records left and the same cure current, the retry hands nothing and keeps only the earlier interpretation and link. By the design's rule (section 7, decided 2026-11-28): a compaction's source.item gains a batch part, the address of the sorted addresses of the records it replaces, so a later batch appends its own aggregate and the same batch compacted again is the held one.",
    "cases": [
     "H1"
    ],
@@ -11832,7 +12321,7 @@
       "interpretation": {"$": "entry:interpretation#3"},
       "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#2"}
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:- Session records, of two"},
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| How many | One"},
@@ -11870,7 +12359,8 @@
       },
       "addresses": [],
       "count": 0
-     }
+     },
+     "amends": "compaction-evidence-identity"
     },
     {
      "act": {
@@ -11880,26 +12370,17 @@
        "kind": "release",
        "name": "brit:2",
        "sentence": "The producer fixed the claim."
-      },
-      "interpretation": {"$": "entry:interpretation#6"},
-      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#3"}
+      }
      },
-     "by": "code",
+     "by": "designer",
      "cite": [
       {"$": "cite:feedback.rs:atom_cid(&(&self.policy, &self.record, self.automatic, self.protected))"}
      ],
      "holds": {
-      "interpretations": {
-       "@append": [
-        {"$": "entry:interpretation#6"}
-       ]
-      },
-      "releaseLinks": {
-       "@append": [
-        {"$": "entry:evidence-link:address:aggregate:failed/alice/2/brit:2#3"}
-       ]
-      }
-     }
+      "@unchanged": true
+     },
+     "amends": "compaction-evidence-identity",
+     "about": "Retry: creates and moves nothing, so hands no interpretation or release link and writes neither."
     }
    ]
   },
@@ -11956,7 +12437,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -11984,7 +12465,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -11995,7 +12476,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -12016,7 +12497,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -12164,7 +12645,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -12192,7 +12673,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -12203,7 +12684,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -12247,12 +12728,8 @@
       "claim": "brit/claim",
       "at": 4,
       "cure": {"$": "release#2"},
-      "interpretation": {"$": "entry:interpretation#8"},
-      "releaseLink": {
-       "claim": "brit/claim",
-       "relation": "available-release",
-       "evidence": "release:two"
-      }
+      "interpretation": {"$": "entry:interpretation#12"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/release:two"}
      },
      "by": "designer",
      "cite": [
@@ -12262,7 +12739,7 @@
      "holds": {
       "records": [
        {"$": "entry:occ:failed/alice/K"},
-       {"$": "entry:interpretation#7"}
+       {"$": "entry:interpretation#11"}
       ],
       "clock": 4,
       "aggregates": {
@@ -12271,7 +12748,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {"$": "batch#11"}
+          "item": {"$": "batch#13"}
          },
          "subject": "brit/claim",
          "outcome": "failed",
@@ -12292,16 +12769,12 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#8"}
+        {"$": "entry:interpretation#12"}
        ]
       },
       "releaseLinks": {
        "@append": [
-        {
-         "claim": "brit/claim",
-         "relation": "available-release",
-         "evidence": "release:two"
-        }
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/release:two"}
        ]
       },
       "addresses": [
@@ -12371,7 +12844,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#14"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -12542,7 +13015,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#11"},
+       "record": {"$": "interpretation#15"},
        "refs": {"$": "list:address:occ:failed/alice/K#2"}
       }
      },
@@ -12570,7 +13043,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#11"},
+       "record": {"$": "interpretation#15"},
        "refs": {"$": "list:address:occ:failed/alice/K#2"}
       }
      },
@@ -12586,7 +13059,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#11"},
+         "record": {"$": "interpretation#15"},
          "refs": {"$": "list:address:occ:failed/alice/K#2"},
          "address": {"$": "address:list:values#8"}
         }
@@ -13390,7 +13863,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#13"},
+       "record": {"$": "interpretation#17"},
        "refs": {"$": "list:address:occ:failed/alice/T#4"}
       }
      },
@@ -13406,7 +13879,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#13"},
+         "record": {"$": "interpretation#17"},
          "refs": {"$": "list:address:occ:failed/alice/T#4"},
          "address": {"$": "address:list:values#10"}
         }
@@ -13845,7 +14318,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#14"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -13861,7 +14334,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#10"},
+         "record": {"$": "interpretation#14"},
          "refs": {"$": "list:address:occ:failed/alice/K"},
          "address": {"$": "address:list:values#11"}
         }
@@ -13884,7 +14357,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#14"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -13906,7 +14379,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#10"},
+       "record": {"$": "interpretation#14"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -13981,7 +14454,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14009,7 +14482,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14020,7 +14493,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -14145,7 +14618,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14156,7 +14629,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -14182,7 +14655,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#16"},
+       "record": {"$": "interpretation#20"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14198,7 +14671,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#16"},
+         "record": {"$": "interpretation#20"},
          "refs": {"$": "list:address:occ:failed/alice/K"},
          "address": {"$": "address:list:values#12"}
         }
@@ -14303,7 +14776,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14314,7 +14787,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -14490,7 +14963,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#7"},
+       "record": {"$": "interpretation#11"},
        "refs": {"$": "list:address:occ:failed/alice/K"}
       }
      },
@@ -14501,7 +14974,7 @@
      "holds": {
       "records": {
        "@append": [
-        {"$": "entry:interpretation#7"}
+        {"$": "entry:interpretation#11"}
        ]
       },
       "addresses": {
@@ -14621,7 +15094,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#18"},
+       "record": {"$": "interpretation#22"},
        "refs": {"$": "list:address:occ:failed/alice/T#2"}
       }
      },
@@ -14649,7 +15122,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#18"},
+       "record": {"$": "interpretation#22"},
        "refs": {"$": "list:address:occ:failed/alice/T#2"}
       }
      },
@@ -14771,7 +15244,7 @@
        "automatic": false,
        "protected": false,
        "bytes": 10,
-       "record": {"$": "interpretation#18"},
+       "record": {"$": "interpretation#22"},
        "refs": {"$": "list:address:occ:failed/alice/T#2"}
       }
      },
@@ -14787,7 +15260,7 @@
          "automatic": false,
          "protected": false,
          "bytes": 10,
-         "record": {"$": "interpretation#18"},
+         "record": {"$": "interpretation#22"},
          "refs": {"$": "list:address:occ:failed/alice/T#2"},
          "address": {"$": "address:list:values#14"}
         }
@@ -14999,12 +15472,8 @@
       "claim": "brit/claim",
       "at": 0,
       "cure": {"$": "release#2"},
-      "interpretation": {"$": "entry:interpretation#9"},
-      "releaseLink": {
-       "claim": "brit/claim",
-       "relation": "available-release",
-       "evidence": "release:two"
-      }
+      "interpretation": {"$": "entry:interpretation#13"},
+      "releaseLink": {"$": "entry:evidence-link:address:aggregate:failed/alice/1/release:two#2"}
      },
      "by": "designer",
      "cite": [
@@ -15026,7 +15495,7 @@
          "source": {
           "producer": "brit",
           "run": "compacted",
-          "item": {"$": "batch#12"}
+          "item": {"$": "batch#14"}
          },
          "subject": "brit/claim",
          "outcome": "failed",
@@ -15047,16 +15516,12 @@
       },
       "interpretations": {
        "@append": [
-        {"$": "entry:interpretation#9"}
+        {"$": "entry:interpretation#13"}
        ]
       },
       "releaseLinks": {
        "@append": [
-        {
-         "claim": "brit/claim",
-         "relation": "available-release",
-         "evidence": "release:two"
-        }
+        {"$": "entry:evidence-link:address:aggregate:failed/alice/1/release:two#2"}
        ]
       },
       "addresses": [
@@ -15065,7 +15530,7 @@
       ],
       "count": 2
      },
-     "amends": "released-record-status",
+     "amends": "compaction-evidence-identity",
      "positions": [
       "closure-note"
      ],

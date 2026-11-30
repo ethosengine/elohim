@@ -46,7 +46,8 @@
     "surveyWords": "“Whether an aggregate or a note counts as an observation”; “counts the runs”; “release and the time of each past failure”",
     "undecided": [
       "read-back",
-      "compaction-evidence-identity"
+      "compaction-evidence-identity",
+      "compaction-release-cardinality"
     ]
   },
   {
