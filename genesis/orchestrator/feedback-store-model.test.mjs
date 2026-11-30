@@ -1052,7 +1052,7 @@ export const refusalInventory = [
       "missing policy authority, retention bounds, producers or sharing boundary",
       "unprotected records omit the protection marker",
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
-      "FabricError::Integrity { stored, computed } when computed CID differs"
+      "[paraphrase, not the code's text] the error value FabricError::Integrity { stored, computed }, returned when the computed CID differs"
     ],
     "reason": "Lives carry an admitted symbolic policy id, normalized false/absent protection and symbolic addresses, not native policy/capacity snapshots or serialized atoms. No life outcome depends on malformed policy/codec inputs."
   },
@@ -1196,7 +1196,7 @@ export const refusalInventory = [
       "feedback generation integrity mismatch; no reclamation permitted",
       "unterminated feedback generation",
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
-      "IO: StorageFull (test fault injection); other create/write/sync/remove IO propagated"
+      "[paraphrase, not the code's text] std::io::ErrorKind::StorageFull, raised by test fault injection; other create/write/sync/remove IO errors are propagated"
     ],
     "reason": "No checkpoint, raw bytes, filesystem or failure injection state. No life depends on these preconditions."
   },
@@ -1354,7 +1354,7 @@ export const refusalInventory = [
       "duplicate option",
       "expected named option",
       "option requires value: --{key}",
-      "--{key} required",
+      "--{key} required [the code's format string; key is the option's name]",
       "no spool directory: set XDG_STATE_HOME or HOME to an absolute path, or pass --dir",
       "unknown feedback command: {command}",
       "Propagated JSON/CID/enum/parser and called write-entrance errors. Read-only measure/show/triage errors do not refuse writes."
@@ -1457,6 +1457,20 @@ export const refusalInventory = [
     "reason": "CLI link/record/repair require a real Commitment. Model link is store.append, which permits external commitment addresses; fulfilment events do not establish native Commitment existence. Applying the CLI rule there would be false. No life calls CLI link."
   },
   {
+    "id": "C11",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/response.rs:25 propose"
+    ],
+    "status": "NOT MODELLED",
+    "condition": "The policy's response is report-only or it refuses deliberate evidence; the named occurrence is not in the feedback store; a repair proposal already exists for the occurrence.",
+    "errors": [
+      "policy does not allow deliberate repair proposals",
+      "occurrence not found",
+      "repair proposal already exists for this occurrence; inspect it before proposing again"
+    ],
+    "reason": "The `epr feedback propose` verb writes, though not to the feedback store: it appends an REA Intent to the flow store. The model is of the feedback store and has no propose act; no life proposes, and no life's outcome depends on a proposal. Listed so that this table names every feedback command that can refuse a write, whichever store it writes."
+  },
+  {
     "id": "C7",
     "functions": [
       "elohim/eprfs/epr-cli/src/feedback/repair.rs:12 handoff"
@@ -1487,7 +1501,7 @@ export const refusalInventory = [
     "status": "NOT REPRESENTABLE",
     "condition": "Directory IO; unreadable/nonregular/oversize note; invalid JSON/version/cause/claim/time/64-hex session.",
     "errors": [
-      "scan: propagated directory IO; drain prefixes spool unreadable: {path}: {error}",
+      "[paraphrase, not the code's text] scan propagates directory IO errors; drain prefixes them with the format string spool unreadable: {}: {error}",
       "read_bounded/parse: None, counted skipped, no error text"
     ],
     "reason": "Model drain starts with a supplied record, not a raw note. parse/read_bounded return None and skip (no textual error); scan propagates IO. No life asserts parser acceptance."
@@ -1502,7 +1516,7 @@ export const refusalInventory = [
     "condition": "Store append refuses; note remains; successful append precedes attempted removal.",
     "errors": [
       "{path}: {store error}; store errors listed in S2/S3/G5",
-      "spool unreadable: {path}: {error} (C8, not modelled)"
+      "spool unreadable: {}: {error} [the code's format string; the first slot is the directory] (C8, not modelled)"
     ],
     "reason": "Wrapper prefixes native errors with the path; model reports bare store error. Scan/parser errors are C8; removal errors occur after write, do not refuse it.",
     "model": "apply drain/probeAdmission/probeReferences",
