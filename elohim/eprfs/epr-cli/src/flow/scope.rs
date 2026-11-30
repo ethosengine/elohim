@@ -1795,12 +1795,15 @@ mod tests {
         let stub = root.join("epr-stub");
         std::fs::write(&stub, r#"#!/usr/bin/env python3
 import os, pathlib, sys, time
+if sys.argv[1:] == ["--exec-probe"]:
+    sys.exit(0)
 pathlib.Path(os.environ['RENDER_READY']).touch()
 while not pathlib.Path(os.environ['RENDER_RELEASE']).exists():
     time.sleep(0.01)
 print('{"manifestCid":"new-cid"}' if '--json' in sys.argv else 'ELOHIM_RELEASE_CHANNELS = "bin:epr=apply"')
 "#).unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::settle_exec(&stub, &["--exec-probe"]);
         // gate-reads: genesis/orchestrator/runtime-declaration-render.mjs
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let renderer = repo.join("genesis/orchestrator/runtime-declaration-render.mjs");

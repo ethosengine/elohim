@@ -2,10 +2,16 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// `body` as an executable script, settled past ETXTBSY through its `--version` arm (row 156).
 fn script(f: &Foreign, name: &str, body: &str) -> PathBuf {
     let path = f.dir.path().join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n{body}\n"),
+    )
+    .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture::wait_for_stub(&path);
     path
 }
 

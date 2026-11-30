@@ -1,6 +1,9 @@
 //! `epr flow context <dir> --participate` — the participation read, cut 1
 //! (`genesis/docs/superpowers/specs/2026-11-22-participation-read-design.md`, P6–P8, P14–P16).
 
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -271,6 +274,8 @@ fn fake_berth(path: &Path, status: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // No arm matches an empty argument list, so the probe runs nothing (row 156).
+    exec_settle::settle_exec(path, &[]);
 }
 
 fn probes(root: &Path) -> Probes {
@@ -1008,6 +1013,8 @@ fn a_berth_without_the_presence_contract_is_never_run_for_status() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&berth, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // No arm matches an empty argument list: the probe never touches the witness.
+    exec_settle::settle_exec(&berth, &[]);
     let probes = Probes {
         berth: Some(berth),
         device_key: Some(dir.path().join("no-device-key")),

@@ -1,5 +1,8 @@
 //! The shipped CLI and hooks share the a2o fixture, including real flow claims and closure.
 
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 /// The `epr` every Python run of the fixture executes and ingests: this process's one stripped
 /// copy of the debug build (66 MB, not 160 MB), with `bin-launch` beside it where the fixture
 /// looks for it. Each fixture's setup copied that file and `epr bin ingest` wrote it again,
@@ -59,6 +62,11 @@ fn fixture_epr() -> &'static std::path::Path {
                 std::fs::copy(built, partial).unwrap();
             }
         });
+        // The copies above held write descriptors a sibling's fork may inherit, and the rename
+        // keeps the inode: settle both before any fixture runs them (row 156). `--version` only
+        // prints; a bare `resolve` is refused as launcher usage before any store is opened.
+        exec_settle::settle_exec(&root.join("epr"), &["--version"]);
+        exec_settle::settle_exec(&root.join("bin-launch"), &["resolve"]);
         root.join("epr")
     })
 }
@@ -316,6 +324,8 @@ impl Cli {
         std::fs::write(&stub, COVENANT_STUB).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The stub's first assert refuses this probe before it reads or writes anything.
+        exec_settle::settle_exec(&stub, &["--exec-probe"]);
         // The collective and its stewards, as the covenant tests carry them.
         let repo = base.path().join("repo");
         std::fs::write(

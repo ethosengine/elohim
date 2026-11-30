@@ -12,6 +12,9 @@
 //! Every test folds a temporary tree with the `Fixture` embedder and reads the real SQLite store.
 //! The contract is a COPY of the live one, re-declaring `ceremony.providers.lexical` to read the
 //! fixture store (the live declaration, contract v22, reads the pinned one).
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 mod common;
 
 use std::path::Path;
@@ -589,12 +592,13 @@ fn the_lexical_route_never_spawns_an_embedding_process() {
     std::fs::write(
         &interpreter,
         format!(
-            "#!/bin/sh\necho spawned >> '{}'\nexit 1\n",
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\necho spawned >> '{}'\nexit 1\n",
             marker.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&interpreter, &["--exec-probe"]);
     let mut value = contract(root).value;
     value["ceremony"]["providers"]["lexical"] = declaration("pinned");
     value["ceremony"]["providers"]["semantic"]["embedder"] = json!("pinned");
