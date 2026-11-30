@@ -4910,6 +4910,1031 @@
     "evidence": "release:two",
     "occurrence": {"$": "address:aggregate:failed/alice/1#8"}
    }
+  },
+  "occ:passed/alice/seed": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "seed",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "cite:generation.rs:kept.push_str(&line); kept.push('\\n');": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "kept.push_str(&line);\n    kept.push('\\n');"
+  },
+  "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "next.active = old.as_ref().map_or(0, |s| 1 - s.active);"
+  },
+  "address:occ:passed/alice/seed": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "seed"
+     },
+     "subject": "capacity"
+    },
+    true,
+    true
+   ]
+  },
+  "address:list:address:occ:passed/alice/seed": {
+   "@address": [
+    {"$": "address:occ:passed/alice/seed"}
+   ]
+  },
+  "occ:passed/alice/oversized": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "oversized",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "cite:generation.rs:return invalid(\"feedback record retention limit;": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "return invalid(\"feedback record retention limit; retained evidence preserved\");"
+  },
+  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        commit(store, Some(state), next, text.as_bytes(), None)?;"
+  },
+  "object#32": {
+   "version": 2,
+   "active": 0,
+   "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+   "bytes": 4000,
+   "rejectedCapture": "1",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 0,
+     "bytes": 4000,
+     "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+     "receipts": [],
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "decode(&contents(store, &checkpoint(store)?)?)"
+  },
+  "object#34": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+   "bytes": 4000,
+   "rejectedCapture": "2",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 4000,
+     "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+     "receipts": [],
+     "rejectedCapture": "2",
+     "version": 2
+    }
+   }
+  },
+  "occ:passed/alice/old#4": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "old",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "address:occ:passed/alice/old#2": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "old"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "address:list:address:occ:passed/alice/old": {
+   "@address": [
+    {"$": "address:occ:passed/alice/old#2"}
+   ]
+  },
+  "occ:passed/alice/protected#4": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "protected",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "entry:occ:passed/alice/protected": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": true,
+   "bytes": 4000,
+   "refs": [],
+   "record": {"$": "occ:passed/alice/protected#4"},
+   "address": {"$": "address:occ:passed/alice/protected#2"}
+  },
+  "address:occ:passed/alice/protected#2": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "protected"
+     },
+     "subject": "capacity"
+    },
+    true,
+    true
+   ]
+  },
+  "address:list:address:occ:passed/alice/old#2": {
+   "@address": [
+    {"$": "address:occ:passed/alice/old#2"},
+    {"$": "address:occ:passed/alice/protected#2"}
+   ]
+  },
+  "occ:passed/alice/incoming": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "incoming",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "cite:generation.rs:let chosen = selection(store, &text,": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "let chosen = selection(store, &text, &incoming, line.len() as u64 + 1)?;"
+  },
+  "address:occ:passed/alice/incoming": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "incoming"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "object#36": {
+   "policyCid": "capacity-policy",
+   "at": 20,
+   "beforeBytes": 8000,
+   "afterBytes": 4000,
+   "removedRecords": 1,
+   "beforeDigest": {"$": "address:list:address:occ:passed/alice/old#2"},
+   "afterDigest": {"$": "address:list:address:occ:passed/alice/protected"}
+  },
+  "address:list:address:occ:passed/alice/protected": {
+   "@address": [
+    {"$": "address:occ:passed/alice/protected#2"}
+   ]
+  },
+  "object#37": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected#2"},
+   "bytes": 8000,
+   "rejectedCapture": "0",
+   "receipts": [
+    {"$": "object#36"}
+   ],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected#2"},
+     "receipts": [
+      {
+       "afterBytes": 4000,
+       "afterDigest": {"$": "address:list:address:occ:passed/alice/protected"},
+       "at": 20,
+       "beforeBytes": 8000,
+       "beforeDigest": {"$": "address:list:address:occ:passed/alice/old#2"},
+       "policyCid": "capacity-policy",
+       "removedRecords": 1
+      }
+     ],
+     "rejectedCapture": "0",
+     "version": 2
+    }
+   }
+  },
+  "address:list:address:occ:passed/alice/protected#2": {
+   "@address": [
+    {"$": "address:occ:passed/alice/protected#2"},
+    {"$": "address:occ:passed/alice/incoming"}
+   ]
+  },
+  "object#40": {
+   "policyCid": "capacity-policy",
+   "activeBytes": 12000,
+   "recordBytes": 10000,
+   "triggerPercent": 100,
+   "resetPercent": 0,
+   "routineDays": 7,
+   "resolvedDays": 30,
+   "recentReceipts": 1
+  },
+  "entry:occ:passed/alice/protected#2": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": true,
+   "bytes": 8000,
+   "refs": [],
+   "record": {"$": "occ:passed/alice/protected#4"},
+   "address": {"$": "address:occ:passed/alice/protected#2"}
+  },
+  "object#41": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+   "bytes": 8000,
+   "rejectedCapture": "0",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+     "receipts": [],
+     "rejectedCapture": "0",
+     "version": 2
+    }
+   }
+  },
+  "occ:passed/alice/eligible": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "eligible",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "entry:occ:passed/alice/eligible": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": false,
+   "bytes": 3000,
+   "refs": [],
+   "record": {"$": "occ:passed/alice/eligible"},
+   "address": {"$": "address:occ:passed/alice/eligible"}
+  },
+  "address:occ:passed/alice/eligible": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "eligible"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "address:list:address:occ:passed/alice/protected#3": {
+   "@address": [
+    {"$": "address:occ:passed/alice/protected#2"},
+    {"$": "address:occ:passed/alice/eligible"}
+   ]
+  },
+  "cite:generation.rs:return invalid(\"feedback store retention limit;": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "return invalid(\"feedback store retention limit; protected evidence preserved\");"
+  },
+  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2": {
+   "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        commit(store, Some(state), next, kept.as_bytes(), None)?;\n        observe(store)?;"
+  },
+  "object#43": {
+   "policyCid": "capacity-policy",
+   "at": 20,
+   "beforeBytes": 11000,
+   "afterBytes": 8000,
+   "removedRecords": 1,
+   "beforeDigest": {"$": "address:list:address:occ:passed/alice/protected#3"},
+   "afterDigest": {"$": "address:list:address:occ:passed/alice/protected"}
+  },
+  "object#44": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+   "bytes": 8000,
+   "rejectedCapture": "1",
+   "receipts": {"$": "list:object#3"},
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+     "receipts": {"$": "list:object#4"},
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "list:object#3": [
+   {"$": "object#43"}
+  ],
+  "list:object#4": [
+   {
+    "afterBytes": 8000,
+    "afterDigest": {"$": "address:list:address:occ:passed/alice/protected"},
+    "at": 20,
+    "beforeBytes": 11000,
+    "beforeDigest": {"$": "address:list:address:occ:passed/alice/protected#3"},
+    "policyCid": "capacity-policy",
+    "removedRecords": 1
+   }
+  ],
+  "object#47": {
+   "version": 2,
+   "active": 0,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+   "bytes": 8000,
+   "rejectedCapture": "2",
+   "receipts": {"$": "list:object#3"},
+   "cid": {
+    "@address": {
+     "active": 0,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+     "receipts": {"$": "list:object#4"},
+     "rejectedCapture": "2",
+     "version": 2
+    }
+   }
+  },
+  "object#49": {
+   "version": 2,
+   "active": 0,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+   "bytes": 8000,
+   "rejectedCapture": "1",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 0,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected"},
+     "receipts": [],
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "occ:passed/alice/small": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "small",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "address:occ:passed/alice/small": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "small"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "object#51": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/protected#4"},
+   "bytes": 12000,
+   "rejectedCapture": "1",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 12000,
+     "digest": {"$": "address:list:address:occ:passed/alice/protected#4"},
+     "receipts": [],
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "address:list:address:occ:passed/alice/protected#4": {
+   "@address": [
+    {"$": "address:occ:passed/alice/protected#2"},
+    {"$": "address:occ:passed/alice/small"}
+   ]
+  },
+  "occ:passed/alice/target": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "target",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "entry:occ:passed/alice/target": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": false,
+   "bytes": 4000,
+   "refs": [],
+   "record": {"$": "occ:passed/alice/target"},
+   "address": {"$": "address:occ:passed/alice/target"}
+  },
+  "address:occ:passed/alice/target": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "target"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "address:list:address:occ:passed/alice/target": {
+   "@address": {"$": "list:address:occ:passed/alice/target"}
+  },
+  "list:address:occ:passed/alice/target": [
+   {"$": "address:occ:passed/alice/target"}
+  ],
+  "occ:passed/alice/other": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "other",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "address:occ:passed/alice/other": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "other"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "address:list:address:occ:passed/alice/target#2": {
+   "@address": [
+    {"$": "address:occ:passed/alice/target"},
+    {"$": "address:occ:passed/alice/other"}
+   ]
+  },
+  "occ:passed/alice/incoming#4": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "incoming",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": {"$": "object#53"}
+  },
+  "object#53": {
+   "target": {"$": "address:occ:passed/alice/target"}
+  },
+  "address:occ:passed/alice/incoming#2": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": {"$": "object#53"},
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "incoming"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "object#54": {
+   "policyCid": "capacity-policy",
+   "at": 20,
+   "beforeBytes": 8000,
+   "afterBytes": 4000,
+   "removedRecords": 1,
+   "beforeDigest": {"$": "address:list:address:occ:passed/alice/target#2"},
+   "afterDigest": {"$": "address:list:address:occ:passed/alice/target"}
+  },
+  "object#55": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/target#3"},
+   "bytes": 9000,
+   "rejectedCapture": "0",
+   "receipts": [
+    {"$": "object#54"}
+   ],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 9000,
+     "digest": {"$": "address:list:address:occ:passed/alice/target#3"},
+     "receipts": [
+      {
+       "afterBytes": 4000,
+       "afterDigest": {"$": "address:list:address:occ:passed/alice/target"},
+       "at": 20,
+       "beforeBytes": 8000,
+       "beforeDigest": {"$": "address:list:address:occ:passed/alice/target#2"},
+       "policyCid": "capacity-policy",
+       "removedRecords": 1
+      }
+     ],
+     "rejectedCapture": "0",
+     "version": 2
+    }
+   }
+  },
+  "address:list:address:occ:passed/alice/target#3": {
+   "@address": [
+    {"$": "address:occ:passed/alice/target"},
+    {"$": "address:occ:passed/alice/incoming#2"}
+   ]
+  },
+  "occ:passed/alice/exact": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "exact",
+    "item": "capacity"
+   },
+   "observed_at": 0,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "address:occ:passed/alice/exact": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 0,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "exact"
+     },
+     "subject": "capacity"
+    },
+    true,
+    true
+   ]
+  },
+  "object#58": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/exact"},
+   "bytes": 12000,
+   "rejectedCapture": "0",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 12000,
+     "digest": {"$": "address:list:address:occ:passed/alice/exact"},
+     "receipts": [],
+     "rejectedCapture": "0",
+     "version": 2
+    }
+   }
+  },
+  "address:list:address:occ:passed/alice/exact": {
+   "@address": [
+    {"$": "address:occ:passed/alice/exact"}
+   ]
+  },
+  "object#60": {
+   "version": 2,
+   "active": 0,
+   "digest": {"$": "address:list:address:occ:passed/alice/exact"},
+   "bytes": 12000,
+   "rejectedCapture": "1",
+   "receipts": [],
+   "cid": {
+    "@address": {
+     "active": 0,
+     "bytes": 12000,
+     "digest": {"$": "address:list:address:occ:passed/alice/exact"},
+     "receipts": [],
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "entry:occ:passed/alice/spooled": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": false,
+   "bytes": 5000,
+   "refs": [],
+   "record": {
+    "kind": "occurrence",
+    "source": {
+     "producer": "brit",
+     "run": "spooled",
+     "item": "capacity"
+    },
+    "observed_at": 0,
+    "participant": "alice",
+    "subject": "capacity",
+    "outcome": "passed",
+    "count": 1,
+    "duration_ms": null,
+    "impact": null,
+    "message": null,
+    "detail": null
+   }
+  },
+  "occ:passed/alice/young": {
+   "kind": "occurrence",
+   "source": {
+    "producer": "brit",
+    "run": "young",
+    "item": "capacity"
+   },
+   "observed_at": 18,
+   "participant": "alice",
+   "subject": "capacity",
+   "outcome": "passed",
+   "count": 1,
+   "duration_ms": null,
+   "impact": null,
+   "message": null,
+   "detail": null
+  },
+  "entry:occ:passed/alice/young": {
+   "policy": "capacity-fixture@1",
+   "automatic": true,
+   "protected": false,
+   "bytes": 8000,
+   "refs": [],
+   "record": {"$": "occ:passed/alice/young"},
+   "address": {"$": "address:occ:passed/alice/young"}
+  },
+  "address:occ:passed/alice/young": {
+   "@address": [
+    "capacity-fixture@1",
+    {
+     "count": 1,
+     "detail": null,
+     "duration_ms": null,
+     "impact": null,
+     "kind": "occurrence",
+     "message": null,
+     "observed_at": 18,
+     "outcome": "passed",
+     "participant": "alice",
+     "source": {
+      "item": "capacity",
+      "producer": "brit",
+      "run": "young"
+     },
+     "subject": "capacity"
+    },
+    true,
+    null
+   ]
+  },
+  "address:list:address:occ:passed/alice/young": {
+   "@address": [
+    {"$": "address:occ:passed/alice/young"}
+   ]
+  },
+  "address:list:address:occ:passed/alice/young#2": {
+   "@address": [
+    {"$": "address:occ:passed/alice/young"},
+    {"$": "address:occ:passed/alice/eligible"}
+   ]
+  },
+  "object#62": {
+   "policyCid": "capacity-policy",
+   "at": 20,
+   "beforeBytes": 11000,
+   "afterBytes": 8000,
+   "removedRecords": 1,
+   "beforeDigest": {"$": "address:list:address:occ:passed/alice/young#2"},
+   "afterDigest": {"$": "address:list:address:occ:passed/alice/young"}
+  },
+  "object#63": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/young"},
+   "bytes": 8000,
+   "rejectedCapture": "1",
+   "receipts": {"$": "list:object#7"},
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/young"},
+     "receipts": {"$": "list:object#8"},
+     "rejectedCapture": "1",
+     "version": 2
+    }
+   }
+  },
+  "list:object#7": [
+   {"$": "object#62"}
+  ],
+  "list:object#8": [
+   {
+    "afterBytes": 8000,
+    "afterDigest": {"$": "address:list:address:occ:passed/alice/young"},
+    "at": 20,
+    "beforeBytes": 11000,
+    "beforeDigest": {"$": "address:list:address:occ:passed/alice/young#2"},
+    "policyCid": "capacity-policy",
+    "removedRecords": 1
+   }
+  ],
+  "object#66": {
+   "version": 2,
+   "active": 0,
+   "digest": {"$": "address:list:address:occ:passed/alice/young"},
+   "bytes": 8000,
+   "rejectedCapture": "2",
+   "receipts": {"$": "list:object#7"},
+   "cid": {
+    "@address": {
+     "active": 0,
+     "bytes": 8000,
+     "digest": {"$": "address:list:address:occ:passed/alice/young"},
+     "receipts": {"$": "list:object#8"},
+     "rejectedCapture": "2",
+     "version": 2
+    }
+   }
+  },
+  "object#68": {
+   "policyCid": "capacity-policy",
+   "at": 30,
+   "beforeBytes": 8000,
+   "afterBytes": 0,
+   "removedRecords": 1,
+   "beforeDigest": {"$": "address:list:address:occ:passed/alice/young"},
+   "afterDigest": {
+    "@address": []
+   }
+  },
+  "object#69": {
+   "version": 2,
+   "active": 1,
+   "digest": {"$": "address:list:address:occ:passed/alice/incoming"},
+   "bytes": 5000,
+   "rejectedCapture": "2",
+   "receipts": [
+    {"$": "object#68"}
+   ],
+   "cid": {
+    "@address": {
+     "active": 1,
+     "bytes": 5000,
+     "digest": {"$": "address:list:address:occ:passed/alice/incoming"},
+     "receipts": [
+      {
+       "afterBytes": 0,
+       "afterDigest": {
+        "@address": []
+       },
+       "at": 30,
+       "beforeBytes": 8000,
+       "beforeDigest": {"$": "address:list:address:occ:passed/alice/young"},
+       "policyCid": "capacity-policy",
+       "removedRecords": 1
+      }
+     ],
+     "rejectedCapture": "2",
+     "version": 2
+    }
+   }
+  },
+  "address:list:address:occ:passed/alice/incoming": {
+   "@address": [
+    {"$": "address:occ:passed/alice/incoming"}
+   ]
   }
  },
  "lives": [
@@ -15538,6 +16563,1523 @@
       "closure-note"
      ],
      "readingNote": "The fulfilled tied record T and its commitment link stay in place; the captured neighbour from neighbor-session is replaced by an aggregate. The interpretation names that aggregate. The judge does not yet know closing or fulfilment; no judge reading is asserted."
+    }
+   ]
+  },
+  {
+   "name": "oversized-retry",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {
+    "policyCid": "capacity-policy",
+    "activeBytes": 16000,
+    "recordBytes": 10000,
+    "triggerPercent": 100,
+    "resetPercent": 0,
+    "routineDays": 7,
+    "resolvedDays": 30,
+    "recentReceipts": 1
+   },
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/seed"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "capacity-fixture@1",
+         "automatic": true,
+         "protected": true,
+         "bytes": 4000,
+         "refs": [],
+         "record": {"$": "occ:passed/alice/seed"},
+         "address": {"$": "address:occ:passed/alice/seed"}
+        }
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/seed"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/seed"},
+     "checkpoint": {
+      "version": 2,
+      "active": 1,
+      "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+      "bytes": 4000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 1,
+        "bytes": 4000,
+        "digest": {"$": "address:list:address:occ:passed/alice/seed"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 4000 = serialized entry 3999 + newline 1; survivors 0; activeBytes 16000; recordBytes 10000; retained after 4000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10001,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/oversized"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback record retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "error": "feedback record retention limit; retained evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#32"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading. RECORD refusal: capacity is NOT observed; no selection or receipt; unchanged contents committed and rejection attempts incremented. Byte arithmetic: before 4000; incoming 10001 = serialized entry 10000 + newline 1; survivors 4000; activeBytes 16000; recordBytes 10000; retained after 4000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#32"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Read holds seed, rejectedCapture 1, receipts 0 (all fields in holds). Retained bytes 4000; activeBytes 16000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 10001,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/oversized"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback record retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "error": "feedback record retention limit; retained evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#34"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading. Same oversized attempt counts again; capacity is NOT observed. Byte arithmetic: before 4000; incoming 10001 = serialized entry 10000 + newline 1; survivors 4000; activeBytes 16000; recordBytes 10000; retained after 4000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#34"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Read holds seed, rejectedCapture 2, receipts 0 (all fields in holds). Retained bytes 4000; activeBytes 16000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "automatic-reclaim-fits",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {
+    "policyCid": "capacity-policy",
+    "activeBytes": 10000,
+    "recordBytes": 10000,
+    "triggerPercent": 90,
+    "resetPercent": 80,
+    "routineDays": 7,
+    "resolvedDays": 30,
+    "recentReceipts": 1
+   },
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/old#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "capacity-fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 4000,
+         "refs": [],
+         "record": {"$": "occ:passed/alice/old#4"},
+         "address": {"$": "address:occ:passed/alice/old#2"}
+        }
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/old#2"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/old#2"},
+     "checkpoint": {
+      "version": 2,
+      "active": 1,
+      "digest": {"$": "address:list:address:occ:passed/alice/old"},
+      "bytes": 4000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 1,
+        "bytes": 4000,
+        "digest": {"$": "address:list:address:occ:passed/alice/old"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 4000 = serialized entry 3999 + newline 1; survivors 0; activeBytes 10000; recordBytes 10000; retained after 4000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/protected#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/protected"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/protected#2"}
+       ]
+      },
+      "count": 2
+     },
+     "result": {"$": "address:occ:passed/alice/protected#2"},
+     "checkpoint": {
+      "version": 2,
+      "active": 0,
+      "digest": {"$": "address:list:address:occ:passed/alice/old#2"},
+      "bytes": 8000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 0,
+        "bytes": 8000,
+        "digest": {"$": "address:list:address:occ:passed/alice/old#2"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 4000; incoming 4000 = serialized entry 3999 + newline 1; survivors 4000; activeBytes 10000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "holds": {
+      "records": [
+       {"$": "entry:occ:passed/alice/protected"},
+       {
+        "policy": "capacity-fixture@1",
+        "automatic": true,
+        "protected": false,
+        "bytes": 4000,
+        "refs": [],
+        "record": {"$": "occ:passed/alice/incoming"},
+        "address": {"$": "address:occ:passed/alice/incoming"}
+       }
+      ],
+      "receipts": {
+       "@append": [
+        {"$": "object#36"}
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:passed/alice/protected#2"},
+       {"$": "address:occ:passed/alice/incoming"}
+      ]
+     },
+     "result": {"$": "address:occ:passed/alice/incoming"},
+     "checkpoint": {"$": "object#37"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading. 8000 + 4000 > 10000 triggers selection; reset target 8000 minus incoming reservation 4000 = 4000; old is removed, receipt afterBytes 4000 excludes incoming, then 4000 + 4000 fits. Byte arithmetic: before 8000; incoming 4000 = serialized entry 3999 + newline 1; survivors 4000; activeBytes 10000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#37"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, incoming, rejectedCapture 0, receipts 1 (all fields in holds). Retained bytes 8000; activeBytes 10000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "reclaim-then-refuse",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {"$": "object#40"},
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 8000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/protected#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/protected#2"}
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/protected#2"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/protected#2"},
+     "checkpoint": {"$": "object#41"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 8000 = serialized entry 7999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 3000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/eligible"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/eligible"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/eligible"}
+       ]
+      },
+      "count": 2
+     },
+     "result": {"$": "address:occ:passed/alice/eligible"},
+     "checkpoint": {
+      "version": 2,
+      "active": 0,
+      "digest": {"$": "address:list:address:occ:passed/alice/protected#3"},
+      "bytes": 11000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 0,
+        "bytes": 11000,
+        "digest": {"$": "address:list:address:occ:passed/alice/protected#3"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 8000; incoming 3000 = serialized entry 2999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 11000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "records": [
+       {"$": "entry:occ:passed/alice/protected#2"}
+      ],
+      "receipts": {
+       "@append": [
+        {"$": "object#43"}
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:passed/alice/protected#2"}
+      ],
+      "count": 1
+     },
+     "checkpoint": {"$": "object#44"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading. STORE refusal: capacity IS observed. Eligible 3000 removed and receipt committed; 8000 + 5000 > 12000, incoming absent. Byte arithmetic: before 11000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#44"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, rejectedCapture 1, receipts 1 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#47"},
+     "capacityObservations": 4,
+     "readingNote": "The judge has no capacity reading. Same attempt refused again; rejection count is two, receipt retained; capacity IS observed. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#47"},
+     "capacityObservations": 4,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, rejectedCapture 2, receipts 1 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "refusal-then-smaller-success",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {"$": "object#40"},
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 8000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/protected#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/protected#2"}
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/protected#2"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/protected#2"},
+     "checkpoint": {"$": "object#41"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 8000 = serialized entry 7999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {
+        "kind": "occurrence",
+        "source": {
+         "producer": "brit",
+         "run": "large",
+         "item": "capacity"
+        },
+        "observed_at": 0,
+        "participant": "alice",
+        "subject": "capacity",
+        "outcome": "passed",
+        "count": 1,
+        "duration_ms": null,
+        "impact": null,
+        "message": null,
+        "detail": null
+       }
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#49"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading. STORE refusal: capacity IS observed; protected 8000 + incoming 5000 > 12000. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#49"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, rejectedCapture 1, receipts 0 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/small"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "capacity-fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 4000,
+         "refs": [],
+         "record": {"$": "occ:passed/alice/small"},
+         "address": {"$": "address:occ:passed/alice/small"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/small"}
+       ]
+      },
+      "count": 2
+     },
+     "result": {"$": "address:occ:passed/alice/small"},
+     "checkpoint": {"$": "object#51"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading. 8000 + 4000 = 12000 accepted, rejection count stays one. Byte arithmetic: before 8000; incoming 4000 = serialized entry 3999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 12000."
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#51"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, small, rejectedCapture 1, receipts 0 (all fields in holds). Retained bytes 12000; activeBytes 12000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "incoming-reference-survives",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {"$": "object#40"},
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/target"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/target"}
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/target"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/target"},
+     "checkpoint": {
+      "version": 2,
+      "active": 1,
+      "digest": {"$": "address:list:address:occ:passed/alice/target"},
+      "bytes": 4000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 1,
+        "bytes": 4000,
+        "digest": {"$": "address:list:address:occ:passed/alice/target"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 4000 = serialized entry 3999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 4000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/other"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "capacity-fixture@1",
+         "automatic": true,
+         "protected": false,
+         "bytes": 4000,
+         "refs": [],
+         "record": {"$": "occ:passed/alice/other"},
+         "address": {"$": "address:occ:passed/alice/other"}
+        }
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/other"}
+       ]
+      },
+      "count": 2
+     },
+     "result": {"$": "address:occ:passed/alice/other"},
+     "checkpoint": {
+      "version": 2,
+      "active": 0,
+      "digest": {"$": "address:list:address:occ:passed/alice/target#2"},
+      "bytes": 8000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 0,
+        "bytes": 8000,
+        "digest": {"$": "address:list:address:occ:passed/alice/target#2"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 4000; incoming 4000 = serialized entry 3999 + newline 1; survivors 4000; activeBytes 12000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": {"$": "list:address:occ:passed/alice/target"},
+       "record": {"$": "occ:passed/alice/incoming#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "holds": {
+      "records": [
+       {"$": "entry:occ:passed/alice/target"},
+       {
+        "policy": "capacity-fixture@1",
+        "automatic": true,
+        "protected": false,
+        "bytes": 5000,
+        "refs": {"$": "list:address:occ:passed/alice/target"},
+        "record": {"$": "occ:passed/alice/incoming#4"},
+        "address": {"$": "address:occ:passed/alice/incoming#2"}
+       }
+      ],
+      "receipts": {
+       "@append": [
+        {"$": "object#54"}
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:passed/alice/target"},
+       {"$": "address:occ:passed/alice/incoming#2"}
+      ]
+     },
+     "result": {"$": "address:occ:passed/alice/incoming#2"},
+     "checkpoint": {"$": "object#55"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading. Incoming detail names target: target protected before selection; other removed, 4000 + 5000 <= 12000. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 4000; activeBytes 12000; recordBytes 10000; retained after 9000."
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#55"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading.  Read holds target, incoming, rejectedCapture 0, receipts 1 (all fields in holds). Retained bytes 9000; activeBytes 12000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "exact-fit-held-retry",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {
+    "policyCid": "capacity-policy",
+    "activeBytes": 12000,
+    "recordBytes": 12000,
+    "triggerPercent": 100,
+    "resetPercent": 0,
+    "routineDays": 7,
+    "resolvedDays": 30,
+    "recentReceipts": 1
+   },
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 12000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/exact"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {
+         "policy": "capacity-fixture@1",
+         "automatic": true,
+         "protected": true,
+         "bytes": 12000,
+         "refs": [],
+         "record": {"$": "occ:passed/alice/exact"},
+         "address": {"$": "address:occ:passed/alice/exact"}
+        }
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/exact"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/exact"},
+     "checkpoint": {"$": "object#58"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading. 0 + 12000 = activeBytes: exact fit succeeds. Byte arithmetic: before 0; incoming 12000 = serialized entry 11999 + newline 1; survivors 0; activeBytes 12000; recordBytes 12000; retained after 12000."
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#58"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Read holds exact, rejectedCapture 0, receipts 0 (all fields in holds). Retained bytes 12000; activeBytes 12000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 12000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/exact"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {
+       "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+       "quote": "return Ok(old.cid);\n        }\n        if let"
+      },
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "result": {"$": "address:occ:passed/alice/exact"},
+     "checkpoint": {"$": "object#58"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading. Held retry returns before capacity checks: checkpoint, count and observations unchanged. Byte arithmetic: before 12000; incoming 12000 = serialized entry 11999 + newline 1; survivors 12000; activeBytes 12000; recordBytes 12000; retained after 12000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 12000,
+       "refs": [],
+       "record": {
+        "kind": "occurrence",
+        "source": {
+         "producer": "brit",
+         "run": "exact",
+         "item": "capacity"
+        },
+        "observed_at": 0,
+        "participant": "alice",
+        "subject": "capacity",
+        "outcome": "passed",
+        "count": 2,
+        "duration_ms": null,
+        "impact": null,
+        "message": null,
+        "detail": null
+       }
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"source identity already retained"}
+     ],
+     "error": "source identity already retained with different evidence",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#58"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading. Conflicting retry refuses before capacity checks: checkpoint and count unchanged. Byte arithmetic: before 12000; incoming 12000 = serialized entry 11999 + newline 1; survivors 12000; activeBytes 12000; recordBytes 12000; retained after 12000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 4000,
+       "refs": [],
+       "record": {
+        "kind": "occurrence",
+        "source": {
+         "producer": "brit",
+         "run": "fresh",
+         "item": "capacity"
+        },
+        "observed_at": 0,
+        "participant": "alice",
+        "subject": "capacity",
+        "outcome": "passed",
+        "count": 1,
+        "duration_ms": null,
+        "impact": null,
+        "message": null,
+        "detail": null
+       }
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#60"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading. STORE refusal: capacity IS observed; 12000 + 4000 > 12000. Byte arithmetic: before 12000; incoming 4000 = serialized entry 3999 + newline 1; survivors 12000; activeBytes 12000; recordBytes 12000; retained after 12000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#60"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Read holds exact, rejectedCapture 1, receipts 0 (all fields in holds). Retained bytes 12000; activeBytes 12000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "capacity-spool-refusal",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {"$": "object#40"},
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": true,
+       "bytes": 8000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/protected#4"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/protected#2"}
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/protected#2"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/protected#2"},
+     "checkpoint": {"$": "object#41"},
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 8000 = serialized entry 7999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "drain",
+      "file": "session-note",
+      "note": {"$": "entry:occ:passed/alice/spooled"},
+      "remove": true,
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {
+       "path": "elohim/eprfs/epr-cli/src/feedback/spool.rs",
+       "quote": ".append(Feedback::Occurrence(occurrence(gap)), false)\n            .map_err(|error| format!(\"{}: {error}\", gap.path.display()))?;"
+      }
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "spool": {
+       "session-note": {"$": "entry:occ:passed/alice/spooled"}
+      }
+     },
+     "checkpoint": {"$": "object#49"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading. STORE refusal: capacity IS observed, 8000 + 5000 > 12000. Drain keeps the spool note and committed rejection checkpoint. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#49"},
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Read holds protected, rejectedCapture 1, receipts 0 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    }
+   ]
+  },
+  {
+   "name": "refused-after-reclaim-then-retried",
+   "about": "Completed capacity commands under current code; bytes are requested serialized Entry lengths including policy, CID and newline, pending native measurement.",
+   "cases": [
+    "X"
+   ],
+   "selectionMode": "current-code",
+   "capacity": {"$": "object#40"},
+   "steps": [
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 8000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/young"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/young"}
+       ]
+      },
+      "clock": 20,
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/young"}
+       ]
+      },
+      "count": 1
+     },
+     "result": {"$": "address:occ:passed/alice/young"},
+     "checkpoint": {
+      "version": 2,
+      "active": 1,
+      "digest": {"$": "address:list:address:occ:passed/alice/young"},
+      "bytes": 8000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 1,
+        "bytes": 8000,
+        "digest": {"$": "address:list:address:occ:passed/alice/young"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 1,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 0; incoming 8000 = serialized entry 7999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 8000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 3000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/eligible"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
+     ],
+     "holds": {
+      "records": {
+       "@append": [
+        {"$": "entry:occ:passed/alice/eligible"}
+       ]
+      },
+      "addresses": {
+       "@append": [
+        {"$": "address:occ:passed/alice/eligible"}
+       ]
+      },
+      "count": 2
+     },
+     "result": {"$": "address:occ:passed/alice/eligible"},
+     "checkpoint": {
+      "version": 2,
+      "active": 0,
+      "digest": {"$": "address:list:address:occ:passed/alice/young#2"},
+      "bytes": 11000,
+      "rejectedCapture": "0",
+      "receipts": [],
+      "cid": {
+       "@address": {
+        "active": 0,
+        "bytes": 11000,
+        "digest": {"$": "address:list:address:occ:passed/alice/young#2"},
+        "receipts": [],
+        "rejectedCapture": "0",
+        "version": 2
+       }
+      }
+     },
+     "capacityObservations": 2,
+     "readingNote": "The judge has no capacity reading.  Byte arithmetic: before 8000; incoming 3000 = serialized entry 2999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 11000."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "records": [
+       {"$": "entry:occ:passed/alice/young"}
+      ],
+      "receipts": {
+       "@append": [
+        {"$": "object#62"}
+       ]
+      },
+      "addresses": [
+       {"$": "address:occ:passed/alice/young"}
+      ],
+      "count": 1
+     },
+     "checkpoint": {"$": "object#63"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading. STORE refusal: capacity IS observed. Reclaim removed eligible 3000; young 8000 remains because age 2 < 7; 8000 + 5000 > 12000. Receipt and attempt one committed, incoming absent. Byte arithmetic: before 11000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#63"},
+     "capacityObservations": 3,
+     "readingNote": "The judge has no capacity reading.  Read holds young, rejectedCapture 1, receipts 1 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "error": "feedback store retention limit; protected evidence preserved",
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#66"},
+     "capacityObservations": 4,
+     "readingNote": "The judge has no capacity reading. SAME incoming refused again, attempt count two, capacity IS observed; counter counts attempts, not distinct records. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 8000; activeBytes 12000; recordBytes 10000; retained after 8000.",
+     "committedRefusal": true
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 20
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#66"},
+     "capacityObservations": 4,
+     "readingNote": "The judge has no capacity reading.  Read holds young, rejectedCapture 2, receipts 1 (all fields in holds). Retained bytes 8000; activeBytes 12000; no incoming bytes."
+    },
+    {
+     "act": {
+      "type": "append",
+      "entry": {
+       "policy": "capacity-fixture@1",
+       "automatic": true,
+       "protected": false,
+       "bytes": 5000,
+       "refs": [],
+       "record": {"$": "occ:passed/alice/incoming"}
+      },
+      "at": 30
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
+      {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
+      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
+     ],
+     "holds": {
+      "records": [
+       {
+        "policy": "capacity-fixture@1",
+        "automatic": true,
+        "protected": false,
+        "bytes": 5000,
+        "refs": [],
+        "record": {"$": "occ:passed/alice/incoming"},
+        "address": {"$": "address:occ:passed/alice/incoming"}
+       }
+      ],
+      "receipts": [
+       {"$": "object#68"}
+      ],
+      "clock": 30,
+      "addresses": [
+       {"$": "address:occ:passed/alice/incoming"}
+      ]
+     },
+     "result": {"$": "address:occ:passed/alice/incoming"},
+     "checkpoint": {"$": "object#69"},
+     "capacityObservations": 5,
+     "readingNote": "The judge has no capacity reading. At day 30 the young automatic success has aged 12 days >= 7; store selection removes it. 0 + 5000 fits; SAME incoming accepted, count remains two; bounded receipt replaces prior receipt. Byte arithmetic: before 8000; incoming 5000 = serialized entry 4999 + newline 1; survivors 0; activeBytes 12000; recordBytes 10000; retained after 5000."
+    },
+    {
+     "act": {
+      "type": "read",
+      "at": 30
+     },
+     "by": "code",
+     "cite": [
+      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+     ],
+     "holds": {
+      "@unchanged": true
+     },
+     "checkpoint": {"$": "object#69"},
+     "capacityObservations": 5,
+     "readingNote": "The judge has no capacity reading.  Read holds incoming, rejectedCapture 2, receipts 1 (all fields in holds). Retained bytes 5000; activeBytes 12000; no incoming bytes."
     }
    ]
   }

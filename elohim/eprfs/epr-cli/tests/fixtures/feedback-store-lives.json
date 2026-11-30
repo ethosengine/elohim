@@ -3726,6 +3726,70 @@
         "step": 2,
         "reason": "The first designer step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
       }
+    },
+    {
+      "name": "oversized-retry",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "automatic-reclaim-fits",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "reclaim-then-refuse",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "refusal-then-smaller-success",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "incoming-reference-survives",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "exact-fit-held-retry",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "capacity-spool-refusal",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Also requires native spool parsing/removal adapter. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "refused-after-reclaim-then-retried",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Also requires controlled ageing between attempts. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
     }
   ]
 }

@@ -14,15 +14,16 @@ const load = name => JSON.parse(readFileSync(resolve(root, directory, name), 'ut
 const lives = expand(load('lives.json')), undecided = load('undecided.json'), cases = load('cases.json');
 const copy = structuredClone;
 // Injective symbolic addresses stand for atom_cid, not its binary codec. Bytes are fixture
-// measurements of serialized lines, not JS object sizes. Days abbreviate RFC3339 UTC days.
+// byte budgets for serialized lines, not JS object sizes; native measurement is required.
+// Days abbreviate RFC3339 UTC days.
 // Lives normally start in a migrated, sufficiently sized store; admission probes also
 // exercise explicit legacy bounds and the initialized-format flag.
-// it does not emulate locking, disk failures, general capacity admission or the native CID codec.
+// It does not emulate locking, disk failures or the native CID codec.
 // Rust scans the whole serialized record (detail included) for content-address-shaped values;
 // this model takes explicit refs. Rust compares address bytes; symbolic addresses here use
 // plain JS code-unit order, not localeCompare. Rust fails reclaim if the flow log cannot be
-// read (generation.rs:232-236); this model assumes readable flowRefs. Append-triggered
-// reclaim is not modelled. Drain shares append admission; raw spool parsing remains outside this model.
+// read (generation.rs:232-236); this model assumes readable flowRefs. Capacity lives model
+// append-triggered reclaim. Drain shares append admission; raw spool parsing remains outside.
 // Two inputs of the `reclaim` act, `incoming` and `reservedBytes`, exist in Rust only when an
 // append triggers the reclaim (an explicit reclaim passes none and zero). The lives hand them to
 // an explicit act to pin the rule they feed, not the trigger.
@@ -68,9 +69,18 @@ const closed = (s, id) => s.records.some(e => e.record.kind === 'interpretation'
   e.record.objective === 'close' && e.record.occurrences.includes(id));
 const released = (s, id) => s.links.some(l => l.kind === 'commitment-link' &&
   l.occurrence === id && fulfilled(s, l.commitment));
-export function start() {
+// Designer decision: old lives default to the prospective FC-12 selection they already run.
+// Capacity lives explicitly choose current-code: every commitment protects; no fulfilment read.
+const selectionModes = new WeakMap();
+export function start(life = {}) {
   const s = { records: [], links: [], receipts: [], spool: {}, clock: 0,
     aggregates: [], interpretations: [], releaseLinks: [], notes: [] };
+  selectionModes.set(s, life.selectionMode ?? 'prospective-fulfilled');
+  if (life.capacity) {
+    assert.equal(life.selectionMode, 'current-code');
+    s.capacity = { policy: copy(life.capacity), checkpoint: null, observations: 0 };
+    checkpoint(s, false);
+  }
   oracle.set(s, []);
   flow.set(s, []);
   return s;
@@ -84,7 +94,8 @@ export function read(s, fault = null) {
   }
   for (const e of [...s.aggregates, ...s.notes, ...s.interpretations, ...s.releaseLinks, ...s.links])
     validateLinks(s, e.record ?? (e.source ? { kind: 'occurrence', ...e } : e), fault);
-  return { ...copy(s), addresses: s.records.map(e => e.address), count: s.records.length };
+  const { capacity: _capacity, ...stock } = copy(s);
+  return { ...stock, addresses: s.records.map(e => e.address), count: s.records.length };
 }
 const unresolved = id => { throw new Error(`undecided: ${id}`); };
 export const undecidedActs = {
@@ -224,6 +235,72 @@ function admitClose(s, r, fault) {
     return original.record.participant !== r.author && fault !== 'close-non-author';
   })) throw new Error('only the named participant may close every named non-captured record');
 }
+// Designer decision: completed commands only. Checkpoints and digests are symbolic,
+// never transaction phases. Interrupted writes/recovery remain NOT REPRESENTABLE (G7).
+// Capacity expectations live beside holds, preserving the existing short form's stock keys.
+// bytes is a requested serialized Entry length INCLUDING newline, not JSON.stringify(input).
+// rejectedCapture is a decimal string to preserve the full saturating Rust u64 range.
+// Native projection must pad detail and reserialize Entry::captured with its resolved policy
+// and CID until that length is measured (feedback_capacity.rs exact_fit test). Never scale
+// symbolic lengths into a claim of native execution. All new lives are explicitly not driven.
+// The later Rust harness must compare held records, rejectedCapture, retained bytes and all
+// receipt fields (policyCid, at, beforeBytes, afterBytes, removedRecords, beforeDigest,
+// afterDigest), mapping symbolic identities to native CIDs/digests and days to RFC3339.
+// It must preserve the per-life capacity on EVERY reconstructed store and compare checkpoint
+// version/cid/active/digest/bytes/rejectedCapture/receipts, plus observation transitions.
+// Neither latch serialization nor observation/IO failure is simulated here.
+function checkpoint(s, advance = true) {
+  const old = s.capacity.checkpoint;
+  const next = { version: 2, active: advance ? 1 - (old?.active ?? 0) : 0,
+    digest: digest(s.records), bytes: bytes(s.records),
+    rejectedCapture: old?.rejectedCapture ?? '0', receipts: copy(s.receipts) };
+  s.capacity.checkpoint = { ...next, cid: address(next) };
+}
+class CommittedRefusal extends Error {}
+function capacityAppend(s, e, fault) {
+  const c = s.capacity.policy, originalRecords = copy(s.records), originalReceipts = copy(s.receipts);
+  const refuse = (message, observe) => {
+    if (fault === 'rollback-refused-reclaim') { s.records = originalRecords; s.receipts = originalReceipts; }
+    const old = BigInt(s.capacity.checkpoint.rejectedCapture);
+    const increment = fault === 'rejection-missing' ? 0n : fault === 'rejection-double' ? 2n : 1n;
+    const next = old + increment;
+    s.capacity.checkpoint.rejectedCapture = String(next > 18446744073709551615n ? 18446744073709551615n : next);
+    checkpoint(s);
+    if (observe || fault === 'record-observes-capacity') s.capacity.observations++;
+    throw new CommittedRefusal(message);
+  };
+  if (fault !== 'skip-record-limit' && e.bytes - (fault === 'omit-newline' ? 1 : 0) > c.recordBytes)
+    refuse('feedback record retention limit; retained evidence preserved', false);
+  if (fault !== 'skip-automatic-trigger' &&
+      (bytes(s.records) >= c.activeBytes * c.triggerPercent / 100 || bytes(s.records) + e.bytes > c.activeBytes)) {
+    reclaim(s, { ...c, target: Math.floor(c.activeBytes * c.resetPercent / 100),
+      incoming: fault === 'incoming-unprotected' ? [] : e.refs ?? [],
+      reservedBytes: fault === 'skip-incoming-reserve' ? 0 : e.bytes }, fault);
+    if (fault === 'receipt-lost') s.receipts = originalReceipts;
+    if (s.receipts.length && fault?.startsWith('receipt-field-')) {
+      const key = fault.slice('receipt-field-'.length);
+      s.receipts.at(-1)[key] = typeof s.receipts.at(-1)[key] === 'number' ? -1 : 'incorrect';
+    }
+  }
+  if (bytes(s.records) + e.bytes > c.activeBytes ||
+      fault === 'refuse-exact-fit' && bytes(s.records) + e.bytes === c.activeBytes)
+    refuse('feedback store retention limit; protected evidence preserved', true);
+  s.records.push(e);
+  if (fault === 'success-resets-rejections') s.capacity.checkpoint.rejectedCapture = '0';
+  checkpoint(s);
+  s.capacity.observations++;
+}
+// No-effect refusals still throw. A capacity refusal returns its committed state and error;
+// drain retains its observed spool note for either kind of refusal.
+function expectedAct(s, step, fault, label) {
+  if (step.error && !step.committedRefusal) {
+    assert.throws(() => apply(s, step.act, fault), { message: step.error }, label);
+    return { store: s, result: null };
+  }
+  const next = apply(s, step.act, fault);
+  if (step.committedRefusal) assert.deepEqual(next.result, { error: step.error, committed: true }, label);
+  return next;
+}
 function append(s, input, fault, currentStore = false, act = currentStore ? 'append-current-store' : 'append', policy = admissionPolicy) {
   admit(input, policy, fault);
   if (policy.capacity && !policy.migrated && fault !== 'capacity-format')
@@ -235,10 +312,14 @@ function append(s, input, fault, currentStore = false, act = currentStore ? 'app
   // to expose today's absence of the proposed participant-only close rule.
   if (!currentStore && input.record.kind === 'interpretation' && input.record.objective === 'close')
     admitClose(s, input.record, fault);
-  if (fault !== `unheld-${act}`) validateLinks(s, input.record, fault);
+  // Preserve legacy model admission probes; capacity lives follow generation::append ordering.
+  if (!s.capacity && fault !== `unheld-${act}`) validateLinks(s, input.record, fault);
   const e = copy(input); e.address = identity(e);
   for (const old of s.records) {
-    if (old.address === e.address && !['duplicate-retry', 'duplicate-link'].includes(fault)) return old.address;
+    if (old.address === e.address && !['duplicate-retry', 'duplicate-link'].includes(fault)) {
+      if (s.capacity && fault === 'held-capacity-check') capacityAppend(s, e, fault);
+      return old.address;
+    }
     if (old.record.kind === 'occurrence' && e.record.kind === 'occurrence' &&
         canonical(old.record.source) === canonical(e.record.source) && fault !== 'duplicate-retry') {
       const normalized = { ...e.record, observed_at: old.record.observed_at };
@@ -250,13 +331,17 @@ function append(s, input, fault, currentStore = false, act = currentStore ? 'app
       }
     }
   }
+  if (s.capacity && fault !== `unheld-${act}`) validateLinks(s, input.record, fault);
   if (!policy.capacity && fault !== 'legacy-store-limit' && bytes(s.records) + e.bytes > policy.maxBytes)
     throw new Error('feedback store retention limit; retained evidence preserved');
-  s.records.push(e);
+  if (s.capacity) capacityAppend(s, e, fault);
+  else s.records.push(e);
   return e.address;
 }
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function reclaim(s, a, fault) {
+  const prospective = (selectionModes.get(s) ?? 'prospective-fulfilled') === 'prospective-fulfilled';
+  const isFulfilled = commitment => prospective && fulfilled(s, commitment);
   const records = s.records, groups = records.map(e => [e]);
   // References connect undirected dependency groups, as the Rust union-find does.
   for (const e of records) for (const ref of e.refs ?? []) {
@@ -267,21 +352,21 @@ function reclaim(s, a, fault) {
     (fault === 'newest-includes-routine' || e.record.relation !== 'routine-success'))
     .map(e => e.record.observed_at ?? e.record.at),
     ...g.filter(e => e.record.kind === 'commitment-link').map(e =>
-      fulfilled(s, e.record.commitment)?.occurredAt ?? -Infinity));
+      isFulfilled(e.record.commitment)?.occurredAt ?? -Infinity));
   const flowProtects = id => fault !== 'ignore-other-flow' && (a.flowReferences ?? []).some(r => r.refs.includes(id) &&
-    !fulfilled(s, r.id) && !r.fulfills?.some(c => fulfilled(s, c)));
+    !isFulfilled(r.id) && !r.fulfills?.some(c => isFulfilled(c)));
   const eligible = groups.filter(g => {
     const recovery = new Set(g.filter(e => e.record.relation === 'experienced-recovery')
       .flatMap(e => [e.record.occurrence, e.record.evidence]));
-    for (const e of g) if (e.record.kind === 'commitment-link' && fulfilled(s, e.record.commitment))
+    for (const e of g) if (e.record.kind === 'commitment-link' && isFulfilled(e.record.commitment))
       recovery.add(e.record.occurrence);
     if (fault === 'close-resolves-retention') for (const e of g)
       if (closed(s, e.address)) recovery.add(e.address);
     const classified = new Set(g.filter(e => e.record.relation === 'routine-success').map(e => e.record.occurrence));
     const protectedGroup = g.some(e => (e.protected && fault !== 'remove-protected') ||
-      e.record.kind === 'commitment-link' && !fulfilled(s, e.record.commitment) && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
+      e.record.kind === 'commitment-link' && !isFulfilled(e.record.commitment) && fault !== 'ignore-commitment' || e.record.relation === 'protected' ||
       (fault !== 'ignore-flow' && ((a.flowRefs ?? []).includes(e.address) || flowProtects(e.address))) || (fault !== 'ignore-incoming' && (a.incoming ?? []).includes(e.address)) ||
-      fault !== 'ignore-unknown' && (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref) && !fulfilled(s, ref) && !(a.flowReferences ?? []).some(r => r.id === ref)) ||
+      fault !== 'ignore-unknown' && (e.refs ?? []).some(ref => !records.some(r => r.address === ref) && !(a.flowRefs ?? []).includes(ref) && !isFulfilled(ref) && !(a.flowReferences ?? []).some(r => r.id === ref)) ||
       fault !== 'ignore-future' && (e.record.observed_at > s.clock || e.record.at > s.clock));
     const occurrences = g.filter(e => e.record.kind === 'occurrence');
     const routine = occurrences.every(e => (e.automatic === true || classified.has(e.address)) &&
@@ -290,7 +375,7 @@ function reclaim(s, a, fault) {
     const resolved = recovery.size > 0 && occurrences[fault === 'resolved-some' ? 'some' : 'every'](e => recovery.has(e.address));
     const newest = groupTime(g);
     return !protectedGroup && (routine || resolved) && s.clock - newest >=
-      (fault === 'reclaim-fulfilled-young' && g.some(e => e.record.kind === 'commitment-link' && fulfilled(s, e.record.commitment)) ? 0 : routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
+      (fault === 'reclaim-fulfilled-young' && g.some(e => e.record.kind === 'commitment-link' && isFulfilled(e.record.commitment)) ? 0 : routine ? a.routineDays : a.resolvedDays) - (fault === 'early-reclaim' ? 1 : 0);
   });
   const newest = groupTime;
   eligible.sort((a, b) => newest(a) - newest(b) ||
@@ -482,12 +567,13 @@ export function apply(store, act, fault = null) {
   read(store, fault); // generation contents/decode validates the existing generation before a write
   const s = copy(store), ever = copy(oracle.get(store));
   oracle.set(s, ever);
+  selectionModes.set(s, selectionModes.get(store));
   flow.set(s, copy(flow.get(store) ?? []));
   if (undecidedActs[act.type]) unresolved(undecidedActs[act.type]);
   s.clock = act.at ?? s.clock;
   let result = null;
   const policy = { ...admissionPolicy, ...act.admission, ...(act.producers ? { producers: act.producers } : {}) };
-  switch (act.type) {
+  try { switch (act.type) {
     // The command gives the same refusal first; append independently enforces it.
     case 'close-kept': {
       validateLinks(s, act.entry.record, fault);
@@ -516,7 +602,16 @@ export function apply(store, act, fault = null) {
       if (!s.links.some(l => l.address === result)) s.links.push({ ...r, address: result });
       break;
     }
-    case 'reclaim': reclaim(s, act, fault); break;
+    case 'reclaim': {
+      const before = digest(s.records);
+      if (s.capacity) s.capacity.observations++;
+      reclaim(s, act, fault);
+      if (s.capacity) {
+        if (digest(s.records) !== before) checkpoint(s);
+        s.capacity.observations++;
+      }
+      break;
+    }
     case 'drain': {
       // note is the file observed by this invocation, not an invisible observation history.
       s.spool[act.file] = copy(act.note);
@@ -524,7 +619,7 @@ export function apply(store, act, fault = null) {
       try {
         result = append(s, act.note, fault, false, 'drain', policy);
       }
-      catch (error) { return { store: s, result: { error: error.message } }; }
+      catch (error) { return { store: s, result: { error: error.message, ...(error instanceof CommittedRefusal ? { committed: true } : {}) } }; }
       if (act.remove) delete s.spool[act.file];
       break;
     }
@@ -532,6 +627,9 @@ export function apply(store, act, fault = null) {
     case 'retire': case 'note': result = retire(s, act, fault); break;
     case 'read': read(s, fault); break;
     default: throw new Error(`not modelled: ${act.type}`);
+  } } catch (error) {
+    if (!(error instanceof CommittedRefusal)) throw error;
+    return { store: s, result: { error: error.message, committed: true } };
   }
   for (const e of s.records) if (!ever.includes(e.address)) ever.push(e.address);
   if (fault === 'read-reclaimed' && act.type === 'reclaim') s.leakedHistory = ever;
@@ -768,9 +866,9 @@ function replay(life, fault = null) {
   probeCompaction(fault, life.name);
   probeValidation(fault, life.name);
   probeAdmission(fault, life.name);
-  let s = start(), judge = judgeStart(), judgeUnsupported = false;
+  let s = start(life), judge = judgeStart(), judgeUnsupported = false;
   for (const [i, step] of life.steps.entries()) {
-    const label = `${life.name} step ${i + 1}`, before = read(s);
+    const label = `${life.name} step ${i + 1}`, before = read(s), beforeCapacity = copy(s.capacity);
     judgeUnsupported ||= step.act.type === 'close-kept' || step.act.type === 'fulfil' ||
       step.act.entry?.record.objective === 'close';
     // No reading is an explicit form, never permission to omit an expectation silently.
@@ -788,13 +886,12 @@ function replay(life, fault = null) {
       const comparison = compareCompaction(s, step.act);
       if (comparison) validateCompactionInterpretation({ clock: step.act.at ?? s.clock }, step.act, comparison.targets);
     }
-    let next;
-    if (step.error) {
-      assert.throws(() => apply(s, step.act, fault), { message: step.error }, label);
-      next = { store: s, result: null };
-    } else next = apply(s, step.act, fault);
+    const next = expectedAct(s, step, fault, label);
     assert.deepEqual(read(s), before, `${label}: input mutated`);
+    assert.deepEqual(s.capacity, beforeCapacity, `${label}: capacity input mutated`);
     s = next.store;
+    if (life.capacity) assert.deepEqual(s.capacity.checkpoint, step.checkpoint, `${label}: checkpoint`);
+    if (life.capacity) assert.equal(s.capacity.observations, step.capacityObservations, `${label}: observations`);
     assert.deepEqual(read(s), step.holds, label);
     // The batch rule sets the source of every aggregate a compaction writes.
     if (!fault && step.act.type === 'compact' && step.holds.aggregates.length > before.aggregates.length) {
@@ -899,7 +996,7 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   }
   for (const l of lives) assert.ok(cases.some(c => c.lives?.includes(l.name)), l.name);
   for (const u of undecided) {
-    assert.ok(['steward', 'designer, with a recommendation to the steward', 'designer, in lives'].includes(u.whoDecides)); assert.ok(u.note); assert.ok(u.options.length >= 2 && u.options.every(o => o.holds));
+    assert.ok(['the steward', 'steward', 'designer, with a recommendation to the steward', 'designer, in lives'].includes(u.whoDecides)); assert.ok(u.note); assert.ok(u.options.length >= 2 && u.options.every(o => o.holds));
     assert.ok(cases.some(c => c.undecided?.includes(u.id)), u.id);
   }
   // A question the steward has answered carries his pick as he made it. An answer is not a life:
@@ -954,7 +1051,19 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.notDeepEqual(oracle.get(a), oracle.get(b));
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
+const capacityFaults = [
+  ['skip-record-limit', 'oversized-retry'], ['omit-newline', 'oversized-retry'],
+  ['skip-automatic-trigger', 'automatic-reclaim-fits'], ['skip-incoming-reserve', 'automatic-reclaim-fits'],
+  ['incoming-unprotected', 'incoming-reference-survives'], ['rollback-refused-reclaim', 'reclaim-then-refuse'],
+  ['rejection-missing', 'oversized-retry'], ['rejection-double', 'oversized-retry'],
+  ['success-resets-rejections', 'refusal-then-smaller-success'], ['receipt-lost', 'automatic-reclaim-fits'],
+  ...['policyCid', 'at', 'beforeBytes', 'afterBytes', 'removedRecords', 'beforeDigest', 'afterDigest']
+    .map(key => [`receipt-field-${key}`, 'automatic-reclaim-fits']),
+  ['refuse-exact-fit', 'exact-fit-held-retry'], ['held-capacity-check', 'exact-fit-held-retry'],
+  ['record-observes-capacity', 'oversized-retry'],
+];
 export const faults = [
+  ...capacityFaults,
   ...[...admissionRules, retryRule, capacityFormatRule].map(r => [r.fault, 'held-retry', 'native admission removed; every life runs entrance probes']),
   ['compaction-release-cardinality', 'release-compaction', 'several aggregates accepted with only one release link'],
   ['compaction-release', 'two-session-count', 'a handed release uses an unrelated relation, target or cure'],
@@ -1312,14 +1421,16 @@ export const refusalInventory = [
     "functions": [
       "elohim/epr-rea/src/feedback_store/generation.rs append"
     ],
-    "status": "NOT MODELLED",
+    "status": "MODELLED",
     "condition": "Record exceeds recordBytes; survivors plus incoming line exceed activeBytes; automatic reclaim and rejection checkpoint may mutate even on refusal.",
     "texts": [
       "feedback record retention limit; retained evidence preserved",
       "feedback store retention limit; protected evidence preserved"
     ],
     "notes": [],
-    "reason": "Physical generation/checkpoint/rejectedCapture and automatic reclaim trigger are absent. Modelling only a throw would lie about refusal side effects. No life requests these outcomes; explicit reclaim probes reserve/selection, not append capacity."
+    "reason": "Completed capacity commands return symbolic checkpoint state, including committed refusal effects; selection is current-code, never prospective fulfilment.",
+    "model": "capacityAppend/expectedAct/capacity lives",
+    "faults": capacityFaults.map(([id]) => id)
   },
   {
     "id": "G7",
@@ -1341,7 +1452,7 @@ export const refusalInventory = [
     "notes": [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
-    "reason": "No two-slot journal, cutover, disk or crash state; no life depends on those inputs."
+    "reason": "Symbolic completed checkpoints do not represent interrupted writes or recovery. Native generation.rs tests feedback_crash_and_disk_full_at_every_transition_preserve_acknowledged_survivors and feedback_compaction_faults_keep_protected_records_and_recover_receipts cover transition faults, protected survivors and receipt recovery; no life depends on those inputs."
   },
   {
     "id": "G8",
@@ -1754,8 +1865,8 @@ test('a judge step must state a reading or explain its absence', () => {
 });
 
 test('designer step count', t => {
-  assert.equal(lives.length, 67);
-  assert.equal(lives.flatMap(l => l.steps).length, 285);
+  assert.equal(lives.length, 75);
+  assert.equal(lives.flatMap(l => l.steps).length, 326);
   t.diagnostic(`faults: ${faults.length}`);
   t.diagnostic(`lives: ${lives.length}; steps: ${lives.flatMap(l => l.steps).length}; explicit readingNote without reading: ${lives.flatMap(l => l.steps).filter(s => !('reading' in s) && s.readingNote).length}`);
   for (const { quote } of UNRULED) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
@@ -1785,7 +1896,15 @@ export function projectStoreLives() {
     driven: [], partlyDriven: [], notDriven: [],
   };
   for (const life of lives) {
-    let s = start(), stop;
+    let s = start(life), stop;
+    if (life.capacity) {
+      fixture.notDriven.push({ name: life.name, drivenSteps: 0, notDriven: { step: 1,
+        reason: 'Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. ' +
+          (life.name === 'capacity-spool-refusal' ? 'Also requires native spool parsing/removal adapter. ' : '') +
+          (life.name === 'refused-after-reclaim-then-retried' ? 'Also requires controlled ageing between attempts. ' : '') +
+          'Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes.' } });
+      continue;
+    }
     const clocks = [...new Set(life.steps.filter(s => s.act.type === 'reclaim').map(s => s.act.at))];
     if (clocks.length > 1) {
       fixture.notDriven.push({ name: life.name, drivenSteps: 0,
@@ -1840,8 +1959,7 @@ export function projectStoreLives() {
       assert.ok(['append', 'append-current-store', 'link', 'reclaim', 'read'].includes(a.type), `${life.name}: unsupported projection act`);
       const before = s.records.map(e => e.address);
       let result;
-      if (step.error) assert.throws(() => apply(s, a), { message: step.error });
-      else { const next = apply(s, a); s = next.store; result = next.result; }
+      { const next = expectedAct(s, step, null, life.name); s = next.store; result = next.result; }
       assert.deepEqual(read(s), step.holds, `${life.name} step ${i + 1}: projected oracle`);
       let returned = null;
       if (e && !step.error) {
@@ -2177,4 +2295,58 @@ test('reviewed 28 handed interpretations: 13 did not name the aggregates their a
   ]);
   assert.deepEqual(dateMismatches, ['late-batch-after-note 7', 'compaction-changed-entry-time 4', 'fulfilled-tied-with-captured-neighbor 5']);
   t.diagnostic(`reviewed ${reviewedCompactions.length}; creation mismatches ${mismatches.length}; cases ${JSON.stringify(cases)}; date mismatches ${dateMismatches.length}`);
+});
+
+
+test('capacity rejection saturates at u64::MAX without mutating its input', () => {
+  const life = lives.find(l => l.name === 'oversized-retry');
+  const s = start(life);
+  s.capacity.checkpoint.rejectedCapture = '18446744073709551615';
+  const before = copy(s);
+  const next = apply(s, life.steps[1].act);
+  assert.equal(next.result.committed, true);
+  assert.equal(next.store.capacity.checkpoint.rejectedCapture, '18446744073709551615');
+  assert.equal(next.store.capacity.observations, 0);
+  assert.deepEqual(s, before);
+});
+
+test('current-code selection never consumes fulfilment; prospective FC-12 remains separate', () => {
+  const life = lives.find(l => l.name === 'fulfil-young-then-old');
+  const current = { ...life, selectionMode: 'current-code' };
+  let s = start(current);
+  for (const step of life.steps) {
+    if (step.act.type === 'reclaim') continue;
+    s = expectedAct(s, step, null, life.name).store;
+  }
+  const held = s.records.map(e => e.address);
+  const last = life.steps.filter(step => step.act.type === 'reclaim').at(-1).act;
+  const after = apply(s, last).store;
+  assert.deepEqual(after.records.map(e => e.address), held);
+  assert.ok(replay(life).records.length < held.length);
+});
+
+test('future compaction partial effects remain an unpositioned steward question', () => {
+  const question = undecided.find(q => q.id === 'compaction-partial-effect');
+  assert.equal(question.whoDecides, 'the steward');
+  assert.deepEqual(question.options.map(o => o.name),
+    ['partial-effects-allowed', 'write-before-remove', 'atomic-replacement']);
+  for (const key of ['position', 'answer', 'provisionalChoice']) assert.ok(!(key in question));
+});
+
+
+test('approaching the bound triggers automatic reclaim even when the incoming record fits', () => {
+  const life = copy(lives.find(l => l.name === 'automatic-reclaim-fits'));
+  life.capacity = { ...life.capacity, activeBytes: 16000, triggerPercent: 50, resetPercent: 40 };
+  let s = start(life);
+  for (const step of life.steps.slice(0, 2)) s = apply(s, step.act).store;
+  assert.equal(bytes(s.records), 8000);
+  assert.ok(bytes(s.records) + life.steps[2].act.entry.bytes < life.capacity.activeBytes);
+  const after = apply(s, life.steps[2].act).store;
+  assert.deepEqual(after.records.map(e => e.record.source.run), ['protected', 'incoming']);
+  assert.equal(after.receipts.length, 1);
+  // Explicit reclaim also commits a checkpoint only when it removes something.
+  const explicit = apply(s, { type: 'reclaim', at: 20, ...life.capacity, target: 0 }).store;
+  assert.equal(explicit.capacity.checkpoint.active, 1 - s.capacity.checkpoint.active);
+  assert.equal(explicit.capacity.checkpoint.bytes, 4000);
+  assert.deepEqual(explicit.capacity.checkpoint.receipts, explicit.receipts);
 });

@@ -784,5 +784,28 @@
         "why": "The store's own link type names one occurrence, and an aggregate left without a link is never resolved; the sentence in section 7 is to be corrected to one link per aggregate."
       }
     }
+  },
+  {
+    "id": "compaction-partial-effect",
+    "cases": [
+      "N10"
+    ],
+    "question": "May future compaction or retirement stop with committed partial effects (records removed, aggregate or note not written), or must replacement be atomic?",
+    "options": [
+      {
+        "name": "partial-effects-allowed",
+        "holds": "Records may be removed even when the replacement aggregate or note is refused."
+      },
+      {
+        "name": "write-before-remove",
+        "holds": "Append the aggregate before removing any record, so a refusal removes nothing."
+      },
+      {
+        "name": "atomic-replacement",
+        "holds": "A new transaction kind commits replacement and removal together."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "For later stations FB-5 and FB-6, not this station. A refused append already commits partial effects after reclaim; nothing in the store compacts today."
   }
 ]
