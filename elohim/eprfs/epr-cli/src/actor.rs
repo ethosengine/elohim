@@ -43,7 +43,7 @@ use elohim_epr_rea::{
     endpoint_admission, parse_acting_participant, parse_participant_ref, record_signing_message,
     refuse_degenerate_did_key, standing_human_pinned, verify_binding, verify_peer_endpoint,
     ActorClaim, ActorRecord, ActorStore, ActorWitness, FabricError, ParticipantRef, ParticipantRow,
-    RecordSignature, RefusedRow, Roster, RosterStanding, RosterVia, SidecarActorStore,
+    RecordSignature, Roster, RosterStanding, RosterVia, SetAsideRow, SidecarActorStore,
     SidecarRoster, SignatureVerifier,
 };
 use eprfs_meta::hex_lower;
@@ -170,7 +170,7 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
                 // `--device`: the device's standing alone, consulting no session at all — the
                 // read a hook makes beside an agent's own claim. A session label would be
                 // claimable, and a claimed label would hide the device (finding M8).
-                (true, None) => device_current(&opts.root, key_file.as_deref())?,
+                (true, None) => device_current(&opts.root, key_file.as_deref()),
                 (true, Some(_)) => {
                     return Err(ActorError::InvalidArguments(
                         "current takes --session <id> or --device, not both".into(),
@@ -831,7 +831,7 @@ pub(crate) fn current_on_device_scoped(
         (None, Some(key_file)) => device_state(root, key_file),
         _ => DeviceState::Unwitnessed,
     };
-    let (standing, contested) = state.split()?;
+    let (standing, contested) = state.split();
     Ok(CurrentOutcome {
         session: Some(session.to_string()),
         claim,
@@ -841,16 +841,15 @@ pub(crate) fn current_on_device_scoped(
 }
 
 /// `epr actor current --device`: this device's standing alone, consulting no session (M8).
-/// Refused, with the reason, when a roster's chain root is refused ([`DeviceState::ChainRefused`]).
-pub fn device_current(root: &Path, key_file: Option<&Path>) -> ActorResult<CurrentOutcome> {
+pub fn device_current(root: &Path, key_file: Option<&Path>) -> CurrentOutcome {
     let state = key_file.map_or(DeviceState::Unwitnessed, |k| device_state(root, k));
-    let (standing, contested) = state.split()?;
-    Ok(CurrentOutcome {
+    let (standing, contested) = state.split();
+    CurrentOutcome {
         session: None,
         claim: None,
         standing,
         contested,
-    })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -926,32 +925,15 @@ pub enum DeviceState {
     Standing(Standing),
     /// A roster this device is pinned to now roots elsewhere — contested, never standing.
     RootContested(RootContest),
-    /// A roster under `root` set aside a row its chain root is computed from, because a key the
-    /// row names cannot be used to sign safely ([`Roster::chain_root_checked`]): nobody's standing
-    /// can be read from that chain, so this is a refusal with its reason, never "unwitnessed"
-    /// (RUSTSEC-2026-0620 follow-up). It outranks a standing on another roster: which handles
-    /// this device speaks for cannot be answered while one of the chains it might be on is
-    /// unreadable.
-    ChainRefused(ChainRefusal),
     Unwitnessed,
 }
 
-/// A roster whose chain root is refused, and why: the reason names the refused row's CID, the
-/// key, its role, and that the key cannot be used to sign safely.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChainRefusal {
-    pub handle: String,
-    pub reason: String,
-}
-
 impl DeviceState {
-    /// The two answers `current` prints, or the refusal a refused chain is.
-    fn split(self) -> ActorResult<(Option<Standing>, Option<RootContest>)> {
+    fn split(self) -> (Option<Standing>, Option<RootContest>) {
         match self {
-            DeviceState::Standing(standing) => Ok((Some(standing), None)),
-            DeviceState::RootContested(contest) => Ok((None, Some(contest))),
-            DeviceState::ChainRefused(refusal) => Err(ActorError::Refused(refusal.reason)),
-            DeviceState::Unwitnessed => Ok((None, None)),
+            DeviceState::Standing(standing) => (Some(standing), None),
+            DeviceState::RootContested(contest) => (None, Some(contest)),
+            DeviceState::Unwitnessed => (None, None),
         }
     }
 }
@@ -1042,7 +1024,7 @@ pub(crate) fn device_state_snapshot(root: &Path, key_file: &Path) -> Result<Devi
     };
     let snapshot_roster = |root: &Path, handle: &str| -> ActorResult<Roster> {
         match std::fs::read_to_string(roster_file(root, handle)) {
-            Ok(text) => Ok(Roster::from_jsonl(handle, &text)?),
+            Ok(text) => Ok(warn_set_aside(root, Roster::from_jsonl(handle, &text)?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Roster::new(handle)?),
             Err(error) => Err(ActorError::InvalidArguments(format!(
                 "roster {handle} could not be read: {error}"
@@ -1096,21 +1078,12 @@ fn device_state_with(
     let plain: Vec<ActorRecord> = records.iter().map(|(_, r)| r.clone()).collect();
     let mut best: Option<(usize, Standing)> = None;
     let mut contested: Option<RootContest> = None;
-    let mut refused: Option<ChainRefusal> = None;
     for handle in handles {
         let Ok(roster) = read_roster(root, handle) else {
             continue;
         };
-        let chain_root = match checked_chain_root(&roster, &verifier) {
-            Ok(Some(chain_root)) => chain_root,
-            Ok(None) => continue,
-            Err(reason) => {
-                refused.get_or_insert(ChainRefusal {
-                    handle: handle.clone(),
-                    reason,
-                });
-                continue;
-            }
+        let Some(chain_root) = roster.chain_root(&verifier) else {
+            continue;
         };
         let pin = match key_file.map(|k| device_key::read_root_pin(k, handle)) {
             Some(Ok(pin)) => pin,
@@ -1157,11 +1130,10 @@ fn device_state_with(
             }
         }
     }
-    match (refused, best, contested) {
-        (Some(refusal), _, _) => DeviceState::ChainRefused(refusal),
-        (None, Some((_, standing)), _) => DeviceState::Standing(standing),
-        (None, None, Some(contest)) => DeviceState::RootContested(contest),
-        (None, None, None) => DeviceState::Unwitnessed,
+    match (best, contested) {
+        (Some((_, standing)), _) => DeviceState::Standing(standing),
+        (None, Some(contest)) => DeviceState::RootContested(contest),
+        (None, None) => DeviceState::Unwitnessed,
     }
 }
 
@@ -1311,12 +1283,16 @@ pub(crate) fn roster_text_lists(handle: &str, text: &str, did: &str) -> bool {
     Roster::from_jsonl(handle, text).is_ok_and(|roster| roster.members(&verifier()).contains(did))
 }
 
-/// Read one handle's roster; an absent file is an empty roster (without creating it).
+/// Read one handle's roster; an absent file is an empty roster (without creating it). A row the
+/// read set aside ([`Roster::set_aside`]) is reported once ([`warn_set_aside`]).
 fn read_roster(root: &Path, handle: &str) -> ActorResult<Roster> {
     if !roster_file(root, handle).is_file() {
         return Ok(Roster::new(handle)?);
     }
-    Ok(SidecarRoster::open(root, handle)?.read()?)
+    Ok(warn_set_aside(
+        root,
+        SidecarRoster::open(root, handle)?.read()?,
+    ))
 }
 
 fn roster_file(root: &Path, handle: &str) -> PathBuf {
@@ -1339,53 +1315,82 @@ fn refuse_degenerate(role: &str, did: &str) -> ActorResult<()> {
     refuse_degenerate_did_key(role, did).map_err(|e| ActorError::Refused(e.to_string()))
 }
 
-/// The roster's chain root for a device verb, or the refusal that says why there is none to
-/// build on: a read that set aside a row the chain needs refuses the chain with that row's
-/// reason ([`Roster::chain_root_checked`]), never a different root.
-fn chain_root_for_verb(
-    roster: &Roster,
-    verifier: &dyn SignatureVerifier,
-) -> ActorResult<Option<String>> {
-    checked_chain_root(roster, verifier).map_err(ActorError::Refused)
-}
-
-/// [`Roster::chain_root_checked`] as every read here takes it: `Err` is the refusal's text (it
-/// names the refused row's CID, the key and why). On `Ok` the chain stands, and each row the
-/// read set aside anyway ([`Roster::refused`]: a peer endpoint, a contest, a binding under
-/// another root) is printed once as a warning naming the row and its key, and the read carries
-/// on (RUSTSEC-2026-0620 follow-up). Prints to stderr only; writes nothing.
-fn checked_chain_root(
-    roster: &Roster,
-    verifier: &dyn SignatureVerifier,
-) -> Result<Option<String>, String> {
-    let root = roster
-        .chain_root_checked(verifier)
-        .map_err(|e| e.to_string())?;
-    for refused in roster.refused() {
-        warn_refused_row_once(roster.handle(), refused);
-    }
-    Ok(root)
-}
-
-/// Print a refused row that the chain does not read, at most once per process: one verb may
-/// read the same roster several times.
-fn warn_refused_row_once(handle: &str, refused: &RefusedRow) {
-    static WARNED: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+/// Report each row a roster read set aside ([`Roster::set_aside`]: a row naming a key that can
+/// never sign), and hand `roster` back unchanged (RUSTSEC-2026-0620 follow-up, the integrator's
+/// ruling on read). Such a row is no part of any chain and no reason to refuse one; the read's
+/// answers are those it gives without the row, and the verb's exit is unchanged.
+///
+/// The first roster read under `root` in a process also reads every other roster file there,
+/// so a verb that reads one handle's roster still reports a row planted in another file (a
+/// brand-new one included). Each row is printed to stderr once per process
+/// ([`set_aside_notice_once`]), naming its file, CID and key. Writes nothing and takes no lock:
+/// the other files are read as plain text.
+fn warn_set_aside(root: &Path, roster: Roster) -> Roster {
+    static SWEPT: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<PathBuf>>> =
         std::sync::OnceLock::new();
-    let warned = WARNED.get_or_init(Default::default);
-    let first = warned
+    let first = SWEPT
+        .get_or_init(Default::default)
         .lock()
-        .map(|mut warned| warned.insert(refused.cid.clone()))
-        // A poisoned set only means another thread panicked mid-insert: warn again rather than
-        // stay silent.
+        .map(|mut swept| swept.insert(root.to_path_buf()))
+        // A poisoned set: sweep again; the notices themselves are still said once.
         .unwrap_or(true);
     if first {
-        eprintln!(
-            "warning: {}; the chain root of `{handle}` is not computed from it, so the chain \
-             stands and only this row is set aside",
-            refused.reason()
-        );
+        for handle in roster_handles(root) {
+            let Ok(text) = std::fs::read_to_string(roster_file(root, &handle)) else {
+                continue;
+            };
+            // A file that does not read is its own verb's error, met where it is read.
+            if let Ok(other) = Roster::from_jsonl(&handle, &text) {
+                print_set_aside(&other);
+            }
+        }
     }
+    print_set_aside(&roster);
+    roster
+}
+
+/// Print each set-aside row of `roster` not yet printed by this process.
+fn print_set_aside(roster: &Roster) {
+    for row in roster.set_aside() {
+        if let Some(notice) = set_aside_notice_once(roster.handle(), row) {
+            eprintln!("warning: {notice}");
+        }
+    }
+}
+
+/// The notice for one set-aside row of `handle`'s roster ([`SetAsideRow::notice`], naming its
+/// file under [`PARTICIPANTS_REL`]), the first time this process meets it, and `None` after: one
+/// verb may read the same roster several times, and says so once.
+fn set_aside_notice_once(handle: &str, row: &SetAsideRow) -> Option<String> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    let file = roster_rel(handle);
+    let first = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .map(|mut seen| seen.insert(format!("{file} {}", row.cid)))
+        // A poisoned set only means another thread panicked mid-insert: say it again rather than
+        // stay silent.
+        .unwrap_or(true);
+    first.then(|| row.notice(&file, &verifier()))
+}
+
+/// The notice of every row a read of the rosters under `root` sets aside, in handle then line
+/// order, whether or not this process already printed it: `device status` puts them on its
+/// roster line. Unreadable rosters contribute nothing (their own check says why).
+pub(crate) fn set_aside_notices(root: &Path) -> Vec<String> {
+    roster_handles(root)
+        .into_iter()
+        .filter_map(|handle| read_roster(root, &handle).ok())
+        .flat_map(|roster| {
+            let file = roster_rel(roster.handle());
+            roster
+                .set_aside()
+                .iter()
+                .map(|row| row.notice(&file, &verifier()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1576,19 +1581,12 @@ pub fn witness_answering(
     let signed_cid = signed.cid()?;
     let did = device.did_key();
 
-    // A refused chain refuses before either store is opened (opening creates them), and again
-    // under the locks below.
-    chain_root_for_verb(&read_roster(root, &handle)?, &verifier())?;
-
     // ── Phase 2: the actor sidecar's lock, then the roster's — held together to the end. ──
     let mut store = SidecarActorStore::open(root)?.transaction()?;
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let records = store.records()?;
-    let roster = roster_tx.read()?;
+    let roster = warn_set_aside(root, roster_tx.read()?);
     let verifier = verifier();
-    // A refused chain is not an empty roster: refuse before a genesis could be appended beside
-    // the refused one (RUSTSEC-2026-0620 follow-up).
-    chain_root_for_verb(&roster, &verifier)?;
 
     let prior =
         prior_witness_on_device(&records, subject, &did).or_else(|| prior_on_roster(&roster, &did));
@@ -1935,8 +1933,7 @@ fn standing_for_handle(
             true,
         ) {
             DeviceState::Standing(standing) => Some(standing),
-            DeviceState::ChainRefused(refusal) => return Err(ActorError::Refused(refusal.reason)),
-            DeviceState::RootContested(_) | DeviceState::Unwitnessed => None,
+            _ => None,
         },
     )
 }
@@ -1995,9 +1992,10 @@ pub fn device_enroll(root: &Path, handle: &str, device: &DeviceKey) -> ActorResu
     Roster::new(handle)?;
     let did = device.did_key();
     refuse_degenerate("this device's", &did)?;
-    let roster = read_roster(root, handle)?;
-    chain_root_for_verb(&roster, &verifier())?;
-    if roster.members(&verifier()).contains(&did) {
+    if read_roster(root, handle)?
+        .members(&verifier())
+        .contains(&did)
+    {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) is already a member of {handle}'s roster — nothing to enroll",
             short_did(&did)
@@ -2029,7 +2027,6 @@ pub fn device_authorize(
     refuse_degenerate("this device's", &did)?;
     let roster = read_roster(root, &request.handle)?;
     let verifier = verifier();
-    let checked_root = chain_root_for_verb(&roster, &verifier)?;
     let members = roster.members(&verifier);
     if !members.contains(&did) {
         return Err(ActorError::InvalidArguments(format!(
@@ -2046,7 +2043,8 @@ pub fn device_authorize(
             request.handle
         )));
     }
-    let chain_root = checked_root
+    let chain_root = roster
+        .chain_root(&verifier)
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     let body = binding_row(&request, &chain_root, &did, String::new(), String::new());
     let sig_a = hex_lower(&device.sign(&body.signing_message()?));
@@ -2123,7 +2121,7 @@ pub fn device_bind(
         .map_err(|e| ActorError::InvalidArguments(format!("binding refused: {e}")))?;
 
     let roster = read_roster(root, &auth.handle)?;
-    if chain_root_for_verb(&roster, &verifier)?.as_deref() != Some(auth.chain_root.as_str()) {
+    if roster.chain_root(&verifier).as_deref() != Some(auth.chain_root.as_str()) {
         return Err(ActorError::InvalidArguments(format!(
             "{}'s roster in this checkout does not have chain root {} — pull the roster before \
              binding",
@@ -2164,10 +2162,9 @@ pub struct StewardLineage {
 /// The lineage `did` (this device) stands on in the checkout at `root`, for `epr peer`. Without
 /// `handle` it is the one roster this device stands on.
 ///
-/// Refused when the handle has no roster here, when its chain root is refused (a row the chain
-/// needs names a key that cannot sign safely: the reason says which), when this device does not
-/// stand on it, or when its chain root is not the root this device pinned (R-P15) — the same
-/// refusals `device endpoint` makes before it names an endpoint.
+/// Refused when the handle has no roster here, when this device does not stand on it, or when
+/// its chain root is not the root this device pinned (R-P15) — the same refusals `device
+/// endpoint` makes before it names an endpoint.
 pub fn steward_lineage(
     root: &Path,
     handle: Option<&str>,
@@ -2189,14 +2186,14 @@ pub fn steward_lineage(
         )));
     }
     let roster = read_roster(root, &handle)?;
-    let checked_root = chain_root_for_verb(&roster, &verifier)?;
     if roster.device_standing_row(did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — witness it or bind it first",
             short_did(did)
         )));
     }
-    let chain_root = checked_root
+    let chain_root = roster
+        .chain_root(&verifier)
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     if let Some(pin) = device_key::read_root_pin(key_file, &handle)? {
         if pin != chain_root {
@@ -2233,8 +2230,7 @@ pub enum ChannelStanding {
 ///
 /// # Errors
 ///
-/// [`ActorError`] when a roster cannot be read, when a candidate roster's chain root is refused
-/// (`Refused`, naming the row and the key), or the device is a member of more than one and no
+/// [`ActorError`] when a roster cannot be read or the device is a member of more than one and no
 /// handle names which.
 pub fn channel_standing(
     root: &Path,
@@ -2245,12 +2241,6 @@ pub fn channel_standing(
         Some(handle) => vec![handle.to_string()],
         None => roster_handles(root),
     };
-    // A refused chain lists nobody: say why rather than answer "not a device".
-    for candidate in &candidates {
-        if let Ok(roster) = read_roster(root, candidate) {
-            chain_root_for_verb(&roster, &verifier())?;
-        }
-    }
     let member: Vec<String> = candidates
         .into_iter()
         .filter(|handle| device_enrolled(root, handle, did))
@@ -2334,8 +2324,7 @@ pub fn device_endpoint(
         )));
     }
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
-    let roster = roster_tx.read()?;
-    let checked_root = chain_root_for_verb(&roster, &verifier)?;
+    let roster = warn_set_aside(root, roster_tx.read()?);
     if roster.device_standing_row(&did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — witness it or bind it first; \
@@ -2343,7 +2332,8 @@ pub fn device_endpoint(
             short_did(&did)
         )));
     }
-    let chain_root = checked_root
+    let chain_root = roster
+        .chain_root(&verifier)
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
     if let Some(pin) = device_key::read_root_pin(device.path(), &handle)? {
         if pin != chain_root {
@@ -2427,19 +2417,11 @@ fn endpoint_handle(root: &Path, did: &str) -> ActorResult<String> {
         .filter(|handle| device_enrolled(root, handle, did));
     match (handles.next(), handles.next()) {
         (Some(handle), None) => Ok(handle),
-        (None, _) => {
-            // A roster whose chain is refused lists nobody; say that, not "no roster".
-            for handle in roster_handles(root) {
-                if let Ok(roster) = read_roster(root, &handle) {
-                    chain_root_for_verb(&roster, &verifier())?;
-                }
-            }
-            Err(ActorError::InvalidArguments(format!(
+        (None, _) => Err(ActorError::InvalidArguments(format!(
             "this device ({}) is on no participant roster in this checkout — witness it or bind \
              it first",
             short_did(did)
-        )))
-        }
+        ))),
         (Some(_), Some(_)) => Err(ActorError::InvalidArguments(
             "this device is on more than one participant roster — name one with --handle <handle>"
                 .into(),
@@ -2511,8 +2493,7 @@ pub fn device_contest(
         )));
     }
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
-    let roster = roster_tx.read()?;
-    chain_root_for_verb(&roster, &verifier)?;
+    let roster = warn_set_aside(root, roster_tx.read()?);
     if roster.device_standing_row(&did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — only a standing device's \

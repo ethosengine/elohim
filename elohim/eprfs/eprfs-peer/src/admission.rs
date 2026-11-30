@@ -105,6 +105,11 @@ pub(crate) fn node_id_hex(node: &NodeId) -> String {
 /// from this device's own checkout with epr-rea's verifying reader ([`Roster::from_jsonl`]):
 /// every stored CID is recomputed and every row shape-checked. The handle is the file stem.
 ///
+/// A row naming a key that can never sign is set aside ([`Roster::set_aside`]) and is not among
+/// the rows returned, exactly as `epr`'s read verbs set it aside: admission over them is
+/// admission over the file without that row (RUSTSEC-2026-0620 follow-up). Reporting it is the
+/// reading verb's part; this reader only answers.
+///
 /// An absent file is an empty roster, which admits nobody.
 ///
 /// # Errors

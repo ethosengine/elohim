@@ -233,3 +233,87 @@ fn roster_rows_come_from_the_devices_own_roster_file() {
         "a line whose payload no longer matches its CID is refused"
     );
 }
+
+/// RUSTSEC-2026-0620 follow-up, the ruling on read: the device's own roster reader sets aside a
+/// row naming a key that can never sign, exactly as the CLI's read verbs do. A degenerate
+/// genesis AHEAD of the honest one, a degenerate peer endpoint and a binding in which A vouched
+/// for a degenerate controller are all absent from the rows it returns; admission over them is
+/// admission over the file without them.
+#[test]
+fn the_roster_reader_sets_aside_rows_naming_a_degenerate_key() {
+    let a = device("DeviceA", 1);
+    let v = verifier(&[&a]);
+    let (_da, key_a) = peer_key();
+    let (_db, key_b) = peer_key();
+    let degenerate = |identity: bool| {
+        let mut key = [0u8; 32];
+        key[0] = u8::from(identity);
+        format!("did:key:{}", elohim_epr::signature::Multikey::ed25519(&key))
+    };
+    let any_sig = "01".repeat(64);
+    let weak_genesis = ParticipantRow::Genesis {
+        handle: HANDLE.into(),
+        chain_root: degenerate(true),
+        record_cid: elohim_epr::cid::compute_cid(b"a founding record").to_string(),
+        signer: degenerate(true),
+        signature: any_sig.clone(),
+    };
+    let weak_endpoint = ParticipantRow::PeerEndpoint {
+        handle: HANDLE.into(),
+        chain_root: a.did.clone(),
+        device: degenerate(false),
+        node_id: key_b.node_id().to_string(),
+        seq: 1,
+        nonce: "nonce-weak".into(),
+        signature: any_sig.clone(),
+    };
+    let mut vouched = ParticipantRow::Binding {
+        handle: HANDLE.into(),
+        chain_root: a.did.clone(),
+        controller: degenerate(true),
+        authorized_by: a.did.clone(),
+        sig_a: String::new(),
+        sig_b: any_sig,
+        nonce: "nonce-vouched".into(),
+    };
+    let message = vouched.signing_message().expect("message");
+    if let ParticipantRow::Binding { sig_a, .. } = &mut vouched {
+        *sig_a = sign(&a, &message);
+    }
+    let honest = [
+        genesis(&a),
+        endpoint(&a, &a, &key_a.node_id().to_string(), 1),
+    ];
+    let planted = [
+        weak_genesis,
+        honest[0].clone(),
+        weak_endpoint,
+        vouched,
+        honest[1].clone(),
+    ];
+    let jsonl = |rows: &[ParticipantRow]| -> String {
+        rows.iter()
+            .map(|row| Roster::line_for(row).expect("line") + "\n")
+            .collect()
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(format!("{HANDLE}.jsonl"));
+
+    fs::write(&path, jsonl(&honest)).expect("write");
+    let without = roster_rows_from_file(&path).expect("read");
+    fs::write(&path, jsonl(&planted)).expect("write");
+    let rows = roster_rows_from_file(&path).expect("a set-aside row never fails the read");
+    assert_eq!(
+        rows, without,
+        "the rows read are the rows without the planted ones"
+    );
+    assert_eq!(rows, honest.to_vec());
+
+    let admission = Admission::from_roster(&rows, &a.did, &v);
+    assert_eq!(admission.admits(&key_a.node_id()), Some(a.did.as_str()));
+    assert_eq!(
+        admission.admits(&key_b.node_id()),
+        None,
+        "nothing under the degenerate key is admitted"
+    );
+}

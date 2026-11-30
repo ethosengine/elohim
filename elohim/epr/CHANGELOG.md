@@ -18,7 +18,12 @@ AVX-512 backend, affected 1.1.0 through 5.0.0, patched in 5.1.0).
   key; all three are now refused, as `SignatureEnvelope::check` and libsodium already refused them.
   No real tracked record is affected.
 - New `proof::weak_public_key`, used where keys enter (roster append, record signatures, consent
-  and enrollment signers) to refuse degenerate keys before anything is written.
+  and enrollment signers) to refuse degenerate keys before anything is written. Where a roster is
+  READ, a stored row naming such a key is set aside, never refused: it is no part of any chain,
+  no reason to refuse one, and touches no one's standing; every read verb answers as it would
+  without the row, warns once naming the file, the row's CID and its key ("remove the row"), and
+  exits as it would. The one refusal on read is a binding whose authorizer's half verifies over a
+  degenerate controller: that binding alone is refused and said so; the chain stands.
 - A stated limit: request admission refuses a device key that is a small-order or
   non-canonically encoded point; bytes that decode to no point stay as before, since they can
   never verify a signature.

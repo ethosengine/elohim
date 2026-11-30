@@ -11,7 +11,8 @@ pub enum FabricError {
     Decode(String),
 
     /// A key that cannot be used to sign safely (small-order, all-zero, or no canonical curve
-    /// point), refused where it would enter or be read; the text names the key and the fix.
+    /// point), refused where it would enter a roster or a record; the text names the key and the
+    /// fix. A stored row naming one is set aside on read, never refused (`Roster::set_aside`).
     #[error("{0}")]
     DegenerateKey(String),
 

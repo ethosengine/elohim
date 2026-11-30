@@ -283,9 +283,7 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     let key = device_key::DeviceKey::load(&key_path).map_err(err)?;
     let steward = match actor::device_state_read_only(&root, &key_path) {
         actor::DeviceState::Standing(s) => s.subject,
-        // A refused chain says why, never "no standing human" (RUSTSEC-2026-0620 follow-up).
-        actor::DeviceState::ChainRefused(refusal) => return Err(refusal.reason),
-        actor::DeviceState::RootContested(_) | actor::DeviceState::Unwitnessed => {
+        _ => {
             return Err(
                 "device has no standing human; epr device arrive names the enrollment cure".into(),
             )
