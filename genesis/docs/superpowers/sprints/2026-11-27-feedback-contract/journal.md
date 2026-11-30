@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:efcf9c149526e3c6 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:60fc347bb619c73c | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1417,9 +1417,14 @@ had written into two plans, and told the steward, that no brit release ships a d
 brit lane showed that every release since 0.3.10 does; the session had run the command on its own
 pinned brit, which is 0.3.5. And the integrator noticed what the session had been filtering out of
 its own output for days: every brit command on this device ends by saying its capture was a gap,
-because the store has not been migrated to the capacity format and nothing tells a device so. The
-missing node is written into station FB-1's entry. Whether to migrate is the steward's decision
-about his device and is not made here.
+because a store has not been migrated to the capacity format and nothing tells a device so. The
+session then wrote that up as a fact about "this device's store", and that was wrong too. The
+integrator ran brit from the main checkout and from a worktree and read only brit's own line: a
+store belongs to a checkout. A worktree is its own root with no store of its own, so every
+capture from a worktree is refused; from the main checkout the recorder times out instead, for a
+reason nobody has measured. The decision that had been put to the steward, to migrate, was
+withdrawn. Station FB-1's entry now carries two missing nodes and decides neither: where a
+worktree's captures should go is the steward's question.
 
 The brit lane also settled what names a release: its content address, never the line `--version`
 prints, which a local build shares with the release before it.
