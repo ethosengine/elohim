@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:d3dec467d44f117b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e1ab449edd083be1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1437,3 +1437,30 @@ worktree's captures should go is the steward's question.
 
 The brit lane also settled what names a release: its content address, never the line `--version`
 prints, which a local build shares with the release before it.
+
+### 2026-11-30, a release has an address and no order
+
+Station FC-14 is marked. Its eight commits landed with another lane's Rust work so that the long
+gate was paid once; the first attempt was refused on a test of that other commit, and the second
+went through with the capacity lives' test passing on the real store.
+
+The next station looked close and was not. Reading a producer's declaration from the device's
+tool store had been called startable. A survey found that no launcher tells a tool which release
+it is, though the spec says it should and the designing session had written that it did: every
+emitter captured so far is a tool's own fallback. Behind that stood a second gap. A release's
+identity is its address, and the judge orders releases by version; nothing gives an address an
+order. That reader is now scripted as lives of a model of its own, kept apart from the judge's
+model because that one is changed on a held branch.
+
+The lives were read by someone who did not write them, against the store's code, and matched it.
+The reader then found what the designer had claimed too much for. A rule that accepts only a
+producer's own release addresses refuses another tool's address; it cannot refuse a tool's own
+address carried by a process that is not that release, and a local build started by path inside a
+launched tool is exactly that. And a head can lack the store's mark of having been published,
+under today's code, when a save fails after the head file is renamed. Both are lives now, and
+the second is a row in the device backlog.
+
+Two smaller corrections came the same way. Ingest takes a release's version differently for each
+tool, and the session had written brit's way as everyone's. And a commit went in with a test red
+and a message that said green, because the command did not stop on the test; nobody had been
+given it, and it was replaced.

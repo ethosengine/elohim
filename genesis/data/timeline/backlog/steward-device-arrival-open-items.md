@@ -3679,3 +3679,14 @@ Steps 1, 2 and 3 are on dev. Step 1 and step 2: the JavaScript and Rust readers 
 ## Row 151, delta (2026-11-30)
 
 Cured in the test file, with this row's landing. The test set no `BERTH_OVERRIDE_POLL_S`, so the hook's override wait made its first check at its default of 10 s though the stubbed override was effective at 1.5 s; the fixture kills the child at 12 s. The test and one neighbour now set the poll to 1 s (about 1.8 s each over ten runs); two others shorten the wait's maximum. The hook is unchanged. A reviewing agent confirmed each test still enters the wait it is named for. Closed when two landings in a row on a loaded device pass it.
+
+## Row 158 — a landing that fails after the head file is renamed records a refusal on the head and never repairs its published mark (OPEN; found by reading, not reproduced)
+
+Found on 2026-11-30 by the integrating session's reviewing agent while it read `land_mode` in `elohim/eprfs/device-runtime/src/bin_store/landing.rs` against the lives of station FB-2d of the feedback device-reading plan. Nobody has reproduced it.
+
+- A landing writes three things in order: the record's landing time, `current.json` by one rename, and then the record's `headPublishedAt` mark by a save.
+- If that last save fails, or the process dies before it, `current.json` already names the release as the head. The landing returns an error, and the refusal is written onto the record of a release that is in fact the head.
+- While `current.json` names the release as current or as previous, the store's own test (`head_was_published`) still reads it as published. After two more landings it is neither, and it has no mark: the store then holds no evidence that it was ever this device's head.
+- Landing the same address and commit again takes the maintenance path, which returns before the mark is written, so it does not repair it.
+- What depends on the mark: the store's own uses of `head_was_published`, and the reader of station FB-2d, which would read a failure seen by such a release as not behind the head, and give a person no word that their session runs an old release.
+- Wanted: a native test that makes the save after the rename fail; then a repair, for which the candidates are `repair_heads_locked` or the maintenance path writing the mark when `current.json` already names the release; and a decision on whether a refusal recorded on the head in that case should be withdrawn.
