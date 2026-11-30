@@ -1279,7 +1279,7 @@
           }
         }
       },
-      "note": "Legacy snapshot: A once was head but has no mark and is no longer previous. P3 settles the answer: not recognised as behind; no open head-before-the-mark question.",
+      "note": "A snapshot given, not reached by events: A once was head but has no mark and is no longer previous. P3 settles the answer: not recognised as behind. One way to reach it is a store from before the mark existed; the other, which today's code can produce, is the life head-whose-mark-was-never-written.",
       "steps": [
         {
           "by": "designer",
@@ -2602,6 +2602,291 @@
             "behind": true,
             "label": null
           }
+        }
+      ]
+    },
+    {
+      "name": "inherited-address-of-the-own-head-reads-as-the-head",
+      "note": "A RESIDUAL this reader cannot close. The emitter here is the head's own address, and nothing in the record says who carried it: a brit started by a direct path from inside a launched brit, a local build among them, inherits exactly this value. The address is one of this producer's own releases, so position P1 reads it known and P2 reads it as the head. The own-store rule refuses another tool's address and nothing more. Where it could be closed is before the record is written, not here: the open entry inherited-own-address.",
+      "steps": [
+        {
+          "by": "code",
+          "cite": [
+            "ingest-record"
+          ],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": [
+            "same-head-maintenance",
+            "landed-at",
+            "publish-current",
+            "published-mark",
+            "has-published-mark",
+            "current-or-previous"
+          ],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": 1
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": [
+            "judge-build",
+            "judge-core",
+            "judge-prerelease"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "head-whose-mark-was-never-written",
+      "note": "Not a legacy case. The mark is written by a save AFTER current.json is renamed into place; if that save fails or the process dies there, A is the head with no mark. While current.json names it as current or previous the store's test still reads it published; after two more landings it is neither, and by position P3 it reads known, not the head and NOT behind, though it was this device's head. Landing the same address and commit again takes the maintenance path, which returns before the mark is written and so does not restore it. Found by the integrating session's reader on 2026-11-30; the store-side fault is rowed in the device backlog.",
+      "steps": [
+        {
+          "by": "code",
+          "cite": [
+            "ingest-record"
+          ],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "A",
+            "version": "1.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": [
+            "same-head-maintenance",
+            "landed-at",
+            "publish-current",
+            "published-mark",
+            "has-published-mark",
+            "current-or-previous"
+          ],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "A",
+            "at": 1,
+            "commit": "A",
+            "stop": "current"
+          },
+          "expectCurrent": {
+            "cid": "A",
+            "landedAt": 1,
+            "previous": null,
+            "commit": "A"
+          },
+          "expectRecord": {
+            "landedAt": 1,
+            "headPublishedAt": null
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": true,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": [
+            "judge-build",
+            "judge-core",
+            "judge-prerelease"
+          ]
+        },
+        {
+          "by": "code",
+          "cite": [
+            "ingest-record"
+          ],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "B",
+            "version": "2.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": [
+            "same-head-maintenance",
+            "landed-at",
+            "publish-current",
+            "published-mark",
+            "has-published-mark",
+            "current-or-previous"
+          ],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "B",
+            "at": 2,
+            "commit": "B"
+          },
+          "expectCurrent": {
+            "cid": "B",
+            "landedAt": 2,
+            "previous": "A",
+            "commit": "B"
+          },
+          "expectRecord": {
+            "landedAt": 2,
+            "headPublishedAt": 2
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": true,
+            "label": "1.0.0"
+          },
+          "cite": [
+            "judge-build",
+            "judge-core",
+            "judge-prerelease"
+          ]
+        },
+        {
+          "by": "code",
+          "cite": [
+            "ingest-record"
+          ],
+          "act": {
+            "type": "ingest",
+            "tool": "brit",
+            "cid": "C",
+            "version": "3.0.0",
+            "at": 0
+          }
+        },
+        {
+          "by": "code",
+          "cite": [
+            "same-head-maintenance",
+            "landed-at",
+            "publish-current",
+            "published-mark",
+            "has-published-mark",
+            "current-or-previous"
+          ],
+          "act": {
+            "type": "land",
+            "tool": "brit",
+            "cid": "C",
+            "at": 3,
+            "commit": "C"
+          },
+          "expectCurrent": {
+            "cid": "C",
+            "landedAt": 3,
+            "previous": "B",
+            "commit": "C"
+          },
+          "expectRecord": {
+            "landedAt": 3,
+            "headPublishedAt": 3
+          }
+        },
+        {
+          "by": "designer",
+          "positions": [
+            "known-by-own-store-address",
+            "head-by-address",
+            "behind-is-a-published-head-that-is-not-the-head",
+            "never-a-head-is-not-behind",
+            "label-is-the-records-version-if-the-judge-can-parse-it"
+          ],
+          "act": {
+            "type": "probe",
+            "tool": "brit",
+            "emitter": "release:A"
+          },
+          "expect": {
+            "known": true,
+            "why": "own-store-address",
+            "head": false,
+            "behind": false,
+            "label": "1.0.0"
+          },
+          "cite": [
+            "judge-build",
+            "judge-core",
+            "judge-prerelease"
+          ]
         }
       ]
     }

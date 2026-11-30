@@ -57,7 +57,7 @@
       "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
       "weighed": {
         "for": "it is the store's own test of \"this release ran here as the head\"; it works when two releases share a label and when a release has none; it needs no rule for equal times",
-        "against": "it calls a release behind when the head was moved BACK to an older release (see the provisional below), and a release that was a head before the mark existed and is no longer previous is not recognised",
+        "against": "it calls a release behind when the head was moved BACK to an older release (see the provisional below), and a release that was a head before the mark existed and is no longer previous is not recognised; and the mark can be missing on a release that WAS the head under today's code: it is written by a save after current.json is renamed, and when that save fails or the process dies there the head has no mark, reads published only while current.json names it as current or previous, and after two more landings reads not behind (life head-whose-mark-was-never-written)",
         "why": "\"behind the device's head\" in the spec's row is about what this device runs, and the store records exactly that"
       }
     }
@@ -181,5 +181,41 @@
         "why": "It gives a cure, which names a release by version, a label to compare with, while the version stays a label and never the identity."
       }
     }
+  },
+  {
+    "id": "inherited-own-address",
+    "question": "A tool started by a direct path from inside a launched tool of the SAME kind inherits `release:` and the parent's address, which is one of that producer's own releases: the reader reads it known, and the head if the parent was. Where is that closed?",
+    "options": [
+      {
+        "name": "the-tool-checks-itself",
+        "holds": "The tool drops an inherited release identity that is not its own: it needs something to compare, for example the launcher also passing the content address of the executable it starts, which the tool checks against its own bytes."
+      },
+      {
+        "name": "the-recorder-checks-the-caller",
+        "holds": "The recorder compares the calling tool's executable with the release it claims before it writes the record; it must be able to identify its caller reliably."
+      },
+      {
+        "name": "left-as-a-residual",
+        "holds": "Nothing closes it; the reading's words say that a release identity is what the tool's environment claimed."
+      }
+    ],
+    "whoDecides": "the designer",
+    "note": "Open, no choice made; to be settled with the brit lane, since brit is one of the tools that would check. Found by the integrating session's reader on 2026-11-30. The launcher's set-or-remove covers a tool started THROUGH the launcher; the reader's own-store rule (P1) covers another tool's address; neither covers this. A release's address is the address of its manifest of executables and not of one executable's bytes, so a tool cannot compare the release address with its own bytes directly. Shown as the life inherited-address-of-the-own-head-reads-as-the-head."
+  },
+  {
+    "id": "producer-names-a-store",
+    "question": "How does the producer named in a feedback record map to a tool store?",
+    "options": [
+      {
+        "name": "the-registrys-tool-name",
+        "holds": "A producer is read against the store of the registered tool of the same name; a producer with no such tool has no store."
+      },
+      {
+        "name": "a-declared-mapping",
+        "holds": "The registry or the producer's declaration says which store a producer's releases are in."
+      }
+    ],
+    "whoDecides": "the designer",
+    "note": "Open, no choice made. Stated nowhere today. Producers with no store (brit-guard, ferry) read unknown under either option unless a mapping names one. Raised by the integrating session's reader on 2026-11-30."
   }
 ]
