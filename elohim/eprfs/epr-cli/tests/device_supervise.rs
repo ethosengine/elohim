@@ -18,6 +18,9 @@
 //! `ARK_BIN`, so run it as `ARK_BIN=<ark> just gate eprfs`. The refusals before ark is reached
 //! run everywhere a `python3` is on PATH (it stands in for a hand-started daemon holding the
 //! serve lock).
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use elohim_device_runtime::{
     bin_store::{CommandOutput, CommandSpec, IngestOptions, Refusal, Runner, Store},
     manifest_store,
@@ -1433,7 +1436,7 @@ fn device_berth(base: &Path) -> PathBuf {
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s\\n' \"$*\" >> {log}\n\
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nPATH=/usr/bin:/bin\nprintf '%s\\n' \"$*\" >> {log}\n\
              if [ \"$1\" = claim ]; then\n\
              if [ -f {held} ]; then h=$(cat {held}); \
              echo \"device-ark: REFUSED — held by $h since 01:02:03Z. Ask them, or wait\" >&2; exit 3; fi\n\
@@ -1446,6 +1449,8 @@ fn device_berth(base: &Path) -> PathBuf {
     )
     .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    // The probe arm exits before the log line (row 156).
+    exec_settle::settle_exec(&path, &["--exec-probe"]);
     path
 }
 
@@ -1511,6 +1516,8 @@ fn lane_with(
     )
     .unwrap();
     fs::set_permissions(&berth, fs::Permissions::from_mode(0o755)).unwrap();
+    // Anything but `claim` exits 0 at once (row 156).
+    exec_settle::settle_exec(&berth, &["--exec-probe"]);
 
     fx.ok(&["device", "follow", "bin:epr", "--mode", "apply"]);
     fx.ok(&[
@@ -2374,6 +2381,7 @@ fn an_overdue_child_fails_the_wait_whatever_time_a_sibling_has() {
     let berth = quiet.join("genesis/agentic/bin/berth");
     fs::write(&berth, "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&berth, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&berth, &[]);
     fx.ok(&[
         "device",
         "run",
@@ -2556,10 +2564,15 @@ fn a_first_spawn_slower_than_twelve_seconds_still_reads_ready() {
     let slow = fx.base.join("slow-ark");
     fs::write(
         &slow,
-        format!("#!/bin/sh\nsleep 15\nexec {} \"$@\"\n", fx.ark.display()),
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nsleep 15\nexec {} \"$@\"\n",
+            fx.ark.display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    // The probe arm exits before the fifteen-second sleep (row 156).
+    exec_settle::settle_exec(&slow, &["--exec-probe"]);
     let (_, y) = lane.next("y");
     let followed = lane.follow_with(&[("ARK_BIN", slow.as_os_str())]);
     let said = text(&followed);

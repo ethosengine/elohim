@@ -1,5 +1,8 @@
 //! Standalone governance uses native declarations, without borrowing a parent
 //! package tree; removing an existing package capability cannot bypass reach.
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use std::{fs, path::Path, process::Output};
 
 use elohim_epr_cli::{
@@ -206,8 +209,10 @@ fn native_deny_rules_still_block_committed_reach() {
     write(
         root,
         ".githooks/pre-push",
-        "#!/bin/sh\nexec \"$EPR_TEST_BIN\" ready --target HEAD~1\n",
+        "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nexec \"$EPR_TEST_BIN\" ready --target HEAD~1\n",
     );
+    // The rewrite reopened the hook for writing; settle it before git runs it (row 156).
+    exec_settle::settle_exec(&root.join(".githooks/pre-push"), &["--exec-probe"]);
     let remote = tempfile::tempdir().expect("remote");
     git(remote.path(), &["init", "--bare", "-q"]);
     let output = command(

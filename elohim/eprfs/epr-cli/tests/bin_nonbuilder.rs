@@ -1,6 +1,9 @@
 //! CLI contract for build-role gating at the final local-build fallback.
 #![cfg(feature = "peer")]
 
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use bytes::Bytes;
 use elohim_device_runtime::bin_store::{IngestOptions, Registry, Store};
@@ -74,12 +77,13 @@ impl Fixture {
         fs::write(
             &cargo,
             format!(
-                "#!/bin/sh\nprintf 'called\\n' >> '{}'\nexit 7\n",
+                "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nprintf 'called\\n' >> '{}'\nexit 7\n",
                 base.join("cargo.log").display()
             ),
         )
         .unwrap();
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_settle::settle_exec(&cargo, &["--exec-probe"]);
 
         Self {
             temp,
@@ -823,12 +827,13 @@ fn sibling_draw(case: Offered) {
     fs::write(
         &cargo,
         format!(
-            "#!/bin/sh\nprintf 'called\\n' >> '{}'\nexit 7\n",
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nprintf 'called\\n' >> '{}'\nexit 7\n",
             base.join("cargo.log").display()
         ),
     )
     .unwrap();
     fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&cargo, &["--exec-probe"]);
     let reader = || {
         let mut command = device_command(
             &reader_key_file,

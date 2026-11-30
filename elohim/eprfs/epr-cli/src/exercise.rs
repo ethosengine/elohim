@@ -605,10 +605,16 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// `body` as an executable `epr`, settled past ETXTBSY through its probe arm (row 156).
     fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("epr");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\n{body}\n"),
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::settle_exec(&path, &["--exec-probe"]);
         path
     }
 

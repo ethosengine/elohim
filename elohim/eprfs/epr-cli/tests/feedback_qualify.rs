@@ -1,3 +1,6 @@
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use elohim_epr_rea::feedback_capacity::Capacity;
 use serde_json::{json, Value};
 use std::{
@@ -47,11 +50,13 @@ fn run(root: &Path, args: &[&str]) -> (Output, Value) {
 fn producer(root: &Path) -> std::path::PathBuf {
     let script = root.join("fixture-brit");
     std::fs::write(&script, r#"#!/bin/sh
+[ "$1" = --exec-probe ] && exit 0
 case "$1" in --version) code=0; outcome=passed;; *) code=2; outcome=refused;; esac
 epr feedback capture --producer brit --operation log --outcome "$outcome" --invocation "$EPR_FEEDBACK_INVOCATION" --root "$EPR_FEEDBACK_ROOT" --json >/dev/null 2>&1 || echo 'feedback capture gap' >&2
 exit "$code"
 "#).expect("producer");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    exec_settle::settle_exec(&script, &["--exec-probe"]);
     script
 }
 
@@ -100,6 +105,7 @@ fn pair_qualification_exercises_capture_proposal_and_recorder_failure() {
 fn once_per_session_producer(root: &Path) -> std::path::PathBuf {
     let script = root.join("fixture-brit-once");
     std::fs::write(&script, r#"#!/bin/sh
+[ "$1" = --exec-probe ] && exit 0
 case "$1" in --version) code=0; outcome=passed;; *) code=2; outcome=refused;; esac
 if ! epr feedback capture --producer brit --operation log --outcome "$outcome" --invocation "$EPR_FEEDBACK_INVOCATION" --root "$EPR_FEEDBACK_ROOT" --json >/dev/null 2>&1; then
   if [ "$BRIT_QUIET" != 1 ]; then
@@ -110,6 +116,7 @@ fi
 exit "$code"
 "#).expect("producer");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    exec_settle::settle_exec(&script, &["--exec-probe"]);
     script
 }
 

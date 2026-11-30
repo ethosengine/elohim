@@ -171,3 +171,92 @@ pub(crate) fn park_child_before_exec() -> (ChildRelease, ForkedChild) {
         },
     )
 }
+
+/// How long [`settle_exec`] waits out ETXTBSY before it calls the file stuck.
+const SETTLE_BUDGET: Duration = Duration::from_millis(500);
+
+/// Wait out ETXTBSY on a file a test has just written and is about to run (backlog row 156).
+///
+/// A test that writes a script and then runs it, or hands its path to the code under test, can
+/// meet "Text file busy": a sibling test thread that forked while the file's write descriptor
+/// was open holds an inherited copy until its own child execs, and every exec of that inode
+/// meanwhile fails. Renaming the file into place does not help, since the inode is the same.
+/// Call this after the file is written and closed. It execs `path` with `probe` (arguments that
+/// make it exit at once with no effect the test observes), retrying only on ETXTBSY with a short
+/// backoff, and panics naming ETXTBSY past [`SETTLE_BUDGET`]. Once one exec succeeds no write
+/// descriptor is open anywhere: the test closed its own and no later fork can inherit one.
+pub(crate) fn settle_exec(path: &std::path::Path, probe: &[&str]) {
+    use std::process::{Command, Stdio};
+    let started = std::time::Instant::now();
+    let mut pause = Duration::from_millis(1);
+    loop {
+        let run = Command::new(path)
+            .args(probe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        match run {
+            Ok(_) => return,
+            Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) => {
+                assert!(
+                    started.elapsed() < SETTLE_BUDGET,
+                    "{} stayed ETXTBSY (Text file busy) for {SETTLE_BUDGET:?}",
+                    path.display()
+                );
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(50));
+            }
+            Err(error) => panic!("{}: probe exec failed: {error}", path.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A script whose writer descriptor a forked child still holds: exec answers ETXTBSY.
+    fn busy_script(dir: &std::path::Path) -> (std::path::PathBuf, ChildRelease, ForkedChild) {
+        let path = dir.join("script");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let (release, child) = park_child_before_exec();
+        drop(file);
+        let busy = std::process::Command::new(&path).status().unwrap_err();
+        assert_eq!(busy.raw_os_error(), Some(libc::ETXTBSY), "{busy}");
+        (path, release, child)
+    }
+
+    #[test]
+    fn settle_exec_waits_until_the_forked_child_lets_go_of_the_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut release, child) = busy_script(dir.path());
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            release.release();
+        });
+        settle_exec(&path, &[]);
+        releaser.join().unwrap();
+        child.join();
+        assert!(std::process::Command::new(&path)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    #[test]
+    fn settle_exec_names_etxtbsy_when_the_writer_is_never_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut release, child) = busy_script(dir.path());
+        let panic = std::panic::catch_unwind(|| settle_exec(&path, &[])).unwrap_err();
+        release.release();
+        child.join();
+        let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(message.contains("ETXTBSY"), "{message}");
+    }
+}

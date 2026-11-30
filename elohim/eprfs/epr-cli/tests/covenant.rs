@@ -7,6 +7,9 @@
 //! claim. The collective and its Stewards are the REAL ones (`human:matthew` stands, `human:adam`
 //! is a fixture Steward), so the steward predicate under test is the live one.
 
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -264,6 +267,9 @@ impl Fixture {
             std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::fs::set_permissions(&berth, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // Each stub's first assert refuses this probe before it reads or writes anything.
+        exec_settle::settle_exec(&stub, &["--exec-probe"]);
+        exec_settle::settle_exec(&berth, &["--exec-probe"]);
         let key_file = tools.path().join("config/elohim/device/ed25519.seed");
         let did = DeviceKey::load_or_generate(&key_file).unwrap().did_key();
         Self { repo, tools, did }

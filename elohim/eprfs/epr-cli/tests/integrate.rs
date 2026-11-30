@@ -3,6 +3,9 @@
 //! suite; its PATH must contain installed epr. EPR_INTEGRATION_BIN selects that
 //! installed evaluator for the report-pinned contrary-evidence gate as well.
 #![cfg(unix)]
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use elohim_epr_cli::{
     actor,
     flow::{
@@ -461,6 +464,8 @@ fn a_target_changed_to_a_symbolic_ref_cannot_redirect_the_transaction() {
     // replaces target with a same-OID symref, recreating the check/use race.
     fs::write(&shim, b"#!/bin/sh\nif [ \"$1\" = update-ref ]; then\n  \"$INTEGRATION_REAL_GIT\" symbolic-ref refs/heads/target refs/heads/neighbor || exit\n  : > .eprfs/target-raced\nfi\nexec \"$INTEGRATION_REAL_GIT\" \"$@\"\n").unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    // Unset here, INTEGRATION_REAL_GIT makes the probe's exec fail at once (row 156).
+    exec_settle::settle_exec(&shim, &["--exec-probe"]);
     let mut paths = vec![shims];
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),

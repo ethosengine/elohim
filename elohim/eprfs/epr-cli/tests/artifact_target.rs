@@ -1,6 +1,9 @@
 //! Describe's declared target is recorded once and changes only the variant method identity.
 #![cfg(all(feature = "peer", unix))]
 
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output};
 
@@ -41,6 +44,8 @@ impl Fixture {
             let path = root.join("bin").join(name);
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // rustc only prints; cargo exits 1 on an unknown argument (row 156).
+            exec_settle::settle_exec(&path, &["--exec-probe"]);
         }
         std::fs::write(root.join("crate/Cargo.lock"), "version = 4\n").unwrap();
         for args in [

@@ -9,6 +9,9 @@
 //!
 //! Every test folds a temporary git tree with the `Fixture` embedder (a hashed bag of words) and
 //! drives the shipped binary.
+#[path = "support/exec_settle.rs"]
+mod exec_settle;
+
 mod common;
 
 use std::path::Path;
@@ -664,12 +667,13 @@ fn pinned_marker_tree(label: Option<&str>) -> (TempDir, std::path::PathBuf, std:
     std::fs::write(
         &interpreter,
         format!(
-            "#!/bin/sh\necho spawned >> '{}'\nexit 1\n",
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\necho spawned >> '{}'\nexit 1\n",
             marker.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&interpreter, &["--exec-probe"]);
     (dir, marker, interpreter)
 }
 
