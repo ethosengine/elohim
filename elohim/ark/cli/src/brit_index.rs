@@ -54,6 +54,27 @@ pub struct Row {
     pub attestation: Attestation,
 }
 
+impl Row {
+    /// Why this row is a miss though brit printed it: an epoch-3 note names the commit it was
+    /// signed for, and it must be the commit it is attached to. brit 0.3.16 already omits such a
+    /// row; this is the reader's own check, said once, never a veto.
+    pub fn misplaced(&self) -> Option<String> {
+        if self.attestation.epoch_kind() != NoteEpoch::V3 {
+            return None;
+        }
+        let attached = self.commit.as_deref().unwrap_or("");
+        match self.attestation.commit.as_deref() {
+            Some(signed) if signed == attached => None,
+            Some(signed) => Some(format!(
+                "misplaced-attestation: {attached} signed commit {signed}"
+            )),
+            None => Some(format!(
+                "misplaced-attestation: {attached} signed commit (the note carries none)"
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attestation {
@@ -79,7 +100,16 @@ pub struct Attestation {
     /// Epoch-2 signature bytes.
     #[serde(default)]
     pub sig: Vec<u8>,
+    /// Epoch 3: the full id of the commit the note was signed for. On @3 it must equal the row's
+    /// own commit, or the note was copied onto another commit ([`Row::misplaced`]).
+    #[serde(default)]
+    pub commit: Option<String>,
 }
+
+/// The note epochs this reader admits (`BUILD_NOTE_EPOCHS` in
+/// `genesis/orchestrator/scripts/build-note-epochs.json`; a test reads that file and
+/// compares; `epoch_kind` admits exactly these).
+pub const BUILD_NOTE_EPOCHS: [u64; 3] = [1, 2, 3];
 
 /// How a row's `epoch` key reads. Readers decide on that key alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +118,8 @@ pub enum NoteEpoch {
     V1,
     /// 2: body fields plus `epoch`/`scheme`/`key`/`sig`, no `signature`.
     V2,
+    /// 3: the epoch-2 envelope plus the signed `commit`.
+    V3,
     /// Any other value, or an envelope row missing what it must carry: never a row.
     Held(String),
 }
@@ -99,12 +131,18 @@ impl Attestation {
             None => NoteEpoch::V1,
             Some(value) => match value.as_u64() {
                 Some(1) => NoteEpoch::V1,
-                Some(2)
-                    if self.scheme.is_some() && !self.key.is_empty() && !self.sig.is_empty() =>
-                {
-                    NoteEpoch::V2
+                Some(epoch @ (2 | 3)) if BUILD_NOTE_EPOCHS.contains(&epoch) => {
+                    if self.scheme.is_some() && !self.key.is_empty() && !self.sig.is_empty() {
+                        // Each envelope epoch is named: a listed epoch this reader has no arm
+                        // for (a future @4) is held below, never read as @3.
+                        match epoch {
+                            2 => NoteEpoch::V2,
+                            _ => NoteEpoch::V3,
+                        }
+                    } else {
+                        NoteEpoch::Held(format!("epoch {epoch} row lacks scheme, key or sig"))
+                    }
                 }
-                Some(2) => NoteEpoch::Held("epoch 2 row lacks scheme, key or sig".into()),
                 _ => NoteEpoch::Held(format!(
                     "note epoch {value} is not implemented by this reader"
                 )),
@@ -113,18 +151,21 @@ impl Attestation {
     }
 
     /// The signature as the derivation witness carries it. Epoch 1: the stored hex, unchanged.
-    /// Epoch 2: `brit@2/<scheme>/<hex key>/<hex sig>`, so key, scheme and epoch travel with the
+    /// Epochs 2 and 3: `brit@<epoch>/<scheme>/<hex key>/<hex sig>` (the form `noteSignature` in
+    /// `brit-attest.mjs` writes), so key, scheme and epoch travel with the
     /// signature in the witness's one string.
     pub fn witness_sig(&self) -> String {
-        match self.epoch_kind() {
-            NoteEpoch::V2 => format!(
-                "brit@2/{}/{}/{}",
-                self.scheme.unwrap_or(0),
-                hex_of(&self.key),
-                hex_of(&self.sig)
-            ),
-            _ => self.signature.clone(),
-        }
+        let epoch = match self.epoch_kind() {
+            NoteEpoch::V2 => 2,
+            NoteEpoch::V3 => 3,
+            _ => return self.signature.clone(),
+        };
+        format!(
+            "brit@{epoch}/{}/{}/{}",
+            self.scheme.unwrap_or(0),
+            hex_of(&self.key),
+            hex_of(&self.sig)
+        )
     }
 }
 
@@ -394,6 +435,22 @@ pub fn parse_held(stderr: &str) -> Vec<Held> {
         .collect()
 }
 
+/// `misplaced-attestation: <attached> signed commit <signed>` lines: brit omitted the row (a note
+/// copied onto another commit). A miss, held here so it is said once; never a veto.
+pub fn parse_misplaced(stderr: &str) -> Vec<Held> {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("misplaced-attestation: "))
+        .map(|line| {
+            let rest = &line["misplaced-attestation: ".len()..];
+            Held {
+                commit: rest.split(' ').next().unwrap_or("").to_string(),
+                reason: line.to_string(),
+            }
+        })
+        .collect()
+}
+
 /// What `build find` answered: the rows brit verified, the notes it refused, and the notes it
 /// (or this reader) holds.
 #[derive(Debug, Clone, Default)]
@@ -435,9 +492,15 @@ pub fn find_rows_with(
         serde_json::from_slice(&out.stdout).map_err(|_| "build find: not JSON rows".to_string())?;
     let unverifiable = parse_unverifiable(&stderr);
     let mut held = parse_held(&stderr);
+    held.extend(parse_misplaced(&stderr));
     let mut admitted = Vec::new();
     for row in rows {
-        if let NoteEpoch::Held(reason) = row.attestation.epoch_kind() {
+        if let Some(reason) = row.misplaced() {
+            held.push(Held {
+                commit: row.commit.clone().unwrap_or_default(),
+                reason,
+            });
+        } else if let NoteEpoch::Held(reason) = row.attestation.epoch_kind() {
             held.push(Held {
                 commit: row.commit.clone().unwrap_or_default(),
                 reason,
@@ -820,6 +883,7 @@ mod tests {
                 scheme: None,
                 key: Vec::new(),
                 sig: Vec::new(),
+                commit: None,
             },
         }
     }
@@ -956,11 +1020,75 @@ mod tests {
         assert_eq!(at.agent_id.as_deref(), Some("6d65"));
     }
 
+    /// An epoch-3 row: the epoch-2 envelope plus the signed `commit`.
+    fn v3_row(attached: &str, signed: Option<&str>) -> String {
+        let signed = signed.map_or(String::new(), |c| format!(r#""commit":"{c}","#));
+        format!(
+            r#"{{"commit":"{attached}","attestation":{{"agentId":"6d65","builtAt":"2026-10-26T10:00:00Z",{signed}"epoch":3,"key":[237,1,109,101],"outputCid":[1,85,18,32],"scheme":0,"sig":[146,50,191],"stepName":"gate:x","success":true}}}}"#
+        )
+    }
+
+    #[test]
+    fn epoch_three_row_signed_for_its_own_commit_is_admitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = stub(
+            dir.path(),
+            "brit-build-ref",
+            &format!("[{}]", v3_row("aaaa1111", Some("aaaa1111"))),
+            "",
+            0,
+        );
+        let found = find_rows(&bin, dir.path(), "gate:x", "k").unwrap();
+        assert_eq!(found.rows.len(), 1);
+        assert!(found.held.is_empty() && found.unverifiable.is_empty());
+        let at = &found.rows[0].attestation;
+        assert_eq!(at.epoch_kind(), NoteEpoch::V3);
+        assert_eq!(at.witness_sig(), "brit@3/0/ed016d65/9232bf");
+    }
+
+    #[test]
+    fn epoch_three_row_signed_for_another_commit_is_a_miss_said_once_never_a_veto() {
+        let dir = tempfile::tempdir().unwrap();
+        for signed in [Some("bbbb2222"), None] {
+            let stdout = format!("[{},{}]", v3_row("aaaa1111", signed), find_row("cccc3333"));
+            let bin = stub(dir.path(), "brit-build-ref", &stdout, "", 0);
+            let found = find_rows(&bin, dir.path(), "gate:x", "k").unwrap();
+            let commits: Vec<&str> = found
+                .rows
+                .iter()
+                .map(|r| r.commit.as_deref().unwrap())
+                .collect();
+            assert_eq!(commits, ["cccc3333"], "the misplaced row is a miss");
+            assert_eq!(found.held.len(), 1);
+            assert_eq!(found.held[0].commit, "aaaa1111");
+            assert!(found.held[0]
+                .reason
+                .starts_with("misplaced-attestation: aaaa1111 signed commit"));
+            assert!(found.unverifiable.is_empty(), "never a veto");
+        }
+    }
+
+    #[test]
+    fn a_misplaced_line_on_stderr_is_held_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let stderr = "misplaced-attestation: aaaa1111 signed commit bbbb2222";
+        let bin = stub(dir.path(), "brit-build-ref", "[]", stderr, 0);
+        let found = find_rows(&bin, dir.path(), "gate:x", "k").unwrap();
+        assert!(found.rows.is_empty() && found.unverifiable.is_empty());
+        assert_eq!(
+            found.held,
+            [Held {
+                commit: "aaaa1111".into(),
+                reason: stderr.into()
+            }]
+        );
+    }
+
     #[test]
     fn unknown_epoch_is_held_never_a_row() {
         let dir = tempfile::tempdir().unwrap();
-        let stdout = format!("[{},{}]", v2_row("aaaa1111", 3), find_row("bbbb2222"));
-        let stderr = "held: cccc3333 note epoch 7 is not implemented by this reader";
+        let stdout = format!("[{},{}]", v2_row("aaaa1111", 7), find_row("bbbb2222"));
+        let stderr = "held: cccc3333 note epoch 9 is not implemented by this reader";
         let bin = stub(dir.path(), "brit-build-ref", &stdout, stderr, 0);
         let found = find_rows(&bin, dir.path(), "gate:x", "k").unwrap();
         let commits: Vec<&str> = found
@@ -974,15 +1102,30 @@ mod tests {
             [
                 Held {
                     commit: "cccc3333".into(),
-                    reason: "note epoch 7 is not implemented by this reader".into()
+                    reason: "note epoch 9 is not implemented by this reader".into()
                 },
                 Held {
                     commit: "aaaa1111".into(),
-                    reason: "note epoch 3 is not implemented by this reader".into()
+                    reason: "note epoch 7 is not implemented by this reader".into()
                 },
             ]
         );
         assert!(found.unverifiable.is_empty(), "held is not unverifiable");
+    }
+
+    #[test]
+    fn note_epochs_equal_the_declared_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../genesis/orchestrator/scripts/build-note-epochs.json");
+        let declared: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let epochs: Vec<u64> = declared["epochs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap())
+            .collect();
+        assert_eq!(epochs, BUILD_NOTE_EPOCHS);
     }
 
     #[test]

@@ -108,7 +108,9 @@ export function heldNotes(stderr) {
  * (brit.build@3: the @2 envelope, its signed body carrying the full commit id); validate, deploy
  * and covenant notes stay at epoch 2 and are not read here.
  */
-export const BUILD_NOTE_EPOCHS = Object.freeze([1, 2, 3]);
+// gate-reads: genesis/orchestrator/scripts/build-note-epochs.json
+const NOTE_EPOCH_FILE = JSON.parse(readFileSync(new URL('./build-note-epochs.json', import.meta.url), 'utf8'));
+export const BUILD_NOTE_EPOCHS = Object.freeze([...NOTE_EPOCH_FILE.epochs]);
 
 /**
  * The signed full commit id of an epoch-3 build note: the one key @3 adds. brit 0.3.16 prints it as
@@ -190,11 +192,11 @@ export function noteSignature(note) {
 /**
  * The build-note epoch this repository's writers write: held at 2 during the brit.build@3
  * rollout, so readers land and every device runs a brit that reads @3 before anything writes it.
- * THE SWITCH IS THIS CONSTANT (ruled 2026-11-30: not a pool-policy key, which would re-key every
+ * THE SWITCH IS THE `writer` VALUE of build-note-epochs.json (ruled 2026-11-30: not a pool-policy key, which would re-key every
  * gate that reads that file; only gates whose closure reads this file re-key when it changes).
- * The Rust writers pin the same value with a test that reads this file.
+ * The Rust readers and writers pin the same values with tests that read that file.
  */
-export const WRITER_BUILD_EPOCH = 2;
+export const WRITER_BUILD_EPOCH = NOTE_EPOCH_FILE.writer;
 export const BUILD_EPOCH_ENV = 'BRIT_BUILD_EPOCH';
 
 /**

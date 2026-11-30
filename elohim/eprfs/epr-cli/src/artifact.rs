@@ -1203,10 +1203,15 @@ fn brit_bin() -> ArtifactResult<PathBuf> {
         .ok_or_else(|| unrecorded("brit-build-ref not found on PATH"))
 }
 
-/// Run brit-build-ref on `repo`. brit runs git itself, so it gets this device's declared checkout
-/// trust as `GIT_CONFIG_*` variables (as the covenant and walk spawns do): a workspace restart
-/// wipes git's global `safe.directory`, and put must not fail on a checkout the device declared.
-fn brit(repo: &Path, args: &[&str]) -> ArtifactResult<String> {
+/// Run brit-build-ref on `repo`, with `env` added to the child. brit runs git itself, so it gets
+/// this device's declared checkout trust as `GIT_CONFIG_*` variables (as the covenant and walk
+/// spawns do): a workspace restart wipes git's global `safe.directory`, and put must not fail on a
+/// checkout the device declared. The caller reads the exit status; [`brit`] is the strict form.
+fn brit_raw(
+    repo: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> ArtifactResult<std::process::Output> {
     let bin = brit_bin()?;
     let mut command = std::process::Command::new(&bin);
     command.arg("--repo").arg(repo).args(args).current_dir(repo);
@@ -1214,17 +1219,27 @@ fn brit(repo: &Path, args: &[&str]) -> ArtifactResult<String> {
         command.env_remove(key);
     }
     command.envs(crate::git::trust_env(repo));
-    let output = command
+    command.envs(env.iter().copied());
+    command
         .output()
-        .map_err(|e| unrecorded(format!("cannot run {}: {e}", bin.display())))?;
+        .map_err(|e| unrecorded(format!("cannot run {}: {e}", bin.display())))
+}
+
+fn brit_failed(args: &[&str], output: &std::process::Output) -> ArtifactError {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    unrecorded(format!(
+        "brit-build-ref {} failed ({}): {}",
+        args.first().copied().unwrap_or(""),
+        output.status,
+        stderr.lines().next().unwrap_or("").trim()
+    ))
+}
+
+/// Run brit-build-ref on `repo`; a non-zero exit is an error.
+fn brit(repo: &Path, args: &[&str]) -> ArtifactResult<String> {
+    let output = brit_raw(repo, args, &[])?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(unrecorded(format!(
-            "brit-build-ref {} failed ({}): {}",
-            args.first().copied().unwrap_or(""),
-            output.status,
-            stderr.lines().next().unwrap_or("").trim()
-        )));
+        return Err(brit_failed(args, &output));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -1520,6 +1535,10 @@ fn record_artifact(
         .filter(|id| !id.is_empty())
         .ok_or_else(|| unrecorded("this repository has no brit signer (agentId is null)"))?
         .to_string();
+    // A build note newer than this writer writes may stand here. Refuse before any payload-store,
+    // custody or flow write when this run cannot confirm it attests the same output; the put
+    // itself stays where it was.
+    attestation::precheck(repo, key, &step, &output, &agent_id)?;
     let device = DeviceKey::load(&device_key::resolve_path()?)
         .map_err(|e| unrecorded(format!("this workspace has no device key: {e}")))?
         .did_key();

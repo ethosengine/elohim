@@ -2550,3 +2550,311 @@ mod inputs;
 
 #[path = "support/artifact_preflight.rs"]
 mod preflight;
+
+// ---------------------------------------------------------------------------
+// A build note newer than this writer writes is never written over
+// ---------------------------------------------------------------------------
+
+/// What a stand-in brit answers for the one step this put attests.
+struct Standing {
+    /// `build get` stdout (a JSON body, or empty).
+    get_stdout: String,
+    /// `build get` stderr (`held:` lines).
+    get_stderr: String,
+    /// `build put` exit status and stderr.
+    put_exit: i32,
+    put_stderr: String,
+}
+
+/// The CIDs a standing note is compared against.
+struct Ids {
+    key_cid: String,
+    output: String,
+    method: String,
+}
+
+/// What one `epr artifact put` against a scripted brit left behind.
+struct PutRun {
+    out: Output,
+    /// Lines the stand-in brit logged for `build put` (`put epoch=<BRIT_BUILD_EPOCH>`).
+    puts: Vec<String>,
+    root: PathBuf,
+    payload: PathBuf,
+    // The temp dirs and device live as long as the run.
+    _keys: TempDir,
+    _scratch: TempDir,
+    _device: Device,
+}
+
+fn put_against(standing: impl FnOnce(&Ids) -> Standing, parent_epoch: Option<&str>) -> PutRun {
+    let keys = TempDir::new().unwrap();
+    let a = Device::new(&keys, "a");
+    let scratch = TempDir::new().unwrap();
+    let (method, mut descriptor) = method_file(scratch.path(), &["crate/src", "README.md"]);
+    let bytes = scratch.path().join("elohim-storage");
+    let mut artifact = artifact_elf(b"Linker: LLD 22.1.2\0");
+    artifact.extend((0..700_000u32).map(|i| (i * 31 % 251) as u8));
+    std::fs::write(&bytes, &artifact).unwrap();
+    recordable_mesh_fixture(a.root(), scratch.path(), &method, &mut descriptor);
+    let repo = a.root().to_str().unwrap().to_string();
+    let method_arg = method.to_str().unwrap().to_string();
+    let command = || {
+        let mut command = a.command();
+        command.envs(descriptor.non_path_inputs.iter());
+        command
+    };
+    let out = command()
+        .args([
+            "artifact",
+            "key",
+            "--method",
+            &method_arg,
+            "--repo",
+            &repo,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let key: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let input = key["input"].as_str().unwrap().to_string();
+    let ids = Ids {
+        key_cid: key["keyCid"].as_str().unwrap().to_string(),
+        output: BlobCid::compute_bytes(&artifact).to_string(),
+        method: descriptor.cid().unwrap().to_string(),
+    };
+    let standing = standing(&ids);
+
+    let dir = scratch.path().join("scripted-brit");
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("puts.log");
+    std::fs::write(dir.join("get.out"), &standing.get_stdout).unwrap();
+    std::fs::write(dir.join("get.err"), &standing.get_stderr).unwrap();
+    std::fs::write(dir.join("put.err"), &standing.put_stderr).unwrap();
+    let stub = dir.join("brit-build-ref");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\ncase \"$*\" in\n  *signer*) echo '{{\"agentId\":\"{AGENT_ID}\"}}' ;;\n  *\"build get\"*) cat '{d}/get.out'; cat '{d}/get.err' >&2 ;;\n  *\"build put\"*) echo \"put epoch=$BRIT_BUILD_EPOCH\" >> '{l}'; cat '{d}/put.err' >&2; exit {code} ;;\nesac\n",
+            d = dir.display(),
+            l = log.display(),
+            code = standing.put_exit
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    wait_for_stub(&stub);
+
+    let mut put = command();
+    put.env("BRIT_BUILD_REF_BIN", &stub)
+        .env_remove("BRIT_BUILD_EPOCH");
+    if let Some(epoch) = parent_epoch {
+        put.env("BRIT_BUILD_EPOCH", epoch);
+    }
+    let out = put
+        .args([
+            "artifact",
+            "put",
+            "--method",
+            &method_arg,
+            "--input",
+            &input,
+            "--bytes",
+            bytes.to_str().unwrap(),
+            "--project",
+            "elohim-storage",
+            "--duration-ms",
+            "1234",
+            "--repo",
+            &repo,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let puts = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    PutRun {
+        out,
+        puts,
+        root: a.root().to_path_buf(),
+        payload: a.payload(),
+        _keys: keys,
+        _scratch: scratch,
+        _device: a,
+    }
+}
+
+/// Nothing was recorded: no Produce, no flow log, no custody blob.
+fn assert_nothing_recorded(run: &PutRun) {
+    assert!(events(&run.root).is_empty(), "a Produce was written");
+    assert!(
+        !run.root.join(".eprfs/status/flows.jsonl").exists(),
+        "the flow log was opened"
+    );
+    let blobs = std::fs::read_dir(&run.payload).map_or(0, |entries| entries.count());
+    assert_eq!(blobs, 0, "the payload store holds {blobs} entries");
+}
+
+fn refused_with(run: &PutRun, needle: &str) {
+    // epr's own refusal exit, not brit's.
+    assert_eq!(run.out.status.code(), Some(3), "{}", text(&run.out));
+    let said = text(&run.out);
+    assert!(said.contains("artifact put refused:"), "{said}");
+    assert!(said.contains(needle), "{needle} in {said}");
+    assert!(said.contains("no record was made"), "{said}");
+    assert_eq!(
+        said.matches("artifact put refused:").count(),
+        1,
+        "one voice"
+    );
+}
+
+fn matching_body(ids: &Ids, epoch: u64) -> String {
+    serde_json::json!({
+        "stepName": "mesh-build:elohim-storage",
+        "inputsHash": ids.key_cid,
+        "agentId": AGENT_ID,
+        "success": true,
+        "outputCid": ids.output,
+        "manifestCid": ids.method,
+        "epoch": epoch,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_put_brit_refuses_as_newer_is_refused_and_records_nothing() {
+    let run = put_against(
+        |_| {
+            Standing {
+            get_stdout: String::new(),
+            get_stderr: String::new(),
+            put_exit: 3,
+            put_stderr: "brit build put: refusing to replace a brit.build@3 note on abc with brit.build@2; the existing note is newer\n".into(),
+        }
+        },
+        None,
+    );
+    refused_with(&run, "holds a brit.build@3 note");
+    assert_eq!(run.puts, ["put epoch=2"], "brit was asked once, at epoch 2");
+    // The note was only found newer at the put, after the store writes: no Produce was appended
+    // (the custody blobs may remain, and the refusal says so).
+    assert!(events(&run.root).is_empty(), "a Produce was written");
+}
+
+#[test]
+fn a_held_newer_note_is_refused_before_any_put_or_store_write() {
+    let run = put_against(
+        |_| Standing {
+            get_stdout: String::new(),
+            get_stderr: format!(
+                "held: {} note epoch 3 is not implemented by this reader\n",
+                "a".repeat(40)
+            ),
+            put_exit: 0,
+            put_stderr: String::new(),
+        },
+        None,
+    );
+    refused_with(&run, "holds a brit.build@3 note");
+    assert!(
+        run.puts.is_empty(),
+        "brit was not asked to put: {:?}",
+        run.puts
+    );
+    assert_nothing_recorded(&run);
+}
+
+#[test]
+fn a_misplaced_newer_note_is_refused_under_a_writer_at_two() {
+    let run = put_against(
+        |_| Standing {
+            get_stdout: String::new(),
+            get_stderr: "misplaced-attestation: aaaa signed commit bbbb\n".into(),
+            put_exit: 0,
+            put_stderr: String::new(),
+        },
+        None,
+    );
+    refused_with(&run, "holds a brit.build@3 note");
+    assert!(run.puts.is_empty());
+    assert_nothing_recorded(&run);
+}
+
+#[test]
+fn a_held_signature_scheme_is_refused_and_records_nothing() {
+    let run = put_against(
+        |_| Standing {
+            get_stdout: String::new(),
+            get_stderr: format!(
+                "held: {} signature scheme 9 is not implemented by this reader\n",
+                "a".repeat(40)
+            ),
+            put_exit: 0,
+            put_stderr: String::new(),
+        },
+        None,
+    );
+    refused_with(&run, "signature scheme 9 this reader cannot check");
+    assert!(run.puts.is_empty());
+    assert_nothing_recorded(&run);
+}
+
+#[test]
+fn a_readable_newer_note_that_differs_in_output_is_refused_and_records_nothing() {
+    let run = put_against(
+        |ids| {
+            let mut body: serde_json::Value = serde_json::from_str(&matching_body(ids, 3)).unwrap();
+            body["outputCid"] =
+                serde_json::json!("bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            Standing {
+                get_stdout: body.to_string(),
+                get_stderr: String::new(),
+                put_exit: 0,
+                put_stderr: String::new(),
+            }
+        },
+        None,
+    );
+    refused_with(&run, "holds a brit.build@3 note");
+    assert!(run.puts.is_empty());
+    assert_nothing_recorded(&run);
+}
+
+#[test]
+fn an_identical_standing_note_of_a_newer_epoch_is_the_idempotent_path() {
+    let run = put_against(
+        |ids| Standing {
+            get_stdout: matching_body(ids, 3),
+            get_stderr: String::new(),
+            put_exit: 3,
+            put_stderr: "must not be reached\n".into(),
+        },
+        None,
+    );
+    assert!(run.out.status.success(), "{}", text(&run.out));
+    assert!(
+        run.puts.is_empty(),
+        "nothing was written over it: {:?}",
+        run.puts
+    );
+}
+
+#[test]
+fn the_put_child_gets_the_writers_epoch_not_the_shells() {
+    let run = put_against(
+        |_| Standing {
+            get_stdout: String::new(),
+            get_stderr: String::new(),
+            put_exit: 0,
+            put_stderr: String::new(),
+        },
+        Some("3"),
+    );
+    assert!(run.out.status.success(), "{}", text(&run.out));
+    assert_eq!(run.puts, ["put epoch=2"]);
+}

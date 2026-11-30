@@ -1,0 +1,12 @@
+{
+  "comment": [
+    "The brit build-note epochs this repository reads and writes, in ONE small file that changes only when these values do.",
+    "epochs: every build-note epoch the readers accept (brit.build@1, @2, @3).",
+    "writer: the epoch the repository's writers write; the switch to brit.build@3 is this one value.",
+    "Read by genesis/orchestrator/scripts/brit-attest.mjs (BUILD_NOTE_EPOCHS, WRITER_BUILD_EPOCH), by ark-cli",
+    "(elohim/ark/cli/src/brit_index.rs) and by epr-cli (elohim/eprfs/epr-cli/src/artifact/attestation.rs), whose tests",
+    "read this file and fail on any drift. Held at 2 while readers land and devices take a brit that reads @3."
+  ],
+  "epochs": [1, 2, 3],
+  "writer": 2
+}
