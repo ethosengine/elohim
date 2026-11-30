@@ -71,6 +71,9 @@ const released = (s, id) => s.links.some(l => l.kind === 'commitment-link' &&
   l.occurrence === id && fulfilled(s, l.commitment));
 // Designer decision: old lives default to the prospective FC-12 selection they already run.
 // Capacity lives explicitly choose current-code: every commitment protects; no fulfilment read.
+// Selection also protects unknown references: retention.rs:81-82 marks a reference absent
+// from both retained entries and flow_refs; :100-104 protects its entire dependency group.
+// unknown-reference-holds exercises this, killed by removing protection with ignore-unknown.
 const selectionModes = new WeakMap();
 export function start(life = {}) {
   const s = { records: [], links: [], receipts: [], spool: {}, clock: 0,
@@ -272,7 +275,7 @@ function capacityAppend(s, e, fault) {
   if (fault !== 'skip-record-limit' && e.bytes - (fault === 'omit-newline' ? 1 : 0) > c.recordBytes)
     refuse('feedback record retention limit; retained evidence preserved', false);
   if (fault !== 'skip-automatic-trigger' &&
-      (bytes(s.records) >= c.activeBytes * c.triggerPercent / 100 || bytes(s.records) + e.bytes > c.activeBytes)) {
+      ((fault !== 'ignore-fitting-trigger' && bytes(s.records) >= c.activeBytes * c.triggerPercent / 100) || bytes(s.records) + e.bytes > c.activeBytes)) {
     reclaim(s, { ...c, target: Math.floor(c.activeBytes * c.resetPercent / 100),
       incoming: fault === 'incoming-unprotected' ? [] : e.refs ?? [],
       reservedBytes: fault === 'skip-incoming-reserve' ? 0 : e.bytes }, fault);
@@ -380,11 +383,11 @@ function reclaim(s, a, fault) {
   const newest = groupTime;
   eligible.sort((a, b) => newest(a) - newest(b) ||
     compare(a.map(e => e.address).sort()[0], b.map(e => e.address).sort()[0]));
-  if (fault === 'newest-first') eligible.reverse();
+  if (['newest-first', 'capacity-order-reversed'].includes(fault)) eligible.reverse();
   const selected = new Set();
   let remaining = bytes(records);
   for (const g of eligible) {
-    if (remaining <= Math.max(0, a.target - (fault === 'ignore-reserve' ? 0 : (a.reservedBytes ?? 0)))) break;
+    if (fault !== 'ignore-reset-target' && remaining <= Math.max(0, a.target - (fault === 'ignore-reserve' ? 0 : (a.reservedBytes ?? 0)))) break;
     for (const e of g) selected.add(e.address);
     remaining -= bytes(g);
   }
@@ -1052,6 +1055,9 @@ test('a bounded read cannot distinguish never-held from reclaimed history', () =
   assert.ok(!Object.hasOwn(read(a), 'everHeld'));
 });
 const capacityFaults = [
+  ['ignore-fitting-trigger', 'near-bound-success-reclaims'],
+  ['ignore-reset-target', 'reset-target-leaves-eligible'],
+  ['capacity-order-reversed', 'reset-target-leaves-eligible'],
   ['skip-record-limit', 'oversized-retry'], ['omit-newline', 'oversized-retry'],
   ['skip-automatic-trigger', 'automatic-reclaim-fits'], ['skip-incoming-reserve', 'automatic-reclaim-fits'],
   ['incoming-unprotected', 'incoming-reference-survives'], ['rollback-refused-reclaim', 'reclaim-then-refuse'],
@@ -1865,8 +1871,8 @@ test('a judge step must state a reading or explain its absence', () => {
 });
 
 test('designer step count', t => {
-  assert.equal(lives.length, 75);
-  assert.equal(lives.flatMap(l => l.steps).length, 326);
+  assert.equal(lives.length, 77);
+  assert.equal(lives.flatMap(l => l.steps).length, 335);
   t.diagnostic(`faults: ${faults.length}`);
   t.diagnostic(`lives: ${lives.length}; steps: ${lives.flatMap(l => l.steps).length}; explicit readingNote without reading: ${lives.flatMap(l => l.steps).filter(s => !('reading' in s) && s.readingNote).length}`);
   for (const { quote } of UNRULED) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');

@@ -3790,6 +3790,22 @@
         "step": 1,
         "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Also requires controlled ageing between attempts. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
       }
+    },
+    {
+      "name": "near-bound-success-reclaims",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
+    },
+    {
+      "name": "reset-target-leaves-eligible",
+      "drivenSteps": 0,
+      "notDriven": {
+        "step": 1,
+        "reason": "Requires per-life small capacity precedent, serialized Entry sizing including policy/CID/newline, persistent policy on reconstructed stores, and checkpoint/rejection/receipt-field assertions. Current fixture allows only age/receipt overrides at 1000000 active and 65536 record bytes."
+      }
     }
   ]
 }
