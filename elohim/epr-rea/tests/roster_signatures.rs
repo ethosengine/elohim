@@ -1,15 +1,14 @@
 //! The tracked participant roster, verified unedited through this crate's read path, frozen on
 //! ed25519-dalek 2.2.0 before the RUSTSEC-2026-0620 upgrade.
 //!
-//! `.eprfs/status/participants/matthew.jsonl` holds six real rows (one genesis, two bindings,
-//! three peer endpoints) signed by three devices. They are read from the tree at test time, never
-//! copied: [`Roster::from_jsonl`] re-derives every CID, and the signatures are checked with the
-//! same verifier epr-cli uses (`device_key::verify`: did:key → Ed25519 key → `proof::verify`,
-//! the raw path's plain verify). The upgrade must leave every answer here unchanged; a tampered
-//! copy of each row must keep failing.
+//! `tests/fixtures/roster-2026-11-30.jsonl` holds the six real rows (one genesis, two bindings,
+//! three peer endpoints, signed by three devices), copied byte for byte from the tracked
+//! `.eprfs/status/participants/matthew.jsonl` on 2026-11-30. [`Roster::from_jsonl`] re-derives
+//! every CID, and the signatures are checked with the same verifier epr-cli uses
+//! (`device_key::verify`: did:key → Ed25519 key → `proof::verify`). The upgrade must leave every
+//! answer here unchanged; a tampered copy of each row must keep failing.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use elohim_epr::proof;
 use elohim_epr::signature::Multikey;
@@ -29,11 +28,12 @@ const ROW_CIDS: [&str; 6] = [
     "bafyreig2ygoxjvpncacay7vaferef6zddu25h2avarp34gdv5al6bqndhy",
 ];
 
+/// The six rows, copied byte for byte from the tracked `.eprfs/status/participants/matthew.jsonl` on
+/// 2026-11-30 (dev f82fcb35c) into this crate's fixtures: real records, frozen. The live roster is
+/// appended at every enrolment, endpoint or binding, and a test that read it would re-key every gate
+/// whose read set reaches this crate (elohim-storage, steward-node among them) on each append.
 fn roster_text() -> String {
-    // gate-reads: .eprfs/status/participants/matthew.jsonl
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.eprfs/status/participants/matthew.jsonl");
-    std::fs::read_to_string(path).expect("the tracked roster is in the tree")
+    include_str!("fixtures/roster-2026-11-30.jsonl").to_string()
 }
 
 /// epr-cli's device-key verifier, rebuilt on this crate's dependency: the did:key's Ed25519 key,
