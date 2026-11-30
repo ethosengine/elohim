@@ -1359,7 +1359,8 @@ field its own comment calls a proposal a second meaning.
 
 Station FC-12 reached dev early on 2026-11-30 with its box unmarked, and stayed unmarked until
 its cure landed later the same day, because faults were found in it after it was handed over.
-None was found by its author.
+None was found by the agent that wrote them. The first two were found in the designing session's
+own lane, by an agent weighing the next station's questions; the rest by the integrator's reader.
 
 An agent weighing the next station's questions noticed that one life's compaction step spoke of a
 record the life does not have. The note and a cite had been copied from another life, and so had
