@@ -52,7 +52,7 @@ use elohim_epr::signature::{Multikey, SignatureCheck, SignatureEnvelope, Signatu
 
 use crate::ceremony::Delivered;
 use crate::delivery::Redemption;
-use crate::hash_shape::agent_public_key;
+use crate::hash_shape::{agent_key_degenerate, agent_public_key};
 use crate::pending::Ask;
 
 /// What a carrier proof says about a claimed signer's statement.
@@ -73,6 +73,10 @@ pub enum ProofCheck {
     /// long, a line break, an empty transport id): refused on its structure
     /// before any signature is checked.
     StatementRefused,
+    /// The claimed signer is an agent key whose ed25519 key cannot be used to
+    /// sign safely (small-order, all-zero, or no canonical curve point):
+    /// refused before the signature is checked. Confers no effect.
+    DegenerateKey,
 }
 
 impl From<SignatureCheck> for ProofCheck {
@@ -206,9 +210,12 @@ pub fn statement_transcript(
 /// 1. a scheme this build does not implement is `Held`, whatever the claimed
 ///    signer or statement;
 /// 2. a statement [`statement`] refuses is `StatementRefused`;
-/// 3. a proof claimed for another signer, or a signer that is not an agent
+/// 3. a signer whose agent key cannot be used to sign safely (small-order,
+///    all-zero, or no canonical curve point) is `DegenerateKey`, before any
+///    signature is checked;
+/// 4. a proof claimed for another signer, or a signer that is not an agent
 ///    key, is `Invalid`;
-/// 4. otherwise the envelope is checked against the key derived from `signer`
+/// 5. otherwise the envelope is checked against the key derived from `signer`
 ///    (never read from the proof): `Verified` or `Invalid`.
 pub fn proof_check(
     proof: &CarrierProof,
@@ -226,6 +233,9 @@ pub fn proof_check(
     let Some(body) = statement(kind, state, transport_id, challenge) else {
         return ProofCheck::StatementRefused;
     };
+    if agent_key_degenerate(signer) {
+        return ProofCheck::DegenerateKey;
+    }
     let Some(key) = agent_public_key(signer).filter(|_| proof.signer == signer) else {
         return ProofCheck::Invalid;
     };
@@ -459,6 +469,35 @@ mod tests {
             &agent,
             CarrierKind::Listed,
             "",
+            "peer-a",
+            ""
+        ));
+    }
+
+    /// RUSTSEC-2026-0620 follow-up: a claimed signer whose key cannot sign
+    /// safely is refused by name before its envelope is checked.
+    #[test]
+    fn a_degenerate_signer_key_is_refused_before_the_envelope() {
+        let (key8, _) = crate::pending::tests::keypair(8);
+        let degenerate = crate::hash_shape::agent_key_of([0u8; 32]);
+        let proof = CarrierProof::sign(
+            &key8,
+            degenerate.clone(),
+            CarrierKind::Code,
+            "s",
+            "peer-a",
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            proof_check(&proof, &degenerate, CarrierKind::Code, "s", "peer-a", ""),
+            ProofCheck::DegenerateKey
+        );
+        assert!(!proof_holds(
+            &proof,
+            &degenerate,
+            CarrierKind::Code,
+            "s",
             "peer-a",
             ""
         ));
