@@ -2082,6 +2082,8 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
     [isPut, { status: 0, stdout: 'bafyrecorded\n', stderr: '' }],
     ...(admit ? [[isAdmitVerdict, admit]] : []),
     [(bin) => bin === 'epr', { status: 0, stdout: '' }],
+    // The direct path's recipe, when a Task falls back to it.
+    [(bin, args) => bin === 'bash' && String(args[0]).endsWith('run-local-gate.sh'), { status: 0, stdout: '', stderr: '' }],
   ]);
   const lines = [];
   // The admit shadow's per-process budget starts fresh for each run, as each gate process does.
@@ -2106,6 +2108,30 @@ test('the Task is asked to run, never to reuse: its reuse request has mode null 
     assert.equal(f.reuseRequests[0].mode, null, `${mode}: ark is not asked to reuse`);
     assert.equal(f.reuseRequests[0].enabled, false, mode);
     assert.equal(f.reuseRequests[0].selfId, null, mode);
+  }
+});
+
+test('a hit ark was not asked for is a broken contract: the gate runs direct, under every GATE_CARRY_ADMIT, and records as a direct run', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const cases = [
+    // on-own with the own green refused by the admit check: the probe that found the bypass.
+    ['on-own', { rows: [greenRow], admit: admitReply(false, 'no-carrier-record') }],
+    // shadow and off: the reuse decision declined (a sibling red), so the Task runs.
+    ['shadow', { sibling: { ...siblingGreen, success: false } }],
+    ['off', { sibling: { ...siblingGreen, success: false } }],
+  ];
+  for (const [mode, options] of cases) {
+    const f = taskSiblingFixture(t, { ...options, arkHit: true, extraEnv: { GATE_CARRY_ADMIT: mode } });
+    assert.equal(f.status(runProject), 0, mode);
+    const text = f.lines.join('');
+    assert.equal(f.taskRuns(), 1, `${mode}: the Task was asked to run`);
+    assert.match(text, /gate-task: ark answered a hit it was not asked for — ran direct\n/, mode);
+    assert.doesNotMatch(text, /reused: derivation hit/, `${mode}: an unasked hit is never a reuse`);
+    assert.doesNotMatch(text, /\breused: green/, mode);
+    assert.equal(f.calls.filter(c => c.bin === 'bash' && String(c.args[0]).endsWith('run-local-gate.sh')).length, 1, `${mode}: the recipe ran direct`);
+    assert.equal(f.calls.filter(c => isPut(c.bin, c.args)).length, 1, `${mode}: the direct run's verdict is recorded`);
+    const cycle = f.calls.find(c => c.bin === 'epr' && c.args.some(a => /^run-kind=/.test(a)));
+    assert.ok(cycle && !cycle.args.some(a => /run-kind=(reused|sibling-reused)/.test(a)), `${mode}: the cycle is not a reuse`);
   }
 });
 

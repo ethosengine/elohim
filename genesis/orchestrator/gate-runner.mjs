@@ -2155,6 +2155,11 @@ export function runProject(project, printOnly, namesOnly, {
         write(`gate-task: ${answer.fallback}, but the named half reported (${suiteResult.verdict}): its result stands, no second attempt\n`);
         answer = { answered: { hit: false } };
       }
+      // ark is never asked to reuse (prepareTask above hands it reuse { mode: null, enabled: false }),
+      // so a hit is a broken contract, not a reuse: it would stand in for a green that decideReuse,
+      // the governance checks and GATE_CARRY_ADMIT never saw. The gate runs direct, as for any other
+      // fallback, and records as a direct run.
+      if (answer.answered?.hit === true) answer = { fallback: 'ark answered a hit it was not asked for' };
       if (answer.fallback) {
         write(`gate-task: ${answer.fallback} — ran direct\n`);
         task = null;
