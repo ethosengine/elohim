@@ -568,7 +568,7 @@ reading. A change to a rule here is made in the lives first.
 | Step | What the device holds for the claim (the unit of section 6) | What moves it on |
 |---|---|---|
 | Open | The covered and kept records of section 6 (compaction takes only the covered ones) | The judge reads `cure-available` |
-| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link for each aggregate, whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |
+| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link for each aggregate (the designer's working position `compaction-release-cardinality`; no command compacts yet, so nothing writes one today), whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |
 | Archival | One protected occurrence: the claim, the cure as the declaration names it (the producer's release by version, or the condition as written), what was dropped and over how long | A late covered record from the unit's own emitter reads `cure-available`, and `retired` again once a session compacts it (life `g-late-own-emitter`). A recurrence reads `reopened`. Under the default of section 16, decision 10, a kept record that arrives reads `open`, or `reopened` when it is itself a recurrence (see below) |
 
 A kept record is part of none of these steps: compaction leaves it as it is. Under the default of section 16, decision 10, a unit that holds one is not compacted, watched or noted while it holds it, so a unit at the first step does not leave it. A unit that was already on watch or archival when a kept record arrived keeps its aggregates and, where it has one, its note. If the record is itself a recurrence the unit reads `reopened` first, and `open` once the claim is cured again (life `reviewer5-N1b-note-then-kept-from-curing-release`). Otherwise it reads `open` from then on, or `superseded`, `review-due` or `unrecorded` when one of those holds (section 6), with no recurrence: the device sends `open` after having sent `cured` or `retired` (lives `a-persons-report-arrives-during-the-watch`, `reviewer4-N1-note-then-kept-counting-against-nothing`). Under the other outcome a kept record changes no step, and stays beside the aggregate and the note.
@@ -712,6 +712,11 @@ the designer has taken a working position (section 16, item 16), with that posit
   `retirement-needs-read-back` still stops there: no life reads back yet.
 - Whether compaction may replace a covered record beside a tied one under the other outcome of
   decision 10 (`linked-neighbor`). Open, by the steward's pick, for as long as item 13 stands.
+- That two entries which differ only in their time are held as two. The store's code makes it so,
+  and a life showed it until 2026-11-30, when the model began to require that a retry which
+  creates and moves nothing hands nothing. For an interpretation the fact is still tested in Rust
+  (`interpretation_requires_evidence_and_time_changes_identity`); for a release link no test and
+  no life shows it now.
 - Decision 10 itself (section 16). The steward ruled on 2026-11-29 that a kept record holds
   its unit (item 13), and the two rows on kept records show that. No life of the store's
   model shows the outcome he turned down.
