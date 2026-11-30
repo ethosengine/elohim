@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  recipeSelectProjects, recipeSelectionRanges,
+  SELECT_BUDGET, recipeSelectBudgetExhausted, recipeSelectProjects, recipeSelectSpawn, recipeSelectionRanges,
+  resetRecipeSelectBudget,
 } from './gate-recipe-select.mjs';
+import { recipeClosureAt } from './gate-recipe-key.mjs';
 
 const project = (name, kind = 'root-just') => ({
   name, dir: name, inputs: { sources: [], buildProcess: [] }, steps: [],
@@ -94,7 +96,7 @@ test('unknown at either closure end selects fail-safe', () => {
   }
 });
 
-test('an exhausted recipe-key budget selects remaining root-just gates fail-safe', () => {
+test('an exhausted selection budget selects remaining root-just gates fail-safe', () => {
   const gate = project('budgeted');
   const lines = [];
   const result = recipeSelectProjects({
@@ -105,7 +107,7 @@ test('an exhausted recipe-key budget selects remaining root-just gates fail-safe
     log: line => lines.push(line),
   });
   assert.deepEqual(result.map(value => value.name), ['budgeted']);
-  assert.match(lines[0], /budgeted \(unknown: the recipe-key budget is spent\)/);
+  assert.match(lines[0], /budgeted \(unknown: the selection budget is spent\)/);
 });
 
 test('several pushed refs union recipe-selected gates', () => {
@@ -200,4 +202,31 @@ test('the line names moved, unknown, reads, and unchanged reasons', () => {
   assert.match(lines[0], /added: .*added \(recipe moved\).*unknown \(unknown: base cannot be read\).*reader \(reads the justfile\)/);
   assert.match(lines[0], /dropped: drop \(recipe unchanged\)/);
   assert.match(lines[0], /kept: keep \(recipe moved\).*source \(recipe unchanged\)|kept: keep \(recipe moved\)/);
+});
+
+test('selection spends its own budget, not the recipe-key shadow\'s, and a refusal is never cached', () => {
+  resetRecipeSelectBudget({ totalMs: 1, callMs: 1 });
+  let calls = 0;
+  const slow = () => { calls += 1; const until = Date.now() + 3; while (Date.now() < until) { /* spend */ } return { status: 0, stdout: '' }; };
+  const run = recipeSelectSpawn(slow);
+  run('git', ['status']);
+  assert.equal(recipeSelectBudgetExhausted(), true);
+  const refused = run('git', ['status']);
+  assert.equal(refused.error?.code, 'EBUDGET');
+  assert.equal(calls, 1);
+  // A refused read through recipe-key's readers leaves nothing cached for the shadow's own runner.
+  const root = '/fixture-budget';
+  const before = recipeClosureAt(root, 'c0ffee', '_gate-x', { run });
+  assert.match(before.why, /no justfile/);
+  let shadowCalls = 0;
+  const shadowRun = (bin, args) => {
+    shadowCalls += 1;
+    if (args[0] === 'rev-parse') return { status: 0, stdout: 'blobsha\n' };
+    return { status: 1, stdout: '' };
+  };
+  recipeClosureAt(root, 'c0ffee', '_gate-x', { run: shadowRun });
+  assert.ok(shadowCalls >= 1, 'the shadow runner reads the repository itself after a refused selection read');
+  resetRecipeSelectBudget();
+  assert.equal(recipeSelectBudgetExhausted(), false);
+  assert.deepEqual(SELECT_BUDGET, { totalMs: 5000, callMs: 2000 });
 });

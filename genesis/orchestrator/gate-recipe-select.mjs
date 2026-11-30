@@ -10,11 +10,46 @@ import {
   SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, suiteReadSet,
 } from './gate-input-audit.mjs';
 import {
-  recipeClosureAt, recipeIntegrationBase, recipeKeyBudgetExhausted, recipeKeyBudgetedSpawn,
-  recipeOtherHolder,
+  recipeClosureAt, recipeIntegrationBase, recipeOtherHolder,
 } from './gate-recipe-key.mjs';
 
 const ZERO = /^0+$/;
+
+// Selection's own subprocess budget, per process, apart from the recipe-key shadow's: selection
+// runs before any gate, and sharing one budget made every later gate's recipe-key line read
+// "budget spent" (and, under add, a spent shared budget would select every root-just gate).
+export const SELECT_BUDGET = Object.freeze({ totalMs: 5000, callMs: 2000 });
+let selectBudget = { ...SELECT_BUDGET, spentMs: 0, exhausted: false };
+
+/** Reset selection's budget (tests). */
+export function resetRecipeSelectBudget({ totalMs = SELECT_BUDGET.totalMs, callMs = SELECT_BUDGET.callMs } = {}) {
+  selectBudget = { totalMs, callMs, spentMs: 0, exhausted: false };
+}
+
+/** Whether selection's own budget is spent. */
+export function recipeSelectBudgetExhausted() {
+  return selectBudget.exhausted;
+}
+
+/** A spawn bounded by what is left of selection's budget, SIGKILL at it, its time counted. */
+export function recipeSelectSpawn(spawn = spawnSync) {
+  return (bin, args, opts = {}) => {
+    const left = selectBudget.totalMs - selectBudget.spentMs;
+    if (left <= 0) {
+      selectBudget.exhausted = true;
+      return { status: null, stdout: '', stderr: '', error: { code: 'EBUDGET' } };
+    }
+    const started = Date.now();
+    try {
+      return spawn(bin, args, {
+        ...opts, timeout: Math.max(1, Math.floor(Math.min(selectBudget.callMs, left))), killSignal: 'SIGKILL',
+      });
+    } finally {
+      selectBudget.spentMs += Date.now() - started;
+      if (selectBudget.spentMs >= selectBudget.totalMs) selectBudget.exhausted = true;
+    }
+  };
+}
 const short = value => String(value || 'unknown').slice(0, 9);
 
 export function recipeSelectMode(env = process.env) {
@@ -96,19 +131,19 @@ const format = (projects, reasons, empty = 'none') => projects.length
 
 /**
  * Apply the recipe-scoped counterfactual to today's selected projects. Closure and holder readers
- * are injectable so tests never need a real repository. Every default subprocess uses the shared
- * recipe-key budget and deadline.
+ * are injectable so tests never need a real repository. Every default subprocess uses
+ * selection's own budget and deadline (SELECT_BUDGET), apart from the recipe-key shadow's.
  */
 export function recipeSelectProjects({
   root, changedFiles, today, registry, env = process.env, spawn = spawnSync,
   log = line => process.stderr.write(`${line}\n`), ranges = null, head = 'HEAD', base = null,
   closureAt = recipeClosureAt, holder = defaultHolder, integrationBase = recipeIntegrationBase,
-  refs = parseRefs, run = null, budgetExhausted = recipeKeyBudgetExhausted,
+  refs = parseRefs, run = null, budgetExhausted = recipeSelectBudgetExhausted,
 }) {
   const mode = recipeSelectMode(env);
   if (mode === 'off' || !changedFiles.includes('justfile')) return today;
 
-  const bounded = run || recipeKeyBudgetedSpawn(spawn);
+  const bounded = run || recipeSelectSpawn(spawn);
   const comparisons = ranges || recipeSelectionRanges({
     root, env, run: bounded, head, base, integrationBase, refs,
   });
@@ -146,13 +181,13 @@ export function recipeSelectProjects({
         break;
       }
       if (budgetExhausted()) {
-        unknown = 'the recipe-key budget is spent';
+        unknown = 'the selection budget is spent';
         break;
       }
       const before = closureAt(root, range.base, project.run.recipe, { env, run: bounded, spawn });
       const after = closureAt(root, range.head, project.run.recipe, { env, run: bounded, spawn });
       if (budgetExhausted()) {
-        unknown = 'the recipe-key budget is spent';
+        unknown = 'the selection budget is spent';
         break;
       }
       if (before?.why || after?.why || !before?.digest || !after?.digest) {

@@ -495,16 +495,6 @@ function budgeted(spawn) {
   };
 }
 
-/** Share this module's one bounded subprocess budget with recipe-scoped selection. */
-export function recipeKeyBudgetedSpawn(spawn = spawnSync) {
-  return budgeted(spawn);
-}
-
-/** Whether the shared recipe-key/selection subprocess budget has been spent. */
-export function recipeKeyBudgetExhausted() {
-  return budget.exhausted;
-}
-
 function justVersionOf(bin, env, run) {
   if (!versions.has(bin)) {
     const r = run(bin, ['--version'], { encoding: 'utf8', env: sanitizedEnv(env) });
@@ -569,8 +559,15 @@ function gitRead(root, args, run) {
 function memoRead(root, args, run) {
   const key = `${resolve(root)}\0${args.join('\0')}`;
   if (reads.has(key)) return reads.get(key);
-  const value = gitRead(root, args, run);
-  if (!budget.exhausted) reads.set(key, value);
+  // A caller's runner may have its own budget (recipe-scoped selection does): a refusal from it is
+  // not a fact about the repository, so it is never remembered for the next reader.
+  let refused = false;
+  const value = gitRead(root, args, (bin, argv, opts) => {
+    const r = run(bin, argv, opts);
+    if (r?.error?.code === 'EBUDGET') refused = true;
+    return r;
+  });
+  if (!budget.exhausted && !refused) reads.set(key, value);
   return value;
 }
 
@@ -586,7 +583,7 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   const text = memoRead(root, ['cat-file', 'blob', blob], runner);
   if (text === null) return { why: `justfile ${blob.slice(0, 9)} unreadable` };
   const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner });
-  if (!budget.exhausted) closures.set(key, result);
+  if (!budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
   return result;
 }
 
