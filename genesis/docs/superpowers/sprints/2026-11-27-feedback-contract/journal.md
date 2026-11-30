@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:60fc347bb619c73c | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:d3dec467d44f117b | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:4598d49df11837ac | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1407,10 +1407,19 @@ the code, and one of them was asked for by the integrator so that each fact is a
 person can read: a store refusal that removed records; the same record refused again and counted
 again; the same record accepted when the store's own rule has made room.
 
-None of it is checked against the real store yet. The generated fixture's capacity is too large
-to drive these lives and the Rust test does not compare what they assert. The station's second
-stage is that test learning to, and until then the model's row for this refusal should be read as
-made from the code and not confirmed by it.
+When that was written none of it was checked against the real store. Later the same day the Rust
+test learned to drive these lives: eight of ten in full, one for six of its steps, one not at
+all, each named. A reader put what that proves exactly: the lives' expectations are the model's
+output, so the drive shows that the model and the code agree, and only the byte sizes worked out
+by hand, the refusal texts and the digests are independent of the model. The harness was written
+without compiling and compiled the first time; whether it could fail was not taken on trust, and
+mutating the fixture showed one hole, a swap of two lives, which was then closed. One limit
+stays: the store's signal file is rewritten only when the signal's state changes, so the test
+cannot show that a refused oversized record leaves capacity unobserved.
+
+The whole crate failed once on the way, on a test in another lane whose fixture writes a script
+and runs it while a sibling thread forks. It passed five times alone and the crate passed on the
+next run; the integrator gave the flake a row and an owner.
 
 Two premises of the designing session were wrong and were corrected by others the same day. It
 had written into two plans, and told the steward, that no brit release ships a declaration. The
