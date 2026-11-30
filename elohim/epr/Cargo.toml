@@ -23,7 +23,12 @@ elohim-address = { path = "../../crates/elohim-address", version = "0.1.0", regi
 fastcdc = "=5.0.0"
 # Multikey Display (base58btc `z…`, the did:key method-specific identifier).
 bs58 = "0.5"
-ed25519-dalek = { version = "2.1", features = ["rand_core", "serde"] }
+ed25519-dalek = { version = "3", features = ["rand_core", "serde"] }
+# Minimum-version floor only; no curve25519-dalek API is used here. RUSTSEC-2026-0620: the
+# AVX-512 backend's scalar multiplication is wrong in 1.1.0..=5.0.0, and 5.0.x selects that
+# path on STABLE rustc (>= 1.89) given an avx512 target feature or target-cpu=native, where
+# 4.x needed nightly. ed25519-dalek 3 accepts any 5.x, so this floor keeps 5.0.x out.
+curve25519-dalek = { version = "5.1", default-features = false }
 rand_core = "0.6"
 serde = { workspace = true, features = ["derive"] }
 serde_bytes = "0.11"
