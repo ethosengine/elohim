@@ -403,10 +403,10 @@ pub(crate) mod tests {
     }
 
     /// `(class, public key, message, signature, libsodium refuses at the
-    /// pre-checks, libsodium's answer)`, hex: the ten classes of the frozen
-    /// edge table (elohim/epr tests/vectors/ed25519_strict.json and the two
+    /// pre-checks, libsodium's answer)`, hex: the eleven classes of the frozen
+    /// edge table (elohim/epr tests/vectors/ed25519_strict.json and the three
     /// vectors constructed in elohim/epr tests/signature_vectors.rs), by value.
-    const EDGE_TABLE: [(&str, &str, &str, &str, bool, bool); 10] = [
+    const EDGE_TABLE: [(&str, &str, &str, &str, bool, bool); 11] = [
         (
             "valid-torsion-free",
             "6a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a086",
@@ -484,6 +484,17 @@ pub(crate) mod tests {
             "0000000000000000000000000000000000000000000000000000000000000000",
             "000f656c6f68696d3a746573743a76303a000000000022ed01000000000000000000000000000000000000000000000000000000000000000061626306",
             "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            true,
+            false,
+        ),
+        // A = y = p + 3 (non-canonical, on the curve, not of small order):
+        // libsodium refuses it at ge25519_is_canonical; seed [7; 32]'s
+        // signature over the transcript, so no path verifies it.
+        (
+            "non-canonical-a-y3",
+            "f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "000f656c6f68696d3a746573743a76303a000000000022ed01f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f61626307",
+            "7ca8c1213de712069e2e6f50c553f579dca40f6cdd88bcae16f71183f11d85885ac187329e8091fbd1e5738c8a8df6258e3a70c22d28c2824ec0d157df81e10e",
             true,
             false,
         ),
