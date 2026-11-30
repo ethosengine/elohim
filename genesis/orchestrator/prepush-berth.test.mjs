@@ -352,12 +352,17 @@ test("a_hand_held_lease_refused_because_another_device_holds_it_is_refused_as_be
   assert.match(r.out, /\[pre-push\] REFUSED: this push needs dev-integration \(reason above\)\. Your gates are recorded; push again when it is free\./);
   assert.equal(r.calls.some((l) => argv(l).startsWith("release ")), false);
 });
+// The override wait polls every BERTH_OVERRIDE_POLL_S (the hook's default is 10 s, which alone made
+// these two tests take ~11 s of their 12 s bound: backlog row 151). With a 1 s poll and the override
+// effective 0.5 s after the first claim, the first poll that reads it comes 1-2 s in (the hook counts
+// whole seconds); the wait itself is still entered, its line printed, and a second claim made.
 test("prepush_waits_for_the_override_then_lands", async (t) => {
   const fx = fixture(t),
     r = runBlock(fx, {
       env: {
         BERTH_MODES: '{"dev-integration":"W"}',
-        STUB_OVERRIDE_IN_MS: "1500",
+        STUB_OVERRIDE_IN_MS: "500",
+        BERTH_OVERRIDE_POLL_S: "1",
       },
     });
   assert.equal(r.status, 0, r.out);
@@ -399,13 +404,16 @@ test("a_confirming_claim_renewed_with_a_late_fold_proceeds_as_the_renew_path_doe
   assert.match(r.out, /Phase L: the claim is effective and its confirming renew was written; proceeding/);
   assert.match(r.out, /renewed here, but the renew record did not reach/);
 });
+// A wait that never becomes effective ends at the hook's deadline: BERTH_PREPUSH_OVERRIDE_MAX_S plus
+// a fixed 2 * (confirm_wait_s + 1) + 2 s (the fixture's confirm_wait_s is 0), so 1 s is a 5 s run, of
+// which 4 s is the hook's own constant (backlog row 151).
 test("override_polls_are_read_only_while_unconfirmed_or_unreadable", (t) => {
   for (const mode of ["Q", "X"]) {
     const r = runBlock(fixture(t), {
       env: {
         BERTH_MODES: `{"dev-integration":"${mode}"}`,
         BERTH_OVERRIDE_POLL_S: "1",
-        BERTH_PREPUSH_OVERRIDE_MAX_S: "2",
+        BERTH_PREPUSH_OVERRIDE_MAX_S: "1",
       },
     });
     assert.equal(r.status, 1, `${mode}: ${r.out}`);
@@ -434,7 +442,7 @@ test("the_override_wait_is_bounded", async (t) => {
         BERTH_MODES: '{"dev-integration":"W"}',
         STUB_OVERRIDE_IN_MS: "60000",
         BERTH_OVERRIDE_POLL_S: "1",
-        BERTH_PREPUSH_OVERRIDE_MAX_S: "2",
+        BERTH_PREPUSH_OVERRIDE_MAX_S: "1",
       },
     });
   assert.equal(r.status, 1, r.out);
@@ -447,7 +455,8 @@ test("the_daemon_down_line_is_printed_during_the_override_wait", (t) => {
   const r = runBlock(fixture(t), {
     env: {
       BERTH_MODES: '{"dev-integration":"D"}',
-      STUB_OVERRIDE_IN_MS: "1200",
+      STUB_OVERRIDE_IN_MS: "500",
+      BERTH_OVERRIDE_POLL_S: "1",
     },
   });
   assert.equal(r.status, 0, r.out);
