@@ -102,34 +102,127 @@ export function heldNotes(stderr) {
 }
 
 /**
+ * The build-note epochs this repository's readers accept: the ONE list. Every reader of a build
+ * note decides through noteEpoch below, and note-epoch-contract.test.mjs fails when a file that
+ * reads build notes keeps an epoch list or comparison of its own. brit 0.3.16 writes epoch 3
+ * (brit.build@3: the @2 envelope, its signed body carrying the full commit id); validate, deploy
+ * and covenant notes stay at epoch 2 and are not read here.
+ */
+export const BUILD_NOTE_EPOCHS = Object.freeze([1, 2, 3]);
+
+/**
+ * The signed full commit id of an epoch-3 build note: the one key @3 adds. brit 0.3.16 prints it as
+ * `commit` in the `build get` view and in each `build find` row's `attestation` (the raw note keeps
+ * it inside `body`), beside the row's own outer `commit`, the commit the note is attached to; the
+ * two are equal on every row brit returns (captured from the 0.3.16 binary by the brit lane).
+ */
+export const SIGNED_COMMIT_FIELD = 'commit';
+
+const envelopeBytes = v => Array.isArray(v) && v.length > 0 && v.every(b => Number.isInteger(b) && b >= 0 && b <= 255);
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
  * How a note's `epoch` key reads (readers decide on that key alone):
- *   { epoch: 1 }                         absent or 1: the frozen shape (`agentId` + hex `signature`);
- *   { epoch: 2, scheme, key, sig }       the envelope shape (body fields + epoch/scheme/key/sig, no `signature`);
- *   { held: reason }                     any other epoch, or an envelope shape missing what it carries.
+ *   { epoch: 1 }                                  absent or 1: the frozen shape (`agentId` + hex `signature`);
+ *   { epoch: 2, scheme, key, sig }                the envelope shape (body fields + epoch/scheme/key/sig, no `signature`);
+ *   { epoch: 3, scheme, key, sig, commit }        the envelope shape whose signed body names the full commit id;
+ *   { held: reason }                              any epoch outside BUILD_NOTE_EPOCHS, or an envelope missing what it carries.
  * A held note is reported and never admitted as a row.
  */
 export function noteEpoch(note) {
   if (!note || typeof note !== 'object' || !('epoch' in note)) return { epoch: 1 };
   const e = note.epoch;
+  if (!BUILD_NOTE_EPOCHS.includes(e)) return { held: `note epoch ${JSON.stringify(e)} is not implemented by this reader` };
   if (e === 1) return { epoch: 1 };
-  if (e === 2) {
-    const bytes = v => Array.isArray(v) && v.length > 0 && v.every(b => Number.isInteger(b) && b >= 0 && b <= 255);
-    if (Number.isInteger(note.scheme) && bytes(note.key) && bytes(note.sig)) {
-      return { epoch: 2, scheme: note.scheme, key: note.key, sig: note.sig };
-    }
-    return { held: 'epoch 2 row lacks scheme, key or sig' };
+  if (!Number.isInteger(note.scheme) || !envelopeBytes(note.key) || !envelopeBytes(note.sig)) {
+    return { held: `epoch ${e} row lacks scheme, key or sig` };
   }
-  return { held: `note epoch ${JSON.stringify(e)} is not implemented by this reader` };
+  const envelope = { epoch: e, scheme: note.scheme, key: note.key, sig: note.sig };
+  if (e === 2) return envelope;
+  const commit = note[SIGNED_COMMIT_FIELD];
+  if (typeof commit !== 'string' || !FULL_COMMIT.test(commit)) {
+    return { held: `epoch ${e} row lacks its signed full commit id (${SIGNED_COMMIT_FIELD})` };
+  }
+  return { ...envelope, commit };
 }
 
-/** The signature a row carries as one string: epoch 1 its hex `signature`, epoch 2 `brit@2/<scheme>/<hex key>/<hex sig>`. */
+/**
+ * The `misplaced-attestation: <attached> signed commit <signed>` lines of a brit 0.3.16 read's
+ * stderr: an epoch-3 note that verifies but sits on another commit than the one it was signed for
+ * (copied onto it). brit omits it from `build find` and prints no node from `build get`.
+ */
+export function misplacedNotes(stderr) {
+  return String(stderr || '').split('\n').flatMap(line => {
+    const m = /^misplaced-attestation: (\S+) signed commit (\S+)$/.exec(line);
+    return m ? [{ commit: m[1], signed: m[2] }] : [];
+  });
+}
+
+/**
+ * The signed commit an epoch-3 note names when it is not `attachedTo` (the note was moved), else
+ * null. brit 0.3.16 never returns such a note as a row; this is the reader's own check on what it
+ * is handed. A misplaced note is a MISS for reuse, reported loudly and counted in the grade line's
+ * "read and not counted"; it never vetoes the step (ruled 2026-11-30: the note is not ours, and a
+ * veto would let anyone who can write a note ref block a device's reuse). `attachedTo` that is not
+ * a full commit id (`HEAD`, a short sha) is not compared: brit's own read already did.
+ */
+export function signedFor(note, attachedTo) {
+  const read = noteEpoch(note);
+  if (read.commit === undefined || typeof attachedTo !== 'string' || !FULL_COMMIT.test(attachedTo)) return null;
+  return read.commit === attachedTo ? null : read.commit;
+}
+
+/** The one line a misplaced note is reported with, by every reader that meets one. */
+export function misplacedLine(ref, note) {
+  return `misplaced note on ${ref} at ${note.commit}: signed for commit ${note.signed}; read and not counted (a moved note does not veto)`;
+}
+
+/** The signature a row carries as one string: epoch 1 its hex `signature`, an envelope `brit@<epoch>/<scheme>/<hex key>/<hex sig>`. */
 export function noteSignature(note) {
   const read = noteEpoch(note);
-  if (read.epoch === 2) {
+  if (read.epoch >= 2) {
     const hex = bytes => bytes.map(b => b.toString(16).padStart(2, '0')).join('');
-    return `brit@2/${read.scheme}/${hex(read.key)}/${hex(read.sig)}`;
+    return `brit@${read.epoch}/${read.scheme}/${hex(read.key)}/${hex(read.sig)}`;
   }
   return read.held ? null : (note?.signature ?? '');
+}
+
+/**
+ * The build-note epoch this repository's writers write, and the environment that holds them to
+ * it: pool-policy.json `brit_build_epoch` (2 during the brit.build@3 rollout, so readers land and
+ * every device runs a brit that reads @3 before anything writes it), exported as BRIT_BUILD_EPOCH
+ * to every `build put` a repository writer spawns. An older brit ignores the variable and writes
+ * @2. The later switch is that one key. A missing or unknown value holds at 2.
+ */
+export const BUILD_EPOCH_ENV = 'BRIT_BUILD_EPOCH';
+const HELD_WRITER_EPOCH = 2;
+export function writerEpoch(root) {
+  try {
+    const declared = JSON.parse(readFileSync(join(root, 'genesis/agentic/pool-policy.json'), 'utf8')).brit_build_epoch;
+    return Number.isInteger(declared) && BUILD_NOTE_EPOCHS.includes(declared) && declared >= 2 ? declared : HELD_WRITER_EPOCH;
+  } catch {
+    return HELD_WRITER_EPOCH;
+  }
+}
+export function britWriterEnv(root, env = process.env) {
+  return { ...env, [BUILD_EPOCH_ENV]: String(writerEpoch(root)) };
+}
+
+/**
+ * Why writing at `epoch` over the note `existing` (a readBuildNote result) would replace a newer
+ * note, or null: a note this reader cannot read (held: by definition newer or foreign), or a
+ * verified note at an epoch above the writer's. Under an older brit this is the only guard; brit
+ * 0.3.16's put refuses the same itself (expectedRefusal kind `newer note`).
+ */
+export function newerNoteThan(existing, epoch) {
+  if (existing?.state === 'held') return `a note this reader does not implement (${existing.reason})`;
+  // Only an epoch-3 note names the commit it was signed for, so a misplaced note is @3.
+  if (existing?.state === 'misplaced') {
+    return 3 > epoch ? `a misplaced brit.build@3 note (signed for ${existing.signed}), newer than this writer's brit.build@${epoch}` : null;
+  }
+  if (existing?.state !== 'verified') return null;
+  const at = noteEpoch(existing.node).epoch;
+  return Number.isInteger(at) && at > epoch ? `a brit.build@${at} note, newer than this writer's brit.build@${epoch}` : null;
 }
 
 /**
@@ -141,6 +234,10 @@ export function expectedRefusal(stderr) {
     const line = raw.replace(/^Error: /, '').trim();
     if (line.startsWith('REFUSED concurrent update:')) return { kind: 'concurrent update', line };
     if (line.startsWith('refusing to write ')) return { kind: 'would not verify', line };
+    // brit 0.3.16: a put never replaces a note of a newer epoch than it writes.
+    if (/^brit build put: refusing to replace a brit\.build@\d+ note on \S+ with brit\.build@\d+; the existing note is newer/.test(line)) {
+      return { kind: 'newer note', line };
+    }
   }
   return null;
 }
@@ -152,6 +249,10 @@ const lastLine = text => String(text || '').trim().split('\n').filter(Boolean).p
  *   { state: 'verified', node }                    stdout held the signed node (verified by brit);
  *   { state: 'absent' }                            no note, miss line only;
  *   { state: 'unverifiable', commit, reason }      a note is stored but failed verification;
+ *   { state: 'misplaced', commit, signed }         an epoch-3 note that verifies but was signed for
+ *                                                  commit `signed`, not this one (brit's
+ *                                                  `misplaced-attestation:` line, or the reader's
+ *                                                  own check of a node); never read as a row;
  *   { state: 'held', commit?, reason }             a note is stored in an epoch this reader does not
  *                                                  implement; reported, never read as a row;
  *   { state: 'unreadable', reason, code? }         git could not read the ref, or the output was
@@ -186,6 +287,8 @@ export function readBuildNote(step, commit, { buildRefBin, root, spawn = spawnSy
     try {
       const node = JSON.parse(text);
       if (node && typeof node === 'object' && noteEpoch(node).held) return { state: 'held', reason: noteEpoch(node).held };
+      const signed = node && typeof node === 'object' ? signedFor(node, commit) : null;
+      if (signed) return { state: 'misplaced', commit, signed };
       return node && typeof node === 'object' ? { state: 'verified', node } : { state: 'unreadable', reason: 'build get: not an object' };
     } catch {
       return { state: 'unreadable', reason: 'build get: not JSON' };
@@ -193,6 +296,8 @@ export function readBuildNote(step, commit, { buildRefBin, root, spawn = spawnSy
   }
   const [held] = heldNotes(r.stderr);
   if (held) return { state: 'held', ...held };
+  const [misplaced] = misplacedNotes(r.stderr);
+  if (misplaced) return { state: 'misplaced', ...misplaced };
   const [note] = unverifiableNotes(r.stderr);
   return note ? { state: 'unverifiable', ...note } : { state: 'absent' };
 }
@@ -372,7 +477,8 @@ export async function main(argv, { env = process.env } = {}) {
       try {
         // The selected path consumes this override. Passing it to bin-launch again
         // asks the launcher to execute itself and is correctly refused as launcher-alias.
-        const childEnv = { ...env };
+        // The put writes at the repository's held build-note epoch (britWriterEnv).
+        const childEnv = britWriterEnv(repo, env);
         delete childEnv.BRIT_BUILD_REF_BIN;
         const options = { cwd: repo, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' };
         // Read before write: what does the commit's note already say, verified by brit?
@@ -385,12 +491,16 @@ export async function main(argv, { env = process.env } = {}) {
           defer(`${ref} on ${short} could not be read (${existing.reason}); ${p.step} not written`);
           continue;
         }
-        if (existing.state === 'held') {
-          // A note in a newer epoch is not ours to overwrite blind.
-          defer(`${ref} on ${short} holds a note this reader does not implement (${existing.reason}); ${p.step} not written`);
+        // A note in a newer epoch than this writer writes is not ours to overwrite: one this reader
+        // does not implement, or a verified one above the held writer epoch.
+        const newer = newerNoteThan(existing, writerEpoch(repo));
+        if (newer) {
+          defer(`${ref} on ${short} holds ${newer}; ${p.step} not written`);
           continue;
         }
-        if (existing.state === 'unverifiable') {
+        if (existing.state === 'misplaced') {
+          warn(`${ref} on ${short}: ${misplacedLine(ref, existing)}; replacing it`);
+        } else if (existing.state === 'unverifiable') {
           warn(`${ref} on ${existing.commit} is unverifiable (${existing.reason}); replacing it`);
         } else if (existing.state === 'verified') {
           if (existing.node.inputsHash === inputs && existing.node.success === success) {

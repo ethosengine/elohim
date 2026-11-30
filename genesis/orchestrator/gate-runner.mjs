@@ -1993,15 +1993,17 @@ export function runProject(project, printOnly, namesOnly, {
       // its record and never from this process's own word. A reuse already read them fresh.
       let localRows = evidence.rows || [];
       let localUnverifiable = evidence.unverifiable || [];
+      let localMisplaced = evidence.misplaced || [];
       if (outcome === 'ran' && evidence.buildRefBin) {
         const fresh = findEvidence(project, evidence.key, { buildRefBin: evidence.buildRefBin, root, spawn: bounded, warn: () => {} });
         check();
         if (fresh.error) unread.push(`this closure's rows after the run (${fresh.error})`);
-        else { localRows = fresh.rows; localUnverifiable = fresh.unverifiable; }
+        else { localRows = fresh.rows; localUnverifiable = fresh.unverifiable; localMisplaced = fresh.misplaced || []; }
       }
       const grade = gradeOf({
         range, isGovernance: isSiblingGovernancePath, project: project.name, key: evidence.key,
-        selfId: gradeSelf, local: localRows, unverifiable: localUnverifiable,
+        // A misplaced note (an @3 note signed for another commit) is read and not counted.
+        selfId: gradeSelf, local: localRows, unverifiable: localUnverifiable, misplaced: localMisplaced,
         siblings: siblingRead.candidates || [], enrichments: enriched.rows, carriers, unread,
       });
       write(`${gradeLine(project.name, grade, today)}\n`);

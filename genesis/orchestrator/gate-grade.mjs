@@ -135,11 +135,12 @@ const closureOf = record => (typeof record === 'string' && record.length > 0 ? r
 /**
  * Tally the records for one project and closure. Every input names the reader it came through:
  * `local` (brit-verified rows of this step), `unverifiable` (notes brit would not vouch for),
+ * `misplaced` (epoch-3 notes that verify but were signed for another commit: read, never counted),
  * `siblings` (rows of `epr peer verdicts`), `enrichments` (flow-log rows of
  * `attestation-enrichment@1`) and `carriers` (harvested CI notes). Pure: it reads nothing.
  */
 export function countExecutions({
-  project, key, selfId = null, local = [], unverifiable = [], siblings = [], enrichments = [], carriers = [],
+  project, key, selfId = null, local = [], unverifiable = [], misplaced = [], siblings = [], enrichments = [], carriers = [],
   unread = [],
 }) {
   const devices = new Map(); // device id -> { who, green, red, own }
@@ -174,6 +175,9 @@ export function countExecutions({
   }
   for (const note of unverifiable) {
     ignored.push(`an unverifiable note at ${String(note?.commit || '').slice(0, 9) || 'an unknown commit'} (${String(note?.reason || 'brit could not verify it').split('\n')[0]})`);
+  }
+  for (const note of misplaced) {
+    ignored.push(`a misplaced note at ${String(note?.commit || '').slice(0, 9) || 'an unknown commit'} (signed for ${String(note?.signed || 'another commit').slice(0, 9)})`);
   }
   for (const row of siblings) {
     if (row?.source !== 'sibling') { ignored.push('a verdict that did not come through the sibling reader'); continue; }

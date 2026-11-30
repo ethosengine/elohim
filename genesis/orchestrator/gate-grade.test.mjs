@@ -136,6 +136,16 @@ test('an unverifiable signer is listed and not counted', () => {
   assert.equal(noKey.own, 'none', 'with no workspace key read, a local row is nobody\'s');
 });
 
+test('a misplaced note (an @3 note signed for another commit) is read and not counted, and is not a possible red', () => {
+  const { grade, line } = lineOf({
+    local: [local(true)],
+    misplaced: [{ commit: 'e'.repeat(40), signed: 'f'.repeat(40) }],
+  });
+  assert.equal(grade.tally.own, 'green');
+  assert.match(line, /not counted: .*a misplaced note at eeeeeeeee \(signed for fffffffff\)/);
+  assert.doesNotMatch(grade.would.why || '', /unverifiable/, 'a moved note is not read as a possible red');
+});
+
 test('an unsigned enrichment is read, listed and not counted; its red is shown', () => {
   const slots = (outcome, extra = []) => JSON.stringify({ cid: 'bafy', record: { kind: 'event', classifiedAs: [
     'run:observation', '.', 'reason:re-executed', 'measure:attestation-enrichment@1', 'value:1',

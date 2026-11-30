@@ -12,9 +12,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, readFileSync,
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
-import { noteEpoch, noteSignature } from './scripts/brit-attest.mjs';
+import { fileURLToPath } from 'node:url';
+import {
+  BUILD_EPOCH_ENV, BUILD_NOTE_EPOCHS, SIGNED_COMMIT_FIELD, britWriterEnv, newerNoteThan, noteEpoch, noteSignature, readBuildNote,
+  writerEpoch,
+} from './scripts/brit-attest.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 import { COST_FIELDS, recordCycle } from './gate-cycle.mjs';
 import { architectureLedgerPath } from './gate-runner.mjs';
@@ -489,20 +493,173 @@ test('an epoch-2 row is admitted, with sig/key/scheme carried and no signature',
 
 test('an unknown epoch is held: reported once, never a row, never a veto-by-unverifiable', () => {
   const warnings = [];
-  const future = epochRow('b'.repeat(40), 3);
+  const future = epochRow('b'.repeat(40), 4);
   const stderr = `held: ${'c'.repeat(40)} note epoch 9 is not implemented by this reader\n`;
   const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(greenRow)},${JSON.stringify(future)}]\n`, stderr }]]);
   const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: l => warnings.push(l) });
   assert.deepEqual(found.rows, [greenRow], 'a held epoch is never a row');
   assert.deepEqual(found.held, [
     { commit: 'c'.repeat(40), reason: 'note epoch 9 is not implemented by this reader' },
-    { commit: 'b'.repeat(40), reason: 'note epoch 3 is not implemented by this reader' },
+    { commit: 'b'.repeat(40), reason: 'note epoch 4 is not implemented by this reader' },
   ]);
   assert.deepEqual(found.unverifiable, []);
   assert.equal(warnings.length, 2);
   assert.match(warnings[0], /held note on refs\/notes\/brit\/build\/gate%3Aelohim-storage at c+: note epoch 9/);
   assert.deepEqual(noteEpoch({ epoch: 'x' }), { held: 'note epoch "x" is not implemented by this reader' });
   assert.deepEqual(noteEpoch({ epoch: 2 }), { held: 'epoch 2 row lacks scheme, key or sig' });
+});
+
+// brit.build@3 (brit 0.3.16): the @2 envelope whose signed body carries the full commit id, named
+// SIGNED_COMMIT_FIELD (one constant, confirmed from the brit lane's row JSON).
+const at3Row = (commit, signed = commit) => ({
+  commit, attestation: { ...epochRow(commit, 3).attestation, [SIGNED_COMMIT_FIELD]: signed },
+});
+
+test('the accepted build-note epochs are one list: 1, 2 and 3', () => {
+  assert.deepEqual(BUILD_NOTE_EPOCHS, [1, 2, 3]);
+  assert.ok(Object.isFrozen(BUILD_NOTE_EPOCHS));
+});
+
+test('an epoch-3 row is admitted with its signed commit, and reads as a brit@3 signature', () => {
+  const sha = 'd'.repeat(40);
+  const row = at3Row(sha);
+  const warnings = [];
+  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(row)}]\n`, stderr: '' }]]);
+  const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: l => warnings.push(l) });
+  assert.deepEqual(found.rows, [JSON.parse(JSON.stringify(row))]);
+  assert.deepEqual(found.held, []);
+  assert.deepEqual(found.unverifiable, []);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(noteEpoch(row.attestation), { epoch: 3, scheme: 0, key: [237, 1, 109], sig: [146, 50, 191], commit: sha });
+  assert.equal(noteSignature(row.attestation), 'brit@3/0/ed016d/9232bf');
+  // A sha-256 repository's 64-hex commit id is a full id too.
+  assert.equal(noteEpoch(at3Row('e'.repeat(64)).attestation).epoch, 3);
+});
+
+test('an epoch-3 row without its signed commit, scheme, key or sig is held, never a row', () => {
+  const sha = 'd'.repeat(40);
+  const { [SIGNED_COMMIT_FIELD]: _drop, ...noCommit } = at3Row(sha).attestation;
+  assert.deepEqual(noteEpoch(noCommit), { held: `epoch 3 row lacks its signed full commit id (${SIGNED_COMMIT_FIELD})` });
+  assert.deepEqual(noteEpoch({ ...noCommit, [SIGNED_COMMIT_FIELD]: 'abc' }), { held: `epoch 3 row lacks its signed full commit id (${SIGNED_COMMIT_FIELD})` });
+  assert.deepEqual(noteEpoch({ ...at3Row(sha).attestation, sig: [] }), { held: 'epoch 3 row lacks scheme, key or sig' });
+  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify({ commit: sha, attestation: noCommit })}]\n`, stderr: '' }]]);
+  const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: () => {} });
+  assert.deepEqual(found.rows, []);
+  assert.equal(found.held.length, 1);
+});
+
+test('a misplaced epoch-3 note (brit\'s misplaced-attestation line, or a row signed for another commit) is a miss, named once, and never a veto', () => {
+  const on = 'd'.repeat(40);
+  const signedFor = 'f'.repeat(40);
+  const copied = '1'.repeat(40);
+  const warnings = [];
+  // brit 0.3.16 omits the copy from the rows and names it on stderr; a row the reader is handed
+  // whose signed commit is not its own is treated the same.
+  const stderr = `misplaced-attestation: ${copied} signed commit ${on}\n`;
+  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(at3Row(on, signedFor))},${JSON.stringify(greenRow)}]\n`, stderr }]]);
+  const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: l => warnings.push(l) });
+  assert.deepEqual(found.rows, [greenRow]);
+  assert.deepEqual(found.unverifiable, [], 'a moved note is not unverifiable');
+  assert.deepEqual(found.misplaced, [{ commit: copied, signed: on }, { commit: on, signed: signedFor }]);
+  assert.deepEqual(warnings, [
+    `[gate] elohim-storage evidence: misplaced note on ${BUILD_REF} at ${copied}: signed for commit ${on}; read and not counted (a moved note does not veto)\n`,
+    `[gate] elohim-storage evidence: misplaced note on ${BUILD_REF} at ${on}: signed for commit ${signedFor}; read and not counted (a moved note does not veto)\n`,
+  ]);
+  // reusableHit: the own green still stands; nothing vetoes the step.
+  const decision = reusableHit({ ...found, key: 'k', dirty: false, project: project.name }, { ...reuseContext, selectorCheck: () => ({ ok: true }) });
+  assert.equal(decision.reuse, true);
+});
+
+test('readBuildNote reads an epoch-3 note as verified, and a misplaced one as misplaced', () => {
+  const sha = 'd'.repeat(40);
+  const node = at3Row(sha).attestation;
+  const get = reply => fakeSpawn([[isGet, reply]]).spawn;
+  assert.equal(readBuildNote('gate:x', sha, { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn: get({ status: 0, stdout: JSON.stringify(node), stderr: '' }) }).state, 'verified');
+  const other = readBuildNote('gate:x', 'f'.repeat(40), { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn: get({ status: 0, stdout: JSON.stringify(node), stderr: '' }) });
+  assert.deepEqual(other, { state: 'misplaced', commit: 'f'.repeat(40), signed: sha });
+  // HEAD (or a short sha) is not compared: brit's own verified read already did.
+  assert.equal(readBuildNote('gate:x', 'HEAD', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn: get({ status: 0, stdout: JSON.stringify(node), stderr: '' }) }).state, 'verified');
+  // brit 0.3.16's own answer for a moved note: no node, EXIT 0, the miss line and the new word.
+  const moved = `no build ref found for step=gate:x commit=${'1'.repeat(40)}\nmisplaced-attestation: ${'1'.repeat(40)} signed commit ${sha}\n`;
+  assert.deepEqual(readBuildNote('gate:x', '1'.repeat(40), { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn: get({ status: 0, stdout: '', stderr: moved }) }),
+    { state: 'misplaced', commit: '1'.repeat(40), signed: sha });
+  // An older brit (0.3.1 to 0.3.15) prints `held:` for @3: held, a miss, never unverifiable.
+  assert.deepEqual(readBuildNote('gate:x', sha, { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn: get({ status: 0, stdout: '', stderr: `held: ${sha} note epoch 3 is not implemented by this reader\n` }) }),
+    { state: 'held', commit: sha, reason: 'note epoch 3 is not implemented by this reader' });
+});
+
+test('the writer epoch is pool-policy brit_build_epoch, held at 2 when absent or unknown, and exported as BRIT_BUILD_EPOCH', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'writer-epoch-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'genesis/agentic'), { recursive: true });
+  const policy = value => writeFileSync(join(dir, 'genesis/agentic/pool-policy.json'), JSON.stringify(value === undefined ? {} : { brit_build_epoch: value }));
+  assert.equal(writerEpoch(join(dir, 'missing')), 2, 'no policy file holds at 2');
+  for (const [value, expected] of [[undefined, 2], [3, 3], [2, 2], [1, 2], [9, 2], ['3', 2]]) {
+    policy(value);
+    assert.equal(writerEpoch(dir), expected, JSON.stringify(value));
+  }
+  policy(3);
+  assert.deepEqual(britWriterEnv(dir, { PATH: '/bin' }), { PATH: '/bin', [BUILD_EPOCH_ENV]: '3' });
+  assert.equal(BUILD_EPOCH_ENV, 'BRIT_BUILD_EPOCH');
+  // This repository holds its writers at 2 during the brit.build@3 rollout: the one key.
+  const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  assert.equal(JSON.parse(readFileSync(join(ROOT, 'genesis/agentic/pool-policy.json'), 'utf8')).brit_build_epoch, 2);
+});
+
+test('recordEvidence never writes over a newer note: held, or a verified note above the writer epoch', t => {
+  const sha = 'd'.repeat(40);
+  const put = [isPut, { status: 0, stdout: 'bafyrecorded\n', stderr: '' }];
+  const record = (getReply, extra = {}) => {
+    const fake = fakeSpawn([[isGet, getReply], [isRevParse, { status: 0, stdout: `${sha}\n`, stderr: '' }], put]);
+    const r = recordEvidence(project, 'closure-2', { success: true, seconds: 1, commit: sha, buildRefBin: '/x/brit-build-ref', root: '/repo', dirty: false, spawn: fake.spawn, warn: () => {}, ...extra });
+    return { r, puts: fake.calls.filter(c => isPut(c.bin, c.args)) };
+  };
+  // Under an older brit: the @3 note is `held:`; it is not written over (it was, with "writing anyway").
+  let { r, puts } = record({ status: 0, stdout: '', stderr: `held: ${sha} note epoch 3 is not implemented by this reader\n` });
+  assert.equal(puts.length, 0);
+  assert.equal(r.status, 1);
+  assert.equal(r.refused, 'newer note');
+  assert.equal(r.stderr, `${BUILD_REF} at ${sha} holds a note this reader does not implement (note epoch 3 is not implemented by this reader); this run's green verdict is unrecorded, not written over it`);
+  // Under brit 0.3.16 with the writer held at 2 (no policy under /repo): a verified @3 note stands.
+  ({ r, puts } = record({ status: 0, stdout: JSON.stringify({ ...at3Row(sha).attestation, inputsHash: 'closure-1' }), stderr: '' }, { success: false }));
+  assert.equal(puts.length, 0);
+  assert.equal(r.stderr, `${BUILD_REF} at ${sha} holds a brit.build@3 note, newer than this writer's brit.build@2; this run's red verdict is unrecorded, not written over it`);
+  // An @2 note is replaced as before, and the put carries the held writer epoch.
+  ({ r, puts } = record({ status: 0, stdout: JSON.stringify({ ...epochRow(sha, 2).attestation, inputsHash: 'closure-1' }), stderr: '' }));
+  assert.equal(r.status, 0);
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].opts.env[BUILD_EPOCH_ENV], '2');
+  // A misplaced note is an @3 note: it stands over a writer at 2, and is replaced, named, by one at 3.
+  const moved = { status: 0, stdout: '', stderr: `misplaced-attestation: ${sha} signed commit ${'f'.repeat(40)}\n` };
+  ({ r, puts } = record(moved));
+  assert.equal(puts.length, 0);
+  assert.equal(r.stderr, `${BUILD_REF} at ${sha} holds a misplaced brit.build@3 note (signed for ${'f'.repeat(40)}), newer than this writer's brit.build@2; this run's green verdict is unrecorded, not written over it`);
+  const dir = mkdtempSync(join(tmpdir(), 'writer-at-3-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'genesis/agentic'), { recursive: true });
+  writeFileSync(join(dir, 'genesis/agentic/pool-policy.json'), JSON.stringify({ brit_build_epoch: 3 }));
+  const warnings = [];
+  ({ r, puts } = record(moved, { root: dir, warn: l => warnings.push(l) }));
+  assert.equal(r.status, 0);
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].opts.env[BUILD_EPOCH_ENV], '3');
+  assert.deepEqual(warnings, [`[gate] elohim-storage evidence: misplaced note on ${BUILD_REF} at ${sha}: signed for commit ${'f'.repeat(40)}; read and not counted (a moved note does not veto); replacing it\n`]);
+  // newerNoteThan, the one rule both writers use.
+  assert.equal(newerNoteThan({ state: 'absent' }, 2), null);
+  assert.equal(newerNoteThan({ state: 'verified', node: at3Row(sha).attestation }, 3), null);
+  assert.equal(newerNoteThan({ state: 'verified', node: greenRow.attestation }, 2), null);
+});
+
+test('brit 0.3.16 refusing to replace a newer note is read as "a newer note stands", not as a failed put', () => {
+  const line = `brit build put: refusing to replace a brit.build@3 note on ${'d'.repeat(40)} with brit.build@2; the existing note is newer`;
+  // The exit status brit uses for it is its own; the line decides, whatever the code.
+  for (const status of [3, 1, 75]) { // 3 is 0.3.16's own code for it
+    const fake = fakeSpawn([[isGet, getMiss], [isPut, { status, stdout: '', stderr: `${line}\n` }]]);
+    const r = recordEvidence(project, 'k', { success: true, seconds: 1, commit: 'abc', buildRefBin: '/x/brit-build-ref', root: '/repo', dirty: false, spawn: fake.spawn, warn: () => {} });
+    assert.equal(r.status, 1, 'nothing was recorded, so no verdict is emitted from this put');
+    assert.equal(r.refused, 'newer note');
+    assert.equal(r.stderr, `a newer note stands (${line}); this run's green verdict is unrecorded, not written over it`);
+  }
 });
 
 test('gateEvidence counts unverifiable notes on its line as a reuse veto and still reports the miss', t => {

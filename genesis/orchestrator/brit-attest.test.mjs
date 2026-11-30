@@ -380,6 +380,7 @@ export const STUB = `#!/bin/sh
 here=$(dirname "$0")
 . "$here/stub.env"
 printf '%s\\n' "$*" >> "$here/argv.log"
+printf '%s\\n' "\${BRIT_BUILD_EPOCH-unset}" >> "$here/epoch.log"
 if [ "$1" = "--repo" ]; then shift 2; fi
 cmd="$1 $2"
 shift 2
@@ -409,6 +410,8 @@ case "$cmd" in
       gitfail) echo "Error: git command failed: git notes --ref $ref list: fatal: not a notes commit" >&2; exit 1;;
       junk) echo bafystub;;
       stdout-miss) echo "no build ref found for step=$step commit=$commit";;
+      held3) echo "no build ref found for step=$step commit=$commit" >&2; echo "held: $commit note epoch 3 is not implemented by this reader" >&2;;
+      misplaced) echo "no build ref found for step=$step commit=$commit" >&2; echo "misplaced-attestation: $commit signed commit $SIGNED" >&2;;
     esac;;
   "build find")
     case "$FIND" in
@@ -423,6 +426,7 @@ case "$cmd" in
       concurrent) echo "Error: REFUSED concurrent update: ref=$ref expected=0000000000000000000000000000000000000000 observed=1111111111111111111111111111111111111111 attempts=3" >&2; exit 1;;
       refuse) echo "Error: refusing to write $ref: signature does not verify: invalid signature hex" >&2; exit 1;;
       boom) echo boom >&2; exit 101;;
+      newer) echo "brit build put: refusing to replace a brit.build@3 note on $commit with brit.build@2; the existing note is newer" >&2; exit 3;;
     esac;;
   *) printf "error: unrecognized subcommand '%s'\\n" "$cmd" >&2; exit 2;;
 esac
@@ -456,6 +460,7 @@ export function installStub(t) {
     const quote = v => `'${String(v).replaceAll("'", `'\\''`)}'`;
     writeFileSync(join(dir, 'stub.env'), Object.entries(modes).map(([k, v]) => `${k}=${quote(v)}`).join('\n') + '\n');
     writeFileSync(join(dir, 'argv.log'), '');
+    writeFileSync(join(dir, 'epoch.log'), '');
   };
   set({});
   return {
@@ -463,6 +468,7 @@ export function installStub(t) {
     dir,
     set,
     argv: () => readFileSync(join(dir, 'argv.log'), 'utf8').trim().split('\n').filter(Boolean),
+    epochs: () => readFileSync(join(dir, 'epoch.log'), 'utf8').trim().split('\n').filter(Boolean),
     getJson: text => writeFileSync(join(dir, 'get.json'), text),
     findJson: text => writeFileSync(join(dir, 'find.json'), text),
   };
@@ -602,6 +608,49 @@ test('a note this device could not read is named, and its write is deferred rath
   assert.match(text, /0\/2 notes attested on [0-9a-f]{12}$/m);
   assert.equal(report.written.length, 0);
   assert.equal(report.deferred.length, 2, 'the harvest retries both notes');
+});
+
+test('the harvest writes at the held build-note epoch: every brit-build-ref call carries BRIT_BUILD_EPOCH from pool-policy', async t => {
+  const w = workspace();
+  const stub = installStub(t);
+  stub.set({ GET: 'miss', PUT: 'ok' });
+  await attest(w, stub);
+  assert.deepEqual(puts(stub), ['ci:elohim-edge', 'ci:elohim']);
+  assert.ok(stub.epochs().length >= 4 && stub.epochs().every(e => e === '2'), 'no policy in the fixture: held at 2');
+});
+
+test('the harvest never writes over a newer note: held @3, a verified @3 above the writer epoch, or a misplaced @3', async t => {
+  const w = workspace();
+  const stub = installStub(t);
+  stub.set({ GET: 'held3', PUT: 'ok' });
+  let run = await attest(w, stub);
+  assert.deepEqual(puts(stub), []);
+  assert.match(run.text, /WARN: refs\/notes\/brit\/build\/ci%3Aelohim-edge on [0-9a-f]{12} holds a note this reader does not implement \(note epoch 3 is not implemented by this reader\); ci:elohim-edge not written/);
+  assert.equal(run.report.deferred.length, 2);
+
+  stub.set({ GET: 'hit', PUT: 'ok' });
+  stub.getJson(getJson({ inputsHash: 'another-tree', signature: undefined, epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit: w.sha }));
+  run = await attest(w, stub);
+  assert.deepEqual(puts(stub), []);
+  assert.match(run.text, /holds a brit\.build@3 note, newer than this writer's brit\.build@2; ci:elohim-edge not written/);
+
+  stub.set({ GET: 'misplaced', SIGNED: 'f'.repeat(40), PUT: 'ok' });
+  run = await attest(w, stub);
+  assert.deepEqual(puts(stub), []);
+  assert.match(run.text, /holds a misplaced brit\.build@3 note \(signed for f{40}\), newer than this writer's brit\.build@2; ci:elohim-edge not written/);
+});
+
+test('brit 0.3.16 refusing to replace a newer note (exit 3) is an expected refusal: warned, counted, never a failure', async t => {
+  const w = workspace();
+  const stub = installStub(t);
+  stub.set({ GET: 'miss', PUT: 'newer' });
+  const run = await attest(w, stub);
+  assert.equal(run.code, 0);
+  assert.match(run.text, /WARN: build put ci:elohim-edge refused \(newer note, expected; not a failure\): brit build put: refusing to replace a brit\.build@3 note on [0-9a-f]{40} with brit\.build@2; the existing note is newer/);
+  assert.doesNotMatch(run.text, /failed/);
+  assert.deepEqual(run.report.refused.map(r => r.refusal), ['newer note', 'newer note']);
+  assert.deepEqual(expectedRefusal(`brit build put: refusing to replace a brit.build@3 note on ${'a'.repeat(40)} with brit.build@2; the existing note is newer\n`),
+    { kind: 'newer note', line: `brit build put: refusing to replace a brit.build@3 note on ${'a'.repeat(40)} with brit.build@2; the existing note is newer` });
 });
 
 test('REFUSED concurrent update and refusing-to-write are expected refusals: warned, counted, never a failure', async t => {
