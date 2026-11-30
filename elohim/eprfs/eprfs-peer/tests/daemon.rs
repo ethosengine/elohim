@@ -215,19 +215,10 @@ async fn older_probe_peer(key: &PeerKey) -> (Router, iroh::NodeAddr) {
     (router, addr)
 }
 
-async fn advance_recovery_clock(daemon: &PeerDaemon, clock: &Arc<Mutex<Instant>>, by: Duration) {
-    let before = daemon.ticks();
-    *clock.lock().expect("clock") += by;
-    eventually("the recovery clock reaches another daemon tick", || {
-        daemon.ticks() > before
-    })
-    .await;
-}
-
-/// [`advance_recovery_clock`], but waiting until a tick that STARTED after the move has completed.
-/// One more completed tick is not enough: a tick already in flight when the clock moved read the
-/// old time and still increments the count, so two moves can merge into one sweep. The second
-/// completed tick can only be one that began after the move.
+/// Move the recovery clock and wait until a tick that STARTED after the move has completed. One
+/// more completed tick is not enough: a tick already in flight when the clock moved read the old
+/// time and still increments the count, so two moves can merge into one sweep. The second completed
+/// tick can only be one that began after the move.
 async fn advance_recovery_clock_seen(
     daemon: &PeerDaemon,
     clock: &Arc<Mutex<Instant>>,
@@ -336,9 +327,30 @@ async fn mute_receiver_reachable_tier_probes_resubscribes_and_folds_probe_head()
     .await
     .expect("A starts");
 
-    for _ in 0..4 {
-        advance_recovery_clock(&daemon, &clock, Duration::from_secs(30)).await;
-    }
+    advance_until(
+        &daemon,
+        &clock,
+        Duration::from_secs(30),
+        Duration::from_secs(30),
+        "the probe head is folded and the muted topic is resubscribed once",
+        || {
+            let folded = side_a
+                .table()
+                .devices
+                .get(&b.did)
+                .is_some_and(|folded| folded.seq == 1 && folded.root == root);
+            let status = daemon.recovery_status();
+            folded
+                && status.resubscriptions == 1
+                && status.devices.get(&b.did).is_some_and(|device| {
+                    device.last_probe.is_some_and(|probe| probe.ok)
+                        && device.resubscriptions == 1
+                        && device.rejoins_since_head == 0
+                })
+        },
+        || format!("recovery_status: {:#?}", daemon.recovery_status()),
+    )
+    .await;
     eventually("the probe head is folded", || {
         side_a
             .table()
@@ -722,6 +734,13 @@ async fn topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live
         PeerRecoveryStatus::load(side_a.state.path()).resubscriptions == 2
     })
     .await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::from_secs(599)).await;
+    advance_recovery_clock_seen(&daemon, &clock, Duration::ZERO).await;
+    assert_eq!(
+        PeerRecoveryStatus::load(side_a.state.path()).resubscriptions,
+        2,
+        "no third resubscribe occurs strictly inside the next ten-minute window"
+    );
 
     daemon.shutdown().await;
     peer.router.shutdown().await.expect("probe peer stops");
