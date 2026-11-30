@@ -552,12 +552,20 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // one the writers write). Computed against dev 9436661fed: each read set with that one path removed
   // equals the digest it had; elohim-storage and steward-node did not move. A landing whose dev
   // also moves these digests (the signing-library batch) recomputes them.
+  // 2026-11-30 (RUSTSEC-2026-0620 batch): all five gain elohim/epr/tests/vectors/keypairs.json
+  // (vector_roundtrip.rs re-signs the recorded EPR vectors) and the frozen roster fixture
+  // elohim/epr-rea/tests/fixtures/roster-2026-11-30.jsonl (roster_signatures.rs); cargo-bridge and
+  // jenkins-bridge also gain epr-cli's elohim/eprfs/epr-cli/tests/fixtures/affiliation-signed-2026-11-30.jsonl.
+  // The real records are copied into fixtures, never read live: the live roster and affiliations
+  // files are appended at every enrolment or affiliation and would re-key these five on each append.
+  // Replayed onto dev 22bca9e9d: nothing removed, checked by diffing each read set against that dev's
+  // (elohim-storage and steward-node gain the first two paths only, the other three as stated).
   const expected = new Map([
-    ['elohim-storage', 'b47b79812e5fb519ce91be3735bb9688c50a5b603072ff429a9589440a409fb2'],
-    ['steward-node', 'afb1fbf0a8c6a4978325b1154c2b1c5d54b3a1395f8df84483820f29251caa1f'],
-    ['elohim-ark', '5ffd8d0689fa9d7758f806f8b75fb44440fa624fb200f72e47a8557441e240b1'],
-    ['cargo-bridge', '625691487b6cc1782cc37bc628d4d63c0048118573b8a7bc530baf12b52d9ede'],
-    ['jenkins-bridge', '578ecfeac9e09fda7913dbf3acc08f8de98b6a82565178c812f5d34f35d53ede'],
+    ['elohim-storage', '5d84da35ca3305c6867e5773bb6e5926f94a3ff5d5226637a0f561649078fd4e'],
+    ['steward-node', 'a99ae0226d1c56010fcae8e4817ff67a4887ac731d2549c6367a3072d88120e6'],
+    ['elohim-ark', 'ee8fed6742c36ee49eaa742953c0b70c51bb52af0224ca35625e71f2237aaf22'],
+    ['cargo-bridge', '79df42d5c933281109f817839ea352cf3d4a3476d6cb74e6f751340f4793f06f'],
+    ['jenkins-bridge', '6cac52c27089d86d29e1af552b235391d5c0e875b9c884d269682d3ba9968ef2'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
