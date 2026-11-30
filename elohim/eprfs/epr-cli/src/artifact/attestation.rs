@@ -245,8 +245,8 @@ mod tests {
         assert_eq!(
             text,
             "artifact put refused: refs/notes/brit/build/mesh-build%3Ap on c0ffee holds a \
-             brit.build@3 note this run cannot confirm attests the same output; nothing was \
-             recorded. Re-run when this device writes brit.build@3 (or newer)."
+             brit.build@3 note this run cannot confirm attests the same output; no record was \
+             made. Re-run when this device writes brit.build@3 (or newer)."
         );
         let ArtifactError::Gap(text) = Newer::Scheme(9).refusal("s", "c") else {
             panic!("a refusal is a Gap");
