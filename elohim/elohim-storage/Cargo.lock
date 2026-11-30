@@ -2580,7 +2580,8 @@ name = "elohim-consent-grant"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "ed25519-dalek 2.2.0",
+ "curve25519-dalek 5.1.0",
+ "ed25519-dalek 3.0.0",
  "elohim-epr",
  "p256",
  "serde",
