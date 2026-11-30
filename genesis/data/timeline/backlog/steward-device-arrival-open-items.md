@@ -3649,3 +3649,25 @@ Found the same way on 2026-11-30, in the same function. Not measured.
 - So a producer that retries an oversized record in a loop makes the device rewrite its whole feedback store on every attempt. On a store near its bound that is the bound's worth of bytes each time.
 - What a person would see: nothing, until the disk is busy. The count of refused captures goes up by one for each attempt, which is a property and not this fault.
 - Wanted: a measure of what one refused oversized capture writes on a store of realistic size; then either a refusal that updates only the checkpoint, or a statement of why the full rewrite is required.
+
+## Row 155 — two locks resolve curve25519-dalek 5.0.0 through third-party pins, and the advisory guard carries them as named allowances (OPEN; retire when the holochain pins resolve 5.1.0 or later)
+
+Recorded 2026-11-30 with the `elohim-epr` 0.2.1 work (RUSTSEC-2026-0620). Version 5.0.0 makes the advisory's AVX-512 path selectable on a stable toolchain by a cfg, by `target-cpu=native` or by AVX-512 target features; 5.1.0 is the fix. Our own crates carry a direct floor of 5.1. Two locks we do not control still resolve 5.0.0: `holochain/tests/sweettest` (through kitsune2 and iroh) and the `elohim/holochain-conductor` submodule's own lock at its pin (found by the adversarial read; the guard skipped submodules). Nothing tracked selects that backend today, by the reviewing agent's reading of the conductor image's Dockerfile at its pin (`RUSTFLAGS=""`, toolchain 1.96.1) and of both submodules' tracked files.
+
+- The guard names each lock and that one version, fails when an allowance is stale, and fails if a tracked config or CI script selects the backend.
+- Retire each allowance when its pin resolves 5.1.0 or later.
+
+## Row 156 — a test helper that writes a script and runs it can fail with "Text file busy" when a sibling test thread forks (OPEN; owner: ethosengine, from 2026-11-30)
+
+On 2026-11-30 one whole-crate run of `elohim-epr-cli` on shem, under load, failed one test: `a_berth_without_the_contract_leaves_presence_unavailable_and_the_read_answers` (`elohim/eprfs/epr-cli/tests/flow_participate.rs:964`). Its helper `fake_berth` (lines 260 to 274) writes a shell script with `std::fs::write` and the test then executes it; a sibling thread forking at that moment inherits the open descriptor until its own exec, and exec answers ETXTBSY. Alone the test passed five of five, and two further whole-crate runs were green. The same class was cured once for the lsp spawn.
+
+- Wanted: the cure at the fixture (write to a temporary name, close, rename into place; or one bounded retry on ETXTBSY at the spawn), and a sweep of every test helper in the eprfs workspace and the bridges that writes an executable and then runs it.
+- Test files only.
+
+## Row 157 — a worktree is its own feedback root, so captures made from a worktree are refused, and from the main checkout the recorder times out (OPEN; the first part waits on the steward)
+
+Found 2026-11-30 from one line every brit command prints, which two sessions had been filtering out. Read from the code and from brit's own stderr; no store was read. brit and epr both take the feedback root to be `$EPR_FEEDBACK_ROOT`, else the nearest directory above the working directory that holds `.epr-meta/feedback-policy.json`. That file is tracked, so every worktree is its own root with its own store, which nothing ever initialises; the policy declares a capacity, and the capacity writer refuses until a store is migrated. Nothing sets `EPR_FEEDBACK_ROOT` outside tests. Nearly all agent work on a device happens in worktrees, so nearly every capture is a gap, and anything a worktree did capture would go with the worktree.
+
+- The steward's: where a worktree's captures should go (the main checkout's store, one store per device, or nowhere). It decides what is written into his store.
+- Separate, cause not measured: from the main checkout brit reports `recorder timeout`. brit gives the recorder a fixed 2 s; by the code one capture takes the store's exclusive coordination, reads and validates the whole active generation and rewrites it with several fsyncs. From brit 0.3.10 one timeout silences that session's captures until the spool is drained (the brit lane has logged a retry after a backoff).
+- The feedback plan's FB-1 entry carries both as missing nodes.
