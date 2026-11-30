@@ -396,7 +396,11 @@ impl PendingAsks {
             crate::carrier::ProofCheck::StatementRefused => {
                 return Err(Dropped::ProofStatementRefused)
             }
-            crate::carrier::ProofCheck::Invalid => return Err(Dropped::Unsigned),
+            // A degenerate signer key holds no proof: as unsigned (and the ask's own
+            // device key was already refused as degenerate by `admit_request`).
+            crate::carrier::ProofCheck::Invalid | crate::carrier::ProofCheck::DegenerateKey => {
+                return Err(Dropped::Unsigned)
+            }
         }
         {
             let mut inner = self.lock();

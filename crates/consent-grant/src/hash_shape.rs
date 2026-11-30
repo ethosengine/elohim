@@ -45,6 +45,31 @@ pub fn agent_public_key(text: &str) -> Option<[u8; 32]> {
     raw_39(text)?[3..35].try_into().ok()
 }
 
+/// Whether `text` is an agent key whose ed25519 key cannot be used to sign safely
+/// ([`elohim_epr::proof::weak_public_key`]: small-order, all-zero, or no canonical curve point).
+/// Under such a key a signature can be made without the secret, so where an agent key is
+/// admitted (a request's device key, a consent signer, an enrollment approver, a carrier
+/// signer) it is refused before any signature is checked (RUSTSEC-2026-0620 follow-up).
+/// `false` for text that is not an agent key: its shape check refuses that.
+pub fn agent_key_degenerate(text: &str) -> bool {
+    agent_public_key(text).is_some_and(|key| elohim_epr::proof::weak_public_key(&key))
+}
+
+/// Whether a request's device key is an agent key that IS a curve point but
+/// one under which a signature can be made without the secret: small-order
+/// (the identity, the all-zero key, any point of order dividing 8) or a
+/// non-canonical encoding. Narrower than [`agent_key_degenerate`] on purpose:
+/// a device key is admitted before it has signed anything here, and bytes that
+/// are no point at all can never verify a signature anywhere (this crate's
+/// fixtures carry such shape-only keys), so only the keys that let a forger
+/// speak for the device are refused at admission.
+pub fn device_key_degenerate(text: &str) -> bool {
+    agent_public_key(text).is_some_and(|key| {
+        elohim_epr::proof::weak_public_key(&key)
+            && ed25519_dalek::VerifyingKey::from_bytes(&key).is_ok()
+    })
+}
+
 /// A DNA hash names the network a device is on, so a controller never signs
 /// for a network the device did not ask about.
 pub fn is_dna_hash(text: &str) -> bool {

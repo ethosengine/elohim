@@ -63,6 +63,10 @@ pub enum RequestRefusal {
     DomainUnsupported,
     ClientUnknown,
     DeviceKeyMalformed,
+    /// The device key is an agent key whose ed25519 key cannot be used to sign safely
+    /// (small-order, all-zero, or a non-canonical encoding): a signature under it can be
+    /// made without its secret, so the device must generate a new key.
+    DeviceKeyDegenerate,
     NetworkMalformed,
     LabelMalformed,
     ActsEmpty,
@@ -82,6 +86,7 @@ impl RequestRefusal {
             Self::DomainUnsupported => "request_domain_unsupported",
             Self::ClientUnknown => "request_client_unknown",
             Self::DeviceKeyMalformed => "request_device_key_malformed",
+            Self::DeviceKeyDegenerate => "request_device_key_degenerate",
             Self::NetworkMalformed => "request_network_malformed",
             Self::LabelMalformed => "request_label_malformed",
             Self::ActsEmpty => "request_acts_empty",
@@ -134,6 +139,9 @@ pub fn admit_request(
     }
     if !hash_shape::is_agent_key(&request.device_key) {
         return Err(R::DeviceKeyMalformed);
+    }
+    if hash_shape::device_key_degenerate(&request.device_key) {
+        return Err(R::DeviceKeyDegenerate);
     }
     if !hash_shape::is_dna_hash(&request.network_dna)
         || !hash_shape::is_dna_hash(&request.content_dna)
@@ -237,6 +245,24 @@ pub(crate) mod tests {
         assert_eq!(admitted.request(), &request());
         assert!(admitted.device_fingerprint().contains('…'));
         assert!(admit_request(&peer_request(), &policy()).is_ok());
+    }
+
+    /// RUSTSEC-2026-0620 follow-up: a device key that cannot sign safely is
+    /// refused at admission, before any consent screen or signature.
+    #[test]
+    fn a_degenerate_device_key_is_refused_by_name() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        for key in [[0u8; 32], identity] {
+            assert_eq!(
+                refused(|r| r.device_key = hash_shape::agent_key_of(key)),
+                RequestRefusal::DeviceKeyDegenerate
+            );
+        }
+        assert_eq!(
+            RequestRefusal::DeviceKeyDegenerate.code(),
+            "request_device_key_degenerate"
+        );
     }
 
     #[test]

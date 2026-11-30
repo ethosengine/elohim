@@ -22,7 +22,7 @@ use crate::act::RequestedAct;
 use crate::ceremony::Delivered;
 use crate::consent::{consent_message, SignerRole};
 use crate::enrollment::EnrollmentIntent;
-use crate::hash_shape::agent_public_key;
+use crate::hash_shape::{agent_key_degenerate, agent_public_key};
 use crate::request::GrantRequest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,11 @@ pub enum DeliveredRefusal {
     /// The approving node the device expected (declared, or proven over the
     /// carrier) did not sign: some other key approved.
     NotTheExpectedApprover,
+    /// A signer of the consent or an approver of the enrollment names a key
+    /// that cannot be used to sign safely (small-order, all-zero, or no
+    /// canonical curve point): refused before any signature is checked, since
+    /// a signature under such a key can be made without its secret.
+    SignerKeyDegenerate,
 }
 
 impl DeliveredRefusal {
@@ -58,6 +63,7 @@ impl DeliveredRefusal {
             Self::EnrollmentMismatch => "delivered_enrollment_mismatch",
             Self::EnrollmentSignatureInvalid => "delivered_enrollment_signature_invalid",
             Self::NotTheExpectedApprover => "delivered_not_the_expected_approver",
+            Self::SignerKeyDegenerate => "delivered_signer_key_degenerate",
         }
     }
 }
@@ -107,6 +113,17 @@ pub fn check_delivered(
     }
     if !consent.controller_signed() {
         return Err(R::ControllerUnsigned);
+    }
+    // Every key that signs anything here is admitted only if it can sign
+    // safely, before a single signature is checked.
+    let signer_keys = consent.signatures.iter().map(|s| s.signer.as_str()).chain(
+        delivered
+            .enrollment
+            .iter()
+            .flat_map(|e| e.controllers.iter().map(|p| p.agent.as_str())),
+    );
+    if signer_keys.into_iter().any(agent_key_degenerate) {
+        return Err(R::SignerKeyDegenerate);
     }
     let message = consent_message(&consent.cid);
     if !consent
@@ -277,5 +294,234 @@ pub(crate) mod tests {
             check_delivered(&delivered(), &other, None),
             Err(R::NotThisRequest)
         );
+    }
+
+    /// RUSTSEC-2026-0620 follow-up: a consent signer or enrollment approver
+    /// whose key cannot sign safely is refused by name, before any signature.
+    #[test]
+    fn a_degenerate_signer_key_is_refused_before_any_signature() {
+        use crate::hash_shape::agent_key_of;
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        for key in [[0u8; 32], identity] {
+            let degenerate = agent_key_of(key);
+            let mut consent_signer = delivered();
+            consent_signer.consent.signatures[0].signer = degenerate.clone();
+            assert_eq!(
+                check_delivered(&consent_signer, &peer_request(), None),
+                Err(DeliveredRefusal::SignerKeyDegenerate)
+            );
+            let mut approver = delivered();
+            approver.enrollment.as_mut().unwrap().controllers[0].agent = degenerate;
+            assert_eq!(
+                check_delivered(&approver, &peer_request(), None),
+                Err(DeliveredRefusal::SignerKeyDegenerate)
+            );
+        }
+        assert_eq!(
+            DeliveredRefusal::SignerKeyDegenerate.code(),
+            "delivered_signer_key_degenerate"
+        );
+    }
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // ── storage and conductor agree (RUSTSEC-2026-0620 follow-up) ─────────────
+    //
+    // The conductor verifies with libsodium's `crypto_sign_verify_detached`:
+    // libsodium-stable, src/libsodium/crypto_sign/ed25519/ref10/open.c, as
+    // bundled by libsodium-sys-stable 1.24.5 (its LATEST.tar.gz, read from
+    // /opt/rust/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/). In the
+    // default build (no ED25519_COMPAT), open.c lines 33-38 refuse, before any
+    // curve arithmetic:
+    //     if (sc25519_is_canonical(sig + 32) == 0 ||
+    //         ge25519_has_small_order(sig) != 0) { return -1; }
+    //     if (ge25519_is_canonical(pk) == 0 ||
+    //         ge25519_has_small_order(pk) != 0) { return -1; }
+    // with the helpers in crypto_core/ed25519/ref10/ed25519_ref10.c:
+    // `ge25519_has_small_order` compares (sign bit masked) against a blocklist
+    // of seven encodings: 0, 1, the two order-8 y values, p-1, p and p+1;
+    // `ge25519_is_canonical` refuses y >= p; `sc25519_is_canonical` refuses
+    // S >= L. Then (lines 42-56) it decodes A, computes [S]B - [k]A with NO
+    // cofactor multiplication and NO subgroup check of A, and compares that
+    // point's canonical encoding with R's bytes.
+    //
+    // So libsodium's answers for the edge table, row by row: the four
+    // degenerate classes and the non-canonical ones are refused by the
+    // pre-checks (modelled below, byte for byte); of the rows that pass them,
+    // the uncofactored equation holds for valid-torsion-free and for
+    // mixed-torsion-a-k-multiple-of-8 (A's torsion part is killed because 8
+    // divides k, and libsodium never asks whether A is torsion-free), and fails
+    // for mixed-torsion-a and mixed-torsion-r, where a torsion component is
+    // left over. That is the same uncofactored equation and byte comparison
+    // ed25519-dalek's `verify_strict` performs, which is what lets the
+    // equation rows be read across.
+
+    /// libsodium's blocklist (`ge25519_has_small_order`), sign bit masked.
+    fn libsodium_small_order(s: &[u8]) -> bool {
+        const LIST: [&str; 7] = [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0100000000000000000000000000000000000000000000000000000000000000",
+            "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+            "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        ];
+        let mut masked = s[..32].to_vec();
+        masked[31] &= 0x7f;
+        LIST.iter().any(|entry| unhex(entry) == masked)
+    }
+
+    /// `ge25519_is_canonical`: y (sign bit masked) below p.
+    fn libsodium_canonical_point(s: &[u8]) -> bool {
+        !(s[31] & 0x7f == 0x7f && s[1..31].iter().all(|b| *b == 0xff) && s[0] >= 0xed)
+    }
+
+    /// `sc25519_is_canonical`: S below L.
+    fn libsodium_canonical_scalar(s: &[u8]) -> bool {
+        let l = unhex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+        for i in (0..32).rev() {
+            if s[i] != l[i] {
+                return s[i] < l[i];
+            }
+        }
+        false
+    }
+
+    /// open.c lines 33-38: whether libsodium refuses before any arithmetic.
+    fn libsodium_prechecks_refuse(pk: &[u8], sig: &[u8]) -> bool {
+        !libsodium_canonical_scalar(&sig[32..])
+            || libsodium_small_order(&sig[..32])
+            || !libsodium_canonical_point(pk)
+            || libsodium_small_order(pk)
+    }
+
+    /// `(class, public key, message, signature, libsodium refuses at the
+    /// pre-checks, libsodium's answer)`, hex: the ten classes of the frozen
+    /// edge table (elohim/epr tests/vectors/ed25519_strict.json and the two
+    /// vectors constructed in elohim/epr tests/signature_vectors.rs), by value.
+    const EDGE_TABLE: [(&str, &str, &str, &str, bool, bool); 10] = [
+        (
+            "valid-torsion-free",
+            "6a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a086",
+            "000f656c6f68696d3a746573743a76303a000000000022ed016a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a08661626300",
+            "5d87aad5911f97c1ef4434b205526db92480ada8a320378349200554f26cff7b59eea9f274f87178826ccb46ed6a63955fbb10f9c0d119a341e18281490da10d",
+            false,
+            true,
+        ),
+        (
+            "non-canonical-s",
+            "6a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a086",
+            "000f656c6f68696d3a746573743a76303a000000000022ed016a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a08661626300",
+            "5d87aad5911f97c1ef4434b205526db92480ada8a320378349200554f26cff7b46c29f4f8f5b84d05809c3e9cb6442aa5fbb10f9c0d119a341e18281490da11d",
+            true,
+            false,
+        ),
+        (
+            "small-order-r-cofactored-only",
+            "5866666666666666666666666666666666666666666666666666666666666666",
+            "000f656c6f68696d3a746573743a76303a000000000022ed015866666666666666666666666666666666666666666666666666666666666666616263",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f94c526936f169a7605d7fa958ad6a0f819578b598e36badf65f44adfa84b7e05",
+            true,
+            false,
+        ),
+        (
+            "small-order-r-equation-holds",
+            "8366806ac99915b74465adb6fb7d1b5d98974bef708859205a9ba638dbb75f79",
+            "000f656c6f68696d3a746573743a76303a000000000022ed018366806ac99915b74465adb6fb7d1b5d98974bef708859205a9ba638dbb75f7961626301",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f1beb929902b1f3547f4a19a4887ab762cae85393abc7e0585a676e142980b306",
+            true,
+            false,
+        ),
+        (
+            "small-order-a-identity",
+            "0100000000000000000000000000000000000000000000000000000000000000",
+            "000f656c6f68696d3a746573743a76303a000000000022ed010100000000000000000000000000000000000000000000000000000000000000616263",
+            "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            true,
+            false,
+        ),
+        (
+            "mixed-torsion-a",
+            "2771d93ff41b1a3ef04b6ee65d40cfe750c6a4ee9903fc19033bebbed1002e60",
+            "000f656c6f68696d3a746573743a76303a000000000022ed012771d93ff41b1a3ef04b6ee65d40cfe750c6a4ee9903fc19033bebbed1002e6061626302",
+            "5d87aad5911f97c1ef4434b205526db92480ada8a320378349200554f26cff7b57ce58b9b8acf9d6b4e53e68105f7ae7317473b0fde9847f255b5506859d8a0c",
+            false,
+            false,
+        ),
+        (
+            "mixed-torsion-a-k-multiple-of-8",
+            "2771d93ff41b1a3ef04b6ee65d40cfe750c6a4ee9903fc19033bebbed1002e60",
+            "000f656c6f68696d3a746573743a76303a000000000022ed012771d93ff41b1a3ef04b6ee65d40cfe750c6a4ee9903fc19033bebbed1002e6061626300",
+            "5d87aad5911f97c1ef4434b205526db92480ada8a320378349200554f26cff7b38e065b4323e5d86026bf46d05761746981939bbeebf93dcdd73180fbc1e480e",
+            false,
+            true,
+        ),
+        (
+            "mixed-torsion-r",
+            "6a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a086",
+            "000f656c6f68696d3a746573743a76303a000000000022ed016a997f953666ea48bb9a52490482e4a26768b4108f77a6dfa56459c72448a08661626300",
+            "9c8eb6d467d823ebce6866618b01a5170ed52d1dc1b9a9b85e1b6f127180357f59b3a97ed058571bce38c63da9dabd6b5d8ed385a4e14d13b02c5bc17ff15002",
+            false,
+            false,
+        ),
+        (
+            "non-canonical-r-identity",
+            "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+            "000f656c6f68696d3a746573743a76303a000000000022ed01ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c61626304",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7ff35f773357540ec300c0b59d7c9a89d8067f9ae56f9d86340672c6cef40a3d0a",
+            true,
+            false,
+        ),
+        (
+            "all-zero-public-key",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "000f656c6f68696d3a746573743a76303a000000000022ed01000000000000000000000000000000000000000000000000000000000000000061626306",
+            "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            true,
+            false,
+        ),
+    ];
+
+    /// For every class of the edge table, the path `check_delivered` verifies
+    /// consent and enrollment signatures with (`verifies`, the storage side's
+    /// device-consent check) answers what libsodium answers.
+    #[test]
+    fn the_storage_verify_path_agrees_with_libsodium_on_every_edge_class() {
+        use crate::hash_shape::{agent_key_degenerate, agent_key_of};
+        for (class, pk, message, sig, prechecks_refuse, libsodium) in EDGE_TABLE {
+            let (pk, message, sig) = (unhex(pk), unhex(message), unhex(sig));
+            assert_eq!(
+                libsodium_prechecks_refuse(&pk, &sig),
+                prechecks_refuse,
+                "{class}: libsodium's pre-checks (open.c 33-38)"
+            );
+            // A row the pre-checks refuse is libsodium's reject; the rest are
+            // decided by the uncofactored equation, read above.
+            assert!(
+                !(prechecks_refuse && libsodium),
+                "{class}: table is coherent"
+            );
+            let signer = agent_key_of(pk.clone().try_into().unwrap());
+            assert_eq!(
+                verifies(&signer, &message, &URL_SAFE_NO_PAD.encode(&sig)),
+                libsodium,
+                "{class}: storage's verify path vs libsodium"
+            );
+            // A degenerate key is refused where it enters, too, exactly on the
+            // classes whose public key libsodium refuses.
+            let key_refused = !libsodium_canonical_point(&pk) || libsodium_small_order(&pk);
+            assert_eq!(
+                agent_key_degenerate(&signer),
+                key_refused,
+                "{class}: key admission"
+            );
+        }
     }
 }

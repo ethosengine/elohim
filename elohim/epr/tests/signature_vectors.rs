@@ -9,7 +9,8 @@
 //!
 //! The two verify paths:
 //! - raw: [`proof::sign`] / [`proof::verify`], message = domain prefix ‖ body, dalek's plain
-//!   (non-strict) `verify`;
+//!   (non-strict) `verify` when frozen; `verify_strict` since the RUSTSEC-2026-0620 follow-up,
+//!   which flipped exactly three raw-path edge cells (marked below);
 //! - envelope: [`SignatureEnvelope::sign_ed25519`] / [`SignatureEnvelope::check`], transcript v1,
 //!   dalek's `verify_strict`.
 //!
@@ -374,12 +375,19 @@ fn envelope_path_vector_per_domain() {
 
 /// Today's answers for `tests/vectors/ed25519_strict.json`, in file order:
 /// `(label, verify_strict, plain proof::verify)`.
+///
+/// The third column is the raw path, [`proof::verify`]. Frozen on plain `verify`, it ACCEPTED
+/// the two cells marked below; the RUSTSEC-2026-0620 follow-up moved the raw path to
+/// `verify_strict`, which refuses them (as libsodium does), so they now read `false`. No other
+/// cell, and no vector byte, moved.
 const SHARED_EDGE_ANSWERS: &[(&str, bool, bool)] = &[
     ("valid-torsion-free", true, true),
     ("non-canonical-s", false, false),
     ("small-order-r-cofactored-only", false, false),
-    ("small-order-r-equation-holds", false, true),
-    ("small-order-a-identity", false, true),
+    // Raw path: ACCEPT when frozen, reject since the follow-up.
+    ("small-order-r-equation-holds", false, false),
+    // Raw path: ACCEPT when frozen, reject since the follow-up.
+    ("small-order-a-identity", false, false),
     ("mixed-torsion-a", false, false),
     ("mixed-torsion-a-k-multiple-of-8", true, true),
     ("mixed-torsion-r", false, false),
@@ -426,7 +434,9 @@ const CONSTRUCTED_EDGE_VECTORS: &[ConstructedEdge] = &[
         "000f656c6f68696d3a746573743a76303a000000000022ed01000000000000000000000000000000000000000000000000000000000000000061626306",
         "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         false,
-        true,
+        // Raw path: ACCEPT when frozen on plain `verify`, reject since the RUSTSEC-2026-0620
+        // follow-up moved it to `verify_strict`.
+        false,
     ),
 ];
 

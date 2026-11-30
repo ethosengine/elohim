@@ -544,8 +544,8 @@ pub fn record_signing_message(record_cid: &str) -> Vec<u8> {
 
 /// Checks a detached ed25519 signature against a signer named by its `did:key`.
 ///
-/// A seam, not an implementation: this crate is a pure model and never decodes a did:key or
-/// holds a key. The caller supplies verification — `epr-cli`'s device-key module in practice —
+/// A seam, not an implementation: this crate is a pure model and never verifies under a did:key
+/// or holds a key (it decodes one only to refuse a degenerate key: [`degenerate_did_key`]). The caller supplies verification — `epr-cli`'s device-key module in practice —
 /// and every closure `Fn(&str, &[u8], &[u8]) -> bool` already is one.
 pub trait SignatureVerifier {
     /// `true` iff `signature` is `signer_did_key`'s valid signature over `message`.
@@ -586,6 +586,7 @@ impl RecordSignature {
     /// verify — verification needs a key this crate never holds (see [`SignatureVerifier`]).
     pub fn new(claim_cid: &Cid, signer: &str, signature: &[u8]) -> Result<Self> {
         validate_did_key_shape(signer)?;
+        refuse_degenerate_did_key("the signing device", signer)?;
         if signature.len() != ED25519_SIGNATURE_LEN {
             return Err(FabricError::Decode(format!(
                 "an ed25519 signature is {ED25519_SIGNATURE_LEN} bytes, got {}",
@@ -626,6 +627,40 @@ pub(crate) fn validate_did_key_shape(value: &str) -> Result<()> {
             "`{value}` is not a did:key (`did:key:z<base58btc>`)"
         ))),
     }
+}
+
+/// Whether `did` is a did:key whose Ed25519 key cannot be used to sign safely
+/// ([`elohim_epr::proof::weak_public_key`]: small-order, all-zero, or no canonical curve point).
+///
+/// Only a did:key that decodes to an Ed25519 multikey of 32 bytes is judged; any other value is
+/// left to the caller's verifier, which cannot verify a signature under it anyway.
+pub fn degenerate_did_key(did: &str) -> bool {
+    did.strip_prefix("did:key:")
+        .and_then(|text| elohim_epr::signature::Multikey::parse(text).ok())
+        .and_then(|key| key.ed25519_key())
+        .is_some_and(|key| elohim_epr::proof::weak_public_key(&key))
+}
+
+/// The refusal for a degenerate key, naming what holds it (`role`) and the key, in words a
+/// person can act on.
+pub fn degenerate_key_reason(role: &str, did: &str) -> String {
+    format!(
+        "{role} key `{did}` cannot be used to sign safely: it is a small-order (degenerate) \
+         Ed25519 key (the identity, the all-zero key, a point of order dividing 8, or bytes that \
+         are no canonical curve point), under which a signature can be made without the secret; \
+         generate a new device key"
+    )
+}
+
+/// `Err` naming `role` and `did` when [`degenerate_did_key`] holds; `Ok` otherwise.
+pub fn refuse_degenerate_did_key(role: &str, did: &str) -> Result<()> {
+    if degenerate_did_key(did) {
+        return Err(FabricError::DegenerateKey(format!(
+            "refused, nothing written: {}",
+            degenerate_key_reason(role, did)
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn hex_encode(bytes: &[u8]) -> String {
@@ -1429,5 +1464,36 @@ mod tests {
         ] {
             assert!(base.clone().bound_to(bad).is_err(), "{bad} must be refused");
         }
+    }
+
+    /// RUSTSEC-2026-0620 follow-up: a record signature is where an `actor claim` or a witness
+    /// names its signing device, so a degenerate key is refused there, before anything is
+    /// appended.
+    #[test]
+    fn a_record_signature_refuses_a_degenerate_signer() {
+        let claim = ActorRecord::Claim(
+            ActorClaim::new("human:matthew", "s1", "2026-09-24T00:00:00Z", None).unwrap(),
+        );
+        let cid = claim.cid().unwrap();
+        for key in [[0u8; 32], {
+            let mut identity = [0u8; 32];
+            identity[0] = 1;
+            identity
+        }] {
+            let did = format!("did:key:{}", elohim_epr::signature::Multikey::ed25519(&key));
+            let err = RecordSignature::new(&cid, &did, &[1u8; 64]).expect_err("refused");
+            assert!(matches!(err, FabricError::DegenerateKey(_)), "{err:?}");
+            let text = err.to_string();
+            assert!(
+                text.contains(&did) && text.contains("cannot be used to sign safely"),
+                "{text}"
+            );
+        }
+        let honest = elohim_epr::proof::AgentKeypair::from_secret(&[7u8; 32]).unwrap();
+        let did = format!(
+            "did:key:{}",
+            elohim_epr::signature::Multikey::ed25519(&honest.public_key_bytes())
+        );
+        assert!(RecordSignature::new(&cid, &did, &[1u8; 64]).is_ok());
     }
 }

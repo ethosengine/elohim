@@ -16,7 +16,9 @@
 //! honor-system; a device signature only makes a claim portable and checkable.
 //!
 //! **Pure, with one seam.** Verification is the caller's ([`SignatureVerifier`]): this crate never
-//! decodes a did:key and never holds a key. The file-backed [`SidecarRoster`] sits behind the
+//! verifies under a did:key and never holds a key. It decodes one only to refuse a key that
+//! cannot be used to sign safely ([`ParticipantRow::degenerate_key`]) where it enters a roster
+//! and where a roster is read. The file-backed [`SidecarRoster`] sits behind the
 //! default-on `sidecar` feature like every other `std::fs` surface here.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,8 +29,8 @@ use cid::Cid;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{
-    hex_decode, parse_participant_ref, validate_did_key_shape, ActorRecord, ParticipantRef,
-    SignatureVerifier, ED25519_SIGNATURE_LEN,
+    degenerate_did_key, degenerate_key_reason, hex_decode, parse_participant_ref,
+    validate_did_key_shape, ActorRecord, ParticipantRef, SignatureVerifier, ED25519_SIGNATURE_LEN,
 };
 use crate::error::{FabricError, Result};
 use crate::model::{atom_cid, AgentRef};
@@ -169,6 +171,54 @@ impl ParticipantRow {
             | ParticipantRow::PeerEndpoint { chain_root, .. } => Some(chain_root),
             ParticipantRow::Contest { .. } => None,
         }
+    }
+
+    /// Every key the row names, with the role it holds there.
+    fn keys(&self) -> Vec<(&'static str, &str)> {
+        match self {
+            ParticipantRow::Genesis {
+                chain_root, signer, ..
+            } => vec![
+                ("the chain root", chain_root),
+                ("the signing device", signer),
+            ],
+            ParticipantRow::Binding {
+                chain_root,
+                controller,
+                authorized_by,
+                ..
+            } => vec![
+                ("the chain root", chain_root),
+                ("the enrolling device (controller)", controller),
+                ("the authorizing device", authorized_by),
+            ],
+            ParticipantRow::Contest { by, .. } => vec![("the contesting device", by)],
+            ParticipantRow::PeerEndpoint {
+                chain_root, device, ..
+            } => vec![
+                ("the chain root", chain_root),
+                ("the endpoint's device", device),
+            ],
+        }
+    }
+
+    /// The first key this row names that cannot be used to sign safely (small-order, all-zero,
+    /// or no canonical curve point), with its role: `None` when every key is sound. A row that
+    /// names one is refused where it would enter a roster ([`Roster::append`]) and set aside,
+    /// with its reason, where a roster is read ([`Roster::from_jsonl`], [`Roster::refused`]).
+    pub fn degenerate_key(&self) -> Option<(&'static str, &str)> {
+        self.keys()
+            .into_iter()
+            .find(|(_, key)| degenerate_did_key(key))
+    }
+
+    /// Whether the chain-root computation reads this row: a genesis (the root is the first
+    /// verifying one) or a binding (it admits the lineage's members).
+    fn is_chain_row(&self) -> bool {
+        matches!(
+            self,
+            ParticipantRow::Genesis { .. } | ParticipantRow::Binding { .. }
+        )
     }
 
     /// The row's identity: the atom CID of the whole row, signatures included.
@@ -567,17 +617,51 @@ fn lineage_roster(
             && row.validate_shape().is_ok()
     });
     for row in in_lineage {
-        // Cannot fail after the filter above; if it ever does, admit nobody rather than guess.
-        roster.append(row.clone()).ok()?;
+        // Read as a roster read reads a line: a row naming a degenerate key is set aside with
+        // its reason and, when the chain reads it, takes the chain root down (`chain_root` is
+        // then `None`, so nobody is admitted). Nothing else can fail after the filter above; if
+        // it ever does, admit nobody rather than guess.
+        let cid = row.cid().ok()?;
+        roster.read_row(cid, row.clone()).ok()?;
     }
     (roster.chain_root(verifier).as_deref() == Some(chain_root)).then_some(roster)
 }
 
-/// One handle's roster: its rows in append order, each with its CID.
+/// One handle's roster: its rows in append order, each with its CID, and the rows a read set
+/// aside because they name a degenerate key ([`Roster::refused`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roster {
     handle: String,
     rows: Vec<(Cid, ParticipantRow)>,
+    refused: Vec<RefusedRow>,
+}
+
+/// A stored row a roster read refused because a key it names cannot be used to sign safely
+/// (small-order, all-zero, or no canonical curve point). It is not among [`Roster::rows`], so it
+/// confers nothing; when the chain-root computation reads it (a genesis or a binding),
+/// [`Roster::chain_root_checked`] refuses the chain with this row's reason rather than compute a
+/// root without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedRow {
+    /// The refused row's CID.
+    pub cid: String,
+    /// The role the key holds in the row ("the chain root", "the signing device", …).
+    pub role: &'static str,
+    /// The degenerate key, as the row names it.
+    pub key: String,
+    /// The row itself, unread.
+    pub row: ParticipantRow,
+}
+
+impl RefusedRow {
+    /// Why the row is refused: the row's CID, the key and its role, in words a person can act on.
+    pub fn reason(&self) -> String {
+        format!(
+            "roster row {} is refused and confers nothing: {}",
+            self.cid,
+            degenerate_key_reason(self.role, &self.key)
+        )
+    }
 }
 
 /// One roster line: the row and its CID, re-verified on read.
@@ -594,6 +678,7 @@ impl Roster {
         Ok(Self {
             handle: handle.to_string(),
             rows: Vec::new(),
+            refused: Vec::new(),
         })
     }
 
@@ -605,8 +690,30 @@ impl Roster {
         &self.rows
     }
 
-    /// Append a row after its shape check; refuses a row about another handle. Returns its CID.
+    /// The rows a read set aside because a key they name cannot be used to sign safely, in line
+    /// order. Empty for every roster this crate's own appends wrote.
+    pub fn refused(&self) -> &[RefusedRow] {
+        &self.refused
+    }
+
+    /// Append a row after its shape check; refuses a row about another handle, and a row naming
+    /// a key that cannot be used to sign safely ([`ParticipantRow::degenerate_key`]), before
+    /// anything is kept. Returns its CID.
     pub fn append(&mut self, row: ParticipantRow) -> Result<Cid> {
+        self.admit_shape(&row)?;
+        if let Some((role, key)) = row.degenerate_key() {
+            return Err(FabricError::DegenerateKey(format!(
+                "refused, nothing written: {}",
+                degenerate_key_reason(role, key)
+            )));
+        }
+        let cid = row.cid()?;
+        self.rows.push((cid, row));
+        Ok(cid)
+    }
+
+    /// The shape check and the handle check every row passes, appended or read.
+    fn admit_shape(&self, row: &ParticipantRow) -> Result<()> {
         row.validate_shape()?;
         if row.handle() != self.handle {
             return Err(FabricError::Decode(format!(
@@ -615,9 +722,24 @@ impl Roster {
                 self.handle
             )));
         }
-        let cid = row.cid()?;
-        self.rows.push((cid, row));
-        Ok(cid)
+        Ok(())
+    }
+
+    /// Take one stored row (`cid` already its own): after the shape and handle checks, a row
+    /// naming a degenerate key is set aside in [`Self::refused`] rather than failing the read,
+    /// so the rest of the roster still reads.
+    fn read_row(&mut self, cid: Cid, row: ParticipantRow) -> Result<()> {
+        self.admit_shape(&row)?;
+        match row.degenerate_key() {
+            Some((role, key)) => self.refused.push(RefusedRow {
+                cid: cid.to_string(),
+                role,
+                key: key.to_string(),
+                row,
+            }),
+            None => self.rows.push((cid, row)),
+        }
+        Ok(())
     }
 
     /// The JSONL line for a row, exactly as [`Self::from_jsonl`] reads it back.
@@ -631,7 +753,10 @@ impl Roster {
 
     /// Read a roster from its JSONL text. Every stored CID is recomputed — a line whose payload
     /// no longer matches its CID is an integrity error, never silent drift — and every row
-    /// passes the same shape check [`Self::append`] applies.
+    /// passes the same shape check [`Self::append`] applies. A row naming a key that cannot be
+    /// used to sign safely does not fail the read: it is set aside in [`Self::refused`] with its
+    /// reason, and when it is a genesis or a binding the chain root is refused
+    /// ([`Self::chain_root_checked`]).
     pub fn from_jsonl(handle: &str, text: &str) -> Result<Self> {
         let mut roster = Self::new(handle)?;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -644,14 +769,45 @@ impl Roster {
                     computed: computed.to_string(),
                 });
             }
-            roster.append(parsed.row)?;
+            roster.read_row(computed, parsed.row)?;
         }
         Ok(roster)
     }
 
     /// The handle's chain root: the did:key of the first genesis row that verifies. `None` until
-    /// the handle has a genesis.
+    /// the handle has a genesis — and `None` when the chain is refused ([`Self::chain_root_checked`]
+    /// says why), so no member, standing or admission is read from a chain missing a row it needs.
     pub fn chain_root(&self, verifier: &dyn SignatureVerifier) -> Option<String> {
+        self.chain_root_checked(verifier).ok().flatten()
+    }
+
+    /// [`Self::chain_root`], with the refusal said: `Err` when a refused row ([`Self::refused`])
+    /// is one the chain-root computation needs — any genesis (it may be the root, or precede the
+    /// root), or a binding naming this lineage's root (or any binding when no root verifies) —
+    /// naming that row and its key. The root is then refused rather than computed without the
+    /// row, which could produce a different root. A refused row the chain does not read (a peer
+    /// endpoint, a contest, a binding under another root) is refused alone: the root stands.
+    pub fn chain_root_checked(&self, verifier: &dyn SignatureVerifier) -> Result<Option<String>> {
+        let root = self.root_of_rows(verifier);
+        let needed = self.refused.iter().find(|refused| match &refused.row {
+            ParticipantRow::Binding { chain_root, .. } => {
+                root.as_deref().is_none_or(|root| root == chain_root)
+            }
+            row => row.is_chain_row(),
+        });
+        if let Some(refused) = needed {
+            return Err(FabricError::DegenerateKey(format!(
+                "{}; it is a row the chain root of `{}` is computed from, so that chain root is \
+                 refused rather than computed without it",
+                refused.reason(),
+                self.handle
+            )));
+        }
+        Ok(root)
+    }
+
+    /// The first verifying genesis among the read rows, refused rows aside.
+    fn root_of_rows(&self, verifier: &dyn SignatureVerifier) -> Option<String> {
         self.rows.iter().find_map(|(_, row)| match row {
             ParticipantRow::Genesis {
                 chain_root,
@@ -2426,5 +2582,206 @@ mod tests {
             admitted_in_every_order(&rows, &a, &v, &[]),
             set(&[&a, &b, &c])
         );
+    }
+
+    // ── degenerate keys (RUSTSEC-2026-0620 follow-up) ───────────────────────────────────
+
+    /// A real did:key over a degenerate Ed25519 key: the all-zero key (y = 0, order 4) or the
+    /// identity (order 1). Under either a signature can be made without any secret.
+    fn degenerate(identity: bool) -> String {
+        let mut key = [0u8; 32];
+        if identity {
+            key[0] = 1;
+        }
+        format!("did:key:{}", elohim_epr::signature::Multikey::ed25519(&key))
+    }
+
+    /// A row as a stored line would carry it: shape-valid, signed with any 64 bytes.
+    const ANY_SIG: &str = "0101010101010101010101010101010101010101010101010101010101010101\
+                           0101010101010101010101010101010101010101010101010101010101010101";
+
+    fn degenerate_genesis(key: &str) -> ParticipantRow {
+        ParticipantRow::Genesis {
+            handle: "matthew".into(),
+            chain_root: key.into(),
+            record_cid: ActorRecord::Witness(witness("s1"))
+                .cid()
+                .unwrap()
+                .to_string(),
+            signer: key.into(),
+            signature: ANY_SIG.into(),
+        }
+    }
+
+    fn degenerate_endpoint(root: &Device, key: &str) -> ParticipantRow {
+        ParticipantRow::PeerEndpoint {
+            handle: "matthew".into(),
+            chain_root: root.did.clone(),
+            device: key.into(),
+            node_id: NODE_B.into(),
+            seq: 1,
+            nonce: "nonce-1".into(),
+            signature: ANY_SIG.into(),
+        }
+    }
+
+    fn jsonl(rows: &[ParticipantRow]) -> String {
+        rows.iter()
+            .map(|row| Roster::line_for(row).unwrap() + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn honest_and_fake_named_keys_are_not_degenerate() {
+        let a = device("DeviceA", 1);
+        assert!(!crate::actor::degenerate_did_key(&a.did));
+        let real = format!(
+            "did:key:{}",
+            elohim_epr::signature::Multikey::ed25519(&a.key.public_key_bytes())
+        );
+        assert!(!crate::actor::degenerate_did_key(&real));
+        assert!(crate::actor::degenerate_did_key(&degenerate(false)));
+        assert!(crate::actor::degenerate_did_key(&degenerate(true)));
+    }
+
+    #[test]
+    fn append_refuses_every_row_kind_naming_a_degenerate_key_and_keeps_nothing() {
+        let a = device("DeviceA", 1);
+        let b = device("DeviceB", 2);
+        let w = ActorRecord::Witness(witness("s1"));
+        for zero in [degenerate(false), degenerate(true)] {
+            let mut bind = binding(&a, &a, &b, (true, true));
+            if let ParticipantRow::Binding { controller, .. } = &mut bind {
+                *controller = zero.clone();
+            }
+            let mut refused_contest = contest(&w.cid().unwrap().to_string(), &a);
+            if let ParticipantRow::Contest { by, .. } = &mut refused_contest {
+                *by = zero.clone();
+            }
+            for (what, row) in [
+                ("genesis", degenerate_genesis(&zero)),
+                ("binding controller", bind),
+                ("contest", refused_contest),
+                ("endpoint device", degenerate_endpoint(&a, &zero)),
+            ] {
+                let mut roster = Roster::new("matthew").unwrap();
+                roster.append(genesis(&w, &a)).unwrap();
+                let err = roster.append(row).expect_err(what).to_string();
+                assert!(err.contains(&zero), "{what}: names the key: {err}");
+                assert!(
+                    err.contains("cannot be used to sign safely")
+                        && err.contains("nothing written")
+                        && err.contains("generate a new device key"),
+                    "{what}: says why and what to do: {err}"
+                );
+                assert_eq!(roster.rows().len(), 1, "{what}: nothing kept");
+            }
+        }
+    }
+
+    #[cfg(feature = "sidecar")]
+    #[test]
+    fn sidecar_append_of_a_degenerate_row_writes_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let a = device("DeviceA", 1);
+        let roster = SidecarRoster::open(dir.path(), "matthew").unwrap();
+        roster
+            .append(genesis(&ActorRecord::Witness(witness("s1")), &a))
+            .unwrap();
+        let before = std::fs::read(roster.log_path()).unwrap();
+        let err = roster
+            .append(degenerate_endpoint(&a, &degenerate(false)))
+            .expect_err("a degenerate endpoint is refused");
+        assert!(matches!(err, FabricError::DegenerateKey(_)), "{err:?}");
+        assert_eq!(std::fs::read(roster.log_path()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_read_refuses_a_degenerate_genesis_and_the_chain_root_with_it() {
+        let a = device("DeviceA", 1);
+        let v = verifier(&[&a]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let zero = degenerate(false);
+        let weak = degenerate_genesis(&zero);
+        let weak_cid = weak.cid().unwrap().to_string();
+        // The degenerate genesis is first, then an honest one: computing the root without the
+        // refused row would silently answer A.
+        let roster = Roster::from_jsonl("matthew", &jsonl(&[weak, genesis(&w, &a)]))
+            .expect("the read does not fail on a refused row");
+        assert_eq!(roster.rows().len(), 1);
+        assert_eq!(roster.refused().len(), 1);
+        assert_eq!(roster.refused()[0].cid, weak_cid);
+        assert_eq!(roster.refused()[0].key, zero);
+        let reason = roster.refused()[0].reason();
+        assert!(
+            reason.contains(&weak_cid) && reason.contains(&zero),
+            "{reason}"
+        );
+
+        let err = roster
+            .chain_root_checked(&v)
+            .expect_err("the chain root is refused, not recomputed")
+            .to_string();
+        assert!(
+            err.contains(&weak_cid) && err.contains(&zero) && err.contains("chain root"),
+            "{err}"
+        );
+        assert_eq!(roster.chain_root(&v), None, "no different root is produced");
+        assert!(roster.members(&v).is_empty());
+        assert!(roster.device_standing_row(&a.did, &v).is_none());
+        assert!(!roster.chain_root_matches(&a.did, &v));
+    }
+
+    #[test]
+    fn a_read_refuses_a_degenerate_binding_on_the_chain_and_the_chain_root_with_it() {
+        let a = device("DeviceA", 1);
+        let b = device("DeviceB", 2);
+        let v = verifier(&[&a, &b]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let mut weak = binding(&a, &a, &b, (true, true));
+        if let ParticipantRow::Binding { authorized_by, .. } = &mut weak {
+            *authorized_by = degenerate(true);
+        }
+        let roster = Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a), weak.clone()]))
+            .expect("the read does not fail on a refused row");
+        assert_eq!(roster.refused()[0].cid, weak.cid().unwrap().to_string());
+        assert!(roster.chain_root_checked(&v).is_err());
+        assert_eq!(roster.chain_root(&v), None);
+
+        // A binding under some other root is not on this chain: refused alone.
+        if let ParticipantRow::Binding { chain_root, .. } = &mut weak {
+            *chain_root = b.did.clone();
+        }
+        let roster = Roster::from_jsonl("matthew", &jsonl(&[genesis(&w, &a), weak])).unwrap();
+        assert_eq!(roster.refused().len(), 1);
+        assert_eq!(roster.chain_root_checked(&v).unwrap(), Some(a.did.clone()));
+    }
+
+    #[test]
+    fn a_read_refuses_a_degenerate_endpoint_alone_and_the_root_stands() {
+        let a = device("DeviceA", 1);
+        let v = verifier(&[&a]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let honest = endpoint(&a, &a, NODE_A, 1);
+        let weak = degenerate_endpoint(&a, &degenerate(false));
+        let weak_cid = weak.cid().unwrap().to_string();
+        let rows = [genesis(&w, &a), weak.clone(), honest.clone()];
+        let roster = Roster::from_jsonl("matthew", &jsonl(&rows)).unwrap();
+        assert_eq!(
+            roster.rows().len(),
+            2,
+            "the genesis and the honest endpoint read"
+        );
+        assert_eq!(roster.refused().len(), 1);
+        assert_eq!(roster.refused()[0].cid, weak_cid);
+        assert_eq!(roster.chain_root_checked(&v).unwrap(), Some(a.did.clone()));
+        assert_eq!(roster.chain_root(&v), Some(a.did.clone()), "root unchanged");
+        assert_eq!(roster.members(&v), set(&[&a]));
+
+        // Admission read from rows that still carry the degenerate one admits the honest
+        // endpoint and nothing under the degenerate key.
+        let admitted = admitted_endpoints(&rows, &a.did, &v);
+        assert_eq!(admitted.get(NODE_A), Some(&a.did));
+        assert_eq!(admitted.len(), 1);
     }
 }
