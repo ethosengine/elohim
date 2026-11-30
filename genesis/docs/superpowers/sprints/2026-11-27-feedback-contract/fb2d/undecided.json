@@ -151,7 +151,7 @@
   {
     "id": "label-source",
     "question": "Where does a release's comparable version come from?",
-    "whoDecides": "the designer, with the brit lane",
+    "whoDecides": "the designer",
     "options": [
       {
         "name": "strip-the-tools-name",
@@ -164,8 +164,22 @@
       {
         "name": "no-label-until-declared",
         "holds": "Stay with P5: a cure, which names a release by version, cannot be related to any brit emitter until one of the others is done."
+      },
+      {
+        "name": "json-then-second-word",
+        "holds": "Ingest reads the `version` field of `brit --version --json` for a brit that prints it (from 0.3.17), and for an older brit takes the second word of the first line of `--version` when the judge can parse it. The change is in the brit arm of ingest.rs."
       }
     ],
-    "note": "The version is taken per tool in ingest.rs: for epr the `version` field of the JSON it prints (the crate's version, parseable, shared by many builds); for brit the whole first line of its output (`brit 0.3.5` on this device, not parseable). So the parse to fix is on this side, whatever brit pins about its layout. Nothing waits on it today, because whether an emitter is known, is the head or is behind needs no label (positions P1 to P4), and brit's list of cures is empty; it must be settled before a cure by version can be related to an emitter."
+    "note": "The version is taken per tool in ingest.rs: for epr the `version` field of the JSON it prints (the crate's version, parseable, shared by many builds); for brit the whole first line of its output (`brit 0.3.5` on this device, not parseable). So the parse to fix is on this side, whatever brit pins about its layout. Nothing waits on it today, because whether an emitter is known, is the head or is behind needs no label (positions P1 to P4), and brit's list of cures is empty; it must be settled before a cure by version can be related to an emitter. Working position taken on 2026-11-30 after the brit lane answered; until the ingest change is built, position P5 stands as the lives show it and every brit record has no label. The designer decides; the brit lane was asked and its statement is what the position rests on.",
+    "position": {
+      "by": "designer",
+      "option": "json-then-second-word",
+      "delegated": "The steward said of the open design items on 2026-11-29: \"not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done\"; this is a mechanism no person sees directly.",
+      "weighed": {
+        "for": "The brit lane said on 2026-11-30, as relayed by the integrating session, that brit 0.3.17 will print `brit --version --json` as one object with a `version` field whose keys a test pins, and pins line 1 of `--version` as exactly `brit <semver>`, which brits up to 0.3.16 already print. The parse is on this side, so brit bends to nothing.",
+        "against": "Not built: it is production code in device-runtime and rides a fleet roll after the launcher's. Records already ingested keep the whole line as their version, so they have no label until the reader applies the same second-word rule to a stored version or the releases are ingested again; which of the two is not chosen here. A local build between releases reports the last bumped version.",
+        "why": "It gives a cure, which names a release by version, a label to compare with, while the version stays a label and never the identity."
+      }
+    }
   }
 ]
