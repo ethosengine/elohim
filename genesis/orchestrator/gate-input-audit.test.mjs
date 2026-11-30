@@ -546,12 +546,19 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // elohim/eprfs/epr-cli/tests/fixtures/carrier-record-argv.json, which epr-cli's carrier-record test
   // embeds (the carrier's exact arguments, run through the real verb). The two digests below are of the
   // combined tree: both reads, nothing removed, checked by diffing each read set against dev's.
+  // 2026-11-30 (RUSTSEC-2026-0620 batch): all five gain elohim/epr/tests/vectors/keypairs.json
+  // (vector_roundtrip.rs re-signs the recorded EPR vectors) and the frozen roster fixture
+  // elohim/epr-rea/tests/fixtures/roster-2026-11-30.jsonl (roster_signatures.rs); cargo-bridge and
+  // jenkins-bridge also gain epr-cli's elohim/eprfs/epr-cli/tests/fixtures/affiliation-signed-2026-11-30.jsonl.
+  // The real records are copied into fixtures, never read live: the live roster and affiliations
+  // files are appended at every enrolment or affiliation and would re-key these five on each append.
+  // Nothing removed, checked by diffing each read set against dev f82fcb35c's.
   const expected = new Map([
-    ['elohim-storage', 'b47b79812e5fb519ce91be3735bb9688c50a5b603072ff429a9589440a409fb2'],
-    ['steward-node', 'afb1fbf0a8c6a4978325b1154c2b1c5d54b3a1395f8df84483820f29251caa1f'],
-    ['elohim-ark', 'e3039c8b077b6ccb5b7b46b03885963846841b820578c40433ee661d933070c6'],
-    ['cargo-bridge', 'b00ce179a8c210a19f33e9947b7e82c87e8836e656b853cd0ef9abdc956077c2'],
-    ['jenkins-bridge', '5490e6fd9f9df089bf8920000417e6d4339fef7767b1ecfd9a5fc1e422004d24'],
+    ['elohim-storage', '5d84da35ca3305c6867e5773bb6e5926f94a3ff5d5226637a0f561649078fd4e'],
+    ['steward-node', 'a99ae0226d1c56010fcae8e4817ff67a4887ac731d2549c6367a3072d88120e6'],
+    ['elohim-ark', '5d5ba3bbc7d8c99bf2ace1b93ad3f69a00bf2ce8aa4e8878481ddb2a991af6bb'],
+    ['cargo-bridge', 'd8dee68919316c8637a7664f9105e15699813027a6c50bb8d40c2f4aaf803797'],
+    ['jenkins-bridge', 'd7900e78b0f7f9ba8d0d709e0389d6bd3ac3237d780e55b6446af0c59ca85c43'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

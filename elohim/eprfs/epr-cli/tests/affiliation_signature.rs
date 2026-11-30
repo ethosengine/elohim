@@ -1,9 +1,8 @@
-//! The one signed line of `.eprfs/status/affiliations.jsonl`, verified unedited through the
-//! read path ([`memory::parse_affiliation_line`]), frozen on ed25519-dalek 2.2.0 before the
-//! RUSTSEC-2026-0620 upgrade. The line is read from the tree at test time, never copied. A copy
-//! with one signature byte changed, and a copy whose signed CID is changed, must keep failing.
-
-use std::path::PathBuf;
+//! The one signed line of `.eprfs/status/affiliations.jsonl`, copied byte for byte on 2026-11-30 into
+//! `tests/fixtures/affiliation-signed-2026-11-30.jsonl` and verified unedited through the read path
+//! ([`memory::parse_affiliation_line`]), frozen on ed25519-dalek 2.2.0 before the RUSTSEC-2026-0620
+//! upgrade. A copy with one signature byte changed, and a copy whose signed CID is changed, must keep
+//! failing.
 
 use elohim_epr_cli::flow::memory::{self, LineSignature};
 
@@ -13,15 +12,15 @@ const SIGNATURE: &str = "8e7259bdb0dec38de7f14b673182d61560741381cda165e6129581a
 
 /// The tracked file's only line that carries a signature object.
 fn signed_line() -> String {
-    // gate-reads: .eprfs/status/affiliations.jsonl
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.eprfs/status/affiliations.jsonl");
-    let text = std::fs::read_to_string(path).expect("the tracked affiliations sidecar");
+    // The tracked `.eprfs/status/affiliations.jsonl`'s only signed line, copied byte for byte on
+    // 2026-11-30 (dev f82fcb35c): a real record, frozen. The live file is appended by every
+    // affiliation, and reading it would re-key this crate's gates on each append.
+    let text = include_str!("fixtures/affiliation-signed-2026-11-30.jsonl");
     let signed: Vec<&str> = text
         .lines()
         .filter(|line| line.contains("\"signer\""))
         .collect();
-    assert_eq!(signed.len(), 1, "exactly one tracked line is signed");
+    assert_eq!(signed.len(), 1, "exactly one frozen line is signed");
     signed[0].to_string()
 }
 
