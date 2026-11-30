@@ -3629,3 +3629,23 @@ The hardening that rides the `elohim-epr` 0.2.1 roll moves this repository's raw
 - `pkarr-bridge` `lib.rs:100`.
 
 The conductor itself is already strict: its check goes through libsodium, which refuses each of these classes.
+
+## Row 153 — when the feedback store's capacity signal cannot be written, a refused capture reports the signal's error and not the refusal (OPEN; found by reading, not reproduced)
+
+Found on 2026-11-30 by the integrating session's reviewing agent while it read `append` in `elohim/epr-rea/src/feedback_store/generation.rs` against the lives of station FC-14 of the feedback loop contract plan. Nobody has reproduced it; a native test may show it is unreachable in practice.
+
+- When an incoming record does not fit after the store has reclaimed what it can, the store commits the survivors, the reclaim's receipt and one more refused capture, and then calls `observe(store)?` before it returns the refusal "feedback store retention limit; protected evidence preserved".
+- If that observation fails, the `?` returns the observation's error in the refusal's place: for example "capacity signal control reserve unavailable". The reclaim and the count are already committed.
+- On the path where the append succeeds, the same failure is caught and printed ("feedback capacity signal unmeasured") and the capture's result stands. The two paths treat one failure in two ways.
+- What a person would see: a capture refused with a message about a signal's reserve, where the fact is that their store is full of evidence it will not drop. They would look in the wrong place.
+- Wanted: the refusal path to report the store-limit refusal whatever the signal does, and to say the signal is unmeasured beside it, as the success path does; a native test that makes the signal's write fail on a refused append.
+
+## Row 154 — a record too large for the feedback store's record limit costs a full rewrite of the store on every attempt (OPEN; found by reading, not reproduced)
+
+Found the same way on 2026-11-30, in the same function. Not measured.
+
+- A record whose serialized entry and newline exceed the policy's record limit is refused, and the refusal is recorded by adding one to the count of refused captures in the checkpoint.
+- To record that, the store runs a whole commit: it writes the retained contents again as a new generation, with a journal and a checkpoint, and retires the old generation. Nothing about the retained records has changed.
+- So a producer that retries an oversized record in a loop makes the device rewrite its whole feedback store on every attempt. On a store near its bound that is the bound's worth of bytes each time.
+- What a person would see: nothing, until the disk is busy. The count of refused captures goes up by one for each attempt, which is a property and not this fault.
+- Wanted: a measure of what one refused oversized capture writes on a store of realistic size; then either a refusal that updates only the checkpoint, or a statement of why the full rewrite is required.
