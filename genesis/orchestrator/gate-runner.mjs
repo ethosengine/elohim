@@ -30,6 +30,7 @@ import {
 } from './gate-grant.mjs';
 import { deviceEpr } from './device-epr.mjs';
 import { recipeKeyShadow } from './gate-recipe-key.mjs';
+import { recipeSelectProjects } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import {
   fenceScopeLine, fenceScopeMode, fenceScopeShadow, fenceScopeStep,
@@ -200,10 +201,18 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
     });
   }
 
-  return chosen.map(project => {
+  const today = chosen.map(project => {
     const registered = registry.get(project.name);
     if (!registered) throw new Error(`Detected unregistered gate project: ${project.name}`);
     return { ...registered, reasons: project.reasons };
+  });
+  return recipeSelectProjects({
+    root, changedFiles: files, today, registry, env, spawn,
+    log: opts.recipeLog || (opts.announce === false ? () => {} : inputsLog),
+    ...(opts.recipeRanges ? { ranges: opts.recipeRanges } : {}),
+    ...(opts.recipeBase ? { base: opts.recipeBase } : {}),
+    ...(opts.recipeHead ? { head: opts.recipeHead } : {}),
+    ...(opts.recipeSelect || {}),
   });
 }
 
@@ -330,6 +339,7 @@ export function reuseSelector(project, gateCommit, { root = ROOT, env = process.
       let why = '';
       const projects = projectsForChanges(root, files, {
         env, spawn, oracle: 'rakia', announce: false, ...(inputs ? { inputs } : {}),
+        recipeRanges: [{ base: commit, head: gateCommit }],
         onOracle: (available, reason) => { oracleAvailable = available; why = reason || ''; },
       });
       if (!oracleAvailable) return { ok: false, message: `graph oracle unavailable${why ? ` (${why})` : ''}; reuse needs it` };
@@ -2312,6 +2322,7 @@ function usage() {
   console.error('  env: GATE_ORACLE=rakia|shadow|path (default rakia; without a brit binary every mode is path-only) · BRIT_BIN · GATE_ROOT (fixture repository root)');
   console.error('  env: GATE_RECIPE_KEY=shadow|off (default shadow): a root-just gate prints whether a justfile edit since the integration base left its recipe closure unchanged; it changes no key, reuse decision or record');
   console.error('  env: GATE_INPUTS=shadow|off (default shadow; no on yet): prints, once per push, the borrowed steps whose own buildProcess alone selects them, and per gate when, since the integration base, its step fingerprints moved under all and are unchanged under sources; it changes no selection, key, reuse decision or record');
+  console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
