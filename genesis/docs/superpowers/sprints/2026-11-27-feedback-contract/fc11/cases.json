@@ -570,6 +570,9 @@
       "near-bound-success-reclaims",
       "reset-target-leaves-eligible"
     ],
+    "undecided": [
+      "recovery-retires-unread-generation"
+    ],
     "review": "Not in the design: a reviewer of the first code of station FB-1 said, on 2026-11-28, that a record appended again after the store reclaimed it is recorded a second time, and gave a spool note drained twice as the example."
   }
 ]

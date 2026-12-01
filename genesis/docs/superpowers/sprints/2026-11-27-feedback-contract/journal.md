@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:1de18e12983e0ccd | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:6c9e698448411104 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1486,3 +1486,27 @@ checkout each brit command waits two seconds on a recorder that is then killed, 
 is working for those two seconds, not waiting. The session had written that node the day before
 and, after a summary of its own context, found it again as if new; the plan was read before
 anything was added to it, and the node was updated and not doubled.
+
+### 2026-12-02, what a capture costs, measured, and a cure that changes only the cost
+
+The node the session had found twice was measured once. On a synthetic store outside the
+repository one capture cost a tenth of a second plus more than a third of a second for each
+megabyte the store retained, and passed brit's two seconds at the very mark the retention
+policy reclaims down to. A store working inside its declared policy was losing captures by
+design of the arithmetic, and no store was read to learn it.
+
+Three things the session said and had to take back, each caught by running the thing. That a
+killed capture is lost: about half are kept, because the next capture's recovery finishes the
+killed one. That the build profile might be the larger lever: it is a tenth, because the
+workspace already optimises its dependencies. And a first cut of the cure reworded four lines
+the store's lives quote, which one gate showed before anyone had been handed it; the cut was
+withdrawn and made narrower, and the gate is now run before every hand-over that touches a
+quoted file.
+
+The cure rests on one observation, that decoding a generation is a fold over its lines, so a
+generation verified once, plus one line checked against it, is a generation verified. The
+integrating session's adversarial reader accepted that and asked for the check of the new
+line to be pinned by a test that hands the store a line that is not its entry's. A delegated
+leg, asked to extend the saving to recovery, stopped at the old generation: this process has
+not read it, and a newer recorder may not be able to. That became a question for the steward,
+written into the store's register with no position.
