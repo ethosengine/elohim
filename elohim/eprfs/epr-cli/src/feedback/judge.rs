@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// Decision 10 of the lifecycle design's section 16. Ruled by the steward on 2026-11-29: true
 /// (section 16, item 13). The other value stays for the model's lives that show what was turned down.
-/// true: any kept record holds the unit against compaction, watch and closure.
-/// false: kept records remain, but hold nothing. No modelled event releases the hold.
+/// true: authored reports hold until closed; commitment ties hold until fulfilled.
+/// false retains the historical rejected posture for regression lives.
 pub const KEPT_REPORT_HOLDS_A_CLAIM_OPEN: bool = true;
 
 /// The model's closed reading vocabulary, in precedence order.
@@ -17,6 +17,8 @@ pub enum Reading {
     CureAvailable,
     OnWatch,
     Retired,
+    // position: closed-precedence
+    Closed,
     Superseded,
     ReviewDue,
     Unrecorded,
@@ -69,9 +71,10 @@ pub struct Facts {
     pub current_cure_counted_against: bool,
     /// R12, R5: A cure is present and its identity differs from the current cure.
     pub different_cure: bool,
-    /// R1, R12, R13, R14: The constant is true and the unit holds at least one kept record,
-    /// person-written or commitment-tied.
+    /// R1, R12–R14: The constant is true and an author hold or commitment tie remains active.
     pub kept_record_holds: bool,
+    /// No aggregates, and every held record is authored, closed and free of an active tie.
+    pub closed: bool,
 }
 
 /// Apply the first matching R9–R16 clause; no recorded failure yields no reading.
@@ -113,6 +116,11 @@ pub fn read(facts: &Facts) -> Option<Reading> {
     {
         return Some(Reading::Retired);
     }
+    // position: closed-precedence
+    // Counter-evidence and R12–R14 precede author closure.
+    if facts.closed {
+        return Some(Reading::Closed);
+    }
     // R15: supersession precedes horizon and unknown release.
     if facts.superseded {
         return Some(Reading::Superseded);
@@ -142,6 +150,10 @@ pub fn summary_state(reading: Option<Reading>, facts: &Facts) -> Option<&'static
         Reading::CureAvailable | Reading::ReviewDue | Reading::Open => Some("open"),
         Reading::OnWatch => Some("cured"),
         Reading::Retired => Some(if facts.note { "retired" } else { "cured" }),
+        // position: closed-summary
+        // position: closed-with-cure-present
+        // A shipped cure does not turn author closure into evidence that it worked.
+        Reading::Closed => None,
         Reading::StaleEmitter | Reading::Superseded | Reading::Unrecorded => None,
     }
 }
@@ -259,12 +271,32 @@ fn compare_release(a: &Release, b: &Release) -> std::cmp::Ordering {
     }
 }
 
+/// The alternate order remains only to replay the model's rejected-position lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClosedPrecedence {
+    CounterEvidenceFirst,
+    CloseFirst,
+}
+
+/// Read a stock fixture's explicit posture; the real adapter uses `read`.
+#[must_use]
+pub fn read_with_precedence(facts: &Facts, precedence: ClosedPrecedence) -> Option<Reading> {
+    // position: closed-precedence
+    if precedence == ClosedPrecedence::CloseFirst && facts.failed && facts.closed {
+        Some(Reading::Closed)
+    } else {
+        read(facts)
+    }
+}
+
 /// The entire model unit, including fields only its event handlers read.
 /// No field is omitted or flattened; unknown names at every level are errors.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Stock {
     pub kept_report_holds_open: bool,
+    pub closed_precedence: ClosedPrecedence,
     pub tick: u64,
     pub session: u64,
     pub emitter: Option<Release>,
@@ -287,16 +319,59 @@ pub struct Stock {
     pub horizon: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StockRecord {
     pub session: u64,
     pub kind: String,
     pub participant: Option<String>,
     pub at: Option<u64>,
+    pub measurement: Option<StockMeasurement>,
+    pub id: Option<String>,
+    pub commitment: Option<String>,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub authored: bool,
+    #[serde(default)]
+    pub fulfilled: bool,
+    pub automatic: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+impl StockRecord {
+    #[must_use]
+    pub fn is_authored(&self) -> bool {
+        self.kind == "kept" || self.authored
+    }
+
+    #[must_use]
+    pub fn record_id(&self) -> String {
+        self.id
+            .clone()
+            .unwrap_or_else(|| format!("session:{}", self.session))
+    }
+}
+
+/// Supplied measurements are decoded, never computed by this judge.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StockMeasurement {
+    pub session: u64,
+    pub day: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StockDetail {
+    pub dropped: u64,
+    pub sessions: u64,
+    pub first_day: String,
+    pub last_day: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StockObservation {
     pub at: u64,
@@ -308,16 +383,20 @@ pub struct StockObservation {
     pub after_head: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StockAggregate {
     pub cure: String,
     pub participant: Option<String>,
     pub at: u64,
     pub session: u64,
+    pub count: std::num::NonZeroU64,
+    pub detail: StockDetail,
+    #[serde(default)]
+    pub stands_for: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StockCondition {
     pub id: String,
@@ -326,7 +405,7 @@ pub struct StockCondition {
     pub compacted_at: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StockDeclaration {
     pub id: String,
@@ -335,11 +414,13 @@ pub struct StockDeclaration {
     pub state: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StockNote {
     pub cure: Option<String>,
     pub at: u64,
+    pub count: std::num::NonZeroU64,
+    pub detail: StockDetail,
 }
 
 // max_by returns the last equal maximum, matching stable sort(...).at(-1).
@@ -419,7 +500,7 @@ fn recurrences(stock: &Stock) -> Vec<Recurrence<'_>> {
     result
 }
 
-/// Derive the model's sixteen facts, clause for clause, from held stock only.
+/// Derive the model's seventeen facts, clause for clause, from held stock only.
 #[must_use]
 pub fn facts(stock: &Stock) -> Facts {
     let failures: Vec<_> = stock.observations.iter().filter(|o| !o.passed).collect();
@@ -439,14 +520,22 @@ pub fn facts(stock: &Stock) -> Facts {
                 })
         });
     Facts {
-        failed: !failures.is_empty(),                                       // R9
-        covered_records: stock.records.iter().any(|r| r.kind == "covered"), // R1, R5, R12
-        cure_present: cure.is_some(),                                       // R4, R12, R18
+        failed: !failures.is_empty(), // R9
+        covered_records: stock.records.iter().any(|r| {
+            r.kind == "covered"
+                || (r.kind == "tied"
+                    && r.fulfilled
+                    && !stock
+                        .aggregates
+                        .iter()
+                        .any(|a| a.stands_for.contains(&r.record_id())))
+        }), // R1, R5, R12
+        cure_present: cure.is_some(), // R4, R12, R18
         different_cure: cure.is_some_and(|id| Some(id) != stock.current.as_deref()), // R12 (D5)
-        aggregates: !stock.aggregates.is_empty(),                           // R2, R5, R13
-        retire_met,                                                         // R6
-        note: stock.notes.iter().any(|n| n.cure == stock.current),          // R3, R14
-        recurred: !recurrence.is_empty(),                                   // R10, R18
+        aggregates: !stock.aggregates.is_empty(), // R2, R5, R13
+        retire_met,                   // R6
+        note: stock.notes.iter().any(|n| n.cure == stock.current), // R3, R14
+        recurred: !recurrence.is_empty(), // R10, R18
         cured_again: !recurrence.is_empty()
             && recurrence.iter().all(|r| match r {
                 // R10 (D4): a later holding edge, or any present release cure.
@@ -467,7 +556,16 @@ pub fn facts(stock: &Stock) -> Facts {
             .iter()
             .any(|r| Some(r.id()) == stock.current.as_deref()), // R10, R18
         kept_record_holds: stock.kept_report_holds_open
-            && stock.records.iter().any(|r| r.kind == "kept"), // R1, R12–R14
+            && stock
+                .records
+                .iter()
+                .any(|r| (r.is_authored() && !r.closed) || (r.kind == "tied" && !r.fulfilled)), // R1, R12–R14
+        closed: stock.aggregates.is_empty()
+            && !stock.records.is_empty()
+            && stock
+                .records
+                .iter()
+                .all(|r| r.is_authored() && r.closed && (r.kind != "tied" || r.fulfilled)),
         pin_lag: last.is_some_and(|last| {
             stock.head.as_ref().is_some_and(|head| {
                 last.release

@@ -1,12 +1,15 @@
-//! Records-to-stock conformance through the built CLI; never calls the Rust judge directly.
+//! Records-to-stock conformance through the built CLI. Fulfilment and reclamation
+//! are replayed only in test stock; the binary is also checked with those acts unapplied.
 use chrono::{Duration, TimeZone, Utc};
 use cid::Cid;
+use elohim_epr_cli::feedback::judge;
 use elohim_epr_rea::{
     atom_cid,
     feedback::{Feedback, Occurrence, Outcome, Policy, Source},
     feedback_capacity::Capacity,
     feedback_store::FeedbackStore,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -817,12 +820,430 @@ fn version(value: &Value) -> String {
     }
 }
 
+// Strict fixture envelopes; figures are decoded but deliberately not computed or compared.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum LifeRelease {
+    Number(u64),
+    Text(String),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum LifeEvent {
+    Fail {
+        release: Option<LifeRelease>,
+        participant: Option<String>,
+        record: String,
+        after_head: Option<bool>,
+        new_session: Option<bool>,
+        clears: Option<String>,
+        id: Option<String>,
+        day: Option<String>,
+        bytes: Option<u64>,
+        automatic: Option<bool>,
+    },
+    Pass {
+        release: Option<LifeRelease>,
+        participant: Option<String>,
+        new_session: Option<bool>,
+    },
+    Release {
+        release: LifeRelease,
+        entries: Vec<(LifeRelease, String)>,
+    },
+    Commit {
+        session: Option<u64>,
+        record_id: Option<String>,
+        commitment: Option<String>,
+    },
+    Close {
+        records: Vec<String>,
+        author: String,
+    },
+    Fulfil {
+        commitment: String,
+    },
+    Reclaim {
+        records: Vec<String>,
+    },
+    Known {
+        value: bool,
+    },
+    Supersede,
+    Horizon,
+    Watch,
+    Condition {
+        name: String,
+        holds: bool,
+    },
+    Retire {
+        ruling: Option<LifeRuling>,
+    },
+}
+
+/// A retire's ruling is `true` in the older lives and names who ruled in the newer ones; the
+/// model reads either as "a ruling was made". Anything else is refused.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum LifeRuling {
+    Made(bool),
+    By(LifeRuler),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LifeRuler {
+    Person,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct LifeFigures {
+    pub sessions: u64,
+    pub first_day: String,
+    pub last_day: String,
+    pub dropped: Option<u64>,
+    pub bytes: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeCitation {
+    pub path: String,
+    pub section: String,
+    pub quote: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeRecord {
+    pub session: u64,
+    pub kind: String,
+    pub participant: Option<String>,
+    pub at: Option<u64>,
+    pub id: Option<String>,
+    pub commitment: Option<String>,
+    pub closed: Option<bool>,
+    pub authored: Option<bool>,
+    pub fulfilled: Option<bool>,
+    pub automatic: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifeAggregate {
+    pub cure: String,
+    pub participant: Option<String>,
+    pub at: u64,
+    pub session: u64,
+    pub stands_for: Option<Vec<String>>,
+    pub count: Option<std::num::NonZeroU64>,
+    pub dropped: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeNote {
+    pub cure: Option<String>,
+    pub at: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeDeclaration {
+    pub id: String,
+    pub kind: String,
+    pub release: LifeRelease,
+    pub state: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeStock {
+    pub tick: Option<u64>,
+    pub current: Option<String>,
+    pub records: Option<Vec<LifeRecord>>,
+    pub aggregates: Option<Vec<LifeAggregate>>,
+    pub notes: Option<Vec<LifeNote>>,
+    pub declaration: Option<Vec<LifeDeclaration>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifeStep {
+    pub event: LifeEvent,
+    pub reading: Option<judge::Reading>,
+    pub state: Option<String>,
+    pub rule: String,
+    pub stock: Option<LifeStock>,
+    pub unchanged: Option<bool>,
+    pub figures: Option<LifeFigures>,
+    pub figures_source: Option<String>,
+    pub figures_note: Option<String>,
+    #[serde(default)]
+    pub positions: Vec<String>,
+    pub by: Option<String>,
+    pub amends: Option<String>,
+    pub cite: Option<Vec<LifeCitation>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Life {
+    pub name: String,
+    pub about: Option<String>,
+    pub steps: Vec<LifeStep>,
+    pub decision10: Option<String>,
+    pub closed_precedence: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifeStockHeader {
+    pub format: String,
+    pub columns: Vec<String>,
+    pub steps: usize,
+    pub lives_steps: usize,
+    pub extra_steps: usize,
+    pub starts: BTreeMap<String, judge::Stock>,
+    pub runs: Vec<LifeStockRun>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifeStockRun {
+    pub name: String,
+    pub life: String,
+    pub posture: bool,
+    pub steps: usize,
+    pub closed_precedence: judge::ClosedPrecedence,
+    pub positions: Vec<String>,
+}
+
+fn lives() -> Vec<Value> {
+    let raw = corpus("lives.json");
+    let typed: Vec<Life> = serde_json::from_str(&raw).expect("strict lives");
+    let generated = corpus("stock.generated.jsonl");
+    let header: LifeStockHeader =
+        serde_json::from_str(generated.lines().next().unwrap()).expect("strict stock header");
+    assert_eq!(header.format, "feedback-stock-v1");
+    assert_eq!(header.columns, ["run", "step", "stock", "facts", "reading"]);
+    assert_eq!(
+        (
+            header.runs.len(),
+            header.steps,
+            header.lives_steps,
+            header.extra_steps
+        ),
+        (178, 1_142, 1_088, 54)
+    );
+    // gate-reads(eprfs-live-corpus): genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11/undecided.json
+    let register: Vec<Value> = serde_json::from_str(&corpus("../fc11/undecided.json")).unwrap();
+    for run in &header.runs {
+        for id in &run.positions {
+            let entries: Vec<_> = register
+                .iter()
+                .filter(|e| e["id"].as_str() == Some(id.as_str()))
+                .collect();
+            assert_eq!(entries.len(), 1, "run position {id} exists exactly once");
+            assert!(entries[0]["position"].is_object(), "{id} has a position");
+        }
+    }
+    assert_eq!(typed.len(), 168);
+    assert_eq!(typed.iter().map(|l| l.steps.len()).sum::<usize>(), 1_088);
+    for life in &typed {
+        if let Some(order) = &life.closed_precedence {
+            serde_json::from_value::<judge::ClosedPrecedence>(json!(order)).unwrap();
+        }
+        for step in &life.steps {
+            for id in &step.positions {
+                let entries: Vec<_> = register
+                    .iter()
+                    .filter(|e| e["id"].as_str() == Some(id.as_str()))
+                    .collect();
+                assert_eq!(entries.len(), 1, "position {id} exists exactly once");
+                assert!(entries[0]["position"].is_object(), "{id} has a position");
+            }
+        }
+    }
+    // Preserve absent keys for the historical replay and partial-stock assertions.
+    serde_json::from_str(&raw).unwrap()
+}
+
+/// Test replay only: no fulfilment or retention integration is implied by these transitions.
+fn replay_record_event(s: &mut judge::Stock, e: &Value) {
+    let kind = e["type"].as_str().unwrap();
+    if kind == "close" {
+        let ids = e["records"].as_array().unwrap();
+        let author = e["author"].as_str().unwrap();
+        if author.is_empty()
+            || ids.is_empty()
+            || !ids.iter().all(|id| {
+                let matches: Vec<_> = s
+                    .records
+                    .iter()
+                    .filter(|r| id.as_str() == Some(r.record_id().as_str()))
+                    .collect();
+                matches.len() == 1
+                    && matches[0].is_authored()
+                    && matches[0].automatic != Some(true)
+                    && matches[0].participant.as_deref() == Some(author)
+            })
+        {
+            return;
+        }
+    }
+    if kind == "commit" {
+        let record = if let Some(id) = e["recordId"].as_str() {
+            s.records.iter_mut().find(|r| r.record_id() == id)
+        } else {
+            let session = e["session"].as_u64().unwrap();
+            let index = s
+                .records
+                .iter()
+                .position(|r| r.session == session && r.kind == "covered")
+                .or_else(|| s.records.iter().position(|r| r.session == session))
+                .unwrap();
+            s.records.get_mut(index)
+        }
+        .expect("named record");
+        if record.kind == "tied" || (record.kind == "kept" && e["recordId"].is_null()) {
+            return;
+        }
+        record.authored = record.is_authored();
+        record.kind = "tied".into();
+        record.commitment = Some(
+            e["commitment"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("session:{}", e["session"].as_u64().unwrap())),
+        );
+    }
+    s.tick += 1;
+    match kind {
+        "fail" | "pass" => {
+            if e["newSession"] != false {
+                s.session += 1;
+            }
+            let release = if e["release"].is_null() {
+                s.head.clone()
+            } else {
+                Some(serde_json::from_value(e["release"].clone()).unwrap())
+            };
+            let passed = kind == "pass";
+            let covered_before = s.observations.iter().any(|o| {
+                !o.passed && o.record.as_deref() == Some("covered") && o.session == s.session
+            });
+            let participant = e["participant"].as_str().map(str::to_owned);
+            s.observations.push(judge::StockObservation {
+                at: s.tick,
+                session: s.session,
+                release: release.clone(),
+                participant: participant.clone(),
+                record: e["record"].as_str().map(str::to_owned),
+                passed,
+                after_head: e["afterHead"] == true,
+            });
+            if !passed {
+                if s.emitter.is_none() {
+                    s.emitter = release;
+                }
+                if e["record"] == "kept" || !covered_before {
+                    s.records.push(judge::StockRecord {
+                        session: s.session,
+                        kind: e["record"].as_str().unwrap().into(),
+                        participant,
+                        at: (e["record"] == "kept").then_some(s.tick),
+                        measurement: None,
+                        id: e["id"].as_str().map(str::to_owned),
+                        commitment: None,
+                        closed: false,
+                        authored: false,
+                        fulfilled: false,
+                        automatic: e["automatic"].as_bool(),
+                    });
+                }
+            }
+        }
+        "commit" => {}
+        "close" => {
+            for r in &mut s.records {
+                if e["records"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(r.record_id()))
+                {
+                    r.closed = true;
+                }
+            }
+        }
+        "fulfil" => {
+            for r in &mut s.records {
+                if r.kind == "tied" && r.commitment.as_deref() == e["commitment"].as_str() {
+                    r.fulfilled = true;
+                }
+            }
+        }
+        "reclaim" => {
+            // Only the partial-group record life is selected here. Whole-unit/watch
+            // disappearance remains held and is checked as supplied stock in feedback_judge.
+            s.records.retain(|r| {
+                !e["records"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(r.record_id()))
+            });
+            assert!(
+                !s.records.is_empty(),
+                "whole-unit reclamation is outside this replay"
+            );
+            assert!(s.aggregates.is_empty());
+        }
+        "release" => {
+            let release: judge::Release = serde_json::from_value(e["release"].clone()).unwrap();
+            s.declaration = e["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| judge::StockDeclaration {
+                    id: format!(
+                        "release:{}",
+                        entry[0]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| entry[0].to_string())
+                    ),
+                    kind: "release".into(),
+                    release: serde_json::from_value(entry[0].clone()).unwrap(),
+                    state: entry[1].as_str().unwrap().into(),
+                })
+                .filter(|entry| entry.release.compare(&release).is_le())
+                .collect();
+            s.head = Some(release);
+            s.landed = s.tick;
+        }
+        "known" => s.known = e["value"].as_bool().unwrap(),
+        "supersede" => s.superseded = true,
+        other => panic!("unselected event {other}"),
+    }
+}
+
 struct LifeStore {
     dir: tempfile::TempDir,
     store: FeedbackStore,
     view: Value,
     session: u64,
     records: BTreeMap<u64, Cid>,
+    named_records: BTreeMap<String, Cid>,
+    commitments: BTreeMap<Cid, Cid>,
+    model: judge::Stock,
+    retained: judge::Stock,
     emitter: Option<String>,
     unknown: bool,
     landing: i64,
@@ -837,7 +1258,14 @@ impl LifeStore {
         v["head"] = json!("0.0.0-0");
         v["landedAt"] = json!(date(0));
         v["knownReleases"] = json!({});
+        let generated = corpus("stock.generated.jsonl");
+        let header: Value = serde_json::from_str(generated.lines().next().unwrap()).unwrap();
+        let model: judge::Stock = serde_json::from_value(header["starts"]["true"].clone()).unwrap();
         Self {
+            retained: model.clone(),
+            model,
+            named_records: BTreeMap::new(),
+            commitments: BTreeMap::new(),
             dir,
             store,
             view: v,
@@ -850,6 +1278,10 @@ impl LifeStore {
     }
 
     fn step(&mut self, event: &Value, step: usize) -> Value {
+        replay_record_event(&mut self.model, event);
+        if !["fulfil", "reclaim"].contains(&event["type"].as_str().unwrap()) {
+            replay_record_event(&mut self.retained, event);
+        }
         match event["type"].as_str().unwrap() {
             "fail" | "pass" => {
                 if event["newSession"] != false {
@@ -889,6 +1321,13 @@ impl LifeStore {
                 o.participant = event["participant"].as_str().map(str::to_owned);
                 let id = append(&self.store, o, event["record"] == "kept");
                 self.records.entry(self.session).or_insert(id);
+                if !passed {
+                    let name = event["id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("session:{}", self.session));
+                    self.named_records.entry(name).or_insert(id);
+                }
             }
             "release" => {
                 self.landing = step as i64 * 100;
@@ -904,20 +1343,78 @@ impl LifeStore {
                 );
             }
             "commit" => {
-                let session = event["session"].as_u64().unwrap();
+                let occurrence = if let Some(id) = event["recordId"].as_str() {
+                    *self.named_records.get(id).expect("named occurrence")
+                } else {
+                    let session = event["session"].as_u64().unwrap();
+                    // Legacy session-only commits do not tie a kept-only record.
+                    if self
+                        .model
+                        .records
+                        .iter()
+                        .any(|r| r.session == session && r.kind == "kept")
+                        && !self
+                            .model
+                            .records
+                            .iter()
+                            .any(|r| r.session == session && r.kind == "tied")
+                    {
+                        return self.checked_output(step);
+                    }
+                    *self
+                        .records
+                        .get(&session)
+                        .expect("named session occurrence")
+                };
+                let name = event["commitment"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("session:{}", event["session"].as_u64().unwrap()));
+                let commitment = atom_cid(&name).unwrap();
+                let result = self.store.append(
+                    Feedback::CommitmentLink {
+                        occurrence,
+                        commitment,
+                    },
+                    true,
+                );
+                if self
+                    .commitments
+                    .get(&occurrence)
+                    .is_some_and(|old| *old != commitment)
+                {
+                    assert!(result.is_err(), "a different second commitment is refused");
+                } else {
+                    result.unwrap();
+                    self.commitments.insert(occurrence, commitment);
+                }
+            }
+            "close" => {
+                let occurrences: Vec<_> = event["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| {
+                        *self
+                            .named_records
+                            .get(id.as_str().unwrap())
+                            .expect("named report")
+                    })
+                    .collect();
                 self.store
                     .append(
-                        Feedback::CommitmentLink {
-                            occurrence: *self
-                                .records
-                                .get(&session)
-                                .expect("named session occurrence"),
-                            commitment: atom_cid(&format!("commit-step-{step}")).unwrap(),
+                        Feedback::Interpretation {
+                            occurrences,
+                            author: event["author"].as_str().unwrap().into(),
+                            at: date(step as i64 * 100 + 2),
+                            summary: "fixture author closure".into(),
+                            objective: Some("close".into()),
                         },
                         true,
                     )
                     .unwrap();
             }
+            "fulfil" | "reclaim" => {} // Test stock only; the real store has no fulfilment reader.
             "known" => {
                 self.unknown = event["value"] == false;
                 if let Some(emitter) = &self.emitter {
@@ -938,14 +1435,30 @@ impl LifeStore {
             }
             other => panic!("unselected event {other}"),
         }
+        self.checked_output(step)
+    }
+
+    fn checked_output(&self, step: usize) -> Value {
         write_view(self.dir.path(), &self.view);
-        value(run(self.dir.path(), true, true))
+        let output = value(run(self.dir.path(), true, true));
+        let actual = output["units"]
+            .as_array()
+            .unwrap()
+            .first()
+            .map_or(Value::Null, |u| u["term"]["reading"].clone());
+        let expected = judge::read(&judge::facts(&self.retained));
+        assert_eq!(
+            actual,
+            serde_json::to_value(expected).unwrap(),
+            "binary reads unreleased retained stock at step {step}"
+        );
+        output
     }
 }
 
 #[test]
 fn live_corpus_twenty_record_lives_through_the_binary() {
-    let lives: Vec<Value> = serde_json::from_str(&corpus("lives.json")).unwrap();
+    let lives = lives();
     let selected: Vec<_> = lives
         .iter()
         .filter(|l| {
@@ -955,13 +1468,13 @@ fn live_corpus_twenty_record_lives_through_the_binary() {
             })
         })
         .collect();
-    assert_eq!(selected.len(), 20);
+    assert_eq!(selected.len(), 40);
     assert_eq!(
         selected
             .iter()
             .map(|l| l["steps"].as_array().unwrap().len())
             .sum::<usize>(),
-        68
+        136
     );
     let generated = corpus("stock.generated.jsonl");
     let mut lines = generated.lines();
@@ -999,8 +1512,42 @@ fn live_corpus_twenty_record_lives_through_the_binary() {
             None
         };
         let mut fixture = LifeStore::new();
+        // position: closed-precedence
+        fixture.model.closed_precedence = serde_json::from_value(
+            life.get("closedPrecedence")
+                .cloned()
+                .unwrap_or_else(|| json!("counter-evidence-first")),
+        )
+        .unwrap();
         for (index, step) in steps.iter().enumerate() {
+            let before = format!("{:?}", fixture.model);
             let output = fixture.step(&step["event"], index + 1);
+            if step["unchanged"] == true {
+                assert_eq!(
+                    format!("{:?}", fixture.model),
+                    before,
+                    "{name}: unchanged act"
+                );
+            }
+            if let Some(stock) = step["stock"].as_object() {
+                for (key, expected) in stock {
+                    let actual = match key.as_str() {
+                        "declaration" => { assert!(fixture.model.declaration.is_empty()); json!([]) },
+                        "records" => Value::Array(fixture.model.records.iter().map(|r| {
+                            let mut v = json!({"session":r.session,"kind":r.kind,"participant":r.participant});
+                            if let Some(at) = r.at { v["at"] = json!(at); }
+                            if let Some(id) = &r.id { v["id"] = json!(id); }
+                            if let Some(commitment) = &r.commitment { v["commitment"] = json!(commitment); }
+                            if r.authored { v["authored"] = json!(true); }
+                            if r.closed { v["closed"] = json!(true); }
+                            if r.fulfilled { v["fulfilled"] = json!(true); }
+                            v
+                        }).collect()),
+                        other => panic!("unhandled selected stock assertion {other}"),
+                    };
+                    assert_eq!(&actual, expected, "{name}: stock {key}");
+                }
+            }
             let expected = if machine {
                 default_run
                     .and_then(|run| {
@@ -1022,14 +1569,30 @@ fn live_corpus_twenty_record_lives_through_the_binary() {
             };
             checked += 1;
             let units = output["units"].as_array().unwrap();
-            let actual = if units.is_empty() {
-                Value::Null
-            } else {
-                units[0]["term"]["reading"].clone()
-            };
+            // The binary always uses the default order and unreleased ties; step() checks
+            // that independently. This comparison covers the life, including its test-only acts.
+            let facts = judge::facts(&fixture.model);
+            let actual = serde_json::to_value(judge::read_with_precedence(
+                &facts,
+                fixture.model.closed_precedence,
+            ))
+            .unwrap();
+            if !machine {
+                assert_eq!(
+                    serde_json::to_value(judge::summary_state(
+                        judge::read_with_precedence(&facts, fixture.model.closed_precedence),
+                        &facts
+                    ))
+                    .unwrap(),
+                    step["state"],
+                    "{name} step {}: summary",
+                    index + 1
+                );
+            }
             if output["notJudged"] != json!([])
                 || &actual != expected
-                || units.len() != usize::from(!expected.is_null())
+                || units.len()
+                    != usize::from(judge::read(&judge::facts(&fixture.retained)).is_some())
             {
                 disagreements.push(format!(
                     "{name} step {}: rule mapping {actual}, life/default {expected}; not judged {}",
@@ -1049,14 +1612,20 @@ fn live_corpus_twenty_record_lives_through_the_binary() {
         "{}",
         unverified_postures.join("\n")
     );
-    assert_eq!(checked, 68, "every step of the twenty lives is checked");
+    assert_eq!(
+        checked, 136,
+        "every selected step is checked; binary and model boundaries are separate"
+    );
 }
 
 #[test]
 fn live_corpus_every_emitted_term_matches_the_draft_schema() {
     let schema: Value = serde_json::from_str(&corpus("term-reading.draft.schema.json")).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
-    let lives: Vec<Value> = serde_json::from_str(&corpus("lives.json")).unwrap();
+    let closed: Value =
+        serde_json::from_str(&corpus("fixtures/accepted/reading/closed.json")).unwrap();
+    assert!(validator.is_valid(&closed));
+    let lives = lives();
     let mut checked = 0;
     for life in lives.iter().filter(|l| {
         !l["steps"].as_array().unwrap().iter().any(|s| {
@@ -1083,7 +1652,7 @@ fn live_corpus_every_emitted_term_matches_the_draft_schema() {
             }
         }
     }
-    assert_eq!(checked, 66); // 68 steps minus h-pin-lag's initial release and only-passed.
+    assert_eq!(checked, 130); // 136 steps minus six steps without a failed unit.
 }
 
 #[test]
@@ -1148,4 +1717,121 @@ fn invalid_known_release_is_a_not_judged_unit() {
         .as_str()
         .unwrap()
         .contains("release needs three numeric core identifiers"));
+}
+
+#[test]
+fn life_reader_refuses_unknown_keys_and_events() {
+    let raw: Vec<Value> = serde_json::from_str(&corpus("lives.json")).unwrap();
+    let mut life = raw[0].clone();
+    life["steps"][0]["surprise"] = json!(true);
+    assert!(serde_json::from_value::<Life>(life).is_err());
+    let mut life = raw[0].clone();
+    life["steps"][0]["event"]["type"] = json!("send");
+    assert!(serde_json::from_value::<Life>(life).is_err());
+    let mut life = raw[0].clone();
+    life["steps"][0]["event"]["surprise"] = json!(true);
+    assert!(serde_json::from_value::<Life>(life).is_err());
+}
+
+#[test]
+fn closing_is_atomic_across_claims_and_links_target_exact_reports() {
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    let a = append(
+        &store,
+        observation(CLAIM, "same", Some("fixture:0.0.0"), false, 1),
+        true,
+    );
+    let b = append(
+        &store,
+        observation(CLAIM, "same", Some("fixture:0.0.0"), false, 2),
+        true,
+    );
+    let mut other = observation("fixture/other", "same", Some("fixture:0.0.0"), false, 3);
+    other.participant = Some("q".into());
+    let c = append(&store, other, true);
+    let close = |ids, at| Feedback::Interpretation {
+        occurrences: ids,
+        author: "p".into(),
+        at: date(at),
+        summary: "author closure".into(),
+        objective: Some("close".into()),
+    };
+    store.append(close(vec![a, c], 4), true).unwrap();
+    let result = value(run(dir.path(), true, true));
+    assert!(result["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|u| u["term"]["reading"] == "open"));
+    assert!(result["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|u| u["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n.as_str().unwrap().contains("closing interpretation"))));
+    store
+        .append(
+            Feedback::CommitmentLink {
+                occurrence: b,
+                commitment: atom_cid(&"K").unwrap(),
+            },
+            true,
+        )
+        .unwrap();
+    store.append(close(vec![a, b], 5), true).unwrap();
+    let before = bytes(dir.path());
+    let result = value(run(dir.path(), true, true));
+    assert_eq!(bytes(dir.path()), before);
+    let unit = result["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["term"]["claim"] == CLAIM)
+        .unwrap();
+    assert_eq!(
+        unit["term"]["reading"], "open",
+        "closing both reports leaves B's tie active"
+    );
+    assert!(unit["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n.as_str().unwrap().contains("no fulfilment reader")));
+    assert_eq!(result["tally"]["occurrences"], 3);
+}
+
+#[test]
+fn explicit_link_does_not_take_a_different_covered_record_in_the_session() {
+    let (dir, store) = fixture(false);
+    write_view(dir.path(), &view());
+    append(
+        &store,
+        observation(CLAIM, "same", Some("fixture:0.0.0"), false, 1),
+        false,
+    );
+    let authored = append(
+        &store,
+        observation(CLAIM, "same", Some("fixture:0.0.0"), false, 2),
+        true,
+    );
+    store
+        .append(
+            Feedback::CommitmentLink {
+                occurrence: authored,
+                commitment: atom_cid(&"K").unwrap(),
+            },
+            true,
+        )
+        .unwrap();
+    let result = value(run(dir.path(), true, true));
+    let facts = result["units"][0]["facts"].as_array().unwrap();
+    assert!(
+        facts.contains(&json!("coveredRecords")),
+        "the other record stays covered"
+    );
+    assert!(facts.contains(&json!("keptRecordHolds")));
 }

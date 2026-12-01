@@ -24,14 +24,21 @@ fn corpus(name: &str) -> Value {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Case {
     name: String,
     facts: Facts,
     expect: Option<Reading>,
+    #[serde(rename = "because")]
+    _because: String,
+    #[serde(rename = "sequence")]
+    _sequence: Option<String>,
+    #[serde(rename = "step")]
+    _step: Option<usize>,
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 enum State {
     Fixed(String),
     WithNote {
@@ -42,10 +49,15 @@ enum State {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Mapping {
     state: Option<State>,
     #[serde(rename = "unknownEmitterState")]
     unknown_emitter_state: Option<String>,
+    #[serde(rename = "shownAs")]
+    _shown_as: String,
+    #[serde(rename = "rule")]
+    _rule: String,
 }
 
 fn mapping() -> BTreeMap<String, Mapping> {
@@ -88,7 +100,7 @@ fn live_corpus_precedence_cases() {
     let states = mapping();
     let mut seen = BTreeSet::new();
     let mut ran = 0;
-    assert!(!cases.is_empty(), "precedence cases must not be empty");
+    assert_eq!(cases.len(), 78, "all precedence cases");
     for raw in cases {
         let name = raw
             .get("name")
@@ -124,7 +136,7 @@ fn live_corpus_precedence_cases() {
 fn live_corpus_reading_to_state() {
     let states = mapping();
     assert!(!states.is_empty(), "reading mappings must not be empty");
-    assert_eq!(states.len(), 9, "mapping must cover all nine readings");
+    assert_eq!(states.len(), 10, "mapping must cover all ten readings");
     let mut ran = 0;
     for (name, entry) in &states {
         let reading: Reading = serde_json::from_value(Value::String(name.clone()))
@@ -166,6 +178,7 @@ fn no_failure_and_reading_names() {
         (Reading::CureAvailable, "cure-available"),
         (Reading::OnWatch, "on-watch"),
         (Reading::Retired, "retired"),
+        (Reading::Closed, "closed"),
         (Reading::Superseded, "superseded"),
         (Reading::ReviewDue, "review-due"),
         (Reading::Unrecorded, "unrecorded"),
@@ -193,11 +206,13 @@ struct StockHeader {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StockRun {
     name: String,
     life: String,
     posture: bool,
+    closed_precedence: judge::ClosedPrecedence,
+    positions: Vec<String>,
     steps: usize,
 }
 
@@ -235,6 +250,12 @@ fn live_corpus_stock_facts_and_readings() {
         "run <header> step 0: counts"
     );
     assert_eq!(header.starts.len(), 2, "run <header> step 0: both starts");
+    assert_eq!(header.runs.len(), 178);
+    assert_eq!(header.lives_steps, 1_088);
+    assert_eq!(header.extra_steps, 54);
+    assert_eq!(header.steps, 1_142);
+    // gate-reads(eprfs-live-corpus): genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11/undecided.json
+    let positions = corpus("../fc11/undecided.json");
     let mut states: Vec<Value> = header
         .runs
         .iter()
@@ -244,6 +265,16 @@ fn live_corpus_stock_facts_and_readings() {
                 "run {} step 0: missing identity",
                 run.name
             );
+            for id in &run.positions {
+                let entries: Vec<_> = positions
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|entry| entry["id"].as_str() == Some(id.as_str()))
+                    .collect();
+                assert_eq!(entries.len(), 1, "position {id} exists exactly once");
+                assert!(entries[0]["position"].is_object(), "{id} has a position");
+            }
             let start = header
                 .starts
                 .get(&run.posture.to_string())
@@ -255,7 +286,14 @@ fn live_corpus_stock_facts_and_readings() {
                 "run {} step 0: posture",
                 run.name
             );
-            start.clone()
+            let mut start = start.clone();
+            // position: closed-precedence
+            // The generator supplies per-run posture separately from the shared starts.
+            start["closedPrecedence"] = serde_json::json!(match run.closed_precedence {
+                judge::ClosedPrecedence::CounterEvidenceFirst => "counter-evidence-first",
+                judge::ClosedPrecedence::CloseFirst => "close-first",
+            });
+            start
         })
         .collect();
     let mut counts = vec![0; header.runs.len()];
@@ -308,7 +346,11 @@ fn live_corpus_stock_facts_and_readings() {
             .unwrap_or_else(|error| panic!("{label}: facts: {error}"));
         let actual = judge::facts(&stock);
         assert_eq!(actual, expected, "{label}: facts");
-        assert_eq!(judge::read(&actual), expected_reading, "{label}: reading");
+        assert_eq!(
+            judge::read_with_precedence(&actual, stock.closed_precedence),
+            expected_reading,
+            "{label}: reading"
+        );
         counts[run] += 1;
         ran += 1;
     }
@@ -334,13 +376,22 @@ fn live_corpus_all_fact_combinations() {
     let known = serde_json::to_value(Facts::default()).expect("facts serialize");
     let known: BTreeSet<_> = known.as_object().expect("facts object").keys().collect();
     let names: BTreeSet<_> = table.facts.iter().collect();
-    assert_eq!(table.facts.len(), 16, "exactly sixteen fact names");
-    assert_eq!(names.len(), 16, "no duplicate fact names");
+    assert_eq!(table.facts.len(), 17, "exactly seventeen fact names");
+    assert_eq!(names.len(), 17, "no duplicate fact names");
     assert_eq!(names, known, "all and only the known facts");
-    assert_eq!(table.readings.len(), 10, "nine readings and no reading");
+    assert_eq!(table.readings.len(), 11, "ten readings and no reading");
     assert_eq!(table.no_reading, "0");
     assert_eq!(table.readings[0], None);
-    assert_eq!(table.codes.len(), 65_536);
+    assert_eq!(table.codes.len(), 131_072);
+    assert_eq!(
+        table
+            .codes
+            .chars()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<String>(),
+        "0123456789a"
+    );
     let mut ran = 0;
     for (index, code) in table.codes.bytes().enumerate() {
         let mut object = serde_json::Map::new();
@@ -354,10 +405,14 @@ fn live_corpus_all_fact_combinations() {
         }
         let facts: Facts = serde_json::from_value(Value::Object(object))
             .unwrap_or_else(|error| panic!("index {index}, true facts {true_facts:?}: {error}"));
-        assert!(code.is_ascii_digit(), "index {index}: invalid code {code}");
+        assert!(
+            code.is_ascii_digit() || code.is_ascii_lowercase(),
+            "index {index}: invalid code {code}"
+        );
+        let digit = char::from(code).to_digit(36).expect("base-36 code") as usize;
         let expected = table
             .readings
-            .get(usize::from(code - b'0'))
+            .get(digit)
             .unwrap_or_else(|| panic!("index {index}: unknown code {code}"));
         assert_eq!(
             judge::read(&facts),
@@ -366,7 +421,7 @@ fn live_corpus_all_fact_combinations() {
         );
         ran += 1;
     }
-    assert_eq!(ran, 65_536, "every combination ran");
+    assert_eq!(ran, 131_072, "every combination ran");
 }
 
 #[test]
@@ -453,4 +508,52 @@ fn live_corpus_release_order() {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn author_and_commitment_holds_release_independently() {
+    // gate-reads(eprfs-live-corpus): genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for _ in 0..3 {
+        root = root.parent().unwrap().to_path_buf();
+    }
+    let input = fs::read_to_string(root.join(
+        "genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4/stock.generated.jsonl",
+    ))
+    .unwrap();
+    let header: StockHeader = serde_json::from_str(input.lines().next().unwrap()).unwrap();
+    let mut raw = header.starts["true"].clone();
+    raw["records"] = serde_json::json!([{"session":1,"kind":"tied","participant":"p",
+        "id":"A","commitment":"K","authored":true}]);
+    let mut stock: judge::Stock = serde_json::from_value(raw).unwrap();
+    for closed in [false, true] {
+        for fulfilled in [false, true] {
+            stock.records[0].closed = closed;
+            stock.records[0].fulfilled = fulfilled;
+            let facts = judge::facts(&stock);
+            assert_eq!(facts.kept_record_holds, !closed || !fulfilled);
+            assert_eq!(facts.closed, closed && fulfilled);
+            assert_eq!(facts.covered_records, fulfilled);
+        }
+    }
+    let aggregate = serde_json::json!({"cure":"release:1","participant":"p","at":3,
+        "session":1,"count":1,"standsFor":["A"],"detail":{"dropped":0,"sessions":1,
+        "first-day":"2026-11-01","last-day":"2026-11-01","bytes":0}});
+    stock
+        .aggregates
+        .push(serde_json::from_value(aggregate.clone()).unwrap());
+    assert!(
+        !judge::facts(&stock).covered_records,
+        "represented tie is not selected twice"
+    );
+    assert!(
+        !judge::facts(&stock).closed,
+        "aggregate prevents author-only closure"
+    );
+    let mut invalid = aggregate.clone();
+    invalid["count"] = serde_json::json!(0);
+    assert!(serde_json::from_value::<judge::StockAggregate>(invalid).is_err());
+    let mut invalid = aggregate;
+    invalid["detail"]["unknown"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<judge::StockAggregate>(invalid).is_err());
 }

@@ -137,6 +137,31 @@ fn made_after(at: u64, o: &Occurrence, landed_at: Option<&DateTime<FixedOffset>>
     Ok(made > *landing)
 }
 
+/// Validate the entire closing act against earlier reports, across claim boundaries.
+/// A broader store admission is not evidence of the author's right to close every target.
+fn closing_admitted(earlier: &[Entry], entry: &Entry) -> bool {
+    let Feedback::Interpretation {
+        occurrences,
+        author,
+        objective,
+        ..
+    } = &entry.record
+    else {
+        return false;
+    };
+    objective.as_deref() == Some("close")
+        && !author.is_empty()
+        && !occurrences.is_empty()
+        && occurrences.iter().all(|id| {
+            let mut matches = earlier.iter().filter(|e| e.cid == *id);
+            let Some(report) = matches.next() else { return false; };
+            matches.next().is_none()
+                && report.automatic != Some(true)
+                && matches!(&report.record, Feedback::Occurrence(o)
+                    if met(o.outcome) == Met::NotPassed && o.participant.as_deref() == Some(author.as_str()))
+        })
+}
+
 /// R-f: session records and observations are separate, as in apply(fail/commit).
 fn stock(
     entries: &[Entry],
@@ -149,6 +174,8 @@ fn stock(
     let landed_at = view.map(|v| time(&v.landed_at)).transpose()?;
     let mut s = judge::Stock {
         kept_report_holds_open: judge::KEPT_REPORT_HOLDS_A_CLAIM_OPEN,
+        // position: closed-precedence
+        closed_precedence: judge::ClosedPrecedence::CounterEvidenceFirst,
         tick: entries.len() as u64,
         session: 0,
         emitter: Some(release(Some(unit_emitter), view)?),
@@ -229,7 +256,7 @@ fn stock(
     }
     s.session = sessions.len() as u64;
     // Replay record creation and links in arrival order. In particular, converting a covered
-    // record to kept must not permit a second covered record in the same session.
+    // record to tied must not permit a second covered record in the same session.
     let mut covered_sessions = std::collections::BTreeSet::new();
     for (i, entry) in entries.iter().enumerate() {
         if let Some(o) = s.observations.iter().find(|o| o.at == i as u64 + 1) {
@@ -244,19 +271,55 @@ fn stock(
                         kind: kind.into(),
                         participant: o.participant.clone(),
                         at: (kind == "kept").then_some(o.at),
+                        id: Some(entry.cid.to_string()),
+                        measurement: None,
+                        commitment: None,
+                        closed: false,
+                        authored: false,
+                        fulfilled: false, // No fulfilment reader exists at this boundary.
+                        automatic: entry.automatic,
                     });
                 }
             }
         }
-        if let Feedback::CommitmentLink { occurrence, .. } = &entry.record {
+        if let Feedback::CommitmentLink {
+            occurrence,
+            commitment,
+        } = &entry.record
+        {
             if let Some(session) = occurrence_sessions.get(occurrence) {
+                let id = occurrence.to_string();
+                // Exact occurrence first. A pass or a coalesced covered observation still
+                // names its session record, preserving the original session projection.
                 let index = s
                     .records
                     .iter()
-                    .position(|r| r.session == *session && r.kind == "covered")
+                    .position(|r| r.id.as_deref() == Some(id.as_str()))
+                    .or_else(|| {
+                        s.records
+                            .iter()
+                            .position(|r| r.session == *session && r.kind == "covered")
+                    })
                     .or_else(|| s.records.iter().position(|r| r.session == *session))
                     .ok_or("A commitment without a session record is not modelled.")?;
-                s.records[index].kind = "kept".into();
+                let record = &mut s.records[index];
+                if record.kind != "tied" {
+                    record.authored = record.is_authored();
+                    record.kind = "tied".into();
+                    record.commitment = Some(commitment.to_string());
+                }
+            }
+        }
+        if closing_admitted(&entries[..i], entry) {
+            if let Feedback::Interpretation { occurrences, .. } = &entry.record {
+                for record in &mut s.records {
+                    if occurrences
+                        .iter()
+                        .any(|id| record.id.as_deref() == Some(id.to_string().as_str()))
+                    {
+                        record.closed = true;
+                    }
+                }
             }
         }
     }
@@ -420,6 +483,26 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
             // steward who reads `stale-emitter` can then tell a release that is behind from an
             // emitter no view lists, or from a record whose own clock put it after the landing.
             let mut notes: Vec<String> = Vec::new();
+            if stock.records.iter().any(|r| r.kind == "tied") {
+                notes.push("commitment ties are read as unreleased: no fulfilment reader exists at this boundary".into());
+            }
+            for (i, entry) in entries.iter().enumerate() {
+                if let Feedback::Interpretation {
+                    occurrences,
+                    objective,
+                    ..
+                } = &entry.record
+                {
+                    if objective.as_deref() == Some("close")
+                        && occurrences
+                            .iter()
+                            .any(|id| rows.iter().any(|(_, e, _)| e.cid == *id))
+                        && !closing_admitted(&entries[..i], entry)
+                    {
+                        notes.push(format!("closing interpretation {} ignored: every target must be an existing nonautomatic report named by its own participant", entry.cid));
+                    }
+                }
+            }
             let listed = |e: Option<&str>| {
                 e.is_some_and(|e| served_view.is_some_and(|v| v.known_releases.contains_key(e)))
             };
