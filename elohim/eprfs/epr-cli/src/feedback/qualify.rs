@@ -351,8 +351,17 @@ impl Probe<'_> {
         if let Ok(path) = std::env::join_paths(paths) {
             command.env("PATH", path);
         }
+        // No probe may touch the device's real session store or key. The recorder never needed a
+        // lazy session open: `epr feedback` is dispatched before session discovery (main.rs). An
+        // inherited EPR_SESSION_LAZY (bin-launch sets it for `epr feedback`) would instead make
+        // any other epr verb a candidate Brit runs open an envelope in the device's store, so it
+        // is removed. And the only device home a probe can resolve is the fixture's own, empty
+        // one, so even a child that asks for a lazy open itself reaches no record, lock or key
+        // outside this run. The claim key reads only session variables, which stay inherited.
         command
-            .env("EPR_SESSION_LAZY", "1")
+            .env_remove("EPR_SESSION_LAZY")
+            .env_remove(crate::device_key::DEVICE_KEY_ENV)
+            .env("XDG_CONFIG_HOME", self.root.join(".device-config"))
             .env("EPR_FEEDBACK_ROOT", self.root);
         command
     }

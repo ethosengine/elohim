@@ -250,6 +250,96 @@ fn a_brit_that_notices_once_per_session_still_qualifies_from_a_session_that_alre
     assert_eq!(witness["observed"]["recorderFailurePreservesExit"], true);
 }
 
+/// Every path under `dir` with its mode, size and modification time, sorted.
+fn listing(dir: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut rows = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path).expect("listed");
+        rows.push(format!(
+            "{} {:o} {} {}",
+            path.display(),
+            metadata.mode(),
+            metadata.len(),
+            metadata.mtime_nsec() + metadata.mtime() * 1_000_000_000
+        ));
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(&path).expect("directory") {
+                pending.push(entry.expect("entry").path());
+            }
+        }
+    }
+    rows.sort();
+    rows
+}
+
+#[test]
+fn qualification_writes_nothing_in_the_device_session_store() {
+    let root = fixture();
+    // The device's real store as a probe would find it: a key beside a sessions directory.
+    let device = tempfile::tempdir().expect("device config home");
+    let key_dir = device.path().join("elohim/device");
+    std::fs::create_dir_all(key_dir.join("sessions")).expect("sessions");
+    std::fs::write(key_dir.join("ed25519.seed"), [7_u8; 32]).expect("seed");
+    std::fs::set_permissions(
+        key_dir.join("ed25519.seed"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .expect("seed mode");
+    std::fs::set_permissions(&key_dir, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    std::fs::set_permissions(
+        key_dir.join("sessions"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("sessions mode");
+    let before = listing(device.path());
+    // A Brit whose probes run other epr verbs, as `brit context` runs `epr flow context`: once
+    // with the environment it was given, once asking for a lazy open itself as bin-launch does.
+    let seen = tempfile::tempdir().expect("seen");
+    let brit = write_brit(
+        root.path(),
+        "fixture-brit-epr",
+        &contracted(
+            r#"printf '%s\n' "${EPR_SESSION_LAZY-unset}" >> "$FEEDBACK_TEST_SEEN/lazy"; epr view >/dev/null 2>&1; EPR_SESSION_LAZY=1 epr view >/dev/null 2>&1"#,
+            "echo 'feedback capture gap' >&2",
+            ":",
+        ),
+    );
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args(["feedback", "qualify", "--brit"])
+        .arg(&brit)
+        .arg("--root")
+        .arg(root.path())
+        .arg("--json")
+        // As bin-launch hands `epr feedback` to a session: lazy, with a fresh session id.
+        .env("EPR_SESSION_LAZY", "1")
+        .env(
+            "ELOHIM_SESSION_ID",
+            format!("qualify-fresh-{}-{nanos}", std::process::id()),
+        )
+        .env("XDG_CONFIG_HOME", device.path())
+        .env_remove("ELOHIM_DEVICE_KEY_FILE")
+        .env("FEEDBACK_TEST_SEEN", seen.path())
+        .output()
+        .expect("qualification");
+    let witness: Value = serde_json::from_slice(&output.stdout).expect("structured witness");
+    assert!(output.status.success(), "{witness}");
+    assert_eq!(witness["observed"]["pairQualified"], true);
+    let lazy = std::fs::read_to_string(seen.path().join("lazy")).expect("probes ran");
+    assert_eq!(lazy.lines().count(), 4, "{lazy}");
+    assert!(lazy.lines().all(|line| line == "unset"), "{lazy}");
+    assert_eq!(
+        listing(device.path()),
+        before,
+        "a probe wrote the device's session store"
+    );
+}
+
 #[test]
 fn unavailable_prerequisites_are_unmeasured_and_never_green() {
     let empty = tempfile::tempdir().expect("fixture");
