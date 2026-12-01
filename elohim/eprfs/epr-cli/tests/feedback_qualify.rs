@@ -408,6 +408,53 @@ fn another_runs_capture_of_the_same_operation_and_outcome_is_not_counted() {
     assert_eq!(witness["observed"]["pairQualified"], false);
 }
 
+/// Pair qualification with PATH holding only `bin`, so the `git` the fixture commit runs is
+/// whatever `bin` holds, or none.
+fn qualify_with_path(root: &Path, bin: &Path) -> (Output, Value) {
+    let brit = producer(root);
+    let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args(["feedback", "qualify", "--brit"])
+        .arg(&brit)
+        .arg("--root")
+        .arg(root)
+        .arg("--json")
+        .env("PATH", bin)
+        .output()
+        .expect("qualification");
+    let witness = serde_json::from_slice(&output.stdout).expect("structured witness");
+    (output, witness)
+}
+
+#[test]
+fn a_git_that_cannot_be_run_is_named_and_the_witness_is_skipped() {
+    let root = fixture();
+    let empty = tempfile::tempdir().expect("a PATH with no git");
+    let (output, witness) = qualify_with_path(root.path(), empty.path());
+    assert!(!output.status.success(), "{witness}");
+    assert_eq!(witness["outcome"], "skipped");
+    assert_eq!(
+        witness["summary"],
+        "Git could not be run; coverage is unmeasured."
+    );
+    assert_eq!(witness["observed"]["pairQualified"], false);
+}
+
+#[test]
+fn a_git_that_fails_to_commit_is_named_and_the_witness_is_skipped() {
+    let root = fixture();
+    let bin = tempfile::tempdir().expect("a PATH with a failing git");
+    let git = write_brit(bin.path(), "git", "#!/bin/sh\nexit 1\n");
+    assert_eq!(git, bin.path().join("git"));
+    let (output, witness) = qualify_with_path(root.path(), bin.path());
+    assert!(!output.status.success(), "{witness}");
+    assert_eq!(witness["outcome"], "skipped");
+    assert_eq!(
+        witness["summary"],
+        "Git could not commit the private qualification repository; coverage is unmeasured."
+    );
+    assert_eq!(witness["observed"]["pairQualified"], false);
+}
+
 #[test]
 fn unavailable_prerequisites_are_unmeasured_and_never_green() {
     let empty = tempfile::tempdir().expect("fixture");
