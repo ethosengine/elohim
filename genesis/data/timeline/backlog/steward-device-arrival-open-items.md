@@ -3774,3 +3774,29 @@ Edge #1942 (dev `caf950fadb9c`, 2026-11-30): in stage "Quality Gate: Doorway", t
 From the adversarial read of the row 159 cure. `identity()` kills the candidate's group on a refusal only; a helper in the group that has detached its output outlives a successful ingest. A candidate can also stop the process that is timing it, and then neither the fifteen seconds nor the wall ceiling is checked; the code says so since row 159's cure. Both were true before it.
 
 - Wanted: a group kill after the leader is reaped on the success path, guarded against a reused group id; and a design for running an unconfined candidate under a supervisor process or a sandbox, which the FB-2d plan's node 3 sets out as the steward's choice.
+
+## Row 159, delta 2 (2026-12-01)
+
+Cured in `identity()`, with this row's landing, after two adversarial reads and two reads by the feedback lane. The candidate's `--version` has fifteen seconds of running. An interval of 100 ms or less between the runner's ticks is charged whole, whatever the candidate's state, so a candidate that stops itself is refused at fifteen seconds and the store's lock is held no longer than before. A longer gap, which means the runner itself was frozen, is charged what the candidate and the other members of its process group ran, only when the gap ends with a collected stop or continue of the candidate or with its exit; with no such evidence, or a member that cannot be read, the whole gap is charged. A wall ceiling of 300 s is checked at every tick. The same landing runs the probe from the directory it is given (the stage on ingest, the artifact directory on a landing's health check) and removes `EPR_BIN_RECORD` and `EPR_FEEDBACK_ROOT` from the candidate's environment, because a candidate is told no release address (lifecycle spec, section 12).
+
+- Not a bound on a hostile candidate, and the code says so: it can stop the process that is timing it. Row 164.
+- Found on the way: `brit --version` spawns `epr feedback capture` and waits up to 2 s on it (brit 0.3.13 and the pinned 0.3.16); brit 0.3.17 stops version and help displays from capturing.
+- Owed, a later batch (ethosengine): the probe also removes `EPR_FEEDBACK_EMITTER`, `EPR_FEEDBACK_CLAIM` and `EPR_FEEDBACK_INVOCATION`; a candidate that ignores SIGCHLD has its children's gap time charged nowhere; the doc names setsid but not setpgid; three unpinned things in the tests (the group-members wiring, the 100 ms threshold, the unreadable-usage path in a real run).
+
+## Row 165 — the three patchable alerts the paydown leg names cannot be paid by a lock update (OPEN; needs libp2p and iroh upgrades)
+
+The dependency-paydown leg of the pre-push hook printed REFUSED for three locks on 2026-11-30 and the hook went on, because `SECURITY_PAYDOWN` defaults to warn. Its printed cures do not work. `rustls-webpki` 0.101.7 in `elohim/elohim-storage` and `steward/node` is held by `libp2p-tls` 0.5.0 (`^0.101.4`; the 0.103 copy in the same locks is already 0.103.16), so `--precise 0.103.13` is ambiguous and the `@0.101.7` form fails the requirement. `hickory-resolver` 0.25.2 in `elohim/eprfs` is held by `iroh` 0.92.0 (`^0.25.1`). Tried by ethosengine on 2026-12-01; cargo refused all three.
+
+- Wanted: the libp2p and iroh upgrades that release those pins, as a batch of its own with `cargo test`, not `cargo check`.
+- Wanted: the leg's advice names the holder of a version it cannot move, and does not print a command that cannot work.
+
+## Row 166 — between a candidate's `--version` and the rename into the artifact directory, the stage is not checked again (OPEN; older than row 159)
+
+From the adversarial read of the probe change. Ingest computes the candidate's address before it runs it, then renames the stage into place. Changed bytes are caught later, when the release is verified. A file the candidate adds to the stage is not: it lands in the artifact directory, which is the working directory of the landing's health probe. A `feedback-policy.json` dropped there would give that probe a policy root.
+
+- Wanted: before the rename, the staged files' addresses checked again and any entry that was not staged refused.
+
+## Row 155, delta 3 (2026-12-01)
+
+The unread-pin check (row 155, delta 2) was built by ethosengine with a signal set in `gate-runner.mjs` and is held out of the row 159 landing: a change to that file runs every gate with no reuse. It goes with the next batch of gate-machinery changes (row 141's follow-ups), or needs no machinery edit if a variable the hook already sets reaches the test. Ruled by the integrator: under a device's push a moved pin read by nobody fails; in CI, which checks out no submodules, it prints `NOT READ` and passes.
+
