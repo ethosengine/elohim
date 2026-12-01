@@ -37,6 +37,15 @@ const read = rel => readFileSync(resolve(ROOT, rel), 'utf8');
 //      AVX-512 backend (it scans every tracked build-type file, sweettest's builders included);
 //   3. each carries a retire-when, and the stale check fails the guard once its lock no longer
 //      resolves the named version, so the entry has to be deleted then.
+// Each also records `judgedAt`, the full gitlink of every submodule holding a builder the config
+// half cannot see, as the integrator judged it (MEDIUM-B of the adversarial read): the conductor is
+// built by its own cargo config and flake at the elohim/holochain-conductor pin and by
+// che-devworkspaces' edgenode Dockerfile and Jenkinsfile; sweettest's CI pods run the ci-builder-nix
+// image, whose Dockerfile is che-devworkspaces' containers/ci-builder/ci-builder-nix (read at the pin,
+// no selection). The test "every allowance stands at the pins it was judged at" fails when either
+// gitlink moves: the allowance must then be re-judged at the new pins and judgedAt updated.
+// Residual: CI builds those images from che-devworkspaces' own branch (the job's SCM), not from this
+// gitlink, so judgedAt pins what was read, not what a running image was built from.
 // Both reach 5.0.x only through third-party crates (holochain 0.7 -> kitsune2 0.5 -> iroh), built
 // on stable with no AVX-512 config (half 2 holds that; che-devworkspaces' edgenode Dockerfile sets
 // RUSTFLAGS="" at its pin a14b9bb39, read 2026-11-30, operator-owned and not edited here).
@@ -47,6 +56,7 @@ export const ALLOWED_AFFECTED = [
     version: '5.0.0',
     via: 'holochain 0.7.0 -> holochain_p2p -> kitsune2 0.5.1 -> kitsune2_transport_iroh -> iroh 1.0.2 / iroh-base 1.1.0 -> ed25519-dalek 3.0.0-rc.0 (third-party)',
     retireWhen: 'the holochain this lock resolves takes an iroh whose ed25519-dalek resolves curve25519-dalek >= 5.1.0',
+    judgedAt: { 'che-devworkspaces': 'a14b9bb39b5697b21d61305fe93b2ea30bf470d0' },
   },
   {
     allowance: 'holochain-conductor',
@@ -54,6 +64,10 @@ export const ALLOWED_AFFECTED = [
     version: '5.0.0',
     via: 'holochain 0.7.0 -> kitsune2_bootstrap_srv / kitsune2_transport_iroh 0.5.0 -> iroh 1.0.3 / iroh-base 1.0.3 -> ed25519-dalek 3.0.0 (third-party)',
     retireWhen: 'the elohim/holochain-conductor pin resolves curve25519-dalek >= 5.1.0 in both of its locks',
+    judgedAt: {
+      'elohim/holochain-conductor': '993cf597a19b02f6f7186f9dd828f0f40c15b24b',
+      'che-devworkspaces': 'a14b9bb39b5697b21d61305fe93b2ea30bf470d0',
+    },
   },
   {
     allowance: 'holochain-conductor',
@@ -61,10 +75,29 @@ export const ALLOWED_AFFECTED = [
     version: '5.0.0-rc.0',
     via: 'kitsune2_transport_iroh 0.5.0 (patch crate) -> iroh 1.0.2 / iroh-base 1.0.2 -> ed25519-dalek 3.0.0-rc.0 (third-party)',
     retireWhen: 'the elohim/holochain-conductor pin resolves curve25519-dalek >= 5.1.0 in both of its locks',
+    judgedAt: {
+      'elohim/holochain-conductor': '993cf597a19b02f6f7186f9dd828f0f40c15b24b',
+      'che-devworkspaces': 'a14b9bb39b5697b21d61305fe93b2ea30bf470d0',
+    },
   },
 ];
 
 // ---- pure checks (proved against fixtures below, then applied to the repository) ----
+
+/**
+ * The allowances whose judged-at gitlinks no longer match `pins` (a Map of path to the current
+ * gitlink), as '<allowance>: <path> judged at <sha>, now <sha or absent>', one per allowance and path.
+ */
+export function allowancesToRejudge(allowances, pins) {
+  const lines = new Set();
+  for (const a of allowances) {
+    for (const [path, judged] of Object.entries(a.judgedAt || {})) {
+      const now = pins.get(path);
+      if (now !== judged) lines.add(`${a.allowance}: ${path} judged at ${judged}, now ${now || 'absent'}`);
+    }
+  }
+  return [...lines];
+}
 
 /** Every version a Cargo.lock records for the named package. */
 export function lockedVersions(lock, name) {
@@ -231,6 +264,19 @@ test('fixture: lock versions are read per package', () => {
   assert.deepEqual(lockedVersions(lock, 'curve25519-dalek'), ['4.1.3', '5.0.0']);
 });
 
+test('fixture: an allowance whose judged-at gitlink moved must be re-judged', () => {
+  const allowances = [
+    { allowance: 'c', judgedAt: { a: '1'.repeat(40), b: '2'.repeat(40) } },
+    { allowance: 'c', judgedAt: { a: '1'.repeat(40), b: '2'.repeat(40) } },
+    { allowance: 's' },
+  ];
+  assert.deepEqual(allowancesToRejudge(allowances, new Map([['a', '1'.repeat(40)], ['b', '2'.repeat(40)]])), []);
+  assert.deepEqual(allowancesToRejudge(allowances, new Map([['a', '3'.repeat(40)], ['b', '2'.repeat(40)]])), [
+    `c: a judged at ${'1'.repeat(40)}, now ${'3'.repeat(40)}`,
+  ]);
+  assert.deepEqual(allowancesToRejudge(allowances, new Map([['a', '1'.repeat(40)]])), [`c: b judged at ${'2'.repeat(40)}, now absent`]);
+});
+
 test('fixture: build-config selection and advisory lines', () => {
   for (const p of [
     '.cargo/config.toml', 'x/.cargo/config', 'a/Cargo.toml', 'rust-toolchain', 'elohim/epr/rust-toolchain.toml',
@@ -335,9 +381,28 @@ test('the allowance names exactly the lock-and-version pairs ruled in row 155 (R
       ['holochain-conductor', 'elohim/holochain-conductor:patches/kitsune2_transport_iroh/Cargo.lock', '5.0.0-rc.0'],
     ],
   );
+  const conductorPins = {
+    'elohim/holochain-conductor': '993cf597a19b02f6f7186f9dd828f0f40c15b24b',
+    'che-devworkspaces': 'a14b9bb39b5697b21d61305fe93b2ea30bf470d0',
+  };
+  assert.deepEqual(
+    ALLOWED_AFFECTED.map(a => a.judgedAt),
+    [{ 'che-devworkspaces': 'a14b9bb39b5697b21d61305fe93b2ea30bf470d0' }, conductorPins, conductorPins],
+  );
   for (const a of ALLOWED_AFFECTED) {
     assert.ok(a.via && a.retireWhen, `${a.lock}: an allowance names its path and its retire-when`);
   }
+});
+
+test('every allowance stands at the pins it was judged at (RUSTSEC-2026-0620 MEDIUM-B)', () => {
+  const rejudge = allowancesToRejudge(ALLOWED_AFFECTED, new Map(gitlinks().map(({ path, pin }) => [path, pin])));
+  assert.deepEqual(
+    rejudge,
+    [],
+    `a gitlink holding a builder the config scan cannot see has moved since the allowance was judged: the ` +
+      `allowance must be re-judged at the new pin (read its cargo config, flake, Dockerfile and Jenkinsfile for ` +
+      `the AVX-512 selections) and its judgedAt updated, by the integrator's ruling (row 155):\n${rejudge.join('\n')}`,
+  );
 });
 
 test('every tracked script and config that builds sweettest is in the config scan (RUSTSEC-2026-0620)', () => {
