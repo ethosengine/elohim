@@ -81,7 +81,9 @@ pub struct CommandSpec {
 ///   can have such gaps go uncharged beyond what it ran;
 /// - once the exit is reaped, the evidence checks are skipped: a freeze that begins after the
 ///   reaping tick and before both pipes are drained is charged whole and can refuse;
-/// - a run that succeeds does not kill its group, so a helper that closed its pipes outlives it.
+/// - a run that succeeds does not kill its group, so a helper that closed its pipes outlives it;
+/// - it assumes SIGCHLD is not ignored; with it ignored, every run refuses as `command-timeout`
+///   (see `child_exited`).
 #[derive(Clone, Copy, Debug)]
 pub struct RunningClock {
     /// Ceiling on the run's whole wall time, uncharged time included, checked at every tick.
@@ -180,6 +182,17 @@ impl Runner for SystemRunner {
     ) -> std::result::Result<CommandOutput, CommandError> {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(&spec.program);
+        // The command leads a new process group of its own: `process_group(0)` has std call
+        // `setpgid(0, 0)` in the child before exec (as `POSIX_SPAWN_SETPGROUP` when std spawns
+        // through `posix_spawn`), so its group id is its pid. The deadline's `kill(-pid)` and
+        // `group_others_ran(pid)` rely on exactly that. No `setsid` is used, and none is needed:
+        // `setsid` would also make it a group leader (a new session starts a new group whose id
+        // is the caller's pid, so it would need no separate `setpgid` either), but leaving the
+        // session and its controlling terminal adds nothing the group kill or the group sum
+        // needs. Nor does the parent need its own `setpgid` to close the usual race: `spawn`
+        // returns only once the child has exec'd (std's fork path waits on a close-on-exec pipe;
+        // glibc's `posix_spawn` suspends the parent until the exec), so the group exists before
+        // the parent can signal it or list its members.
         command
             .args(&spec.args)
             .stdout(Stdio::piped())
@@ -462,6 +475,18 @@ pub(super) fn child_event(pid: u32) -> Option<Seen> {
 }
 /// Whether the child has exited, found without reaping it (`WNOWAIT`), so its zombie's usage
 /// stays readable until `try_wait` reaps it. Called only while the child is unreaped.
+///
+/// This assumes SIGCHLD is not ignored. Nothing in the runner sets or resets its disposition,
+/// and an ignored SIGCHLD (`SIG_IGN`, or `SA_NOCLDWAIT`) is inherited across exec, so a runner
+/// started by a parent that ignores it runs this way: the kernel reaps the command at its exit
+/// and leaves no zombie, so this `waitid` (and `child_event`'s) answers `ECHILD`, read as no
+/// observation. The exit is then never found, `try_wait` is never called, and the run ticks on,
+/// every interval charged, until the running budget or the wall ceiling is spent. The group is
+/// then signalled (its id may by then be free, the one way that kill could reach another
+/// group), the `wait`'s `ECHILD` is dropped, and the run refuses as `command-timeout`, a kind
+/// `Store::identity` keeps: a candidate that answered is refused as too slow and its output
+/// discarded. The plain deadline (`wall_deadline`) meets the same `ECHILD` in `try_wait` once
+/// the command has exited, and refuses as `io`.
 pub(super) fn child_exited(pid: u32) -> bool {
     // SAFETY: an all-zero siginfo_t is a valid value, and waitid writes only into it.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
