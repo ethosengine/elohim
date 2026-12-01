@@ -625,6 +625,41 @@ test('the allowance names exactly the lock-and-version pairs ruled in row 155 (R
   }
 });
 
+test('the quoted pins are exactly the marked occurrences ruled under reader LOW-1 (RUSTSEC-2026-0620)', () => {
+  // Adding, moving or re-hashing a pin is the integrator's ruling that the line quotes a selection and
+  // builds nothing, exactly as widening ALLOWED_AFFECTED is: recorded in the backlog row first, then here
+  // and in QUOTED_PINS together, never an edit to QUOTED_PINS alone. The paths are spelled out rather than
+  // read from the constants QUOTED_PINS uses, so a pin added there cannot carry its expectation with it.
+  assert.deepEqual(
+    QUOTED_PINS.map(p => [p.path, p.sha]),
+    [
+      ['genesis/orchestrator/c-baseline-pin.test.mjs', 'e85bafec522e682a'],
+      ['genesis/orchestrator/c-baseline-pin.test.mjs', '83d77778435bd9e8'],
+      ['genesis/orchestrator/c-baseline-pin.test.mjs', '1d1f57dd3d975d79'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', 'd6bc13778ad2b464'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '70641427f8007f52'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', 'c6b83cec42e49def'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '1177691dd729d5f0'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', 'd9e08c34e403c228'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', 'f36214dfeaf57cfa'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '94deba23f3a25c77'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '7a007fe7e03c90e8'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '8ccb0c5600a141b5'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '07e3b3ff9ca352c6'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '16eca353521f14ed'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '9864cf70882a9956'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '35c7dff8c0536a65'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '26e1747fe91b33c5'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '0f29c2447933c77b'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '0990a047243a4632'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '1a088b8215eee935'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', 'fcde0070b94f607b'],
+      ['genesis/orchestrator/dalek-advisory-guard.test.mjs', '719c1a1e6be425bc'],
+    ],
+  );
+  for (const p of QUOTED_PINS) assert.ok(p.quotes, `${p.path} ${p.sha}: a pin says what it quotes`);
+});
+
 test('every allowance stands at the pins it was judged at (RUSTSEC-2026-0620 MEDIUM-B)', () => {
   const rejudge = allowancesToRejudge(ALLOWED_AFFECTED, new Map(gitlinks().map(({ path, pin }) => [path, pin])));
   assert.deepEqual(
