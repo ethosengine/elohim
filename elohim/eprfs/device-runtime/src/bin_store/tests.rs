@@ -4151,6 +4151,141 @@ fn land_health_refuses_a_slow_candidate_with_the_command_timeout_detail() {
     assert!(store.head("current").is_none());
 }
 
+/// Row 159 follow-up: the test this binary re-executes as a runner process, so a candidate
+/// can inherit EPR_BIN_RECORD, EPR_FEEDBACK_ROOT, a PATH and a cwd under a feedback-policy
+/// tree without any of them being set in the process running the tests.
+const PROBE_RUNNER_TEST: &str = "bin_store::tests::identity_probe_runner_process";
+
+/// Row 159 follow-up: the runner process. It does nothing unless IDENTITY_PROBE_RUNNER names
+/// a directory holding `candidate.sh`; then it ingests a brit release running that script and
+/// lands it, so the candidate's `--version` runs once from ingest (the stage directory) and
+/// once from landing's health check (the artifact directory). It prints the outcome after
+/// `IDENTITY_PROBE ` (the harness may print the test's name before it on the same line).
+#[test]
+fn identity_probe_runner_process() {
+    let Ok(dir) = std::env::var("IDENTITY_PROBE_RUNNER") else {
+        return;
+    };
+    let f = Fixture::new("brit");
+    let store = real_version_store(&f, Duration::from_secs(15), Duration::from_secs(300));
+    let script = fs::read_to_string(Path::new(&dir).join("candidate.sh")).unwrap();
+    let release = release_running(&f, &store, &script);
+    let landed = store.land(&release.cid, &f.commit(), f.tmp.path(), Transition::Forward);
+    let report = json!({
+        "store": fs::canonicalize(&store.root).unwrap(),
+        "artifact": fs::canonicalize(store.artifact(&release.cid).unwrap()).unwrap(),
+        "refusal": landed.as_ref().err().map(|r| json!({"kind": r.kind, "detail": r.detail})),
+    });
+    println!("IDENTITY_PROBE {report}");
+}
+
+#[test]
+fn identity_runs_a_candidate_from_its_own_directory_told_no_release_address_and_no_feedback_root() {
+    // Modelled on tests/launcher.rs `a_candidate_named_by_an_override_is_told_no_release_address`,
+    // with identity as the caller (lifecycle spec section 12). The candidate behaves as brit at
+    // bb87dd952 does on --version: under a feedback-policy tree, found by cwd ancestry or named
+    // by EPR_FEEDBACK_ROOT, it runs `epr feedback capture`, here a recorder first on its PATH.
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    fs::create_dir_all(policy.join(".epr-meta")).unwrap();
+    fs::write(policy.join(".epr-meta/feedback-policy.json"), "{}\n").unwrap();
+    let captures = dir.path().join("captures");
+    settled_script(
+        &dir.path().join("fakebin/epr"),
+        &format!("echo \"$*\" >> '{}'\n", captures.display()),
+    );
+    let runs = dir.path().join("runs");
+    fs::write(
+        dir.path().join("candidate.sh"),
+        format!(
+            "#!/bin/sh\n\
+             printf '%s|%s|%s|%s\\n' \"$(pwd -P)\" \"$0\" \"${{EPR_FEEDBACK_ROOT+feedback-root}}\" \
+             \"${{EPR_BIN_RECORD+bin-record}}\" >> '{runs}'\n\
+             d=$(pwd -P)\n\
+             while [ -n \"$d\" ]; do\n\
+             if [ -f \"$d/.epr-meta/feedback-policy.json\" ] || [ -n \"${{EPR_FEEDBACK_ROOT+x}}\" ]; then\n\
+             epr feedback capture --emitter \"${{EPR_BIN_RECORD-unrecorded}}\"; break\n\
+             fi\n\
+             d=${{d%/*}}\n\
+             done\n\
+             echo brit fixture\n\
+             echo 'source HEAD: {head}'\n",
+            runs = runs.display(),
+            head = "a".repeat(40),
+        ),
+    )
+    .unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().join("fakebin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            PROBE_RUNNER_TEST,
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .current_dir(&policy)
+        .env("IDENTITY_PROBE_RUNNER", dir.path())
+        .env("EPR_FEEDBACK_ROOT", &policy)
+        .env("EPR_BIN_RECORD", "release:someone-else")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = stdout
+        .lines()
+        .find_map(|line| line.split_once("IDENTITY_PROBE ").map(|(_, r)| r))
+        .map(|r| serde_json::from_str(r).unwrap())
+        .unwrap_or_else(|| panic!("no report: {stdout}"));
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+
+    let runs = fs::read_to_string(&runs).unwrap();
+    let runs: Vec<Vec<&str>> = runs.lines().map(|l| l.split('|').collect()).collect();
+    assert_eq!(runs.len(), 2, "ingest's run, then health's: {runs:?}");
+    for run in &runs {
+        assert_eq!(run[2], "", "a candidate is told no feedback root: {run:?}");
+        assert_eq!(
+            run[3], "",
+            "a candidate is told no release address: {run:?}"
+        );
+    }
+    // Ingest runs the candidate from its private stage directory, the directory it was
+    // staged in; health runs it from its artifact directory.
+    let stage = Path::new(runs[0][0]);
+    assert_eq!(
+        stage.parent().unwrap(),
+        Path::new(report["store"].as_str().unwrap()),
+        "{runs:?}"
+    );
+    assert!(
+        stage
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".staging."),
+        "{runs:?}"
+    );
+    assert_eq!(
+        Path::new(runs[0][1]).parent().unwrap().file_name(),
+        stage.file_name(),
+        "{runs:?}"
+    );
+    assert_eq!(runs[1][0], report["artifact"].as_str().unwrap(), "{runs:?}");
+    assert!(
+        !captures.exists(),
+        "a probe leaves no feedback capture: {}",
+        fs::read_to_string(&captures).unwrap_or_default()
+    );
+}
+
 #[test]
 fn identity_charges_a_candidate_stopped_by_another_process_while_its_runner_ticks() {
     // The runner keeps ticking, so the stop is not its own freeze: the candidate's or a
