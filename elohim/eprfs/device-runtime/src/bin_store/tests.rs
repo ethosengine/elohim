@@ -3807,6 +3807,11 @@ fn row159_runner_process() {
     let ms = |key: &str| Duration::from_millis(config[key].as_u64().unwrap());
     let (budget, ceiling) = (ms("budget_ms"), ms("ceiling_ms"));
     super::source::TICK_MARK.set(dir.join("tick")).unwrap();
+    if config["ignore_sigchld"] == true {
+        // SAFETY: sets this re-executed runner process's SIGCHLD to ignored before any run, as
+        // a parent that ignores it would hand it down across exec.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    }
     let outcome = if config["land"] == true {
         let f = Fixture::new("brit");
         let store = real_version_store(&f, budget, ceiling);
@@ -3823,7 +3828,12 @@ fn row159_runner_process() {
         )
     };
     let charge = last_charge();
+    // SAFETY: an all-zero sigaction is a valid value, and sigaction only writes into it.
+    let mut sigchld: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only reads the current one.
+    unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut sigchld) };
     let report = json!({
+        "sigchld_ignored_after": sigchld.sa_sigaction == libc::SIG_IGN,
         "version": outcome.as_ref().ok().cloned().flatten(),
         "refusal": outcome.as_ref().err().map(|r| json!({"kind": r.kind, "detail": r.detail})),
         "charged_ms": u64::try_from(charge.charged.as_millis()).unwrap(),
@@ -4548,6 +4558,93 @@ fn proc_stat_fields_are_read_after_the_last_parenthesis() {
 }
 
 #[test]
+fn identity_observes_a_quick_candidate_exit_in_a_runner_started_with_sigchld_ignored() {
+    // Row 159 LOW-1: a runner whose parent handed it SIGCHLD ignored. The kernel would reap the
+    // candidate at its exit and the runner would never find it; the runner holds SIGCHLD at its
+    // default while the run is in flight, then puts back the ignored SIGCHLD it found.
+    let dir = tempfile::tempdir().unwrap();
+    settled_script(
+        &dir.path().join("candidate/brit"),
+        &candidate_script(&dir.path().join("pids"), 99, ":"),
+    );
+    let config = json!({
+        "dir": dir.path(),
+        "land": false,
+        "ignore_sigchld": true,
+        "budget_ms": u64::try_from(ROW159_BUDGET.as_millis()).unwrap(),
+        "ceiling_ms": 60_000,
+    });
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            ROW159_RUNNER_TEST,
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("ROW159_RUNNER", config.to_string())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = stdout
+        .lines()
+        .find_map(|line| line.split_once("ROW159 ").map(|(_, report)| report))
+        .map(|report| serde_json::from_str(report).unwrap())
+        .unwrap_or_else(|| panic!("no report: {stdout}"));
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_eq!(
+        report["sigchld_ignored_after"], true,
+        "the ignored SIGCHLD the runner found is restored: {report}"
+    );
+}
+
+#[test]
+fn identity_refuses_a_candidate_reaped_outside_its_runner_and_signals_no_group() {
+    // Row 159 LOW-1: once waitid answers ECHILD the candidate is no longer the runner's child,
+    // and its pid, its group's id, may name another process's group. The runner refuses at
+    // once and kills nothing; it does not tick on to the budget and kill that id.
+    let f = Fixture::new("brit");
+    let store = identity_store(
+        &f.path("identity-store"),
+        ROW159_BUDGET,
+        Duration::from_secs(30),
+    );
+    settled_script(
+        &f.path("reaped/brit"),
+        &candidate_script(&f.path("reaped.pids"), 99, ":"),
+    );
+    super::source::GROUP_KILLS.with(|kills| kills.borrow_mut().clear());
+    super::source::REAP_UNDER_RUNNER.with(|reap| reap.set(true));
+
+    let refusal = store
+        .identity(&f.path("reaped"), "unused", "fixture")
+        .unwrap_err();
+
+    assert!(
+        !super::source::REAP_UNDER_RUNNER.with(std::cell::Cell::get),
+        "the seam reaped the candidate"
+    );
+    assert_eq!(
+        super::source::GROUP_KILLS.with(|kills| kills.borrow().clone()),
+        Vec::<u32>::new(),
+        "no group is signalled after ECHILD: {}",
+        refusal.detail
+    );
+    assert_eq!(refusal.kind, "command-timeout");
+    assert!(
+        refusal.detail.contains("its exit could not be observed")
+            && refusal.detail.contains("was sent no signal"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
 fn a_child_stopped_and_continued_unobserved_is_collected_once() {
     // The runner stopped with its child and continued with it: the child's stop was never
     // collected, and its continued state is what the runner reads on resume.
@@ -4584,7 +4681,7 @@ fn a_childs_exit_is_found_without_reaping_it_and_its_usage_read_from_the_zombie(
     let pid = child.id();
     let before = super::source::Usage::read(pid);
     let exited = (0..2000).any(|_| {
-        let exited = super::source::child_exited(pid);
+        let exited = super::source::child_exited(pid) == Ok(true);
         if !exited {
             std::thread::sleep(Duration::from_millis(5));
         }

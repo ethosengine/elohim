@@ -82,8 +82,14 @@ pub struct CommandSpec {
 /// - once the exit is reaped, the evidence checks are skipped: a freeze that begins after the
 ///   reaping tick and before both pipes are drained is charged whole and can refuse;
 /// - a run that succeeds does not kill its group, so a helper that closed its pipes outlives it;
-/// - it assumes SIGCHLD is not ignored; with it ignored, every run refuses as `command-timeout`
-///   (see `child_exited`).
+/// - a command reaped by something other than the runner (SIGCHLD ignored by a third party
+///   during the run, or a wait in another thread) is refused, never signalled: see
+///   `Unobserved`;
+/// - once the runner has reaped the exit itself, a deadline that passes before both pipes are
+///   drained still kills the group by the leader's id (as `wall_deadline` does). While any
+///   process remains in that group the id stays reserved, but a helper that left it (`setsid`)
+///   and holds the pipes can leave the id free to be reused, and that kill could then reach
+///   another process's group.
 #[derive(Clone, Copy, Debug)]
 pub struct RunningClock {
     /// Ceiling on the run's whole wall time, uncharged time included, checked at every tick.
@@ -181,6 +187,9 @@ impl Runner for SystemRunner {
         spec: &CommandSpec,
     ) -> std::result::Result<CommandOutput, CommandError> {
         use std::os::unix::process::CommandExt;
+        // Held until this run returns: SIGCHLD is not ignored while the command can exit, so
+        // its exit stays a zombie for the runner to find (`ChildSignal`).
+        let _sigchld = ChildSignal::default_for_run();
         let mut command = Command::new(&spec.program);
         // The command leads a new process group of its own: `process_group(0)` has std call
         // `setpgid(0, 0)` in the child before exec (as `POSIX_SPAWN_SETPGROUP` when std spawns
@@ -262,10 +271,7 @@ fn wall_deadline(
             break;
         }
         if start.elapsed() >= spec.timeout {
-            // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
+            kill_group(child.id());
             let _ = child.wait();
             return Err(Refusal::new(
                 "command-timeout",
@@ -301,20 +307,43 @@ fn running_deadline(
         let interval = now - last;
         let (mut seen, mut ran, mut others) = (None, None, Some(Duration::ZERO));
         if status.is_none() {
+            #[cfg(test)]
+            if REAP_UNDER_RUNNER.with(|reap| reap.replace(false)) {
+                let mut reaped = 0;
+                // SAFETY: waits for this runner's own child, writing only into `reaped`.
+                unsafe { libc::waitpid(pid as i32, &mut reaped, 0) };
+            }
             // Events first: a stop not yet collected is replaced by the continued state, which
             // stays pending for the parent until collected, though never reported for a
-            // zombie.
+            // zombie. Then the exit, without reaping, so an exited command's usage is read
+            // from its zombie. An exit that lands after the event check is found there; seen
+            // both, the exit counts.
             for _ in 0..4 {
                 match child_event(pid) {
                     Some(event) => seen = Some(event),
                     None => break,
                 }
             }
-            // Then the exit, without reaping, so an exited command's usage is read from its
-            // zombie. An exit that lands after the event check is found here; seen both, the
-            // exit counts.
-            if child_exited(pid) {
+            let observed = child_exited(pid);
+            if observed == Ok(true) {
                 seen = Some(Seen::Exited);
+            }
+            if observed.is_err() {
+                // Not this runner's child any more: the interval is not charged, and its group
+                // is sent nothing, since that id may now name another process's group.
+                charge.finish();
+                return Err(Refusal::new(
+                    "command-timeout",
+                    format!(
+                        "{}: its exit could not be observed (waitid answered ECHILD: it was \
+                         reaped outside this runner, or SIGCHLD was ignored), so its process \
+                         group was sent no signal ({} ms wall, {} ms of running charged)",
+                        spec.program,
+                        (now - start).as_millis(),
+                        charge.charged.as_millis()
+                    ),
+                )
+                .into());
             }
             let next = Usage::read(pid);
             ran = usage
@@ -344,10 +373,7 @@ fn running_deadline(
         let wall = now - start;
         let over_budget = charge.charged >= spec.timeout;
         if over_budget || wall >= clock.wall_ceiling {
-            // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
+            kill_group(child.id());
             let _ = child.wait();
             charge.finish();
             let detail = if over_budget {
@@ -446,6 +472,111 @@ impl RunningCharge {
         LAST_CHARGE.with(|last| *last.borrow_mut() = Some(self.clone()));
     }
 }
+/// The command is no longer this runner's unreaped child: `waitid` answered `ECHILD`. Something
+/// else reaped it: SIGCHLD set to `SIG_IGN` (or `SA_NOCLDWAIT`) by another thread during the
+/// run, which [`ChildSignal`] cannot prevent, or a wait for it, or for any child, elsewhere in
+/// this process. Its pid, and so its process group's id, may then already name another
+/// process, so the runner refuses at once, charges nothing more and signals nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Unobserved;
+
+/// Kill the command's process group. Called only while the command is this runner's child,
+/// unreaped as of the tick that decided the kill, or reaped by the runner itself (see
+/// [`RunningClock`]'s limits), never after an [`Unobserved`] answer.
+fn kill_group(pid: u32) {
+    #[cfg(test)]
+    GROUP_KILLS.with(|kills| kills.borrow_mut().push(pid));
+    // SAFETY: the child was placed in its own group at spawn; the negative pid targets only that group.
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: when set, the next running-clock tick on this thread reaps the command
+    /// itself first (a blocking `waitpid`), as a wait elsewhere in the process would, so the
+    /// tick's `waitid` answers `ECHILD`.
+    pub(super) static REAP_UNDER_RUNNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: every group this thread's runs killed, by leader pid.
+    pub(super) static GROUP_KILLS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// SIGCHLD made not ignored for the runs in flight. An ignored SIGCHLD (`SIG_IGN`, or
+/// `SA_NOCLDWAIT`) is inherited across exec, so this process may start with it; then the
+/// kernel reaps a command at its exit, leaves no zombie to find, and every run would end
+/// [`Unobserved`]. The disposition is process-wide, so one count, under one lock, spans every
+/// run in this process: the first run to begin reads SIGCHLD and, only when it is ignored,
+/// installs the same handler with `SIG_IGN` replaced by `SIG_DFL` and `SA_NOCLDWAIT` cleared;
+/// the last run to end restores what it read, and only if SIGCHLD is still what it installed,
+/// so a change another thread made meanwhile is kept. Concurrent runs share the one change
+/// (none restores under another's live child), and a nested run only counts. What this cannot
+/// govern: another thread that sets SIGCHLD ignored during a run (that run then ends
+/// [`Unobserved`], refused and unsignalled), and children this process started earlier,
+/// relying on the ignored SIGCHLD to reap them, that exit during a run: they stay zombies until
+/// something waits for them or this process exits. The command itself inherits `SIG_DFL`.
+struct ChildSignal;
+
+/// The runs in flight, and SIGCHLD as the first of them found it and as it installed it.
+static CHILD_SIGNAL: std::sync::Mutex<(usize, Option<(libc::sigaction, libc::sigaction)>)> =
+    std::sync::Mutex::new((0, None));
+
+fn sigchld_now() -> Option<libc::sigaction> {
+    // SAFETY: an all-zero sigaction is a valid value, and sigaction writes only into it.
+    let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only reads the current one into `now`.
+    (unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut now) } == 0).then_some(now)
+}
+
+fn sigchld_ignored(action: &libc::sigaction) -> bool {
+    action.sa_sigaction == libc::SIG_IGN || action.sa_flags & libc::SA_NOCLDWAIT != 0
+}
+
+impl ChildSignal {
+    fn default_for_run() -> Self {
+        let mut runs = CHILD_SIGNAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if runs.0 == 0 {
+            if let Some(found) = sigchld_now().filter(sigchld_ignored) {
+                let mut ours = found;
+                if ours.sa_sigaction == libc::SIG_IGN {
+                    ours.sa_sigaction = libc::SIG_DFL;
+                }
+                ours.sa_flags &= !libc::SA_NOCLDWAIT;
+                // SAFETY: `ours` is a complete action copied from the one in force; the old
+                // action is not asked for.
+                if unsafe { libc::sigaction(libc::SIGCHLD, &ours, std::ptr::null_mut()) } == 0 {
+                    runs.1 = Some((found, ours));
+                }
+            }
+        }
+        runs.0 += 1;
+        Self
+    }
+}
+
+impl Drop for ChildSignal {
+    fn drop(&mut self) {
+        let mut runs = CHILD_SIGNAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        runs.0 -= 1;
+        if runs.0 > 0 {
+            return;
+        }
+        if let Some((found, ours)) = runs.1.take() {
+            let unchanged = sigchld_now().is_some_and(|now| {
+                now.sa_sigaction == ours.sa_sigaction && now.sa_flags & libc::SA_NOCLDWAIT == 0
+            });
+            if unchanged {
+                // SAFETY: `found` is the complete action read before the change.
+                unsafe { libc::sigaction(libc::SIGCHLD, &found, std::ptr::null_mut()) };
+            }
+        }
+    }
+}
+
 /// The child's pending stop or continue, collected; None when none is pending. `WEXITED` is
 /// left out, so this never reaps: exit is collected by `try_wait`, and this is called only
 /// while the child is unreaped.
@@ -462,7 +593,9 @@ pub(super) fn child_event(pid: u32) -> Option<Seen> {
         )
     };
     // With WNOHANG and nothing pending, waitid returns 0 and leaves si_pid 0 (zeroed above,
-    // and Linux clears it too); an error (ECHILD, EINTR) is no observation.
+    // and Linux clears it too); an error is no observation. That includes ECHILD, which this
+    // call answers for a zombie too (without `WEXITED` an exited child is not waitable), so
+    // only `child_exited` can say the command is no longer this runner's child.
     // SAFETY: si_pid is read from the siginfo_t that waitid filled, or the zeroed value.
     if rc != 0 || unsafe { info.si_pid() } == 0 {
         return None;
@@ -473,21 +606,21 @@ pub(super) fn child_event(pid: u32) -> Option<Seen> {
         _ => None,
     }
 }
+
 /// Whether the child has exited, found without reaping it (`WNOWAIT`), so its zombie's usage
 /// stays readable until `try_wait` reaps it. Called only while the child is unreaped.
 ///
-/// This assumes SIGCHLD is not ignored. Nothing in the runner sets or resets its disposition,
-/// and an ignored SIGCHLD (`SIG_IGN`, or `SA_NOCLDWAIT`) is inherited across exec, so a runner
-/// started by a parent that ignores it runs this way: the kernel reaps the command at its exit
-/// and leaves no zombie, so this `waitid` (and `child_event`'s) answers `ECHILD`, read as no
-/// observation. The exit is then never found, `try_wait` is never called, and the run ticks on,
-/// every interval charged, until the running budget or the wall ceiling is spent. The group is
-/// then signalled (its id may by then be free, the one way that kill could reach another
-/// group), the `wait`'s `ECHILD` is dropped, and the run refuses as `command-timeout`, a kind
-/// `Store::identity` keeps: a candidate that answered is refused as too slow and its output
-/// discarded. The plain deadline (`wall_deadline`) meets the same `ECHILD` in `try_wait` once
-/// the command has exited, and refuses as `io`.
-pub(super) fn child_exited(pid: u32) -> bool {
+/// This needs SIGCHLD not to be ignored: with it ignored (`SIG_IGN`, or `SA_NOCLDWAIT`), the
+/// kernel reaps the command at its exit and leaves no zombie. [`ChildSignal`] holds it at its
+/// default for every run in flight, so an ignored SIGCHLD inherited across exec does not reach
+/// a run. One set by another thread during a run, or a wait elsewhere in this process, still
+/// can; then this `waitid` answers `ECHILD`, which is [`Unobserved`]. The run refuses at once
+/// as `command-timeout`, the kind `Store::identity` keeps (any other kind it rewrites to
+/// `identity-failed`, which adoption reads as a broken binary and retires), with a detail
+/// saying its exit could not be observed, and its group is sent no signal. The plain deadline
+/// (`wall_deadline`) meets the same `ECHILD` in `try_wait` and refuses as `io`, also without a
+/// signal.
+pub(super) fn child_exited(pid: u32) -> std::result::Result<bool, Unobserved> {
     // SAFETY: an all-zero siginfo_t is a valid value, and waitid writes only into it.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: `info` is a valid, writable siginfo_t for the duration of the call.
@@ -499,8 +632,17 @@ pub(super) fn child_exited(pid: u32) -> bool {
             libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
         )
     };
+    if rc != 0 {
+        // ECHILD, with `WEXITED` asked: no zombie and no live child of this pid. Any other
+        // error (EINTR) is no observation this tick.
+        return if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
+            Err(Unobserved)
+        } else {
+            Ok(false)
+        };
+    }
     // SAFETY: as in `child_event`.
-    rc == 0 && unsafe { info.si_pid() } != 0
+    Ok(unsafe { info.si_pid() } != 0)
 }
 /// What a command has run, read from `/proc`, in nanoseconds: each thread's scheduler time
 /// (on a CPU plus waiting on a runqueue, `/proc/<pid>/task/<tid>/schedstat`; per thread,
