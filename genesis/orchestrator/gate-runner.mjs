@@ -447,6 +447,25 @@ export function pushRange({ root, gateCommit, spawn = spawnSync }) {
   return shadowRanges.get(key);
 }
 
+/**
+ * The push range a gate's recipe runs under, handed to it as environment: GATE_RANGE_HEAD, the gated
+ * commit, and GATE_RANGE_BASE, its integration base by pushRange's rule (`git merge-base <commit>
+ * origin/dev`, then `dev`), empty when neither resolves. Only gate-runner sets them (a pre-push or a
+ * `just gate` on a device), so a test that finds GATE_RANGE_HEAD knows a gate on a device launched
+ * it and that this is the range being landed (dalek-advisory-guard.test.mjs reads them). The base is
+ * read with its own spawn, never the runner's injected one and never through pushRange's per-process
+ * cache, so it adds no read to a shadow's budget or record and moves no gate timing.
+ */
+export function pushRangeEnv({ root, gateCommit, spawn = spawnSync }) {
+  let base = '';
+  for (const ref of ['origin/dev', 'dev']) {
+    const r = spawn('git', ['merge-base', String(gateCommit), ref], { cwd: root, encoding: 'utf8' });
+    base = r?.status === 0 ? String(r.stdout || '').trim() : '';
+    if (base) break;
+  }
+  return { GATE_RANGE_HEAD: String(gateCommit), GATE_RANGE_BASE: /^[0-9a-f]{40,64}$/.test(base) ? base : '' };
+}
+
 export function touchedProcessSteps(project, { root, gateCommit, spawn = spawnSync }) {
   const range = pushRange({ root, gateCommit, spawn });
   if (!range) return { base: null, steps: [] };
@@ -2115,6 +2134,9 @@ export function runProject(project, printOnly, namesOnly, {
     return completed;
   }
   if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${decision.why}\n`);
+  // The recipe is told the push range it runs under (pushRangeEnv): a positive signal that a gate
+  // on a device launched it, which a test may use to hold that range to a stricter rule.
+  Object.assign(childEnv, pushRangeEnv({ root, gateCommit }));
   // A suite's named half is handed what its key expects (the gated sha and the inventory, package
   // and node digests); the builder reports in its result whether its view held those bytes.
   if (SUITE_READ_LISTS[project.name]) {

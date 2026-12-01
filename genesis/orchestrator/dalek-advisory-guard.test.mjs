@@ -18,14 +18,29 @@
 //      `curve25519_dalek_backend`, no `target-cpu`/`target_cpu` of native or of a CPU with IFMA, no
 //      avx512 target feature, in any form (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, cargo config,
 //      a manifest's run.cargo.env, pool-policy's cargo_env_overrides).
-// A submodule pin whose objects this checkout does not hold is reported, not passed silently.
+// A submodule pin no local object store holds is read through the forge (its .gitmodules GitHub
+// repository, with gh, the way gate-attest.mjs reaches a pinned commit on its upstream). What a pin
+// read by neither path means depends on who runs the guard, and the guard knows it by a POSITIVE
+// signal, never by the absence of CI variables:
+//   - under a gate on a device (pre-push, or `just gate`), gate-runner hands every recipe it runs
+//     the push range as GATE_RANGE_HEAD and GATE_RANGE_BASE (gate-runner.mjs pushRangeEnv, the
+//     integration base pushRange reads: the merge base with origin/dev, then dev). There a pin that
+//     differs from GATE_RANGE_BASE and is read by neither path FAILS, naming the pin: a pin staged
+//     with `brit add --gitlink` and never checked out cannot land unread, an unreachable forge is
+//     not a pass for it, and a range with no base fails every unread pin;
+//   - with no GATE_RANGE_HEAD (CI, which checks out no submodules and has no gh token, and runs no
+//     gate-runner; or a hand `node --test`), every unread pin is printed as NOT READ, UNCHECKED and
+//     the test does not fail: that run cannot tell a moved pin, and the landing gate already did.
+// An unmoved pin read by neither is reported as NOT READ in both contexts, not passed silently.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GH_TIMEOUT_MS, resolveGhBin } from './gate-attest.mjs';
+import { pushRangeEnv } from './gate-runner.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = rel => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -357,21 +372,156 @@ function submoduleReader(path, pin) {
   return null;
 }
 
-/** Every Cargo.lock in each submodule's pinned commit, as { lock: '<path>:<file>', text }, and the pins not held here. */
+/** `owner/repo` of a GitHub submodule url (https, ssh or scp form), or null for any other forge. */
+export function forgeRepoOf(url) {
+  const m = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
+    String(url || '').trim(),
+  );
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** .gitmodules' url for each submodule path. */
+function gitmoduleUrls() {
+  const urls = new Map();
+  if (!existsSync(resolve(ROOT, '.gitmodules'))) return urls;
+  for (const section of read('.gitmodules').split(/^\s*\[submodule\b.*$/m).slice(1)) {
+    const path = /^\s*path\s*=\s*(\S+)\s*$/m.exec(section)?.[1];
+    const url = /^\s*url\s*=\s*(\S+)\s*$/m.exec(section)?.[1];
+    if (path && url) urls.set(path, url);
+  }
+  return urls;
+}
+
+/** One forge read, `gh api <path>`, bounded as gate-attest.mjs bounds its reads: { ok, json } or { ok: false, reason }. */
+function ghApi(path) {
+  const gh = resolveGhBin(process.env);
+  if (!gh) return { ok: false, reason: 'gh not found' };
+  const r = spawnSync(gh, ['api', path], { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024 });
+  if (r.error?.code === 'ETIMEDOUT') return { ok: false, reason: `gh timed out after ${GH_TIMEOUT_MS / 1000}s` };
+  if (r.status !== 0) return { ok: false, reason: (r.stderr || '').trim().split('\n')[0] || r.error?.message || 'gh exited non-zero' };
+  try {
+    return { ok: true, json: JSON.parse(r.stdout) };
+  } catch {
+    return { ok: false, reason: `unparsable response to ${path}` };
+  }
+}
+
+/**
+ * Every Cargo.lock in `repo` at `pin`, read through the forge: the commit's recursive tree, then
+ * each lock's blob. A truncated tree, a failed read or an undecodable blob is no reading at all
+ * ({ reason }), never a partial one.
+ */
+export function forgePinnedLocks(repo, pin, { api = ghApi } = {}) {
+  const tree = api(`repos/${repo}/git/trees/${pin}?recursive=1`);
+  if (!tree.ok) return { reason: tree.reason };
+  if (tree.json?.truncated) return { reason: `the forge truncated ${repo}'s tree at ${pin.slice(0, 12)}` };
+  if (!Array.isArray(tree.json?.tree)) return { reason: `no tree in the forge's answer for ${repo}@${pin.slice(0, 12)}` };
+  const locks = [];
+  for (const entry of tree.json.tree) {
+    if (entry?.type !== 'blob' || basename(String(entry.path)) !== 'Cargo.lock') continue;
+    const blob = api(`repos/${repo}/git/blobs/${entry.sha}`);
+    if (!blob.ok) return { reason: blob.reason };
+    if (blob.json?.encoding !== 'base64' || typeof blob.json?.content !== 'string') {
+      return { reason: `${repo}:${entry.path}: the forge answered no base64 content` };
+    }
+    locks.push({ file: entry.path, text: Buffer.from(blob.json.content, 'base64').toString('utf8') });
+  }
+  return { locks };
+}
+
+/**
+ * One pin's Cargo.locks, as { locks: [{ lock: '<path>:<file>', text }], via } or { reason }: from a
+ * local object store that holds the pinned commit first, else through the forge.
+ */
+export function readPinLocks({ path, pin, url }, { local = submoduleReader, api = ghApi } = {}) {
+  const git = local(path, pin);
+  if (git) {
+    const locks = git(['ls-tree', '-r', '-z', '--name-only', pin])
+      .split('\0')
+      .filter(file => basename(file) === 'Cargo.lock')
+      .map(file => ({ lock: `${path}:${file}`, text: git(['show', `${pin}:${file}`]) }));
+    return { locks, via: 'a local object store' };
+  }
+  const repo = forgeRepoOf(url);
+  if (!repo) return { reason: `no local object store holds it, and its url (${url || 'none'}) names no GitHub repository` };
+  const read = forgePinnedLocks(repo, pin, { api });
+  if (!read.locks) return { reason: `no local object store holds it, and the forge read of ${repo} failed: ${read.reason}` };
+  return { locks: read.locks.map(({ file, text }) => ({ lock: `${path}:${file}`, text })), via: `the forge (${repo})` };
+}
+
+/**
+ * The push range a device's gate handed this run (gate-runner.mjs pushRangeEnv), as { head, base }
+ * with base null when gate-runner resolved none; null when no gate-runner launched this run (CI, or a
+ * hand run): GATE_RANGE_HEAD is the positive signal, and only gate-runner sets it.
+ */
+export function gateRangeOf(env) {
+  const head = String(env.GATE_RANGE_HEAD || '').trim();
+  if (!head) return null;
+  return { head, base: String(env.GATE_RANGE_BASE || '').trim() || null };
+}
+
+/**
+ * The gitlink paths whose pin differs from the base's: `gitlinkAt(base, path)` answers the base's
+ * pin or null (no such gitlink there: a new pin, so moved). The pins are the index's, so a gitlink
+ * staged and not yet committed (`brit add --gitlink`) counts as moved too.
+ */
+export function movedPins(base, pins, gitlinkAt) {
+  return new Set(pins.filter(({ path, pin }) => gitlinkAt(base, path) !== pin).map(({ path }) => path));
+}
+
+/**
+ * The pins read by neither path, judged in their context: with no device range (`range` null) none
+ * fails and each is reported unchecked; under a device range with no base every one fails; under a
+ * device range with a base, a pin in `moved` fails and the rest are reported.
+ */
+export function judgeUnreadPins(unread, { range, moved = new Set() }) {
+  if (!range) return { checked: false, failing: [], reported: [...unread] };
+  const failing = [];
+  const reported = [];
+  for (const pin of unread) {
+    if (!range.base) failing.push({ ...pin, why: 'the gate on this device found no integration base (origin/dev or dev), so whether it moved is unknown' });
+    else if (moved.has(pin.path)) failing.push({ ...pin, why: `it moved since the integration base ${range.base.slice(0, 12)}` });
+    else reported.push(pin);
+  }
+  return { checked: true, failing, reported };
+}
+
+/** Every Cargo.lock in each submodule's pinned commit, as { lock: '<path>:<file>', text }, the pins read and how, and the pins read by neither path. */
 function pinnedLocks() {
   const locks = [];
+  const read = [];
   const unread = [];
+  const urls = gitmoduleUrls();
   for (const { path, pin } of gitlinks()) {
-    const git = submoduleReader(path, pin);
-    if (!git) {
-      unread.push({ path, pin });
+    const got = readPinLocks({ path, pin, url: urls.get(path) });
+    if (!got.locks) {
+      unread.push({ path, pin, reason: got.reason });
       continue;
     }
-    for (const file of git(['ls-tree', '-r', '-z', '--name-only', pin]).split('\0')) {
-      if (basename(file) === 'Cargo.lock') locks.push({ lock: `${path}:${file}`, text: git(['show', `${pin}:${file}`]) });
+    read.push({ path, pin, via: got.via });
+    locks.push(...got.locks);
+  }
+  return { locks, read, unread };
+}
+
+/** The pin `path` has at `base` in this checkout, or null when it is no gitlink there. */
+function gitlinkAtBase(base, path) {
+  try {
+    return execFileSync('git', ['rev-parse', `${base}:${path}`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** Each affected curve25519-dalek resolution in the given locks, as { lock, version }. */
+export function affectedIn(locks) {
+  const found = [];
+  for (const { lock, text } of locks) {
+    for (const version of lockedVersions(text, 'curve25519-dalek')) {
+      if (isAffectedCurve(version)) found.push({ lock, version });
     }
   }
-  return { locks, unread };
+  return found;
 }
 
 // ---- the checks proved against fixtures ----
@@ -414,6 +564,120 @@ test('fixture: an allowance whose judged-at gitlink moved must be re-judged', ()
     `c: a judged at ${'1'.repeat(40)}, now ${'3'.repeat(40)}`,
   ]);
   assert.deepEqual(allowancesToRejudge(allowances, new Map([['a', '1'.repeat(40)]])), [`c: b judged at ${'2'.repeat(40)}, now absent`]);
+});
+
+test('fixture: under a device gate an unread moved pin fails; with no gate range it is reported, unchecked', () => {
+  const pin = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+  const unread = [{ path: 'elohim/brit', pin, reason: 'no local object store holds it, and the forge read failed: gh not found' }];
+  // The context comes from the environment gate-runner hands a recipe, and only from it.
+  assert.equal(gateRangeOf({}), null);
+  assert.equal(gateRangeOf({ CI: 'true', JENKINS_URL: 'https://jenkins', BUILD_ID: '7' }), null);
+  assert.deepEqual(gateRangeOf({ GATE_RANGE_HEAD: 'c'.repeat(40), GATE_RANGE_BASE: base }), { head: 'c'.repeat(40), base });
+  assert.deepEqual(gateRangeOf({ GATE_RANGE_HEAD: 'c'.repeat(40), GATE_RANGE_BASE: '' }), { head: 'c'.repeat(40), base: null });
+  // The base's gitlinks decide what moved: a different pin, or no gitlink at the base.
+  const atBase = { 'elohim/brit': 'f'.repeat(40), sophia: 's'.repeat(40) };
+  const gitlinkAt = (b, path) => (b === base ? atBase[path] ?? null : null);
+  const pins = [{ path: 'elohim/brit', pin }, { path: 'sophia', pin: 's'.repeat(40) }, { path: 'new/pin', pin }];
+  assert.deepEqual([...movedPins(base, pins, gitlinkAt)], ['elohim/brit', 'new/pin']);
+
+  // Device context (pre-push or `just gate`): a moved unread pin fails, naming it.
+  const device = gateRangeOf({ GATE_RANGE_HEAD: 'c'.repeat(40), GATE_RANGE_BASE: base });
+  const moved = judgeUnreadPins(unread, { range: device, moved: movedPins(base, pins, gitlinkAt) });
+  assert.equal(moved.checked, true);
+  assert.deepEqual(moved.failing.map(p => p.path), ['elohim/brit']);
+  assert.match(moved.failing[0].why, /moved since the integration base bbbbbbbbbbbb/);
+  // ... an unmoved one is reported ...
+  const unmoved = judgeUnreadPins(unread, { range: device, moved: new Set(['sophia']) });
+  assert.deepEqual([unmoved.failing, unmoved.reported.map(p => p.path)], [[], ['elohim/brit']]);
+  // ... and a device range with no base cannot say, so every unread pin fails.
+  const noBase = judgeUnreadPins(unread, { range: gateRangeOf({ GATE_RANGE_HEAD: 'c'.repeat(40) }), moved: new Set() });
+  assert.deepEqual(noBase.failing.map(p => p.path), ['elohim/brit']);
+
+  // CI or a hand run (no GATE_RANGE_HEAD): the same moved pin is reported unchecked and fails nothing.
+  for (const env of [{}, { CI: 'true', JENKINS_URL: 'https://jenkins' }]) {
+    const ci = judgeUnreadPins(unread, { range: gateRangeOf(env), moved: new Set(['elohim/brit']) });
+    assert.deepEqual([ci.checked, ci.failing, ci.reported.map(p => p.path)], [false, [], ['elohim/brit']], JSON.stringify(env));
+  }
+});
+
+test('fixture: gate-runner hands a recipe its push range, with an empty base when none resolves', () => {
+  const answers = { 'origin/dev': { status: 1, stdout: '' }, dev: { status: 0, stdout: `${'b'.repeat(40)}\n` } };
+  const asked = [];
+  const spawn = (cmd, args) => {
+    asked.push([cmd, ...args]);
+    return args[0] === 'merge-base' ? answers[args[2]] : { status: 1, stdout: '' };
+  };
+  assert.deepEqual(pushRangeEnv({ root: '/fixture-range-env-a', gateCommit: 'c'.repeat(40), spawn }), {
+    GATE_RANGE_HEAD: 'c'.repeat(40),
+    GATE_RANGE_BASE: 'b'.repeat(40),
+  });
+  // pushRange's order: origin/dev first, then dev; nothing else is read.
+  assert.deepEqual(asked, [
+    ['git', 'merge-base', 'c'.repeat(40), 'origin/dev'],
+    ['git', 'merge-base', 'c'.repeat(40), 'dev'],
+  ]);
+  const none = () => ({ status: 1, stdout: '' });
+  assert.deepEqual(pushRangeEnv({ root: '/fixture-range-env-b', gateCommit: 'c'.repeat(40), spawn: none }), {
+    GATE_RANGE_HEAD: 'c'.repeat(40),
+    GATE_RANGE_BASE: '',
+  });
+});
+
+test('fixture: a pin no local store holds is read through the forge and scanned', () => {
+  const pin = 'c'.repeat(40);
+  const lockText = '[[package]]\nname = "curve25519-dalek"\nversion = "5.0.0"\n';
+  const calls = [];
+  const api = path => {
+    calls.push(path);
+    if (path === `repos/ethosengine/holochain/git/trees/${pin}?recursive=1`) {
+      return {
+        ok: true,
+        json: {
+          truncated: false,
+          tree: [
+            { path: 'Cargo.lock', type: 'blob', sha: 'l1' },
+            { path: 'patches/x/Cargo.lock', type: 'blob', sha: 'l2' },
+            { path: 'Cargo.toml', type: 'blob', sha: 't1' },
+            { path: 'patches', type: 'tree', sha: 'd1' },
+          ],
+        },
+      };
+    }
+    if (/\/git\/blobs\/l[12]$/.test(path)) {
+      return { ok: true, json: { encoding: 'base64', content: Buffer.from(lockText).toString('base64') } };
+    }
+    return { ok: false, reason: `HTTP 404 ${path}` };
+  };
+  const got = readPinLocks(
+    { path: 'elohim/holochain-conductor', pin, url: 'https://github.com/ethosengine/holochain.git' },
+    { local: () => null, api },
+  );
+  assert.equal(got.via, 'the forge (ethosengine/holochain)');
+  assert.deepEqual(calls.filter(c => c.includes('/blobs/')), ['repos/ethosengine/holochain/git/blobs/l1', 'repos/ethosengine/holochain/git/blobs/l2']);
+  assert.deepEqual(affectedIn(got.locks), [
+    { lock: 'elohim/holochain-conductor:Cargo.lock', version: '5.0.0' },
+    { lock: 'elohim/holochain-conductor:patches/x/Cargo.lock', version: '5.0.0' },
+  ]);
+  // A local store that holds the pin is read first, and the forge is not asked.
+  const before = calls.length;
+  const local = () => args => (args[0] === 'ls-tree' ? 'Cargo.lock\0' : lockText);
+  assert.equal(readPinLocks({ path: 'p', pin, url: 'https://github.com/ethosengine/holochain.git' }, { local, api }).via, 'a local object store');
+  assert.equal(calls.length, before);
+  // No reading at all, never a partial one: a failed read, a truncated tree, a url off GitHub.
+  assert.match(readPinLocks({ path: 'p', pin: 'd'.repeat(40), url: 'https://github.com/o/r' }, { local: () => null, api }).reason, /HTTP 404/);
+  const truncated = () => ({ ok: true, json: { truncated: true, tree: [] } });
+  assert.match(readPinLocks({ path: 'p', pin, url: 'git@github.com:o/r.git' }, { local: () => null, api: truncated }).reason, /truncated/);
+  const blobFails = path => (path.includes('/trees/') ? api(path) : { ok: false, reason: 'gh timed out after 60s' });
+  assert.match(
+    readPinLocks({ path: 'p', pin, url: 'https://github.com/ethosengine/holochain' }, { local: () => null, api: blobFails }).reason,
+    /timed out/,
+  );
+  assert.match(readPinLocks({ path: 'p', pin, url: 'https://gitlab.com/o/r.git' }, { local: () => null, api }).reason, /names no GitHub repository/);
+  assert.deepEqual(
+    ['https://github.com/ethosengine/brit.git', 'git@github.com:ethosengine/rakia.git', 'ssh://git@github.com/o/r', 'https://example.com/o/r'].map(forgeRepoOf),
+    ['ethosengine/brit', 'ethosengine/rakia', 'o/r', null],
+  );
 });
 
 test('fixture: build-config selection and advisory lines', () => {
@@ -541,16 +805,29 @@ test('fixture (reader LOW-1): groovy, a workflow, a package.json script and any-
 test('no tracked Cargo.lock resolves curve25519-dalek 5.0.x outside the listed allowance (RUSTSEC-2026-0620)', t => {
   const tracked = trackedFiles().filter(path => basename(path) === 'Cargo.lock');
   assert.ok(tracked.length > 0, 'git ls-files found no Cargo.lock to scan');
-  const { locks: pinned, unread } = pinnedLocks();
-  for (const { path, pin } of unread) {
-    t.diagnostic(`NOT READ: submodule ${path} at its pin ${pin.slice(0, 12)}: no object store here holds it`);
+  const { locks: pinned, read: readPins, unread } = pinnedLocks();
+  for (const { path, pin, via } of readPins.filter(p => !p.via.startsWith('a local'))) {
+    t.diagnostic(`READ THROUGH THE FORGE: submodule ${path} at its pin ${pin.slice(0, 12)}, from ${via}`);
   }
-  const found = [];
-  for (const { lock, text } of [...tracked.map(lock => ({ lock, text: read(lock) })), ...pinned]) {
-    for (const version of lockedVersions(text, 'curve25519-dalek')) {
-      if (isAffectedCurve(version)) found.push({ lock, version });
-    }
+  const range = gateRangeOf(process.env);
+  const moved = range?.base && unread.length ? movedPins(range.base, gitlinks(), gitlinkAtBase) : new Set();
+  const { checked, failing, reported } = judgeUnreadPins(unread, { range, moved });
+  for (const { path, pin, reason } of reported) {
+    t.diagnostic(
+      checked
+        ? `NOT READ: submodule ${path} at its pin ${pin.slice(0, 12)} (unmoved since the integration base): ${reason}`
+        : `NOT READ, UNCHECKED: submodule ${path} at its pin ${pin.slice(0, 12)}: ${reason}. No gate-runner push range ` +
+            `(GATE_RANGE_HEAD unset: CI or a hand run), so this run cannot tell whether the pin moved and does not fail; ` +
+            `a pre-push or \`just gate\` on a device fails a moved pin read by neither path`,
+    );
   }
+  assert.deepEqual(
+    failing.map(({ path, pin, why, reason }) => `${path} at ${pin}: ${why}; ${reason}`),
+    [],
+    'RUSTSEC-2026-0620: a submodule pin that moved since the integration base must have its Cargo.locks read before it ' +
+      'lands (check the submodule out, or let gh reach the forge); an unread moved pin is not a pass',
+  );
+  const found = affectedIn([...tracked.map(lock => ({ lock, text: read(lock) })), ...pinned]);
   const allowed = f => ALLOWED_AFFECTED.some(a => a.lock === f.lock && a.version === f.version);
   for (const a of ALLOWED_AFFECTED.filter(a => found.some(f => f.lock === a.lock && f.version === a.version))) {
     t.diagnostic(
