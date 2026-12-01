@@ -121,16 +121,19 @@ export function isAffectedCurve(version) {
 
 /**
  * Is this tracked path a build config or build script the AVX-512 selection could live in? Every
- * build-type file, wherever it sits, so a script that builds sweettest (the pre-push hook, the
- * justfiles, the DNA Jenkinsfile, sweettest's own scripts) cannot escape by its location.
+ * build-type file and every script that can set RUSTFLAGS, CARGO_* or the backend cfg for a build,
+ * wherever it sits (cargo config, toolchain files, justfiles, shell, Python, TypeScript and
+ * JavaScript, nix, Jenkinsfiles, devfiles, Dockerfiles, build manifests, pool-policy), so a script
+ * that builds sweettest or the gate cannot escape by its location or its language. False positives
+ * are kept out by what a line says (advisoryConfigLines), never by the file's extension.
  */
 export function isBuildConfig(path) {
   const name = basename(path);
   return (
     /(^|\/)\.cargo\/config(\.toml)?$/.test(path) ||
     ['Cargo.toml', 'rust-toolchain', 'rust-toolchain.toml', 'nextest.toml', 'justfile', 'Justfile'].includes(name) ||
-    ['build-manifest.json', 'pool-policy.json', 'gate-runner.mjs'].includes(name) ||
-    /\.(sh|bash|nix|just)$/.test(name) ||
+    ['build-manifest.json', 'pool-policy.json'].includes(name) ||
+    /\.(sh|bash|nix|just|py|ts|mts|cts|js|mjs|cjs)$/.test(name) ||
     /^Jenkinsfile/.test(name) ||
     /^devfile.*\.ya?ml$/.test(name) ||
     (/^Dockerfile(\.[\w-]+)?$/.test(name) && !name.endsWith('.md')) ||
@@ -145,24 +148,45 @@ const IFMA_CPUS = [
 ];
 
 const ADVISORY_CONFIG = [
-  { what: 'curve25519_dalek_backend', re: /curve25519_dalek_backend/ },
+  { what: 'curve25519_dalek_backend', re: /curve25519_dalek_backend/ }, // advisory-guard: quoted, not a build
   {
     what: 'a target CPU of native or one with IFMA',
     re: new RegExp(`target[-_]cpu\\s*=\\s*["']?(native|${IFMA_CPUS.join('|')})(?![\\w-])`, 'i'),
   },
-  { what: 'an avx512 target feature', re: /\+avx512|target[-_]features?\b.*avx512/i },
+  { what: 'an avx512 target feature', re: /\+avx512|target[-_]features?\b.*avx512/i }, // advisory-guard: quoted, not a build
 ];
 
-/** Lines outside full-line comments (#, //, block-comment bodies) that select the AVX-512 path. */
-export function advisoryConfigLines(text) {
+// A line that QUOTES a selection without making it (a test fixture, an assertion, the guard's own
+// patterns and messages) says so in a trailing comment carrying QUOTED_MARK; every such line is
+// printed by the repository test, so a mark on a real build line is visible, never silent.
+const QUOTED_MARK = 'advisory-guard: quoted, not a build';
+const QUOTED_RE = new RegExp(`(#|//)\\s*${QUOTED_MARK}\\s*$`);
+const isQuoted = line => QUOTED_RE.test(line);
+
+function selectingLines(text) {
   const hits = [];
   text.split('\n').forEach((line, i) => {
     if (/^\s*(#|\/\/|\/\*|\*)/.test(line)) return;
     for (const { what, re } of ADVISORY_CONFIG) {
-      if (re.test(line)) hits.push({ n: i + 1, what, line: line.trim() });
+      if (re.test(line)) hits.push({ n: i + 1, what, line: line.trim(), quoted: isQuoted(line) });
     }
   });
   return hits;
+}
+
+/**
+ * Lines outside full-line comments (#, //, block-comment bodies) that select the AVX-512 path, the
+ * lines marked as quoting one excepted. Residual, not solved here: the check is per line, so a
+ * selection assembled over several lines (a variable built up and expanded later, an array joined
+ * into RUSTFLAGS, a value read from another file or the environment) is not seen.
+ */
+export function advisoryConfigLines(text) {
+  return selectingLines(text).filter(h => !h.quoted).map(({ n, what, line }) => ({ n, what, line }));
+}
+
+/** The lines that match a selection but carry the quoted mark. */
+export function quotedAdvisoryLines(text) {
+  return selectingLines(text).filter(h => h.quoted).map(({ n, what, line }) => ({ n, what, line }));
 }
 
 function trackedFiles() {
@@ -285,34 +309,50 @@ test('fixture: build-config selection and advisory lines', () => {
     'scripts/ci/sub/x.sh', 'genesis/orchestrator/scripts/x.sh', '.husky/pre-push.bash', 'justfile',
     'elohim/holochain/dna/node-registry/justfile', 'elohim/holochain/tests/sweettest/.config/nextest.toml',
     'devfile.yaml', 'genesis/orchestrator/gate-runner.mjs', 'a/build-manifest.json', 'genesis/agentic/pool-policy.json',
+    // LOW-C: every script that can set RUSTFLAGS or CARGO_* for a build, whatever its language.
+    'genesis/orchestrator/rust-toolchain-pin.test.mjs', 'genesis/orchestrator/gate-evidence.mjs',
+    'scripts/ci/publish_eprfs.py', 'genesis/agentic/x.py', 'genesis/a2o/scripts/look.ts', 'a/b.mts', 'a/b.cts',
+    'a/b.js', 'a/b.cjs',
   ]) {
     assert.equal(isBuildConfig(p), true, p);
   }
   for (const p of [
-    'genesis/orchestrator/rust-toolchain-pin.test.mjs', 'genesis/orchestrator/gate-evidence.mjs', 'docs/devfile.md',
-    'docs/Dockerfiles.md', 'docs/Dockerfile.md', 'cargo/config.toml', 'Cargo.lock', 'genesis/a2o/reports/x.json',
+    'docs/devfile.md', 'docs/Dockerfiles.md', 'docs/Dockerfile.md', 'cargo/config.toml', 'Cargo.lock',
+    'genesis/a2o/reports/x.json', 'a/b.pyc', 'a/b.d.ts.map', 'a/notes.txt',
   ]) {
     assert.equal(isBuildConfig(p), false, p);
   }
-  assert.deepEqual(advisoryConfigLines('# given target-cpu=native or +avx512ifma\n// curve25519_dalek_backend\n'), []);
+  assert.deepEqual(advisoryConfigLines('# given target-cpu=native or +avx512ifma\n// curve25519_dalek_backend\n'), []); // advisory-guard: quoted, not a build
   const hits = advisoryConfigLines(
     [
       '[build]',
-      'rustflags = ["-C", "target-cpu=native"]',
-      'RUSTFLAGS="--cfg curve25519_dalek_backend=\\"avx512\\""',
-      'export RUSTFLAGS="-C target-feature=+avx512ifma,+avx512vl"',
+      'rustflags = ["-C", "target-cpu=native"]', // advisory-guard: quoted, not a build
+      'RUSTFLAGS="--cfg curve25519_dalek_backend=\\"avx512\\""', // advisory-guard: quoted, not a build
+      'export RUSTFLAGS="-C target-feature=+avx512ifma,+avx512vl"', // advisory-guard: quoted, not a build
       'ENV CFLAGS=-march=x86-64',
-      'RUSTFLAGS="-C target_cpu=znver4"',
-      'export CARGO_ENCODED_RUSTFLAGS="-C\x1ftarget-cpu=sapphirerapids"',
-      '      "RUSTFLAGS": "-Ctarget-cpu=icelake-server",',
+      'RUSTFLAGS="-C target_cpu=znver4"', // advisory-guard: quoted, not a build
+      'export CARGO_ENCODED_RUSTFLAGS="-C\x1ftarget-cpu=sapphirerapids"', // advisory-guard: quoted, not a build
+      '      "RUSTFLAGS": "-Ctarget-cpu=icelake-server",', // advisory-guard: quoted, not a build
       'RUSTFLAGS="-C target-cpu=znver3 -C target-cpu=x86-64-v3 -C target-cpu=haswell"',
     ].join('\n'),
   );
   const cpu = 'a target CPU of native or one with IFMA';
   assert.deepEqual(
     hits.map(h => [h.n, h.what]),
-    [[2, cpu], [3, 'curve25519_dalek_backend'], [4, 'an avx512 target feature'], [6, cpu], [7, cpu], [8, cpu]],
+    [[2, cpu], [3, 'curve25519_dalek_backend'], [4, 'an avx512 target feature'], [6, cpu], [7, cpu], [8, cpu]], // advisory-guard: quoted, not a build
   );
+  // A line is kept out by what it says: a trailing comment marking it as a quotation, in any comment
+  // syntax; the mark anywhere else (inside the string, mid-line) does not.
+  const mark = 'advisory-guard: quoted, not a build';
+  const quoted = [
+    `os.environ["RUSTFLAGS"] = "-C target-cpu=native"  # ${mark}`, // advisory-guard: quoted, not a build
+    `const flags = '--cfg curve25519_dalek_backend="avx512"'; // ${mark}`, // advisory-guard: quoted, not a build
+    `env.RUSTFLAGS = '-C target-cpu=znver4 // ${mark}' + extra;`, // advisory-guard: quoted, not a build
+    `subprocess.run(["cargo", "build"], env={"RUSTFLAGS": "-C target-cpu=native"})`, // advisory-guard: quoted, not a build
+    `process.env.CARGO_ENCODED_RUSTFLAGS = '-C\\x1ftarget-feature=+avx512ifma'; // ${mark} and more`, // advisory-guard: quoted, not a build
+  ].join('\n');
+  assert.deepEqual(advisoryConfigLines(quoted).map(h => [h.n, h.what]), [[3, cpu], [4, cpu], [5, 'an avx512 target feature']]);
+  assert.deepEqual(quotedAdvisoryLines(quoted).map(h => [h.n, h.what]), [[1, cpu], [2, 'curve25519_dalek_backend']]); // advisory-guard: quoted, not a build
 });
 
 // ---- the repository ----
@@ -354,19 +394,21 @@ test('no tracked Cargo.lock resolves curve25519-dalek 5.0.x outside the listed a
   assert.deepEqual(stale, [], `the allowance names a resolution the lock no longer holds; delete it:\n${stale.join('\n')}`);
 });
 
-test('no tracked build config selects the curve25519-dalek AVX-512 backend (RUSTSEC-2026-0620)', () => {
+test('no tracked build config selects the curve25519-dalek AVX-512 backend (RUSTSEC-2026-0620)', t => {
   const scanned = trackedFiles().filter(isBuildConfig);
   assert.ok(scanned.some(p => basename(p) === 'Cargo.toml'), 'git ls-files found no Cargo.toml to scan');
   assert.ok(scanned.some(p => /^Jenkinsfile/.test(basename(p))), 'git ls-files found no Jenkinsfile to scan');
   const hits = [];
   for (const path of scanned) {
-    for (const { n, what, line } of advisoryConfigLines(read(path))) hits.push(`${path}:${n}: ${what}: ${line}`);
+    const text = read(path);
+    for (const { n, what, line } of advisoryConfigLines(text)) hits.push(`${path}:${n}: ${what}: ${line}`);
+    for (const { n, what } of quotedAdvisoryLines(text)) t.diagnostic(`QUOTED, not a build (by its own mark): ${path}:${n}: ${what}`);
   }
   assert.deepEqual(
     hits,
     [],
-    `RUSTSEC-2026-0620: a tracked build config selects the AVX-512 backend (curve25519_dalek_backend, ` +
-      `target-cpu=native or an avx512 target feature), which 5.0.x compiles in on stable.\nhits:\n${hits.join('\n')}\n` +
+    `RUSTSEC-2026-0620: a tracked build config selects the AVX-512 backend (curve25519_dalek_backend, ` + // advisory-guard: quoted, not a build
+      `target-cpu=native or an avx512 target feature), which 5.0.x compiles in on stable.\nhits:\n${hits.join('\n')}\n` + // advisory-guard: quoted, not a build
       `scanned (${scanned.length})`,
   );
 });
