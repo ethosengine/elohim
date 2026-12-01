@@ -32,9 +32,13 @@ report_storage_gate_exit() {
 trap report_storage_gate_exit EXIT
 
 # storage_failure_label <build log> <buildctl exit status>: one line naming the
-# failed Dockerfile step and what kind of failure it was. A rustc killed by the
-# kernel prints "(signal: 9, SIGKILL: kill)" and cargo then exits 101, which is
-# also cargo's exit for a failing test; the two are told apart here.
+# failed Dockerfile step and what kind of failure it was. Cargo exits 101 both
+# for a failing test and for a compiler killed by the kernel, so the kind is
+# read from the log, in this order: a "test result: FAILED" line wins (a test
+# may itself print "signal: 9"); a compiler kill needs "could not compile" and
+# the rustc command's own "(signal: 9, SIGKILL" line; a test binary killed while
+# it ran is cargo's "didn't exit successfully" line for a deps/ binary with that
+# signal; then a plain compile error.
 storage_failure_label() {
     local log="$1" status="$2" found code cmd step kind
     found="$(sed -n 's|.*process "/bin/sh -c \(.*\)" did not complete successfully: exit code: \([0-9][0-9]*\).*|\2 \1|p' "${log}" | tail -n 1)"
@@ -48,10 +52,13 @@ storage_failure_label() {
         *"cargo "*) step="cargo ${cmd#*cargo }" ;;
         *) step="${cmd}" ;;
     esac
-    if [ "${code}" = 101 ] && grep -Fq 'signal: 9' "${log}"; then
-        kind="the elohim-storage compiler was killed by the OOM (signal 9), not a test failure"
-    elif grep -Eq '^(#[0-9]+ [0-9.]+ )?test result: FAILED' "${log}"; then
+    if grep -Eq '^(#[0-9]+ [0-9.]+ )?test result: FAILED' "${log}"; then
         kind="elohim-storage tests failed"
+    elif grep -Fq 'could not compile' "${log}" \
+        && grep -Eq '/rustc .*` \(signal: 9, SIGKILL' "${log}"; then
+        kind="the elohim-storage compiler was killed by the OOM (signal 9), not a test failure"
+    elif grep -Eq "didn't exit successfully: \`[^\` ]*/deps/[^\` ]*\` \(signal: 9, SIGKILL" "${log}"; then
+        kind="the elohim-storage test binary was killed by signal 9 while running, not a test failure"
     elif grep -Fq 'could not compile' "${log}"; then
         kind="elohim-storage did not compile"
     else
@@ -103,21 +110,34 @@ buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers > /dev/null
 # test rustc killed by signal 9 (at 628.8 s and 559.1 s), both times while the
 # doorway branch's `cargo test --lib --bins` was compiling doorway's own tests on
 # the same daemon. The cap cannot help there: the last unit is one rustc either
-# way. So this gate waits while doorway-quality-gate.sh's solve is running. It
-# waits at most QUALITY_GATE_WAIT_S because the wait counts against this gate's
-# own 45-minute stage timeout. The default, 1380 s, outlasts #1950's doorway
-# solve (about 1362 s) and leaves this gate 22 minutes; a doorway solve as long
-# as #1942's (about 1433 s, its test compile ending near 1406 s) is past its
-# compile by the time this gate reaches the elohim-storage rustc. A doorway gate
-# that has not announced itself within QUALITY_GATE_START_GRACE_S (default 10 s)
-# is taken as not running in this build. The doorway gate never waits: its own
-# solve already takes about 23 of its 45 minutes.
-QUALITY_GATE_SYNC_DIR="${QUALITY_GATE_SYNC_DIR:-/tmp/elohim-quality-gates}"
-QUALITY_GATE_WAIT_S="${QUALITY_GATE_WAIT_S:-1380}"
-QUALITY_GATE_START_GRACE_S="${QUALITY_GATE_START_GRACE_S:-10}"
-STORAGE_GATE_STEP="waiting for the doorway check to finish"
+# way. Both branches run in the one builder container, so this gate waits until
+# doorway-quality-gate.sh marks its compile finished (doorway-check.compiled) or
+# its solve ended (doorway-check.done), in a directory keyed by this build that
+# both helpers compute alike.
+#
+# QUALITY_GATE_START_GRACE_S (default 60 s): a doorway gate that has not
+# announced itself by then is taken as not running in this build (its closure
+# was present, or it ran in an earlier stage). The grace covers Jenkins starting
+# the parallel branch's timeout and durable shell step under load.
+#
+# QUALITY_GATE_WAIT_S (default 1500 s) bounds the wait, because it counts
+# against this gate's own 45-minute (2700 s) timeout in the Jenkinsfile. Doorway
+# finished compiling about 1337 s (#1950) and 1409 s (#1942) after its solve
+# began, so 1500 s covers both with about 90 s to spare, and leaves this gate's
+# own solve at least 2700 - 1500 = 1200 s; when doorway's compile ends as in
+# those builds, about 1290 to 1360 s.
+QUALITY_GATE_SYNC_ROOT="${QUALITY_GATE_SYNC_ROOT:-/tmp/elohim-quality-gates}"
+QUALITY_GATE_SYNC_KEY="$(printf '%s' "${BUILD_TAG:-${BUILD_NUMBER:-unkeyed}}" | tr -c 'A-Za-z0-9._-' '_')"
+QUALITY_GATE_SYNC_DIR="${QUALITY_GATE_SYNC_ROOT}/${QUALITY_GATE_SYNC_KEY}"
+QUALITY_GATE_WAIT_S="${QUALITY_GATE_WAIT_S:-1500}"
+QUALITY_GATE_START_GRACE_S="${QUALITY_GATE_START_GRACE_S:-60}"
+STORAGE_GATE_STEP="waiting for the doorway check to finish compiling"
 waited=0
 while :; do
+    if [ -e "${QUALITY_GATE_SYNC_DIR}/doorway-check.compiled" ]; then
+        [ "${waited}" -gt 0 ] && echo "Quality Gate: Storage: the doorway check finished compiling"
+        break
+    fi
     [ -e "${QUALITY_GATE_SYNC_DIR}/doorway-check.done" ] && break
     holder="$(cat "${QUALITY_GATE_SYNC_DIR}/doorway-check.pid" 2>/dev/null || true)"
     if [ -z "${holder}" ]; then
@@ -126,7 +146,7 @@ while :; do
         echo "Quality Gate: Storage: the doorway check (pid ${holder}) ended without marking itself done; starting"
         break
     elif [ "${waited}" -ge "${QUALITY_GATE_WAIT_S}" ]; then
-        echo "Quality Gate: Storage: waited ${waited} s and the doorway check is still running; starting beside it, so a signal 9 below is the same contention as row 163"
+        echo "Quality Gate: Storage: waited ${waited} s and the doorway check is still compiling; starting beside it, so a signal 9 below is the same contention as row 163"
         break
     elif [ $((waited % 60)) -eq 0 ]; then
         echo "Quality Gate: Storage: waiting for the doorway check (pid ${holder}) to finish its compile before compiling elohim-storage (${waited} s so far, at most ${QUALITY_GATE_WAIT_S} s)"
