@@ -408,6 +408,67 @@ fn another_runs_capture_of_the_same_operation_and_outcome_is_not_counted() {
     assert_eq!(witness["observed"]["pairQualified"], false);
 }
 
+#[test]
+fn qualification_writes_nothing_in_the_berth_store() {
+    let root = fixture();
+    // berth's real store as a probe would find it: $BERTH_DIR, else $CLAUDE_CONFIG_DIR/berth.
+    let real = tempfile::tempdir().expect("berth's real store");
+    std::fs::create_dir_all(real.path().join("berth-dir")).expect("BERTH_DIR");
+    std::fs::create_dir_all(real.path().join("config/berth")).expect("CLAUDE_CONFIG_DIR");
+    let before = listing(real.path());
+    // A berth on PATH that writes where berth's own resolution points, as `berth moor` would.
+    let bin = tempfile::tempdir().expect("berth on PATH");
+    write_brit(
+        bin.path(),
+        "berth",
+        "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nstore=\"${BERTH_DIR:-${CLAUDE_CONFIG_DIR:-/nonexistent}/berth}\"\nmkdir -p \"$store\" && echo \"$*\" >> \"$store/moorings.log\"\n",
+    );
+    let seen = tempfile::tempdir().expect("seen");
+    let brit = write_brit(
+        root.path(),
+        "fixture-brit-berth",
+        &contracted(
+            r#"printf '%s|%s|%s|%s|%s\n' "${BERTH_DIR-unset}" "${BERTH_SEAT-unset}" "${ELOHIM_SHIFT_BERTH_ADDRESS-unset}" "${ELOHIM_SHIFT_BERTH_TOKEN-unset}" "${EPR_BERTH_BIN-unset}" >> "$FEEDBACK_TEST_SEEN/berth"; berth moor --session probe >/dev/null 2>&1"#,
+            "echo 'feedback capture gap' >&2",
+            ":",
+        ),
+    );
+    let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("PATH");
+    let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args(["feedback", "qualify", "--brit"])
+        .arg(&brit)
+        .arg("--root")
+        .arg(root.path())
+        .arg("--json")
+        .env("PATH", path)
+        .env("BERTH_DIR", real.path().join("berth-dir"))
+        .env("CLAUDE_CONFIG_DIR", real.path().join("config"))
+        .env("BERTH_SEAT", "inherited-seat")
+        .env("ELOHIM_SHIFT_BERTH_ADDRESS", "127.0.0.1:9")
+        .env("ELOHIM_SHIFT_BERTH_TOKEN", "inherited-token")
+        .env("EPR_BERTH_BIN", "/wrong-berth")
+        .env("FEEDBACK_TEST_SEEN", seen.path())
+        .output()
+        .expect("qualification");
+    let witness: Value = serde_json::from_slice(&output.stdout).expect("structured witness");
+    assert!(output.status.success(), "{witness}");
+    assert_eq!(witness["observed"]["pairQualified"], true);
+    let lines = std::fs::read_to_string(seen.path().join("berth")).expect("probes ran");
+    assert_eq!(lines.lines().count(), 4, "{lines}");
+    for line in lines.lines() {
+        let fields: Vec<&str> = line.split('|').collect();
+        assert!(
+            fields[0].contains("brit-feedback-qualify-") && fields[0].ends_with("/.berth"),
+            "BERTH_DIR is not the fixture's: {line}"
+        );
+        assert_eq!(fields[1..], ["unset"; 4], "{line}");
+    }
+    assert_eq!(listing(real.path()), before, "a probe wrote berth's store");
+}
+
 /// Pair qualification with PATH holding only `bin`, so the `git` the fixture commit runs is
 /// whatever `bin` holds, or none.
 fn qualify_with_path(root: &Path, bin: &Path) -> (Output, Value) {

@@ -80,9 +80,11 @@ pub(super) fn run(options: &BTreeMap<String, String>, machine: bool) -> Result<(
 /// the selected Brit, run together on the pinned probes, retain the outcomes the contract names.
 /// It cannot show that the Brit is honest: the candidate runs with EPR_FEEDBACK_ROOT naming the
 /// fixture's store, so a hostile Brit can write the expected rows itself and forge a passing
-/// pair. Trust in a Brit's bytes rests on their release attestation and on the witnessed success
-/// checked before qualification runs; a passing qualification adds no trust to bytes those have
-/// not admitted.
+/// pair. Within a landing, trust in a Brit's bytes rests on their release attestation and on the
+/// witnessed success, both checked before the feedback health that runs qualification
+/// (bin_store/landing.rs); a passing qualification adds no trust to bytes those have not
+/// admitted. A hand-run `epr feedback qualify` checks nothing first: it runs whatever Brit it is
+/// given, and its pass says only that the pair works.
 fn qualify(options: &BTreeMap<String, String>, recorder_only: bool) -> Checked<Value> {
     if recorder_only == options.contains_key("brit") {
         return Err(failed(
@@ -381,6 +383,21 @@ impl Probe<'_> {
             .env_remove(crate::device_key::DEVICE_KEY_ENV)
             .env("XDG_CONFIG_HOME", self.root.join(".device-config"))
             .env("EPR_FEEDBACK_ROOT", self.root);
+        // Nor berth's. Brit never runs berth, but a candidate can find it on PATH, and berth
+        // keeps its store at $BERTH_DIR, else $CLAUDE_CONFIG_DIR/berth, else the device's state
+        // directory (genesis/agentic/bin/berth store_dir and resolve_locations). Every inherited
+        // BERTH_* goes, with the shift variables that hand berth's leases to the host guardian and
+        // epr's own berth override, and BERTH_DIR names an empty store inside the fixture.
+        for (key, _) in std::env::vars_os() {
+            if key.to_str().is_some_and(|key| key.starts_with("BERTH_")) {
+                command.env_remove(key);
+            }
+        }
+        command
+            .env_remove("EPR_BERTH_BIN")
+            .env_remove("ELOHIM_SHIFT_BERTH_ADDRESS")
+            .env_remove("ELOHIM_SHIFT_BERTH_TOKEN")
+            .env("BERTH_DIR", self.root.join(".berth"));
         command
     }
     fn invoke(&self, command: Command) -> Checked<ProcessOutcome> {
