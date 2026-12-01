@@ -19,7 +19,10 @@ use std::fs;
 use ark_core::{exit::ExitClass, sample::ProcessSample};
 use nix::{
     errno::Errno,
-    sys::wait::{waitid, Id, WaitPidFlag, WaitStatus},
+    sys::{
+        signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal},
+        wait::{waitid, Id, WaitPidFlag, WaitStatus},
+    },
     unistd::Pid,
 };
 
@@ -204,6 +207,27 @@ pub fn become_subreaper() -> Result<(), ReapError> {
         });
     }
     Ok(())
+}
+
+/// Sets SIGCHLD to its default disposition for this whole process, and never restores it.
+///
+/// Everything in this module needs a dead child to stay a zombie until it is reaped. An
+/// ignored SIGCHLD (`SIG_IGN`, or `SA_NOCLDWAIT`) survives `exec`, and under it the kernel
+/// reaps every child the moment it dies: [`wait_nowait`] and [`reap_with_rusage`] then answer
+/// `ECHILD`, so the witness, the exit class and the rusage are lost, and a signal sent after
+/// a poll that saw the child alive can reach a process that has since taken its pid. With
+/// SIGCHLD at its default the zombie holds the pid until this process reaps it.
+///
+/// For a binary's `main`, called before anything is spawned: a fresh process image has no
+/// child that relies on the disposition it inherited, so there is nothing to restore. Never
+/// call it from a library running inside a host, whose own children may rely on what it set.
+pub fn default_sigchld() -> std::io::Result<()> {
+    let action = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+    // SAFETY: installing `SIG_DFL` runs no handler code, so no signal-safety rule applies; and
+    // with no flags `SA_NOCLDWAIT` is cleared with it.
+    unsafe { sigaction(Signal::SIGCHLD, &action) }
+        .map(drop)
+        .map_err(std::io::Error::from)
 }
 
 /// Parses a `/proc` `"1234 kB"` field into bytes.

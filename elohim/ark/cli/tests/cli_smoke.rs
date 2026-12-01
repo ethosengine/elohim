@@ -281,6 +281,27 @@ fn run_with_default_log_level_prints_state_lines() {
     assert!(stderr.contains(r#""ark":"state""#), "{stderr}");
 }
 
+/// Makes `command` start with SIGCHLD ignored, as a parent that ignores it leaves its children
+/// across exec.
+fn under_ignored_sigchld(command: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: between fork and exec the closure only calls `sigaction`, which is
+    // async-signal-safe, and touches no lock or allocation.
+    unsafe {
+        command.pre_exec(|| {
+            nix::sys::signal::signal(Signal::SIGCHLD, nix::sys::signal::SigHandler::SigIgn)
+                .map(drop)
+                .map_err(std::io::Error::from)
+        })
+    }
+}
+
+/// The SIGCHLD bit of a `/proc/<pid>/status` `SigIgn` hex mask.
+fn ignores_sigchld(sig_ign: &str) -> bool {
+    u64::from_str_radix(sig_ign.trim(), 16).expect("SigIgn mask") & (1 << (nix::libc::SIGCHLD - 1))
+        != 0
+}
+
 #[test]
 fn run_then_kill_child_then_witness_ls_shows_one() {
     let root = tempfile::tempdir().expect("temp data root");
@@ -874,4 +895,95 @@ fn task_run_reaps_orphans_while_the_task_runs() {
         .count();
     assert_eq!(zombies, 0, "orphans left unreaped under ark");
     assert_eq!(child.wait().unwrap().code(), Some(0));
+}
+
+/// Started by a parent that ignores SIGCHLD, `ark run` still witnesses its child's death with
+/// its exit class, and still stops cleanly: ark sets SIGCHLD to its default before anything
+/// else. Without that the kernel reaps the child at death, the supervisor's wait answers
+/// `ECHILD`, and ark exits with no witness written.
+#[test]
+fn run_under_an_ignored_sigchld_still_witnesses_the_death() {
+    let root = tempfile::tempdir().expect("temp data root");
+    let manifest = manifest_json("child");
+    let cid = manifest_cid(&manifest);
+    let (manifest_path, berth_path) = write_declarations(root.path(), &manifest, &cid);
+
+    let mut command = Command::new(ARK);
+    command.args([
+        "run",
+        "--manifest",
+        manifest_path.to_str().unwrap(),
+        "--berth",
+        berth_path.to_str().unwrap(),
+    ]);
+    let child = under_ignored_sigchld(&mut command)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn ark run");
+    let mut ark_process = ArkProcess(child);
+
+    let child_pid = wait_until("ready child passport", Duration::from_secs(5), || {
+        let bytes = fs::read(root.path().join("ark/passport.json")).ok()?;
+        let passport: Value = serde_json::from_slice(&bytes).ok()?;
+        let process = passport.get("processes")?.as_array()?.first()?;
+        process.get("ready")?.as_bool()?.then(|| {
+            process
+                .get("pid")
+                .and_then(Value::as_u64)
+                .expect("ready child pid") as u32
+        })
+    });
+    let status = fs::read_to_string(format!("/proc/{child_pid}/status")).unwrap();
+    let sig_ign = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .unwrap();
+    assert!(
+        !ignores_sigchld(sig_ign),
+        "the supervised child inherits SIGCHLD ignored"
+    );
+    kill(Pid::from_raw(child_pid as i32), Signal::SIGKILL).expect("SIGKILL child");
+
+    let row = wait_until("one paired witness row", Duration::from_secs(5), || {
+        let output = ark(&["witness", "ls", "--berth", berth_path.to_str().unwrap()]);
+        if !output.status.success() {
+            return None;
+        }
+        let rows: Vec<Value> = serde_json::from_slice(&output.stdout).ok()?;
+        (rows.len() == 1 && rows[0].get("verdict_cid").and_then(Value::as_str).is_some())
+            .then(|| rows.into_iter().next().unwrap())
+    });
+    assert_eq!(row["pid"], child_pid);
+    assert_eq!(row["exit"]["class"], "signaled");
+    assert_eq!(row["exit"]["signal"], 9);
+
+    kill(ark_process.pid(), Signal::SIGTERM).expect("SIGTERM ark");
+    let status = wait_until("ark to stop cleanly", Duration::from_secs(5), || {
+        ark_process.0.try_wait().expect("wait ark")
+    });
+    assert_eq!(status.code(), Some(0));
+}
+
+/// Started by a parent that ignores SIGCHLD, `ark task run` still answers the task's exit, and
+/// the task starts with SIGCHLD at its default. Without the reset at ark's start the task is
+/// reaped by the kernel, ark's wait answers `ECHILD`, and the run fails with 65.
+#[test]
+fn task_run_under_an_ignored_sigchld_answers_the_childs_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let task = task_fixture(
+        root.path(),
+        "brit-gate:fixture",
+        "while read -r key value; do [ \"$key\" = SigIgn: ] && echo \"$value\"; done < /proc/$$/status; exit 3",
+        &json!([]),
+    );
+    let mut command = task.command(None);
+    let out = under_ignored_sigchld(&mut command).output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!ignores_sigchld(&String::from_utf8_lossy(&out.stdout)));
 }

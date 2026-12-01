@@ -244,6 +244,14 @@ impl Failure {
 }
 
 fn main() -> ExitCode {
+    // First, before anything is spawned: an ignored SIGCHLD inherited across exec would have
+    // the kernel reap every child the moment it dies, and the supervisor, `ark task` and the
+    // artifact reader would each lose the exit they exist to observe. ark is its own process
+    // image, so nothing here relies on the disposition it inherited and nothing restores it.
+    if let Err(error) = ark_supervisor::default_sigchld() {
+        eprintln!("ark: setting SIGCHLD to its default: {error}");
+        return ExitCode::from(EXIT_DATA);
+    }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
