@@ -3744,3 +3744,33 @@ The re-cut's author names two places outside its scope that still accept a non-c
 
 The advisory guard prints `NOT READ` and passes when a submodule pin is not checked out. Wanted: on a push to dev or main an unread pin is a red; elsewhere it may pass. Owner: ethosengine, small.
 
+## Row 162 — from the main checkout every brit command waits two seconds on a feedback recorder that is then killed (OPEN; three owners)
+
+Measured on shem, 2026-12-01, by the feedback lane's session with brit 0.3.5 (that session's brit, reported equal to the device's head brit; dev pins 0.3.16). Wall seconds; process tables and timings only, no store was read.
+
+- Main checkout, a policy file above the working directory: `brit --version` 2.02, 2.02, 2.03; `brit rev-parse HEAD` 2.03; `brit status --no-write` 2.31.
+- A directory with no policy above it: `brit --version` 0.00, three times. `brit -C <main checkout> rev-parse HEAD` from that directory: 2.03, so `-C` moves the working directory before the capture looks for a policy.
+- Two worktrees: `brit -C <worktree> rev-parse HEAD` 0.04, 0.04, 0.04, 0.05.
+- Main checkout with `EPR_FEEDBACK_ROOT` pointed at an empty scratch root: `brit rev-parse HEAD` 0.02, twice. The recorder refuses that root at once, so this shows only that the two seconds are the recorder's.
+- During a main-checkout run one child of brit, `epr feedback capture … --root <main checkout>`, is in brit's process group and running at each of three samples; brit exits 0 with empty stderr at 2.04 s. The capture is lost each time and the next command pays again: 0.3.5 has no marker to stop the retry (the pinned source has one, from 0.3.10).
+
+Cause, by reading dev: one capture reads the whole active generation, decodes every entry, decodes the result a second time and rewrites the whole file (`feedback_store/generation.rs:395-465`), so a capture costs in proportion to what is retained. How the time grows with size is not measured. This is the second half of row 157 with its cost stated.
+
+- The feedback lane's: a capture that costs the same whatever is retained. FB-1's second missing node in the stations plan carries it (written 2026-11-30, updated with these timings); probe, a timed append on a synthetic store at its declared bound, not run.
+- Row 150 step 4: the device's installed brit follows the pin (one timeout then silences the session). Waits on the steward moving the main checkout.
+- The steward's: whether two seconds lost per command, silently, is acceptable in the meantime.
+- brit 0.3.17 (the ThinkPad lane) stops version and help displays from capturing at all.
+
+## Row 163 — the Edge pipeline's storage test step was killed by the builder and the build went on, so CI ran no storage tests for the RUSTSEC roll (OPEN; owner: unassigned)
+
+Edge #1942 (dev `caf950fadb9c`, 2026-11-30): in stage "Quality Gate: Doorway", the parallel storage branch runs `cargo test --lib` for `elohim-storage` inside the image build (`elohim/elohim-storage/Dockerfile:576`). The compiler building the test binary was killed with signal 9 at 628.8 s, with no compile error, while the doorway branch compiled beside it (read from the console text by ethosengine). The step is non-blocking by design (`runStorageQualityGate`, "non-blocking while stabilizing"), so the build was marked unstable and deployed alpha. Not seen in #1939 to #1941, by the same reading; a green earlier build does not show the step ran there, since the gate is skipped when the image closure is already in the registry.
+
+- Effect: the only runs of the storage tests on that commit are the device gates (green on shem in the landing; ethosengine's on its own cut).
+- Wanted: the two branches not compiling at once on that builder, or `CARGO_BUILD_JOBS=1` for the storage test step as the local gate declares (15.4 GB at default parallelism, 5.4 GB at one job); and the step's failure reported under a stage label that names storage.
+- The same build's orchestrator run (#2521) ended unstable from its reconcile stage alone, for this and for genesis #1802's two unstable stages (Seed REA Commitments, E2E Verification), which ethosengine reads as the same two as #1800 and #1801; not verified by the integrator.
+
+## Row 164 — nothing kills a probed candidate's process group when the probe succeeds, and no in-process clock bounds a candidate that stops its parent (OPEN; design, not this sprint)
+
+From the adversarial read of the row 159 cure. `identity()` kills the candidate's group on a refusal only; a helper in the group that has detached its output outlives a successful ingest. A candidate can also stop the process that is timing it, and then neither the fifteen seconds nor the wall ceiling is checked; the code says so since row 159's cure. Both were true before it.
+
+- Wanted: a group kill after the leader is reaped on the success path, guarded against a reused group id; and a design for running an unconfined candidate under a supervisor process or a sandbox, which the FB-2d plan's node 3 sets out as the steward's choice.
