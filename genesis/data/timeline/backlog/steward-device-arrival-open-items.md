@@ -3869,3 +3869,26 @@ Found 2026-12-01 on ethosengine, landing the pinned brit as its device's head. I
 - The cure is in `epr-cli`, so it rides a roll. It must still qualify 0.3.13 and 0.3.16, so that a device can land the new head from an old one, and must still refuse a brit that captures nothing on the contracted probe.
 - Then the order bites: a device needs an `epr` with the cure as its head before it can land brit 0.3.17, and an `epr` head advances only by `epr bin follow` from a clean main checkout on dev. On both devices the main checkout is 372 commits behind. Moving one is the steward's (row 150, delta 2).
 
+## Row 170, delta (2026-12-01)
+
+Cured in `epr feedback qualify`, with this row's landing, after an adversarial read. The pair is the brit lane's contracted one, as named constants that cite brit's two tests and three tags; each qualification runs under its own invocation in a fixture that is a repository with one empty commit, with no global or system git configuration and no hooks. Proven by hand on ethosengine: the cured `epr` qualifies brit 0.3.13, 0.3.16 and 0.3.17; the uncured head `epr` still refuses 0.3.17. A skipped check never passes a landing, so a device without git cannot land a brit.
+
+- Two more things the work found and cured. On the claim path the recorder stores a run as a hash of the session and the invocation, so the old check would have failed even with the right probe; the check takes both forms, each specific to its own run. And the check's recorder-failure phase had been writing gap records into the device's real spool; the fixture now holds that state.
+- Stated, not cured: a hostile candidate can forge the pair, because it holds the fixture's feedback root. The check asks whether a brit captures; what keeps a hostile brit out is the attestation and the witnessed success that a landing requires before it.
+- Owed, a later batch (ethosengine): the operation is not checked, so a brit that records its success under the wrong operation passes; run attribution has no test with a foreign row present; whether the probes open an envelope in the device's real session store when a landing runs from an agent session is not verified; whether the claim's session key falls back to the day, so that a qualification across midnight UTC could refuse falsely, is not verified.
+- Still true: no device can land brit 0.3.17 until an `epr` with this cure is its head, and that waits on a main checkout that is on dev.
+
+## Row 168, delta (2026-12-01)
+
+Cured in the test, with this row's landing, deterministically: the scripted holder answers its first chunk at once and delays the rest, so "something was fetched" no longer races the runner, while three more chunks at 1.5 s each cannot finish inside a 3 s total; an assertion keeps that arithmetic true if the chunker's cuts change. Three mutations of the fetch code turn it red (the deadline unenforced; zero bytes reported; a partial install). The original failure was not reproduced in fifty runs under load, so the cure is argued from the race, not measured against it. Not pinned by this test: that the deadline starts at fetch entry and not after the manifest. A pause of the whole test process, as this device's io-guard makes, still exhausts the deadline; that is row 159's subject, not a race.
+
+## Row 155, delta 4 (2026-12-01)
+
+With this row's landing the advisory guard records, for each allowance, the gitlinks it was judged at, so a moved conductor or che-devworkspaces pin must be re-judged; its config scan reads build scripts of every language, Groovy helpers, workflow files, package scripts and Dockerfiles of any case; and each line marked as a quotation and not a build is pinned by its path and a hash of the line (22 today), so a new mark, or a marked line edited into a real selection, turns the suite red. Left: the edge node's image is built from che-devworkspaces' own branch, which no gitlink here follows; re-judging at a new pin is a reading by hand; a value assembled across lines or read from a variable is not seen. The unread-pin check (delta 3) is still held.
+
+## Row 171 — `consent-grant` is marked publishable and nothing publishes it (OPEN; small)
+
+`crates/consent-grant` declares version 0.1.0 and `publish = ["elohim"]`. No pipeline or script publishes it: `cargo-publish-epr.sh` publishes `elohim-address` and `elohim-epr`, `publish_eprfs.py` publishes six crates, and its consumers take it by path. Its source changed twice at 0.1.0 during the RUSTSEC-2026-0620 work. That is harmless today and becomes a collision the day something first publishes it.
+
+- Wanted: either `publish = false` until a pipeline owns it, or a bump with the next source change and a line in the publish check that names it.
+
