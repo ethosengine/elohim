@@ -45,15 +45,25 @@ fn time(s: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         .filter(|t| *t <= now)
 }
 
+pub(super) enum FlowKnowledge<'a> {
+    Known(&'a BTreeSet<Cid>),
+    Unconsulted,
+}
+
 pub(super) fn select(
     entries: &[Entry],
     lines: &[&str],
     capacity: &Capacity,
-    flow_refs: &BTreeSet<Cid>,
+    flow: FlowKnowledge<'_>,
     now: DateTime<Utc>,
     incoming: &BTreeSet<Cid>,
     reserved_bytes: u64,
 ) -> Result<Selection> {
+    let empty = BTreeSet::new();
+    let flow_refs = match &flow {
+        FlowKnowledge::Known(refs) => *refs,
+        FlowKnowledge::Unconsulted => &empty,
+    };
     let index: BTreeMap<_, _> = entries
         .iter()
         .enumerate()
@@ -82,6 +92,12 @@ pub(super) fn select(
                 unknown.insert(i);
             }
         }
+    }
+    // Without flow knowledge, waive every unknown dependency before protecting groups.
+    // The empty flow-reference set above also grants no entry protection. Comparing
+    // modes requires the same entries, lines, capacity, incoming set, reservation and `now`.
+    if matches!(flow, FlowKnowledge::Unconsulted) {
+        unknown.clear();
     }
     let mut groups = BTreeMap::<usize, Vec<usize>>::new();
     for i in 0..entries.len() {

@@ -261,6 +261,8 @@ fn accounting(store: &FeedbackStore) -> Result<(u64, u64)> {
     Ok((total, control))
 }
 fn flow_refs(store: &FeedbackStore) -> Result<BTreeSet<Cid>> {
+    #[cfg(test)]
+    FLOW_READS.with(|count| count.set(count.get() + 1));
     let path = store.root.join(".eprfs/status/flows.jsonl");
     let log = LockedLog::shared(&path).map_err(|e| {
         FabricError::InvalidFeedback(format!("native reference information unavailable: {e}"))
@@ -295,7 +297,7 @@ fn selection_with_entries(
         entries,
         &text.split_inclusive('\n').collect::<Vec<_>>(),
         capacity(store)?,
-        &flow_refs(store)?,
+        retention::FlowKnowledge::Known(&flow_refs(store)?),
         Utc::now(),
         incoming,
         reserved_bytes,
@@ -476,9 +478,35 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
         &serde_json::to_value(&entry.record).map_err(|e| FabricError::Encode(e.to_string()))?,
         &mut incoming,
     );
-    if c.bound()?.approached_by(text.len() as f64)
+    let may_reclaim = if c.bound()?.approached_by(text.len() as f64)
         || text.len() as u64 + line.len() as u64 + 1 > c.parameters.active_bytes
     {
+        // Unconsulted waives protection from unknown references and flow references
+        // to entries; knowing the flow log can only add protection. If it selects
+        // nothing, a real selection over the same entries, lines, capacity, incoming
+        // set and reservation at the same instant would select nothing or refuse for
+        // the flow log, so it is skipped: append neither reads the log nor waits for
+        // its lock, and does not notice a missing or undecodable log. "Selects nothing"
+        // includes the taking loop's initial break (nothing needs taking), not just
+        // no eligible groups. Otherwise the real selection runs at its own, later
+        // instant and alone decides what is removed. A group eligible on every ground
+        // except the flow log (an entry it references, or an outside reference it does
+        // not hold) still makes every append above the trigger run both selections
+        // and read the log, removing nothing.
+        let possible = retention::select(
+            &entries,
+            &text.split_inclusive('\n').collect::<Vec<_>>(),
+            c,
+            retention::FlowKnowledge::Unconsulted,
+            Utc::now(),
+            &incoming,
+            line.len() as u64 + 1,
+        )?;
+        !possible.selected.is_empty()
+    } else {
+        false
+    };
+    if may_reclaim {
         let chosen =
             selection_with_entries(store, &text, &entries, &incoming, line.len() as u64 + 1)?;
         if !chosen.selected.is_empty() {
@@ -811,6 +839,8 @@ thread_local! { static FAIL_AT: std::cell::RefCell<Option<String>> = const { std
 #[cfg(test)]
 thread_local! { static GENERATION_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
+thread_local! { static FLOW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
 fn fault(stage: &str) -> Result<()> {
     if FAIL_AT.with(|f| f.borrow().as_deref() == Some(stage)) {
         return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
@@ -896,6 +926,537 @@ mod tests {
             padding = padding + bytes - actual;
         }
         panic!("serialized fixture did not reach {bytes} bytes");
+    }
+
+    fn fill_above_trigger(store: &FeedbackStore) -> Vec<Cid> {
+        let remaining = 45000 - checkpoint(store).unwrap().bytes as usize;
+        let mut ids = Vec::new();
+        for i in 0..5 {
+            let bytes = remaining / 5 + if i == 4 { remaining % 5 } else { 0 };
+            ids.push(
+                store
+                    .append(
+                        sized_record(store, &format!("filler-{i}"), bytes, true),
+                        true,
+                    )
+                    .unwrap(),
+            );
+        }
+        assert_eq!(checkpoint(store).unwrap().bytes, 45000);
+        ids
+    }
+
+    fn flow_line(id: &str) -> String {
+        let record = crate::store::FlowRecord::Spec(crate::model::ProcessSpec {
+            id: id.into(),
+            version: 1,
+            stages: vec![],
+            edges: vec![],
+        });
+        format!(
+            "{}\n",
+            json!({"cid": record.cid().unwrap().to_string(), "record": record})
+        )
+    }
+
+    #[test]
+    fn append_above_trigger_without_eligible_groups_never_opens_even_a_large_or_missing_flow_log() {
+        for missing in [false, true] {
+            let (_root, store) = setup();
+            let mut expected = fill_above_trigger(&store);
+            let path = store.root.join(".eprfs/status/flows.jsonl");
+            if missing {
+                fs::remove_file(&path).unwrap();
+            } else {
+                let text: String = (0..1000).map(|i| flow_line(&format!("flow-{i}"))).collect();
+                assert_eq!(decode_flow_records(&text).unwrap().len(), 1000);
+                fs::write(&path, text).unwrap();
+            }
+            FLOW_READS.with(|count| count.set(0));
+            expected.push(
+                store
+                    .append(sized_record(&store, "incoming", 2000, true), true)
+                    .unwrap(),
+            );
+            assert_eq!(FLOW_READS.with(|count| count.get()), 0);
+            assert_eq!(
+                store
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.cid)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let state = checkpoint(&store).unwrap();
+            assert_eq!(state.bytes, 47000);
+            assert_eq!(state.rejected_capture, 0);
+            assert!(state.receipts.is_empty());
+            assert_eq!(path.exists(), !missing);
+        }
+    }
+
+    #[test]
+    fn append_with_an_eligible_group_reads_flow_once_and_obeys_its_protection() {
+        for protected_by_flow in [false, true] {
+            let (_root, store) = setup();
+            let eligible = store
+                .append(sized_record(&store, "eligible", 2000, false), false)
+                .unwrap();
+            let mut expected = fill_above_trigger(&store);
+            if protected_by_flow {
+                fs::write(
+                    store.root.join(".eprfs/status/flows.jsonl"),
+                    flow_line(&eligible.to_string()),
+                )
+                .unwrap();
+                expected.insert(0, eligible);
+            }
+            FLOW_READS.with(|count| count.set(0));
+            expected.push(
+                store
+                    .append(sized_record(&store, "incoming", 2000, true), true)
+                    .unwrap(),
+            );
+            assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+            assert_eq!(
+                store
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.cid)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let state = checkpoint(&store).unwrap();
+            if protected_by_flow {
+                assert!(state.receipts.is_empty());
+                assert_eq!(state.bytes, 47000);
+            } else {
+                assert_eq!(state.receipts.len(), 1);
+                assert_eq!(state.receipts[0]["removedRecords"], json!(1));
+                assert_eq!(state.bytes, 45000);
+            }
+        }
+    }
+
+    #[test]
+    fn append_reclaims_routine_evidence_just_past_its_age_limit_and_records() {
+        let (_root, store) = setup();
+        let days = capacity(&store).unwrap().parameters.routine_days;
+        let mut value = sized_record(&store, "recently-eligible", 2000, false);
+        if let Feedback::Occurrence(o) = &mut value {
+            o.observed_at = (Utc::now() - chrono::Duration::days(i64::from(days) + 1)).to_rfc3339();
+        }
+        let eligible = store.append(value, false).unwrap();
+        let eligible_bytes = checkpoint(&store).unwrap().bytes;
+        let mut expected = fill_above_trigger(&store);
+        let incoming = sized_record(&store, "incoming", 6000, true);
+        // This append needs reclamation for room, not merely to lower pressure.
+        assert!(45000 + 6000 > capacity(&store).unwrap().parameters.active_bytes);
+        FLOW_READS.with(|count| count.set(0));
+        expected.push(store.append(incoming, true).unwrap());
+        assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+        let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert!(!actual.contains(&eligible));
+        assert_eq!(actual, expected);
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.bytes, 51000 - eligible_bytes);
+        assert_eq!(state.rejected_capture, 0);
+        assert_eq!(state.receipts.len(), 1);
+        assert_eq!(state.receipts[0]["removedRecords"], json!(1));
+    }
+
+    #[test]
+    fn flow_protected_group_still_reads_the_flow_log_on_every_append() {
+        let (_root, store) = setup();
+        let eligible = store
+            .append(sized_record(&store, "flow-protected", 2000, false), false)
+            .unwrap();
+        let mut expected = vec![eligible];
+        expected.extend(fill_above_trigger(&store));
+        fs::write(
+            store.root.join(".eprfs/status/flows.jsonl"),
+            flow_line(&eligible.to_string()),
+        )
+        .unwrap();
+        let mut total_reads = 0;
+        for (run, bytes) in [("first", 47000), ("second", 49000)] {
+            let incoming = sized_record(&store, run, 2000, true);
+            FLOW_READS.with(|count| count.set(0));
+            expected.push(store.append(incoming, true).unwrap());
+            let reads = FLOW_READS.with(|count| count.get());
+            assert_eq!(reads, 1);
+            total_reads += reads;
+            let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+            assert_eq!(actual, expected);
+            let state = checkpoint(&store).unwrap();
+            assert_eq!(state.bytes, bytes);
+            assert_eq!(state.rejected_capture, 0);
+            assert!(state.receipts.is_empty());
+        }
+        assert_eq!(total_reads, 2);
+    }
+
+    #[test]
+    fn append_keeps_incoming_references_in_the_real_selection() {
+        let (_root, store) = setup();
+        let referenced = store
+            .append(sized_record(&store, "referenced", 2000, false), false)
+            .unwrap();
+        // The incoming reference alone would make the preliminary selection empty.
+        // A second candidate forces consultation; the flow log protects that candidate.
+        let flow_protected = store
+            .append(sized_record(&store, "flow-protected", 2000, false), false)
+            .unwrap();
+        let mut expected = vec![referenced, flow_protected];
+        expected.extend(fill_above_trigger(&store));
+        fs::write(
+            store.root.join(".eprfs/status/flows.jsonl"),
+            flow_line(&flow_protected.to_string()),
+        )
+        .unwrap();
+        let incoming = Feedback::Interpretation {
+            occurrences: vec![referenced],
+            author: "alice".into(),
+            at: "2020-01-02T00:00:00Z".into(),
+            summary: "experience".into(),
+            objective: None,
+        };
+        FLOW_READS.with(|count| count.set(0));
+        expected.push(store.append(incoming, true).unwrap());
+        assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+        let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert_eq!(actual, expected);
+        let state = checkpoint(&store).unwrap();
+        assert!(state.bytes > 45000);
+        assert_eq!(state.rejected_capture, 0);
+        assert!(state.receipts.is_empty());
+    }
+
+    #[test]
+    fn append_without_eligible_groups_skips_undecodable_flow_and_records() {
+        let (_root, store) = setup();
+        let mut expected = fill_above_trigger(&store);
+        let path = store.root.join(".eprfs/status/flows.jsonl");
+        let undecodable = b"not a flow record\n";
+        fs::write(&path, undecodable).unwrap();
+        FLOW_READS.with(|count| count.set(0));
+        expected.push(
+            store
+                .append(sized_record(&store, "incoming", 2000, true), true)
+                .unwrap(),
+        );
+        assert_eq!(FLOW_READS.with(|count| count.get()), 0);
+        let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert_eq!(actual, expected);
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.bytes, 47000);
+        assert_eq!(state.rejected_capture, 0);
+        assert!(state.receipts.is_empty());
+        assert_eq!(fs::read(path).unwrap(), undecodable);
+    }
+
+    #[test]
+    fn append_with_eligible_group_and_missing_flow_refuses_without_writes() {
+        let (_root, store) = setup();
+        store
+            .append(sized_record(&store, "eligible", 2000, false), false)
+            .unwrap();
+        fill_above_trigger(&store);
+        let path = store.root.join(".eprfs/status/flows.jsonl");
+        fs::remove_file(&path).unwrap();
+        let before = store.read().unwrap();
+        let files = interrupted_files(&dir(&store));
+        let rejected = checkpoint(&store).unwrap().rejected_capture;
+        FLOW_READS.with(|count| count.set(0));
+        let error = store
+            .append(sized_record(&store, "incoming", 2000, true), true)
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("native reference information unavailable"));
+        assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+        // Flow acquisition fails before commit or observe: no replacement, journal,
+        // receipt, rejection increment or signal update. The coordination lock exists.
+        assert_eq!(interrupted_files(&dir(&store)), files);
+        assert_eq!(store.read().unwrap(), before);
+        assert_eq!(checkpoint(&store).unwrap().rejected_capture, rejected);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn append_with_eligible_group_and_undecodable_flow_refuses_without_writes() {
+        let (_root, store) = setup();
+        store
+            .append(sized_record(&store, "eligible", 2000, false), false)
+            .unwrap();
+        fill_above_trigger(&store);
+        let path = store.root.join(".eprfs/status/flows.jsonl");
+        let undecodable = b"not a flow record\n";
+        fs::write(&path, undecodable).unwrap();
+        let before = store.read().unwrap();
+        let files = interrupted_files(&dir(&store));
+        let rejected = checkpoint(&store).unwrap().rejected_capture;
+        FLOW_READS.with(|count| count.set(0));
+        let error = store
+            .append(sized_record(&store, "incoming", 2000, true), true)
+            .unwrap_err();
+        assert!(matches!(error, FabricError::Decode(_)), "{error}");
+        assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+        assert_eq!(interrupted_files(&dir(&store)), files);
+        assert_eq!(store.read().unwrap(), before);
+        assert_eq!(checkpoint(&store).unwrap().rejected_capture, rejected);
+        assert_eq!(fs::read(path).unwrap(), undecodable);
+    }
+
+    #[test]
+    fn append_without_room_or_eligible_groups_counts_rejection_despite_missing_flow() {
+        let (_root, store) = setup();
+        fill_above_trigger(&store);
+        let path = store.root.join(".eprfs/status/flows.jsonl");
+        fs::remove_file(&path).unwrap();
+        let before = store.read().unwrap();
+        let rejected = checkpoint(&store).unwrap().rejected_capture;
+        FLOW_READS.with(|count| count.set(0));
+        let error = store
+            .append(sized_record(&store, "incoming", 9000, true), true)
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("feedback store retention limit"));
+        assert!(message.contains("protected evidence preserved"));
+        assert_eq!(FLOW_READS.with(|count| count.get()), 0);
+        assert_eq!(store.read().unwrap(), before);
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.rejected_capture, rejected + 1);
+        assert_eq!(state.bytes, 45000);
+        assert!(state.receipts.is_empty());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn append_reads_flow_once_when_it_makes_an_unknown_reference_known() {
+        use crate::feedback::Relation;
+        for known in [false, true] {
+            let (_root, store) = setup();
+            let external = atom_cid(&"external").unwrap();
+            let mut occurrences = Vec::new();
+            for run in ["before", "recovered"] {
+                let mut value = record(run);
+                if let Feedback::Occurrence(o) = &mut value {
+                    o.participant = Some("alice".into());
+                }
+                occurrences.push(store.append(value, true).unwrap());
+            }
+            store
+                .append(
+                    Feedback::Interpretation {
+                        occurrences: occurrences.clone(),
+                        author: "alice".into(),
+                        at: "2020-01-01T00:00:00Z".into(),
+                        summary: "experience".into(),
+                        objective: Some(external.to_string()),
+                    },
+                    true,
+                )
+                .unwrap();
+            store
+                .append(
+                    Feedback::EvidenceLink {
+                        occurrence: occurrences[0],
+                        evidence: occurrences[1],
+                        relation: Relation::ExperiencedRecovery,
+                        observer: "alice".into(),
+                        at: "2020-01-02T00:00:00Z".into(),
+                        outcome: Outcome::Passed,
+                    },
+                    true,
+                )
+                .unwrap();
+            let group = store.read().unwrap();
+            let mut expected = fill_above_trigger(&store);
+            if known {
+                fs::write(
+                    store.root.join(".eprfs/status/flows.jsonl"),
+                    flow_line(&external.to_string()),
+                )
+                .unwrap();
+            } else {
+                expected.splice(0..0, group.iter().map(|e| e.cid));
+            }
+            FLOW_READS.with(|count| count.set(0));
+            expected.push(
+                store
+                    .append(sized_record(&store, "incoming", 2000, true), true)
+                    .unwrap(),
+            );
+            assert_eq!(FLOW_READS.with(|count| count.get()), 1);
+            assert_eq!(
+                store
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.cid)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let state = checkpoint(&store).unwrap();
+            if known {
+                assert_eq!(state.receipts.len(), 1);
+                assert_eq!(state.receipts[0]["removedRecords"], json!(group.len()));
+            } else {
+                assert!(state.receipts.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn empty_unconsulted_selection_implies_empty_known_selection_for_every_protection_ground() {
+        use crate::feedback::Relation;
+        let (_root, store) = setup();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let external = atom_cid(&"external").unwrap();
+        let captured = |value, automatic, protected| {
+            Entry::captured(store.policy.clone(), value, automatic, protected).unwrap()
+        };
+        let mut cases = Vec::new();
+        for ground in [
+            "routine",
+            "deliberate",
+            "protected",
+            "human",
+            "message",
+            "failed",
+            "unknown",
+            "young",
+            "future",
+            "invalid",
+        ] {
+            let mut value = record(ground);
+            if let Feedback::Occurrence(o) = &mut value {
+                match ground {
+                    "human" => o.source.producer = "human".into(),
+                    "message" => o.message = Some("narrative".into()),
+                    "failed" => o.outcome = Outcome::Failed,
+                    "unknown" => o.detail = json!(external.to_string()),
+                    "young" => o.observed_at = "2025-12-31T00:00:00Z".into(),
+                    "future" => o.observed_at = "2027-01-01T00:00:00Z".into(),
+                    "invalid" => o.observed_at = "unknown".into(),
+                    _ => {}
+                }
+            }
+            cases.push(vec![captured(
+                value,
+                ground != "deliberate",
+                ground == "protected",
+            )]);
+        }
+        for relation in [
+            Relation::Attempt,
+            Relation::Workaround,
+            Relation::VerifiedFix,
+            Relation::AvailableRelease,
+            Relation::ExperiencedRecovery,
+            Relation::RoutineSuccess,
+            Relation::Protected,
+        ] {
+            for at in [
+                "2020-01-02T00:00:00Z",
+                "2025-12-31T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+                "unknown",
+            ] {
+                let occurrence = captured(record("linked"), false, false);
+                let link = captured(
+                    Feedback::EvidenceLink {
+                        occurrence: occurrence.cid,
+                        evidence: occurrence.cid,
+                        relation,
+                        observer: "alice".into(),
+                        at: at.into(),
+                        outcome: Outcome::Passed,
+                    },
+                    false,
+                    false,
+                );
+                cases.push(vec![occurrence, link]);
+            }
+        }
+        let occurrence = captured(record("commitment"), true, false);
+        let link = captured(
+            Feedback::CommitmentLink {
+                occurrence: occurrence.cid,
+                commitment: external,
+            },
+            false,
+            false,
+        );
+        cases.push(vec![occurrence, link]);
+        let occurrence = captured(record("interpretation"), true, false);
+        let link = captured(
+            Feedback::Interpretation {
+                occurrences: vec![occurrence.cid],
+                author: "alice".into(),
+                at: "2020-01-01T00:00:00Z".into(),
+                summary: "experience".into(),
+                objective: None,
+            },
+            false,
+            false,
+        );
+        cases.push(vec![occurrence, link]);
+        let mut both_select = false;
+        let mut only_unconsulted_selects = false;
+        for entries in cases {
+            let serialized: Vec<_> = entries
+                .iter()
+                .map(|e| format!("{}\n", serde_json::to_string(e).unwrap()))
+                .collect();
+            let lines: Vec<_> = serialized.iter().map(String::as_str).collect();
+            let all: BTreeSet<_> = entries.iter().map(|e| e.cid).collect();
+            for incoming in [BTreeSet::new(), all.clone()] {
+                // Zero reservation exercises the initial break even with eligible groups;
+                // the whole target reserved forces taking whenever any group is eligible.
+                for reserved in [0, capacity(&store).unwrap().target()] {
+                    let optimistic = retention::select(
+                        &entries,
+                        &lines,
+                        capacity(&store).unwrap(),
+                        retention::FlowKnowledge::Unconsulted,
+                        now,
+                        &incoming,
+                        reserved,
+                    )
+                    .unwrap();
+                    for refs in [BTreeSet::new(), BTreeSet::from([external]), all.clone()] {
+                        let real = retention::select(
+                            &entries,
+                            &lines,
+                            capacity(&store).unwrap(),
+                            retention::FlowKnowledge::Known(&refs),
+                            now,
+                            &incoming,
+                            reserved,
+                        )
+                        .unwrap();
+                        if optimistic.selected.is_empty() {
+                            assert!(real.selected.is_empty(), "entries={entries:?}, refs={refs:?}, incoming={incoming:?}, reserved={reserved}");
+                        } else if real.selected.is_empty() {
+                            only_unconsulted_selects = true;
+                        } else {
+                            both_select = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(both_select, "some cases must reclaim in both modes");
+        assert!(
+            only_unconsulted_selects,
+            "some cases must gain protection from flow knowledge"
+        );
     }
 
     #[test]
