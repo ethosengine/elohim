@@ -595,6 +595,119 @@ fn device_endpoint_refuses_unrostered_devices_taken_ids_and_bad_ids() {
     );
 }
 
+// ── lane 1: a device whose own standing row is contested authorizes no one ─────────────────
+
+/// A founds the lineage, B is bound, then A contests B: B's own binding is contested.
+fn contested_second_device(root: &Path, a: &DeviceKey, b: &DeviceKey) {
+    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, a).unwrap();
+    bind_second_device(root, a, b);
+    device_contest(root, None, &b.did_key(), "retired", a).expect("A contests B");
+}
+
+#[test]
+#[ignore = "lane 1: contested device authorizes; held for the steward's recovery ruling (backlog)"]
+fn lane1_authorize_refuses_a_device_whose_binding_is_contested() {
+    let dir = fixture();
+    let keys = TempDir::new().unwrap();
+    let root = dir.path();
+    let (_, a) = device(&keys, "a");
+    let (_, b) = device(&keys, "b");
+    let (_, c) = device(&keys, "c");
+    contested_second_device(root, &a, &b);
+    let request = device_enroll(root, "matthew", &c).unwrap();
+    let err = device_authorize(root, &serde_json::to_string(&request).unwrap(), &b)
+        .expect_err("a contested device does not authorize");
+    assert!(err.to_string().contains("contested"), "{err}");
+}
+
+#[test]
+#[ignore = "lane 1: contested device authorizes; held for the steward's recovery ruling (backlog)"]
+fn lane1_authorize_refuses_a_root_whose_genesis_is_contested() {
+    let dir = fixture();
+    let keys = TempDir::new().unwrap();
+    let root = dir.path();
+    let (_, a) = device(&keys, "a");
+    let (_, b) = device(&keys, "b");
+    let (_, c) = device(&keys, "c");
+    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+    bind_second_device(root, &a, &b);
+    device_contest(root, None, &a.did_key(), "not the root", &b).expect("B contests A");
+    let request = device_enroll(root, "matthew", &c).unwrap();
+    let err = device_authorize(root, &serde_json::to_string(&request).unwrap(), &a)
+        .expect_err("a contested root does not authorize");
+    assert!(err.to_string().contains("contested"), "{err}");
+}
+
+#[test]
+#[ignore = "lane 1: contested device authorizes; held for the steward's recovery ruling (backlog)"]
+fn lane1_bind_refuses_an_authorization_from_a_device_contested_since() {
+    let dir = fixture();
+    let keys = TempDir::new().unwrap();
+    let root = dir.path();
+    let (_, a) = device(&keys, "a");
+    let (_, b) = device(&keys, "b");
+    let (_, c) = device(&keys, "c");
+    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+    bind_second_device(root, &a, &b);
+    // B authorizes C while standing; the contest of B lands before C binds.
+    let request = device_enroll(root, "matthew", &c).unwrap();
+    let authorization =
+        device_authorize(root, &serde_json::to_string(&request).unwrap(), &b).unwrap();
+    device_contest(root, None, &b.did_key(), "retired", &a).expect("A contests B");
+    let before = roster_rows(root, "matthew").len();
+    let err = device_bind(root, &serde_json::to_string(&authorization).unwrap(), &c)
+        .expect_err("a binding authorized by a contested device is refused");
+    assert!(err.to_string().contains("contested"), "{err}");
+    assert_eq!(
+        roster_rows(root, "matthew").len(),
+        before,
+        "nothing appended"
+    );
+}
+
+/// The second finding of lane 1: a WITNESSED device (it holds its own signed witness record)
+/// whose binding is contested. `standing_human` and the device read `device_state` take the
+/// record path for a device that holds records, so the binding's contest must still retire it.
+#[test]
+#[ignore = "lane 1: a contested witnessed device still stands for attribution; held for the steward's recovery ruling (backlog)"]
+fn lane1_a_witnessed_device_whose_binding_is_contested_no_longer_stands_for_attribution() {
+    let dir = fixture();
+    let keys = TempDir::new().unwrap();
+    let root = dir.path();
+    let (_, a) = device(&keys, "a");
+    let (key_b, b) = device(&keys, "b");
+    witness(root, SUBJECT, WITNESS, SESSION, BASIS, false, &a).unwrap();
+    witness(root, SUBJECT, WITNESS, "b-session", BASIS, false, &b).unwrap();
+    bind_second_device(root, &a, &b);
+    assert_eq!(
+        standing_on(root, &b),
+        Some(AgentRef(SUBJECT.into())),
+        "B stands before"
+    );
+    assert!(
+        actor::standing_on_device(root, &key_b).is_some(),
+        "B's device read stands before"
+    );
+    device_contest(root, None, &b.did_key(), "retired", &a).expect("A contests B");
+    assert!(
+        SidecarRoster::open(root, "matthew")
+            .unwrap()
+            .read()
+            .unwrap()
+            .device_standing_row(&b.did_key(), &device_key::verify)
+            .is_none(),
+        "the roster retires B"
+    );
+    // Both reads, then one assertion, so the failure names each.
+    let attributed = standing_on(root, &b);
+    let device_read = actor::standing_on_device(root, &key_b).map(|s| s.subject);
+    assert_eq!(
+        (attributed, device_read),
+        (None, None),
+        "(standing_human, device_state): a device whose binding is contested speaks for no one"
+    );
+}
+
 #[test]
 fn device_contest_revokes_another_devices_binding_and_admission_drops_it() {
     let dir = fixture();

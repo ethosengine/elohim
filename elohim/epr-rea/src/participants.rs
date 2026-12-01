@@ -2594,6 +2594,112 @@ mod tests {
         );
     }
 
+    // ── lane 1: a device whose own standing row is contested authorizes no one ──────────
+
+    /// B is retired (A contests B's binding); B then signs a binding for D, and D countersigns.
+    /// The row is written straight to the roster, as a stolen key or a git merge would write it:
+    /// no CLI verb is involved, so only the roster read can refuse it.
+    #[test]
+    #[ignore = "lane 1: contested device authorizes; held for the steward's recovery ruling (backlog)"]
+    fn lane1_a_binding_authorized_by_a_retired_device_stands_no_one() {
+        let (a, b, c) = three();
+        let d = device("DeviceD", 4);
+        let v = verifier(&[&a, &b, &c, &d]);
+        let (mut rows, [_, bind_b, _]) = three_device_rows(&a, &b, &c);
+        rows.push(contest(&bind_b, &a));
+        rows.push(binding(&a, &b, &d, (true, true)));
+        for seed in 0..=24 {
+            let order = if seed == 0 {
+                rows.clone()
+            } else {
+                shuffled(&rows, seed, &[])
+            };
+            let roster = roster_of(&order);
+            assert!(
+                roster.device_standing_row(&b.did, &v).is_none(),
+                "order {seed}: B is retired"
+            );
+            assert!(
+                roster.device_standing_row(&d.did, &v).is_none(),
+                "order {seed}: a retired device's authorization stands no one"
+            );
+        }
+    }
+
+    /// The chain root's genesis is contested by B (a standing device); the retired root then
+    /// authorizes D directly on the roster.
+    #[test]
+    #[ignore = "lane 1: contested device authorizes; held for the steward's recovery ruling (backlog)"]
+    fn lane1_a_binding_authorized_by_a_retired_root_stands_no_one() {
+        let (a, b, c) = three();
+        let d = device("DeviceD", 4);
+        let v = verifier(&[&a, &b, &c, &d]);
+        let (mut rows, [gen, _, _]) = three_device_rows(&a, &b, &c);
+        rows.push(contest(&gen, &b));
+        rows.push(binding(&a, &a, &d, (true, true)));
+        let roster = roster_of(&rows);
+        assert!(
+            roster.device_standing_row(&a.did, &v).is_none(),
+            "A is retired"
+        );
+        assert!(
+            roster.device_standing_row(&d.did, &v).is_none(),
+            "a retired root's authorization stands no one"
+        );
+    }
+
+    /// The lock-out case, as the roster decides it TODAY. B (a stolen or rogue standing device)
+    /// retires the root A; A cannot counter the contest of itself (n1_7) and, not standing, its
+    /// own contests count for nothing. A's one route back is the one lane 1 would close: A,
+    /// contested, authorizes a fresh device D, and D counters B's contest and retires B.
+    #[test]
+    fn lane1_lockout_today_a_retired_roots_only_route_back_is_authorizing_while_contested() {
+        let a = device("DeviceA", 1);
+        let b = device("DeviceB", 2);
+        let d = device("DeviceD", 4);
+        let v = verifier(&[&a, &b, &d]);
+        let w = ActorRecord::Witness(witness("s1"));
+        let mut roster = Roster::new("matthew").unwrap();
+        let gen = roster.append(genesis(&w, &a)).unwrap().to_string();
+        let bind_b = roster
+            .append(binding(&a, &a, &b, (true, true)))
+            .unwrap()
+            .to_string();
+        let retire_root = roster.append(contest(&gen, &b)).unwrap().to_string();
+        assert!(
+            roster.device_standing_row(&a.did, &v).is_none(),
+            "A retired"
+        );
+        assert!(roster.device_standing_row(&b.did, &v).is_some(), "B stands");
+        // A's counter of the contest of itself attacks nothing (n1_7), and A's contest of B
+        // makes a pure cycle with B's contest of A (n1_3): fail closed, NO device of the lineage
+        // stands. Every device of the human is contested, and no standing device is left to
+        // counter anything.
+        roster.append(contest(&retire_root, &a)).unwrap();
+        roster.append(contest(&bind_b, &a)).unwrap();
+        assert!(
+            roster.device_standing_row(&a.did, &v).is_none(),
+            "A retired"
+        );
+        assert!(
+            roster.device_standing_row(&b.did, &v).is_none(),
+            "B retired"
+        );
+        // The escape: the contested root authorizes D; D counters and retires B.
+        roster.append(binding(&a, &a, &d, (true, true))).unwrap();
+        roster.append(contest(&retire_root, &d)).unwrap();
+        roster.append(contest(&bind_b, &d)).unwrap();
+        assert!(
+            roster.device_standing_row(&a.did, &v).is_some(),
+            "A restored"
+        );
+        assert!(roster.device_standing_row(&d.did, &v).is_some(), "D stands");
+        assert!(
+            roster.device_standing_row(&b.did, &v).is_none(),
+            "B retired"
+        );
+    }
+
     // ── degenerate keys (RUSTSEC-2026-0620 follow-up) ───────────────────────────────────
 
     /// A real did:key over a degenerate Ed25519 key: the all-zero key (y = 0, order 4) or the
