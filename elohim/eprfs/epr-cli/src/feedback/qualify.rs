@@ -76,6 +76,13 @@ pub(super) fn run(options: &BTreeMap<String, String>, machine: bool) -> Result<(
     Ok(())
 }
 
+/// Qualification is a functional check, not a security check. It shows that this recorder and
+/// the selected Brit, run together on the pinned probes, retain the outcomes the contract names.
+/// It cannot show that the Brit is honest: the candidate runs with EPR_FEEDBACK_ROOT naming the
+/// fixture's store, so a hostile Brit can write the expected rows itself and forge a passing
+/// pair. Trust in a Brit's bytes rests on their release attestation and on the witnessed success
+/// checked before qualification runs; a passing qualification adds no trust to bytes those have
+/// not admitted.
 fn qualify(options: &BTreeMap<String, String>, recorder_only: bool) -> Checked<Value> {
     if recorder_only == options.contains_key("brit") {
         return Err(failed(
@@ -293,7 +300,7 @@ fn commit_fixture(root: &Path) -> Checked<()> {
             .status();
         if !status.is_ok_and(|status| status.success()) {
             return Err(absent(
-                "Private qualification repository could not be committed; coverage is unmeasured.",
+                "Git could not be run, or could not commit the private qualification repository; coverage is unmeasured.",
             ));
         }
     }
