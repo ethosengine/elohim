@@ -1779,10 +1779,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-01d (no release has yet changed a stored form; nothing built, status unchanged): the third missing node of station FB-1 (no test decodes one release's feedback store with another's) was read against the history of the stored types as dev holds it at `73a80315c08d`. The types an entry, a checkpoint and a journal are made of entered dev in one commit, `4487b67b2f80` of 2026-11-11, and the only later commits to those files are the six of the cure, which change no stored type; the workspace version has been 0.3.3 since `34fb6a57db18` of 2026-11-02. So the refusal the node names has no known instance, a version number tells no recorder's form from another's, and the test needs no earlier recorder built: its first fixture is today's form. The reading was delegated and its commits were checked by the designing session; the spool's notes and the signal latch file were not read. The plan carries it in the documents commit handed with this line.
-    evidence-fingerprint: sha256:d127e6965d72db59
-    evidence-bytes: 26480
-    evidence-entries: 21
+      DELTA 2026-12-01e (the store's one on-disk form is held by a fixture and two tests; status unchanged): on dev as `1e21e5169120`, `elohim/epr-rea/tests/feedback_forms.rs` and `tests/fixtures/feedback-forms/form-0001` (a migrated store of 22 entries, a legacy log of 21, their addresses; all synthetic, written by the test's own writer). That landing's gate printed `test every_committed_form_is_still_read_and_written ... ok` and `test the_newest_form_is_what_this_recorder_writes ... ok`. Shown red by two mutations, each restored: a record and then the checkpoint written without the case of their field names; both tests failed on each. What it is evidence of: the recorder being built reads every committed form, migrates the legacy one, appends without rewriting an old line, and writes for fixed inputs the bytes a recorder of that form wrote. What it is not: no older recorder is run, and the journal of an interrupted append, reclamation receipts, the signal latch and the producer's spool are not held; the journal is the next piece and is not started. The landing took 195 seconds and no fleet roll, the first change under device backlog row 169; before that row the same five files selected ten pipelines and a deploy. The third missing node of station FB-1 carries this in the documents commit handed with this line.
+    evidence-fingerprint: sha256:98c2285da670255e
+    evidence-bytes: 27809
+    evidence-entries: 22
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
