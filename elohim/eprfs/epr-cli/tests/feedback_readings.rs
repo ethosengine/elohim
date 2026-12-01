@@ -883,17 +883,42 @@ pub enum LifeEvent {
         holds: bool,
     },
     Retire {
+        #[serde(
+            default,
+            deserialize_with = "ruling_when_present",
+            skip_serializing_if = "Option::is_none"
+        )]
         ruling: Option<LifeRuling>,
     },
 }
 
-/// A retire's ruling is `true` in the older lives and names who ruled in the newer ones; the
-/// model reads either as "a ruling was made". Anything else is refused.
-#[derive(Deserialize, Serialize)]
+/// A retire's ruling is `true` in the older lives and "person" in the newer ones; the model
+/// reads either as "a ruling was made". Nothing else is one: `false`, `null` and any other
+/// value are refused, and an event with no ruling has none.
+#[derive(Serialize)]
 #[serde(untagged)]
 pub enum LifeRuling {
     Made(bool),
     By(LifeRuler),
+}
+
+impl<'de> Deserialize<'de> for LifeRuling {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::Bool(true) => Ok(Self::Made(true)),
+            Value::String(who) if who == "person" => Ok(Self::By(LifeRuler::Person)),
+            other => Err(serde::de::Error::custom(format!(
+                "a retire's ruling is true or \"person\", not {other}"
+            ))),
+        }
+    }
+}
+
+/// A ruling that is present must be one: `null` is not the same as leaving it out.
+fn ruling_when_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LifeRuling>, D::Error> {
+    LifeRuling::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1731,6 +1756,33 @@ fn life_reader_refuses_unknown_keys_and_events() {
     let mut life = raw[0].clone();
     life["steps"][0]["event"]["surprise"] = json!(true);
     assert!(serde_json::from_value::<Life>(life).is_err());
+}
+
+#[test]
+fn a_retire_ruling_is_true_or_person_and_nothing_else() {
+    for accepted in [
+        json!({"type": "retire"}),
+        json!({"type": "retire", "ruling": true}),
+        json!({"type": "retire", "ruling": "person"}),
+    ] {
+        assert!(
+            serde_json::from_value::<LifeEvent>(accepted.clone()).is_ok(),
+            "{accepted}"
+        );
+    }
+    for refused in [
+        json!(false),
+        json!(null),
+        json!("steward"),
+        json!(""),
+        json!(1),
+    ] {
+        let event = json!({"type": "retire", "ruling": refused});
+        assert!(
+            serde_json::from_value::<LifeEvent>(event.clone()).is_err(),
+            "{event}"
+        );
+    }
 }
 
 #[test]

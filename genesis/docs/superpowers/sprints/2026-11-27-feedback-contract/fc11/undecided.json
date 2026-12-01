@@ -1024,7 +1024,7 @@
       }
     ],
     "whoDecides": "designer, with a recommendation to the steward",
-    "note": "Depends on reclaim-ends-watch; awaiting the steward. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. For now; to be decided again when compaction is built on the real store.",
+    "note": "Depends on reclaim-ends-watch. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. For now; to be decided again when compaction is built on the real store.",
     "position": {
       "by": "designer",
       "on": "2026-12-01",

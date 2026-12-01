@@ -33,13 +33,29 @@ filtered slice. `Closed` has the model's place in the order of readings, a close
 no summary state, the seventeenth fact is read, and the generated truth table is compared in
 full. Summary figures, sending, reclaim and compaction are not in Rust, and the port adds no
 write. Every place in Rust that rests on a position carries a comment `// position: <register
-id>`; there are eight, six on `closed-precedence` and one each on `closed-summary` and
-`closed-with-cure-present`.
+id>`, for the positions of 2026-11-29 and 2026-11-30 as well as those of 2026-12-01, so that
+overruling one is an edit at known lines. In `elohim/eprfs/epr-cli/`:
+
+- `closed-precedence`: `src/feedback/judge.rs` at the order of readings, at the default reader's
+  closed clause and at the dispatch of the alternate posture; `src/feedback/readings.rs` at the
+  adapter's posture; one in each of `tests/feedback_judge.rs` and `tests/feedback_readings.rs`.
+- `closed-summary` and `closed-with-cure-present`: `judge.rs`, the summary mapping of `Closed`.
+- `closed-reading`: `judge.rs`, the `closed` fact and the hold of an author's report.
+- `fulfilled-resolution` and `released-tie-cure`: `judge.rs`, the `covered_records` fact;
+  `fulfilled-resolution` again at the hold of a tie.
+- `closure-admission`, `closure-marker` and `unknown-author`: `readings.rs`, `closing_admitted`.
+
+One thing a person can now see. `epr feedback triage --readings` can print the reading `closed`
+for a report its author closed, with two notes, and it reads every tie as unreleased and says
+so, because the real store has no reader of fulfilment. That is the only person-visible change
+in the port.
 
 Two things to know when the lives' form next changes. The readers of the lives and of the
 generated stock are strict: an unknown key or event is refused, not skipped. And a retire's
-`ruling` is read as exactly the two shapes the lives use, `true` and `"person"`; any other value
-is refused (`LifeRuling` in `elohim/eprfs/epr-cli/tests/feedback_readings.rs`). The counts in
+`ruling` is read as exactly the two shapes the lives use, `true` and `"person"`; `false`, `null`
+and any other value are refused, and a test says so (`LifeRuling` and
+`a_retire_ruling_is_true_or_person_and_nothing_else` in
+`elohim/eprfs/epr-cli/tests/feedback_readings.rs`). The counts in
 the plan below are of 2026-11-30 and are stale; the tests pin today's, taken from the fixtures.
 
 ## Why this was held

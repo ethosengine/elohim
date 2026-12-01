@@ -521,6 +521,9 @@ pub fn facts(stock: &Stock) -> Facts {
         });
     Facts {
         failed: !failures.is_empty(), // R9
+        // position: fulfilled-resolution
+        // position: released-tie-cure
+        // A released tie drains as a covered record does, unless an aggregate stands for it.
         covered_records: stock.records.iter().any(|r| {
             r.kind == "covered"
                 || (r.kind == "tied"
@@ -555,11 +558,15 @@ pub fn facts(stock: &Stock) -> Facts {
         current_cure_counted_against: recurrence
             .iter()
             .any(|r| Some(r.id()) == stock.current.as_deref()), // R10, R18
+        // position: closed-reading
+        // position: fulfilled-resolution
+        // An author's report holds until its author closes it; a tie holds until fulfilment.
         kept_record_holds: stock.kept_report_holds_open
             && stock
                 .records
                 .iter()
                 .any(|r| (r.is_authored() && !r.closed) || (r.kind == "tied" && !r.fulfilled)), // R1, R12–R14
+        // position: closed-reading
         closed: stock.aggregates.is_empty()
             && !stock.records.is_empty()
             && stock

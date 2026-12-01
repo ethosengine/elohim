@@ -139,6 +139,11 @@ fn made_after(at: u64, o: &Occurrence, landed_at: Option<&DateTime<FixedOffset>>
 
 /// Validate the entire closing act against earlier reports, across claim boundaries.
 /// A broader store admission is not evidence of the author's right to close every target.
+// position: closure-admission
+// position: closure-marker
+// position: unknown-author
+// The closing act is an interpretation whose objective is `close`, and it is admitted only when
+// its author is the named participant of every report it names.
 fn closing_admitted(earlier: &[Entry], entry: &Entry) -> bool {
     let Feedback::Interpretation {
         occurrences,
