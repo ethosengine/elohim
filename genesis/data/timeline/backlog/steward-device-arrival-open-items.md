@@ -3819,3 +3819,18 @@ Measured, and the first cure is on dev with this row's landing. On a synthetic s
 - Not shown: a real brit command. Agents see the cure only when the device's head `epr` is a build that contains it.
 - Named and not measured: each entry's verify re-validates and re-hashes its embedded policy on every pass; a generation's digest is computed over an element-by-element encoding of its bytes, which cannot change without a format change.
 
+## Row 168 — one peer fetch test failed once in CI on a commit that did not touch it (OPEN; owner: ethosengine, cycle time)
+
+eprfs pipeline #283 (dev `d9cd252af976`, 2026-12-01), stage "Rust — tests": 3,239 run, 3,238 passed, 1 failed, `eprfs-peer::fetch a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_raced`, panicked at `eprfs-peer/tests/fetch.rs:1014:13` with "0 of 6291456" after 3.078 s. The commit changed the tool store's identity probe in `device-runtime` and nothing under `eprfs-peer`. The same test passed in this device's two landing gates before it and in pipeline #284 after it, and the harvest ledger had never recorded it red. Read as a race against a deadline on a loaded runner; not proven. The failure turned orchestrator #2525 red through its reconcile stage and skipped the pipeline's publish stages; nothing was due to be published.
+
+- Wanted first: what clock the total deadline races, and whether a slow runner can let the deadline pass before the first chunk delivers anything; fifty runs beside a second gate.
+- The cure belongs in the test if the race is the test's own.
+
+## Row 150, delta 2 (2026-12-01)
+
+The pin is brit 0.3.17 with this row's landing (`a861c4ed1f5b`). It changes no build-note format: writers still set epoch 2 from the tracked value, and steps 4 and 5 stand as they were. Step 4 on this device now has a second reason: the device's head `epr` and brit advance only from a clean main checkout whose commit is on dev (`epr bin follow`), and the main checkout is 372 commits behind. Until it moves, no agent here runs the cures of rows 159 and 162, which are on dev. Moving it is the steward's.
+
+## Row 163, delta (2026-12-01)
+
+Edge #1944 (dev `d9cd252af976`) finished green with no unstable mark, so the storage test step was not killed in that build. One build; the row stays open.
+
