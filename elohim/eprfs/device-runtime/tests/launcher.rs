@@ -351,3 +351,62 @@ fn a_candidate_named_by_an_override_is_told_no_release_address() {
     );
     assert!(output.stdout.is_empty());
 }
+
+/// Whether a `/proc/<pid>/status` text says SIGCHLD is ignored (its `SigIgn` mask).
+fn status_ignores_sigchld(status: &[u8]) -> bool {
+    let status = String::from_utf8_lossy(status);
+    let mask = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
+        .expect("a SigIgn line");
+    mask & (1 << (libc::SIGCHLD - 1)) != 0
+}
+
+/// Makes `command` start with SIGCHLD ignored, as a parent that ignores it leaves its children
+/// across exec.
+fn under_ignored_sigchld(command: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: between fork and exec the closure only calls `signal`, which is
+    // async-signal-safe, and touches no lock or allocation.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::signal(libc::SIGCHLD, libc::SIG_IGN) == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A launcher started with SIGCHLD ignored execs its tool with SIGCHLD at its default: the
+/// tool, here `cat` of its own `/proc/self/status`, reports no SIGCHLD in `SigIgn`. The same
+/// program started directly under the same parent reports it ignored, which is what an exec
+/// passes on when nothing resets it.
+#[test]
+fn the_launcher_execs_its_tool_with_sigchld_at_its_default() {
+    let (tmp, store, bin, _) = setup("brit", Path::new("/bin/cat"));
+    let direct = under_ignored_sigchld(&mut Command::new("/bin/cat"))
+        .arg("/proc/self/status")
+        .output()
+        .unwrap();
+    assert!(direct.status.success());
+    assert!(
+        status_ignores_sigchld(&direct.stdout),
+        "the parent must leave SIGCHLD ignored across exec"
+    );
+
+    let launched = under_ignored_sigchld(&mut Command::new(bin.join("brit")))
+        .arg("/proc/self/status")
+        .env_clear()
+        .env("BIN_STORE", store.root().parent().unwrap())
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        launched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&launched.stderr)
+    );
+    assert!(!status_ignores_sigchld(&launched.stdout));
+}
