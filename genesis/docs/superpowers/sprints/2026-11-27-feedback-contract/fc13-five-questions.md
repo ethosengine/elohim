@@ -7,11 +7,23 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), the designing session; the cases come from lives written by Codex (astra) and read by the integrating session's reviewing agent
 serves: [private-feedback-loop]
 cites:
-  - "feedback-as-a-lifecycle-item-design | the design whose section 16, item 17, lists these six questions and whose sections 5.5, 6 and 7 say what each provisional choice does | sha256:713a83da797ad0d8 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
-  - "feedback-loop-contract-plan | the plan whose station FC-13 cannot be marked, and whose Rust port is held, until these six are answered | sha256:a1511124e01bc0b9 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the design whose section 16, item 17, lists these six questions and whose sections 5.5, 6 and 7 say what each provisional choice does | sha256:5f797ee467872a33 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-13 cannot be marked, and whose Rust port is held, until these six are answered | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
 ---
 
 # FC-13: six questions for the steward
+
+> **What became of these six (2026-12-01).** This document was put in front of the steward on
+> 2026-11-30 and he did not answer it. On 2026-12-01 he typed to the designing session:
+> "don't wait on me.. consult and confer with the other session here." The designing and integrating sessions
+> conferred, and the designer took a position on each question. They are the recommendations
+> written below, unchanged: 1 A, 2 A, 3a A, 3b A, 3c A, 4 A for now, 5 B, 6 A for now. Each is
+> recorded in `fc11/undecided.json` as the designer's position with his sentence as typed and what
+> was weighed. None is his answer, and he may overrule any of them by saying so; the entry and the
+> lives that rest on it say which lines would change. Only question 5 changed what the model does.
+> Two parts of question 3 stop being cheap to change once compaction writes real aggregates
+> (3b and 3c), and are to be put to him again before that is built. The text below is kept as it
+> was shown to him.
 
 Written on 2026-11-30 by the designing session, for Matthew. About fifteen minutes. Each question has the
 answers on offer, what each does to a person, the choice the model runs on today, and my

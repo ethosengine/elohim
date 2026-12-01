@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a1511124e01bc0b9 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:713a83da797ad0d8 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:5f797ee467872a33 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1605,3 +1605,33 @@ What the test holds is narrower than its name. It does not run an older recorder
 the recorder being built reads every form that was ever committed, and that what it writes for
 fixed inputs is byte for byte what a recorder of that form wrote. The journal of an interrupted
 append, which is exactly what a replaced recorder meets at recovery, is not in it yet.
+
+### 2026-12-01, the questions that were waiting, and what was done with them
+
+For a day the session ended each report with a list headed "waiting on you": move the main
+checkout, six questions on the judge, where a worktree's captures go, a question about recovery.
+The steward replied in one line, typed to the designing session: "don't wait on me.. consult and confer with the other session here." A register that labels a question "the steward's"
+says who may overrule it. It had been read as a reason to stop.
+
+So the two sessions conferred, and the integrating session set the limit that makes the rest
+safe: a sentence typed to one session releases the holds that were the sessions' own and lets the
+designer take positions, and it does not stand in for him on any act that writes into his record,
+touches his uncommitted files or restarts his device. Two such acts it prepared and put to him
+directly on 2026-12-01, with an inventory of the main checkout in hand: fast-forwarding the main
+checkout and landing a new epr head, and what to do with an uncommitted brit draft found there.
+As the integrating session reports his picks, he chose "Yes, after the roll (Recommended)" and
+"Leave it; brit waits". He answered those two acts. He answered none of the six questions and
+none of the positions.
+
+The positions are recorded as the designer's, each with his sentence as typed and what was
+weighed, and none as his answer. Six are the recommendations he had already been shown. One of
+them changes what the model does, and it was changed in the lives first: when a note and a later
+batch are both held, the figures a producer would be told are of both. Three had no
+recommendation and were weighed by a delegated reading, which corrected the session's own lean on
+the first: it had meant to route worktree captures into the main checkout's store, and the
+weighing found that a capture today carries no one's name and that a commitment made in one
+checkout does not protect a record kept in another. The position became the opposite of the
+lean: nothing is recorded from a worktree for now, and the device is to say so.
+
+What this cost was a day. What it did not cost is anything of his: no variable was set, nothing
+was sent, nothing was written into his store.

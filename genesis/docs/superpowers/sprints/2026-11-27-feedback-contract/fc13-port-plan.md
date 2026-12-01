@@ -1,19 +1,48 @@
 ---
 id: feedback-contract-fc13-port-plan
-title: "Feedback contract, FC-13 — the plan of the Rust port, kept for when the steward has answered"
+title: "Feedback contract, FC-13 — the plan of the Rust port"
 date: 2026-11-30
-status: HELD
+status: OPEN
 steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), orchestrating; the plan read from the source by Codex (astra), read-only, with nothing compiled or run
 serves: [private-feedback-loop]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-13 this port completes once the steward has answered | sha256:a1511124e01bc0b9 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-contract-fc13-five-questions | the five questions whose answers this port waits for, since Rust's reading order and summary states are code | sha256:2b017236f96ca8e5 | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc13-five-questions.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-13 this port completes; its hold was lifted on 2026-12-01 after the designer took positions on the six questions | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-contract-fc13-five-questions | the six questions this port waited on; the designer took positions on them on 2026-12-01, none of them the steward's answer | sha256:981d602d57ea3dbb | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc13-five-questions.md"
 ---
 
 # FC-13: the plan of the Rust port
 
-## Why this is held
+## The hold is lifted (2026-12-01)
+
+The integrating session held this port on 2026-11-30 because porting the judge would assert
+answers to three of the six questions. On 2026-12-01 the steward typed to the designing session:
+"don't wait on me.. consult and confer with the other session here." The two sessions conferred, the designer
+took positions on the six (recorded in `fc11/undecided.json`, none of them his answer), and the
+integrating session lifted the hold, which was its own ruling. Two conditions came with it. The
+port enables no sending and no compaction: if a reading would cause either, the port stops and
+says so. And its hand-over names each line that rests on a position, so that overruling one is a
+known edit. The plan below is as it was written while the port was held; its statements about
+waiting are of that day.
+
+## What the port did (2026-12-01)
+
+The port was written the same day against the positions, and not against the device this plan
+proposes below for the time the six were provisional: there is no "undecided outcome" and no
+filtered slice. `Closed` has the model's place in the order of readings, a closed claim maps to
+no summary state, the seventeenth fact is read, and the generated truth table is compared in
+full. Summary figures, sending, reclaim and compaction are not in Rust, and the port adds no
+write. Every place in Rust that rests on a position carries a comment `// position: <register
+id>`; there are eight, six on `closed-precedence` and one each on `closed-summary` and
+`closed-with-cure-present`.
+
+Two things to know when the lives' form next changes. The readers of the lives and of the
+generated stock are strict: an unknown key or event is refused, not skipped. And a retire's
+`ruling` is read as exactly the two shapes the lives use, `true` and `"person"`; any other value
+is refused (`LifeRuling` in `elohim/eprfs/epr-cli/tests/feedback_readings.rs`). The counts in
+the plan below are of 2026-11-30 and are stale; the tests pin today's, taken from the fixtures.
+
+## Why this was held
 
 Station FC-13 taught the judge's model a closed report and a released tie. The Rust judge is not ported, on the integrating session's ruling of 2026-11-30. In Rust the order of the readings and what each reading sends are code (`judge.rs`, `read` and `summary_state`), so a port that knows the reading `closed` asserts an answer to two of the five questions that are the steward's (`fc13-five-questions.md`), whichever lives its tests leave out. A staged port would have changed nothing a person can see: no reader of fulfilment exists, and a closed unit is the contested case. So the port waits for his answers and is done once.
 
