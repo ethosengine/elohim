@@ -485,21 +485,21 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
         observe(store)?;
         return invalid("feedback store retention limit; protected evidence preserved");
     }
+    let prefix_len = kept.len();
     kept.push_str(&line);
     kept.push('\n');
     // Decoding is a fold over lines in which a line is checked against the entries before
     // it. Without reclamation the prefix is the text verified above, byte for byte, so
     // decoding the result is that verification plus the check of the one new line: it is
-    // parsed back from the bytes about to be written, its address and policy are verified,
-    // and its links are checked against the verified entries. Removing records can remove
-    // a link's target, so survivors plus the new line still get the whole check.
+    // read from the tail of the buffer about to be written and the fold is continued over
+    // it from the verified entries, by the same code that decodes a generation: its address
+    // and policy are verified, and its links are checked against those entries.
+    // Removing records can remove a link's target, so survivors plus the new line
+    // still get the whole check.
     if reclaimed {
         decode(&kept)?;
     } else {
-        let written: Entry =
-            serde_json::from_str(&line).map_err(|e| FabricError::Decode(e.to_string()))?;
-        written.verify()?;
-        super::validate_links(&entries, &written.record)?;
+        super::decode_onto(entries, &kept[prefix_len..])?;
     }
     commit_verified(store, Some(state), next, kept.as_bytes())?;
     // Capture has committed. Signal failure is visible at capacity inspection, but must not

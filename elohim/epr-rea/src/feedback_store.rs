@@ -250,7 +250,15 @@ fn validate_links(entries: &[Entry], record: &Feedback) -> Result<()> {
 }
 
 pub(super) fn decode(contents: &str) -> Result<Vec<Entry>> {
-    let mut entries = Vec::new();
+    decode_onto(Vec::new(), contents)
+}
+
+/// Decoding is a fold over lines: each line is parsed, its address and policy are verified,
+/// and its links are checked against the entries before it. This continues that fold from
+/// entries already verified. `decode` starts it from nothing; the append continues it over
+/// the one line it is about to write. Both go through here, so a check added to decoding
+/// cannot be skipped by the append.
+fn decode_onto(mut entries: Vec<Entry>, contents: &str) -> Result<Vec<Entry>> {
     for line in contents.lines() {
         let entry: Entry =
             serde_json::from_str(line).map_err(|e| FabricError::Decode(e.to_string()))?;
