@@ -1314,4 +1314,387 @@ mod tests {
             assert!(after.recent_receipts.len() <= 2);
         }
     }
+
+    // tests/fixtures/feedback-interrupted/form-NNNN/ holds one directory per fault stage
+    // (starting with form-0001) and expected.json: ordered recovered addresses and
+    // interrupted-record membership. This is separate from the quiescent feedback-forms tree.
+    // Copy every regular store file, including journals and *.next, excluding locks only.
+    // All six stages leave transaction.json. journal leaves the old slot and state;
+    // generation adds the new slot; checkpoint also leaves state.next (the only *.next).
+    // activate and directory have both slots and the new state; retire has only the new
+    // slot and state. No named stage is omitted: even retire leaves the journal pending.
+    const INTERRUPTED_STAGES: [&str; 6] = [
+        "journal",
+        "generation",
+        "checkpoint",
+        "activate",
+        "directory",
+        "retire",
+    ];
+    const INTERRUPTED_CHANGE: &str = "The form an interrupted append leaves has changed; do not edit a fixture; write the next one beside the old with WRITE_FEEDBACK_INTERRUPTED_FIXTURE, and keep every_committed_interrupted_form_is_still_recovered passing for every older form.";
+    type InterruptedFiles = std::collections::BTreeMap<String, Vec<u8>>;
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct InterruptedExpected {
+        addresses: Vec<String>,
+        interrupted_present: bool,
+    }
+
+    fn interrupted_fixture_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/feedback-interrupted")
+    }
+
+    fn interrupted_directories(parent: &Path) -> Vec<PathBuf> {
+        let mut directories: Vec<_> = fs::read_dir(parent)
+            .unwrap_or_else(|error| panic!("cannot read {parent:?}: {error}; {INTERRUPTED_CHANGE}"))
+            .map(|item| item.unwrap())
+            .filter(|item| item.file_type().unwrap().is_dir())
+            .map(|item| item.path())
+            .collect();
+        directories.sort();
+        directories
+    }
+
+    fn interrupted_forms() -> Vec<PathBuf> {
+        let forms: Vec<_> = interrupted_directories(&interrupted_fixture_root())
+            .into_iter()
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("form-")
+            })
+            .collect();
+        assert!(
+            !forms.is_empty(),
+            "no interrupted forms; {INTERRUPTED_CHANGE}"
+        );
+        forms
+    }
+
+    fn interrupted_files(directory: &Path) -> InterruptedFiles {
+        let mut snapshot = InterruptedFiles::new();
+        for item in fs::read_dir(directory).unwrap() {
+            let item = item.unwrap();
+            assert!(
+                item.file_type().unwrap().is_file(),
+                "non-file: {:?}",
+                item.path()
+            );
+            let name = item.file_name().into_string().unwrap();
+            if !name.ends_with(".lock") {
+                snapshot.insert(name, fs::read(item.path()).unwrap());
+            }
+        }
+        snapshot
+    }
+
+    fn write_interrupted_files(directory: &Path, snapshot: &InterruptedFiles) {
+        fs::create_dir_all(directory).unwrap();
+        for (name, bytes) in snapshot {
+            assert_eq!(Path::new(name).components().count(), 1);
+            fs::write(directory.join(name), bytes).unwrap();
+        }
+    }
+
+    // setup() stays untouched. Repeat its literal policy here; test B compares the whole
+    // interrupted stores from both constructors, including every embedded policy byte.
+    // Opening an existing root validates policy only: it does not migrate or recover it.
+    fn open_interrupted_store(root: &Path) -> FeedbackStore {
+        let mut policy: Policy = serde_json::from_value(json!({
+            "id": "fixture@2", "authority": "operator-test", "participant": null,
+            "producers": ["brit"], "automaticCapture": true, "deliberateEvidence": true,
+            "response": "report", "sharing": "separately-authorized"
+        }))
+        .unwrap();
+        let parameters = json!({
+            "totalBytes": 180000, "activeBytes": 50000, "replacementBytes": 50000,
+            "controlBytes": 80000, "recordBytes": 10000, "triggerPercent": 85,
+            "resetPercent": 70, "routineDays": 7, "resolvedDays": 30,
+            "recentReceipts": 2, "dwellSeconds": 0
+        });
+        policy.capacity = Some(
+            Capacity::resolve(
+                "fixture@1".into(),
+                json!({
+                    "id": "fixture", "version": 1, "established_by": "operator-test",
+                    "binding": "binding-local", "permits": ["reclaim-eligible-feedback"],
+                    "parameter-bounds": {"routineDays": {"min": 7}, "resolvedDays": {"min": 30},
+                        "controlBytes": {"min": 65536}, "recentReceipts": {"min": 1, "max": 32}},
+                    "why": "test", "scope": {"path": ".eprfs/status/feedback"},
+                    "measure": parameters, "permitted-local-parameters": []
+                }),
+                json!({}),
+            )
+            .unwrap(),
+        );
+        FeedbackStore::new(root, policy).unwrap()
+    }
+
+    fn build_interrupted_store(
+        store: &FeedbackStore,
+        stage: &str,
+    ) -> (InterruptedFiles, InterruptedExpected) {
+        let mut addresses = vec![
+            store
+                .append(record("form-first"), false)
+                .unwrap()
+                .to_string(),
+            store
+                .append_protected(record("form-protected"), true, true)
+                .unwrap()
+                .to_string(),
+            store
+                .append(record("form-third"), false)
+                .unwrap()
+                .to_string(),
+        ];
+        let incoming = record("form-interrupted");
+        let incoming_id = Entry::captured(store.policy.clone(), incoming.clone(), true, false)
+            .unwrap()
+            .cid
+            .to_string();
+        FAIL_AT.with(|fault_stage| *fault_stage.borrow_mut() = Some(stage.to_owned()));
+        let attempted = store.append(incoming, false);
+        FAIL_AT.with(|fault_stage| *fault_stage.borrow_mut() = None);
+        assert!(
+            attempted.is_err(),
+            "interrupted fixture fault {stage} was not reached"
+        );
+        // Snapshot before any recovery. No clock-bearing receipt or signal may enter a form.
+        let snapshot = interrupted_files(&dir(store));
+        assert!(
+            snapshot.contains_key("transaction.json"),
+            "missing journal at {stage}"
+        );
+        assert!(
+            !snapshot.contains_key("signal.json"),
+            "clock-bearing signal at {stage}"
+        );
+        let transaction: Transaction =
+            serde_json::from_slice(&snapshot["transaction.json"]).unwrap();
+        let saved_state: Checkpoint = serde_json::from_slice(&snapshot["state.json"]).unwrap();
+        for state in [
+            &saved_state,
+            transaction.old.as_ref().unwrap(),
+            &transaction.next,
+        ] {
+            assert!(
+                state.receipts.is_empty(),
+                "clock-bearing receipts at {stage}"
+            );
+            assert_eq!(state.rejected_capture, 0, "unexpected refusal at {stage}");
+            assert!(
+                state.bytes < 10000,
+                "fixture must stay below pressure thresholds"
+            );
+        }
+        assert_eq!(transaction.legacy_digest, None);
+        assert_eq!(transaction.old.as_ref().unwrap().active, 1);
+        assert_eq!(transaction.next.active, 0);
+        let interrupted_present = matches!(stage, "activate" | "directory" | "retire");
+        if interrupted_present {
+            addresses.push(incoming_id);
+        }
+        (
+            snapshot,
+            InterruptedExpected {
+                addresses,
+                interrupted_present,
+            },
+        )
+    }
+
+    // These fixtures hold the on-disk form left by an interrupted append.
+    // The same recorder writes and recovers them, preserving acknowledged records.
+    // Nothing here speaks of a generation the recovering recorder cannot decode.
+    // That question awaits the steward in recovery-retires-unread-generation in
+    // genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc11/undecided.json.
+
+    #[test]
+    fn every_committed_interrupted_form_is_still_recovered() {
+        for form in interrupted_forms() {
+            let expected: std::collections::BTreeMap<String, InterruptedExpected> =
+                serde_json::from_slice(&fs::read(form.join("expected.json")).unwrap()).unwrap();
+            let stages = interrupted_directories(&form);
+            let stage_names: Vec<_> = stages
+                .iter()
+                .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+                .collect();
+            assert!(!stage_names.is_empty(), "no interrupted stages in {form:?}");
+            assert_eq!(
+                stage_names,
+                expected.keys().cloned().collect::<Vec<_>>(),
+                "every stage needs expectations: {form:?}"
+            );
+            for stage_path in stages {
+                let stage = stage_path.file_name().unwrap().to_str().unwrap();
+                let outcome = &expected[stage];
+                let restored_root = tempfile::tempdir().unwrap();
+                let status_path = restored_root.path().join(".eprfs/status");
+                fs::create_dir_all(&status_path).unwrap();
+                fs::write(status_path.join("flows.jsonl"), b"").unwrap();
+                fs::write(status_path.join("feedback.lock"), b"").unwrap();
+                let restored = open_interrupted_store(restored_root.path());
+                let frozen = interrupted_files(&stage_path);
+                assert!(
+                    frozen.contains_key("transaction.json"),
+                    "no pending transaction: {stage_path:?}"
+                );
+                write_interrupted_files(&dir(&restored), &frozen);
+
+                // A read does not recover. It answers from the checkpoint as the fault left
+                // it, which already names the interrupted record from activation on, and it
+                // leaves the journal where it is.
+                let before_recovery: Vec<_> = restored
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry.cid.to_string())
+                    .collect();
+                assert_eq!(
+                    before_recovery, outcome.addresses,
+                    "read before recovery at {stage_path:?}"
+                );
+                assert!(
+                    dir(&restored).join("transaction.json").exists(),
+                    "a read removed the journal at {stage_path:?}"
+                );
+
+                // read() takes a shared lock and does NOT recover. An exact retry of an
+                // acknowledged append enters generation::append -> recover_active under
+                // the exclusive coordination lock, then deduplicates without a new commit.
+                // The following read observes that command's completed recovery.
+                let retry_id = restored.append(record("form-first"), false).unwrap();
+                assert_eq!(
+                    outcome.addresses.first(),
+                    Some(&retry_id.to_string()),
+                    "retry changed the first acknowledged address: {stage_path:?}"
+                );
+                let recovered = restored.read().unwrap();
+                let recovered_addresses: Vec<_> = recovered
+                    .iter()
+                    .map(|entry| entry.cid.to_string())
+                    .collect();
+                assert_eq!(
+                    recovered_addresses, outcome.addresses,
+                    "recovery at {stage_path:?}"
+                );
+                assert_eq!(
+                    recovered
+                        .iter()
+                        .any(|entry| entry.record == record("form-interrupted")),
+                    outcome.interrupted_present,
+                    "interrupted membership at {stage_path:?}"
+                );
+                let recovered_files = interrupted_files(&dir(&restored));
+                assert!(
+                    !recovered_files.contains_key("transaction.json"),
+                    "journal remains at {stage_path:?}"
+                );
+                assert!(
+                    recovered_files.keys().all(|name| !name.ends_with(".next")),
+                    "temporary state remains at {stage_path:?}"
+                );
+
+                let probe = record("interrupted-compatibility-probe-only");
+                assert!(
+                    recovered.iter().all(|entry| entry.record != probe),
+                    "probe already present at {stage_path:?}"
+                );
+                let probe_id = restored.append(probe, false).unwrap();
+                let mut after_addresses = outcome.addresses.clone();
+                after_addresses.push(probe_id.to_string());
+                let after_entries = restored.read().unwrap();
+                let actual_addresses: Vec<_> = after_entries
+                    .iter()
+                    .map(|entry| entry.cid.to_string())
+                    .collect();
+                assert_eq!(
+                    actual_addresses, after_addresses,
+                    "append after recovery at {stage_path:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_newest_interrupted_form_is_what_this_recorder_leaves() {
+        let mut snapshots = std::collections::BTreeMap::new();
+        let mut expected = std::collections::BTreeMap::new();
+        for stage in INTERRUPTED_STAGES {
+            let (_fixture_root, fixture_store) = setup();
+            let (snapshot, outcome) = build_interrupted_store(&fixture_store, stage);
+            let repeated_root = tempfile::tempdir().unwrap();
+            let repeated_store = open_interrupted_store(repeated_root.path());
+            repeated_store.migrate(true).unwrap();
+            let (repeated, repeated_outcome) = build_interrupted_store(&repeated_store, stage);
+            assert_eq!(
+                snapshot, repeated,
+                "setup and opening helper differ at {stage}"
+            );
+            assert_eq!(
+                outcome, repeated_outcome,
+                "opening helper changed addresses at {stage}"
+            );
+            snapshots.insert(stage, snapshot);
+            expected.insert(stage, outcome);
+        }
+        let mut expected_bytes = serde_json::to_vec_pretty(&expected).unwrap();
+        expected_bytes.push(b'\n');
+        if let Some(name) = std::env::var_os("WRITE_FEEDBACK_INTERRUPTED_FIXTURE") {
+            let name = name
+                .into_string()
+                .expect("fixture name must be UTF-8 form-NNNN");
+            let digits = name
+                .strip_prefix("form-")
+                .expect("fixture name must be form-NNNN");
+            assert!(
+                digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit()),
+                "fixture name must be form-NNNN"
+            );
+            let parent = interrupted_fixture_root();
+            fs::create_dir_all(&parent).unwrap();
+            let destination = parent.join(name);
+            fs::create_dir(&destination).unwrap_or_else(|error| {
+                panic!(
+                    "refusing to overwrite or create interrupted fixture {destination:?}: {error}"
+                )
+            });
+            for (stage, snapshot) in &snapshots {
+                write_interrupted_files(&destination.join(stage), snapshot);
+            }
+            fs::write(destination.join("expected.json"), &expected_bytes).unwrap();
+            panic!("Interrupted fixture written to {destination:?}; run the test again without WRITE_FEEDBACK_INTERRUPTED_FIXTURE. {INTERRUPTED_CHANGE}");
+        }
+        let newest = interrupted_forms().pop().unwrap();
+        assert_eq!(
+            fs::read(newest.join("expected.json")).unwrap(),
+            expected_bytes,
+            "{newest:?}: {INTERRUPTED_CHANGE}"
+        );
+        let stages: Vec<_> = interrupted_directories(&newest)
+            .into_iter()
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            stages,
+            snapshots.keys().copied().collect::<Vec<_>>(),
+            "{newest:?}: {INTERRUPTED_CHANGE}"
+        );
+        for (stage, snapshot) in snapshots {
+            let frozen = interrupted_files(&newest.join(stage));
+            assert_eq!(
+                snapshot.keys().collect::<Vec<_>>(),
+                frozen.keys().collect::<Vec<_>>(),
+                "file set at {newest:?}/{stage}: {INTERRUPTED_CHANGE}"
+            );
+            for (name, bytes) in snapshot {
+                assert_eq!(
+                    bytes, frozen[&name],
+                    "bytes at {newest:?}/{stage}/{name}: {INTERRUPTED_CHANGE}"
+                );
+            }
+        }
+    }
 }

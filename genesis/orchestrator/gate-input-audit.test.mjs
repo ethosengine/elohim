@@ -567,12 +567,19 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // crate's own gate (elohim-epr), which still keys on it. Nothing else moved and nothing was added,
   // checked by diffing each read set against dev 722a1bdf9's; the other fixture under that tests/,
   // depedge-before-to-resource.flows.jsonl, stays in all five because src/store.rs's test module reads it.
+  // 2026-12-01 (interrupted-append fixtures): all five gain one read, the directory
+  // elohim/epr-rea/tests/fixtures/feedback-interrupted, which the test module of epr-rea's
+  // src/feedback_store/generation.rs walks (the form an interrupted append leaves, one directory per
+  // fault stage, recovered by the recorder being built). The read is in src/ because the fault seam is
+  // cfg(test) inside the crate. Computed against dev 60a9fb58b6ae: each read set with that one path
+  // removed equals the digest it had. That a test fixture read from a cfg(test) module re-keys five
+  // consumers' gates is the key-side half of backlog row 169 and is not cured here.
   const expected = new Map([
-    ['elohim-storage', '6374a41a5e47857cdb79b4602737ffee7002fa2854d80cb8f119778c83b9197e'],
-    ['steward-node', 'afe26313a79ab4bf2b79b29131c6b6d775560bfc8029e111c5b6a4e6726a8519'],
-    ['elohim-ark', '2df407ba2844c9416ba291681d68d17ec7ed1df9c7280285c6f31d0e15f49658'],
-    ['cargo-bridge', 'f55690ae53a63deb350ba11b7dcde47355971c33dd8ec10afb8378c5e319d0b1'],
-    ['jenkins-bridge', '93ebb9553c4accdba44bb3dacfe4b46125f9d958310ef135011270039738a0e3'],
+    ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
+    ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
+    ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
+    ['cargo-bridge', '0b54d31887566643e8b7c81acc425ee06275c9c41432dd5af7c66207b2a2db2c'],
+    ['jenkins-bridge', '8ec1cc4bebf4b24f8a65cee56cee3631f856557181f23f815434012c99eb3de9'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
