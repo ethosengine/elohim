@@ -330,7 +330,7 @@ test('fixture: build-config selection and CPU-level lines', () => {
   }
   assert.deepEqual(cpuLevelLines('# -march=native in a comment\nRUN true\n'), []);
   assert.deepEqual(
-    cpuLevelLines('[build]\nrustflags = ["-C", "target-cpu=native"]\nENV CFLAGS=-march=x86-64-v3\n').map(l => l.n),
+    cpuLevelLines('[build]\nrustflags = ["-C", "target-cpu=native"]\nENV CFLAGS=-march=x86-64-v3\n').map(l => l.n), // advisory-guard: quoted, not a build
     [2, 3],
   );
 });
@@ -469,11 +469,11 @@ test('fixture: a target cpu anywhere an eprfs-workspace build reads it is named'
   const base = { projects: [ok], overrides: {}, workspaces: ['elohim/eprfs'], binStoreSource: source };
   assert.deepEqual(targetCpuProblems(base), []);
   assert.match(targetCpuProblems({ ...base, projects: [{ ...ok, run: { cargo: { ...ok.run.cargo, rustflags: '-C target-cpu=x86-64-v2' } } }] })[0], /rustflags sets a target cpu/);
-  assert.match(targetCpuProblems({ ...base, overrides: { '*': { RUSTFLAGS: '-Ctarget-cpu=native' } } })[0], /cargo_env_overrides\["\*"\]\.RUSTFLAGS/);
+  assert.match(targetCpuProblems({ ...base, overrides: { '*': { RUSTFLAGS: '-Ctarget-cpu=native' } } })[0], /cargo_env_overrides\["\*"\]\.RUSTFLAGS/); // advisory-guard: quoted, not a build
   assert.match(targetCpuProblems({ ...base, overrides: { eprfs: { CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: '-C target-feature=+avx2' } } })[0], /CARGO_TARGET_/);
   assert.match(targetCpuProblems({ ...base, projects: [{ ...ok, run: { cargo: { ...ok.run.cargo, env: { RUSTFLAGS: '-C target-cpu=haswell' } } } }] })[0], /run\.cargo\.env\.RUSTFLAGS/);
   assert.match(targetCpuProblems({ ...base, binStoreSource: source.split('\n')[0] })[0], /1 of its 2 builds/);
-  assert.deepEqual(targetCpuProblems({ ...base, projects: [{ ...ok, run: { cargo: { workspace: 'elohim', rustflags: '-C target-cpu=native' } } }] }),
+  assert.deepEqual(targetCpuProblems({ ...base, projects: [{ ...ok, run: { cargo: { workspace: 'elohim', rustflags: '-C target-cpu=native' } } }] }), // advisory-guard: quoted, not a build
     ['no gate project builds a declared workspace'], 'another workspace is not this record\'s business');
 });
 
