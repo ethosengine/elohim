@@ -399,10 +399,20 @@ impl Store {
         // A candidate is only being identified, not yet ingested: it runs from its own
         // directory, told no release address and no feedback root (lifecycle spec section 12),
         // so it cannot find a checkout's `.epr-meta/feedback-policy.json` by cwd ancestry, or
-        // EPR_FEEDBACK_ROOT, and capture feedback under another release's EPR_BIN_RECORD.
+        // EPR_FEEDBACK_ROOT, and capture feedback under another release's EPR_BIN_RECORD. Nor is
+        // it told a feedback emitter, claim or invocation (EPR_FEEDBACK_EMITTER,
+        // EPR_FEEDBACK_CLAIM, EPR_FEEDBACK_INVOCATION): an inherited emitter would make a
+        // capture claim another release's identity.
         spec.cwd = Some(directory.into());
-        spec.env.insert("EPR_BIN_RECORD".into(), None);
-        spec.env.insert("EPR_FEEDBACK_ROOT".into(), None);
+        for name in [
+            "EPR_BIN_RECORD",
+            "EPR_FEEDBACK_ROOT",
+            "EPR_FEEDBACK_EMITTER",
+            "EPR_FEEDBACK_CLAIM",
+            "EPR_FEEDBACK_INVOCATION",
+        ] {
+            spec.env.insert(name.into(), None);
+        }
         let started = std::time::Instant::now();
         let mut retries = 0;
         let out = loop {
