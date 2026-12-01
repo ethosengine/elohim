@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:e1ab449edd083be1 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:1de18e12983e0ccd | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1464,3 +1464,25 @@ Two smaller corrections came the same way. Ingest takes a release's version diff
 tool, and the session had written brit's way as everyone's. And a commit went in with a test red
 and a message that said green, because the command did not stop on the test; nobody had been
 given it, and it was replaced.
+
+### 2026-12-01, the store's own run of a candidate is an emitter
+
+Another device's session cured the time limit of ingest's `--version` run, and reading its
+change twice turned up something that is this sprint's. `brit --version` is not one process: at
+its exit brit starts the recorder and waits on it, like any other brit command, when a feedback
+policy lies above the working directory. The other session measured that; this one found it the
+same hour by reading the pinned brit. So the store's run of a candidate is an emitter. Since the
+launcher began to tell a tool which release it is, that candidate inherits the address of the
+tool running the store, and a brit candidate ingested by a launched epr would write, under
+producer brit, the address of an EPR release. The reader already refuses another tool's address,
+so the record reads as unknown; it is still wrong where it is written. The designer's position is
+that a candidate the store runs is told nothing and given no store, by parity with the spec's rule
+for a candidate named by an override. It is a register entry, a life and node 1a of the FB-2
+plan, not built; the session changing that function was asked to build it in the same roll, and
+the brit lane is ending capture on a version or help display.
+
+The same check measured what FB-1's second missing node had left unmeasured. From the main
+checkout each brit command waits two seconds on a recorder that is then killed, and the recorder
+is working for those two seconds, not waiting. The session had written that node the day before
+and, after a summary of its own context, found it again as if new; the plan was read before
+anything was added to it, and the node was updated and not doubled.
