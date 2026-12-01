@@ -3892,3 +3892,54 @@ With this row's landing the advisory guard records, for each allowance, the gitl
 
 - Wanted: either `publish = false` until a pipeline owns it, or a bump with the next source change and a line in the publish check that names it.
 
+
+## Row 162, delta 2 (2026-12-01, evening): the cured recorder is the device's head and a real brit command still waits two seconds
+
+Measured on shem by the feedback lane after the head `epr` moved to a build that contains the one-pass append (process table and wall times only; no store was read). Brit 0.3.5, main checkout, load 16 to 19 of 24 cores, 23 runs: `brit rev-parse HEAD` 2.03 to 2.08 s, `brit --version` 2.03 to 2.06 s, `brit status --no-write` 2.33 to 2.50 s. In every run brit started one recorder, it was the new head, it was running at every sample, and it was killed at the two-second deadline having used 1.86 to 1.98 s of processor time. Brit printed its gap notice on the first run only.
+
+- Not shown: why. One hypothesis fits the figures: each capture first recovers the transaction the last killed capture left, which carries it past two seconds, so it is killed and leaves the same recovery to the next. On the synthetic store at 87.5 percent of the bound the capture after a kill took 1.76 s under a landing gate's load.
+- Next: the same measurement at low load, twelve commands in a row, which tells a cycle from a store that one pass cannot serve in two seconds.
+- By reading: on a store already in the capacity format `epr feedback migrate --legacy-writers-quiesced` completes a pending recovery and writes no record and removes none; it prints the capacity report. Running it on a person's store is that person's decision. Its name is wrong for this use, which is the missing verb of FB-1's fourth node.
+- Wanted, in the feedback lane's order: brit stops waiting at two seconds and does not kill the recorder, which then needs its own ceiling (the brit lane's); recovery records what it has verified so repeated kills converge (a stored form change); capture leaves the command path for a spool. A longer deadline only moves the line.
+
+## Row 163, delta 2 (2026-12-01)
+
+Second occurrence: Edge #1950 (dev `d1b4c93ad9d9`). The storage branch of "Quality Gate: Doorway" was marked failed and non-blocking; the compiler for the `elohim-storage` lib test was killed with signal 9 at 559.0 s at `elohim/elohim-storage/Dockerfile:576`; the doorway branch passed (read from the console text by ethosengine through the public stage API; the log endpoints timed out from shem). Nothing of the roll is in what failed. Two of the last four rolls have had no CI run of the storage tests. Still unassigned.
+
+## Row 170, delta 2 (2026-12-01)
+
+A correction to what was first read. `epr feedback` is dispatched before the lazy session open, so qualify's recorder calls opened nothing. The path ran through the candidate brit: it inherited `EPR_SESSION_LAZY` (set by qualify, and by the launcher), and another `epr` verb it ran then opened lazily on the device's real home. By reading and by a test, what that wrote was the sessions lock file and the sessions directory's mode, 755 to 700; no session record and no successor. The cure on ethosengine's ordinary ref removes `EPR_SESSION_LAZY` and `ELOHIM_DEVICE_KEY_FILE` from the probe and points `XDG_CONFIG_HOME` into the fixture. Open from the adversarial read: `BERTH_*` is still inherited, so a candidate that runs `berth` would reach berth's real store.
+
+## Row 172 — a fixture's removal raced a detached process and failed an eighteen-minute gate (CURED in the test; cycle time)
+
+2026-12-01, orchestrator-tree on a feedback batch that does not touch the file: `origin_unreadable_for_fetch_lands_on_gits_base_and_says_so` (`genesis/orchestrator/prepush-landing.test.mjs`) failed in its after hook with `ENOTEMPTY` from `rmSync`. The test ends by polling for a call a detached settle process makes; the removal listed the directory before that process's last write. Load was 20 to 22 of 24 cores; the same gate was green an hour earlier.
+
+- Cured with this row's landing: the removal retries (ten times, 100 ms apart).
+- Wanted: the same look at other fixtures that start a detached process and remove its directory in an after hook.
+
+## Row 173 — nothing in `ark`, `epr` or the launcher sets SIGCHLD, and an ignored disposition is carried into every launched tool (OPEN; owner: unassigned)
+
+Found by ethosengine, by reading, after the same assumption was cured in the identity probe. A parent that ignores SIGCHLD has its children reaped by the kernel, and a wait then answers that there is no child.
+
+- Exposed: the ark supervisor's reaper (`reaper.rs:79-93`, `:157-169`, `supervisor.rs:722`) loses the witness, the exit class and the resource usage of a child and fails closed; an ark task fails on the same answer (`task.rs:597-627`; its kill signals live descendants found in `/proc`, so it is safe); `epr device supervise` reports an input error at its ark start check (`supervise.rs:1724-1764`) and at `:1487`, messages only.
+- Not exposed, by the same reading: `reap_orphans`, `queue_bootstrap`, `envelope.rs:372` (latency only).
+- The launcher's exec (`launch.rs:479-514`) passes an ignored disposition to `epr`, brit and `ark`.
+- Wanted: ark and the launcher set the default disposition at start; `recorded_requirement.rs` never kills after a wait it could not observe.
+
+## Row 174 — `just status device` refuses the git hooks on shem's main checkout, and its named cure does not change the answer (OPEN; small; owner: the integrator)
+
+Seen 2026-12-01 after the main checkout was fast-forwarded to dev and `pnpm install` was run there: `REFUSED git hooks: core.hooksPath /projects/elohim/.husky/_ lacks executable h — node .husky/hooks-path.mjs (after pnpm install)`. The husky runner `.husky/_/h` is written without the executable bit by the install (mode 644, before and after), the shims that source it are executable, and `hooks-path.mjs` answers that the setting is already right. The check requires `h` to be executable (`device/arrival.rs`, `GOVERNED_HOOKS` plus `h`). Pushes from worktrees ran their hooks all day, by their `[pre-push]` lines. Whether the refusal predates the move was not read.
+
+- Wanted: one of the two lists changes: the check asks of `h` what Git needs of it (readable, since the shims source it), or the install step marks it executable; and a test on a fresh install.
+
+## Row 175 — a contested device keeps the power to authorize bindings (OPEN; security; owner: unassigned)
+
+Found by reading for the trust design (2026-12-01): `participants.rs` `members()` (`:839-872`) and the standing rule (`:1037-1075`) leave a device whose binding is contested able to authorize another device's binding. No variance is granted on it. Wanted: an owner, a test that a contested device's authorization is refused, and the cure.
+
+## Row 176 — the genesis pipeline has ended unstable on three consecutive rolls and nobody owns it (OPEN; owner: unassigned)
+
+Genesis #1802 and #1804 (and, by ethosengine's reading, #1800 and #1801) ended unstable in the same two stages, Seed REA Commitments and E2E Verification, and each time made the orchestrator's run unstable through its reconcile stage. Not read by the integrator beyond the stage names. The same orchestrator runs print Verify Deployment mismatches for `doorway-prod` and `app-alpha` that nobody has explained. Wanted: an owner, and for each stage whether the red is the environment's or the code's.
+
+## Row 169, delta 2 (2026-12-01)
+
+Selection facts met while landing this row's cure, each a place where a small change selects more or less than its author expects: source under `elohim/eprfs/epr-cli` selects no Edge build (`device-runtime` and `elohim/epr-rea/src` do); a change to a citation fingerprint in the seam map's frontmatter selects the storybook; `genesis/manifests/habits.yaml` selects no gate although `gate-input-audit.test.mjs` reads it; a fixture read from a `cfg(test)` module under `src/` re-keys five gates. The guard added with this row reddened dev for half an hour by reading prose in a generated projection, and was given an allow-list (b400afc7f9f9); wanted, that it does not scan generated projections at all.
