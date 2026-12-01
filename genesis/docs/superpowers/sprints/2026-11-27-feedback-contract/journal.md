@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:c02864101e528fee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:72d927451a08fe16 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1530,7 +1530,7 @@ One correction of the session's own. The entry above and two lines elsewhere wer
 ahead: the session carried a date across a summary of its own context and did not look at the
 clock. They are corrected to the day the device's clock and the commits give.
 
-The node was a day old when its premise was read against history. The integrating session asked
+The node was hours old when its premise was read against history. The integrating session asked
 which past releases had changed a stored form, so that the fixtures' list would be known before
 anyone built an old recorder. A delegated reading of the stored types' history, checked commit by
 commit, answered none: the store's types entered dev in one commit and nothing since has touched
@@ -1539,3 +1539,18 @@ first fixture is today's form and can be written by today's recorder, and the da
 the day before the form first changes. It also showed that the version number has not moved since
 before the store existed, which is the same fact the release-order station met from the other
 side: a recorder is told apart by its address and by nothing else.
+
+The test was written the day the node was. A delegated leg wrote it without a compiler and it
+compiled the first time; the designing session read it, changed where it kept its scratch, and
+broke the store twice on purpose to see both tests go red. Then the gate that pins what other
+gates read went red for a reason nobody had planned: the fixture directory had become an input
+of five gates that build what is deployed, and a file under a crate's tests had selected ten
+pipelines and a fleet roll. The integrating session ruled one way, built the cure for the
+selection, found that the cure moved those same pins, and ruled the other way within hours,
+saying which of its own statements had been wrong. The batch that landed is the smaller one,
+five files, in 195 seconds.
+
+What the test holds is narrower than its name. It does not run an older recorder. It shows that
+the recorder being built reads every form that was ever committed, and that what it writes for
+fixed inputs is byte for byte what a recorder of that form wrote. The journal of an interrupted
+append, which is exactly what a replaced recorder meets at recovery, is not in it yet.
