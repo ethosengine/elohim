@@ -500,6 +500,9 @@ FROM check-deps AS check
 # Only this stage is capped: it holds the library test compile that the cap
 # exists for (Edge 1937 killed it at 429.9 s), while the check-deps warm above
 # passed uncapped and keeps its cache. Release images never descend from here.
+# The cap alone did not stop the kill: Edge 1942 and 1950 ran at CARGO_BUILD_JOBS=1
+# and lost the library test rustc to signal 9 while the doorway check compiled its
+# own tests beside it, so storage-quality-gate.sh also waits for that solve (row 163).
 ARG CARGO_BUILD_JOBS
 RUN case "$CARGO_BUILD_JOBS" in ''|*[!0-9]*|0) echo "check target requires a positive CARGO_BUILD_JOBS build arg" >&2; exit 1;; esac
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
