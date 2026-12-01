@@ -1,7 +1,7 @@
 //! Two-slot, bounded replacement transactions. State activation is the sole commit point.
 //! Every acknowledged generation is immutable. Recovery verifies the active hash before
 //! retiring anything; uncommitted partial replacements are discarded only with a valid journal.
-use super::{decode, invalid, retention, Entry, FabricError, FeedbackStore, LockedLog, Result};
+use super::{invalid, retention, Entry, FabricError, FeedbackStore, LockedLog, Result};
 use crate::{atom_cid, feedback_capacity::Capacity, store::decode_flow_records};
 use chrono::Utc;
 use cid::Cid;
@@ -144,7 +144,20 @@ fn checkpoint(store: &FeedbackStore) -> Result<Checkpoint> {
     state.verify()?;
     Ok(state)
 }
-fn contents(store: &FeedbackStore, state: &Checkpoint) -> Result<String> {
+fn decode(text: &str) -> Result<Vec<Entry>> {
+    #[cfg(test)]
+    GENERATION_DECODES.with(|count| count.set(count.get() + 1));
+    super::decode(text)
+}
+
+// Reuse semantic verification only within the committing process.
+#[derive(Clone, Copy)]
+enum Verification {
+    Full,
+    PreviouslyVerified,
+}
+
+fn generation_bytes(store: &FeedbackStore, state: &Checkpoint) -> Result<Vec<u8>> {
     let bytes = read_bounded(
         &slot(&dir(store), state.active),
         capacity(store)?.parameters.active_bytes,
@@ -152,12 +165,24 @@ fn contents(store: &FeedbackStore, state: &Checkpoint) -> Result<String> {
     if state.bytes != bytes.len() as u64 || state.digest != digest(&bytes)? {
         return invalid("feedback generation integrity mismatch; no reclamation permitted");
     }
+    Ok(bytes)
+}
+fn verified_contents(store: &FeedbackStore, state: &Checkpoint) -> Result<(String, Vec<Entry>)> {
+    let bytes = generation_bytes(store, state)?;
     let text = String::from_utf8(bytes).map_err(|e| FabricError::Decode(e.to_string()))?;
     if !text.is_empty() && !text.ends_with('\n') {
         return invalid("unterminated feedback generation");
     }
-    decode(&text)?;
-    Ok(text)
+    let entries = decode(&text)?;
+    Ok((text, entries))
+}
+fn contents(store: &FeedbackStore, state: &Checkpoint) -> Result<String> {
+    verified_contents(store, state).map(|(text, _)| text)
+}
+fn active_contents(store: &FeedbackStore) -> Result<(Checkpoint, String, Vec<Entry>)> {
+    let state = checkpoint(store)?;
+    let (text, entries) = verified_contents(store, &state)?;
+    Ok((state, text, entries))
 }
 pub(super) fn read(store: &FeedbackStore) -> Result<Vec<Entry>> {
     decode(&contents(store, &checkpoint(store)?)?)
@@ -398,10 +423,10 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
             "feedback capacity format requires explicit migrate --legacy-writers-quiesced",
         );
     }
-    recover(store)?;
-    let state = checkpoint(store)?;
-    let text = contents(store, &state)?;
-    let entries = decode(&text)?;
+    let (state, text, entries) = match recover_active(store)? {
+        Some(active) => active,
+        None => active_contents(store)?,
+    };
     for old in &entries {
         if old.cid == entry.cid {
             return Ok(old.cid);
@@ -430,7 +455,7 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
         commit(store, Some(state), next, text.as_bytes(), None)?;
         return invalid("feedback record retention limit; retained evidence preserved");
     }
-    let mut kept = text.clone();
+    let mut kept = None;
     let mut incoming = BTreeSet::new();
     retention::references(
         &serde_json::to_value(&entry.record).map_err(|e| FabricError::Encode(e.to_string()))?,
@@ -441,15 +466,18 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
     {
         let chosen = selection(store, &text, &incoming, line.len() as u64 + 1)?;
         if !chosen.selected.is_empty() {
-            kept = text
+            let survivors: String = text
                 .split_inclusive('\n')
                 .enumerate()
                 .filter(|(i, _)| !chosen.selected.contains(i))
                 .map(|(_, s)| s)
                 .collect();
-            receipt(store, &mut next, &text, &kept, chosen.selected.len())?;
+            receipt(store, &mut next, &text, &survivors, chosen.selected.len())?;
+            kept = Some(survivors);
         }
     }
+    let reclaimed = kept.is_some();
+    let mut kept = kept.unwrap_or(text);
     // Exactly fitting writes remain admissible even though Bound signals at capacity.
     if kept.len() as u64 + line.len() as u64 + 1 > c.parameters.active_bytes {
         next.rejected_capture = next.rejected_capture.saturating_add(1);
@@ -459,8 +487,21 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
     }
     kept.push_str(&line);
     kept.push('\n');
-    decode(&kept)?;
-    commit(store, Some(state), next, kept.as_bytes(), None)?;
+    // Decoding is a fold over lines in which a line is checked against the entries before
+    // it. Without reclamation the prefix is the text verified above, byte for byte, so
+    // decoding the result is that verification plus the check of the one new line: it is
+    // parsed back from the bytes about to be written, its address and policy are verified,
+    // and its links are checked against the verified entries. Removing records can remove
+    // a link's target, so survivors plus the new line still get the whole check.
+    if reclaimed {
+        decode(&kept)?;
+    } else {
+        let written: Entry =
+            serde_json::from_str(&line).map_err(|e| FabricError::Decode(e.to_string()))?;
+        written.verify()?;
+        super::validate_links(&entries, &written.record)?;
+    }
+    commit_verified(store, Some(state), next, kept.as_bytes())?;
     // Capture has committed. Signal failure is visible at capacity inspection, but must not
     // turn an acknowledged producer result into failure or recursively capture itself.
     if let Err(e) = observe(store) {
@@ -472,9 +513,36 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
 fn commit(
     store: &FeedbackStore,
     old: Option<Checkpoint>,
+    next: Checkpoint,
+    bytes: &[u8],
+    legacy_digest: Option<String>,
+) -> Result<()> {
+    commit_with(store, old, next, bytes, legacy_digest, Verification::Full)
+}
+// For an append whose bytes are a generation this process verified: the active text it
+// read under the store's exclusive coordination, plus one line it parsed back and checked.
+fn commit_verified(
+    store: &FeedbackStore,
+    old: Option<Checkpoint>,
+    next: Checkpoint,
+    bytes: &[u8],
+) -> Result<()> {
+    commit_with(
+        store,
+        old,
+        next,
+        bytes,
+        None,
+        Verification::PreviouslyVerified,
+    )
+}
+fn commit_with(
+    store: &FeedbackStore,
+    old: Option<Checkpoint>,
     mut next: Checkpoint,
     bytes: &[u8],
     legacy_digest: Option<String>,
+    verification: Verification,
 ) -> Result<()> {
     let d = dir(store);
     let c = capacity(store)?;
@@ -518,18 +586,23 @@ fn commit(
     fault("activate")?;
     sync(&d)?;
     fault("directory")?;
-    finish(store, &txn)?;
+    finish(store, &txn, verification)?;
     Ok(())
 }
 
 fn recover(store: &FeedbackStore) -> Result<()> {
+    recover_active(store).map(|_| ())
+}
+// Share the no-journal verification with append. Pending recovery keeps every
+// original check, then append verifies the resulting active generation separately.
+fn recover_active(store: &FeedbackStore) -> Result<Option<(Checkpoint, String, Vec<Entry>)>> {
     let d = dir(store);
     let c = capacity(store)?;
     accounting(store)?;
     let path = d.join("transaction.json");
     if !path.exists() {
-        if d.join("state.json").exists() {
-            contents(store, &checkpoint(store)?)?;
+        let active = if d.join("state.json").exists() {
+            Some(active_contents(store)?)
         } else {
             let legacy = store.root.join(".eprfs/status/feedback.jsonl");
             if legacy.exists() {
@@ -538,7 +611,8 @@ fn recover(store: &FeedbackStore) -> Result<()> {
                         .map_err(|e| FabricError::Decode(e.to_string()))?,
                 )?;
             }
-        }
+            None
+        };
         // This journal was never activated; no generation has been touched yet.
         remove(&d.join("transaction.next"))?;
         if d.exists() {
@@ -551,7 +625,7 @@ fn recover(store: &FeedbackStore) -> Result<()> {
                 }
             }
         }
-        return Ok(());
+        return Ok(active);
     }
     let txn: Transaction = parse(&read_bounded(&path, c.parameters.control_bytes)?)?;
     if txn.version != 2
@@ -574,7 +648,7 @@ fn recover(store: &FeedbackStore) -> Result<()> {
     };
     if current.as_ref().is_some_and(|s| s.cid == txn.next.cid) {
         contents(store, &txn.next)?;
-        finish(store, &txn)?;
+        finish(store, &txn, Verification::Full)?;
     } else {
         match (&current, &txn.old) {
             (Some(a), Some(b)) if a.cid == b.cid => {
@@ -599,14 +673,30 @@ fn recover(store: &FeedbackStore) -> Result<()> {
         remove(&path)?;
         sync(&d)?;
     }
-    Ok(())
+    Ok(None)
 }
-fn finish(store: &FeedbackStore, txn: &Transaction) -> Result<()> {
+fn finish(store: &FeedbackStore, txn: &Transaction, verification: Verification) -> Result<()> {
     let d = dir(store);
-    contents(store, &txn.next)?;
+    match verification {
+        Verification::Full => {
+            contents(store, &txn.next)?;
+        }
+        Verification::PreviouslyVerified => {
+            generation_bytes(store, &txn.next)?;
+        }
+    }
     if let Some(old) = &txn.old {
         if slot(&d, old.active).exists() {
-            contents(store, old)?;
+            match verification {
+                Verification::Full => {
+                    contents(store, old)?;
+                }
+                Verification::PreviouslyVerified => {
+                    // Detect changes since the initial verification even in the obsolete
+                    // slot. Matching bytes need no second semantic check.
+                    generation_bytes(store, old)?;
+                }
+            }
             remove(&slot(&d, old.active))?;
         }
     }
@@ -694,6 +784,8 @@ fn fault(_stage: &str) -> Result<()> {
 #[cfg(test)]
 thread_local! { static FAIL_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
+thread_local! { static GENERATION_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
 fn fault(stage: &str) -> Result<()> {
     if FAIL_AT.with(|f| f.borrow().as_deref() == Some(stage)) {
         return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
@@ -737,6 +829,67 @@ mod tests {
             detail: json!(null),
         })
     }
+    #[test]
+    fn feedback_unreclaimed_append_verifies_the_generation_once() {
+        let (_root, store) = setup();
+        let mut expected = Vec::new();
+        for run in ["first", "second", "third"] {
+            expected.push(store.append(record(run), false).unwrap());
+        }
+        GENERATION_DECODES.with(|count| count.set(0));
+        expected.push(store.append(record("fourth"), false).unwrap());
+        assert_eq!(GENERATION_DECODES.with(|count| count.get()), 1);
+        let actual: Vec<_> = store
+            .read()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.cid)
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn feedback_pending_transactions_keep_full_verification_before_the_next_append() {
+        for (stage, expected_decodes) in [("generation", 2), ("activate", 4)] {
+            let (_root, store) = setup();
+            let protected = store
+                .append_protected(record("protected"), true, true)
+                .unwrap();
+            FAIL_AT.with(|s| *s.borrow_mut() = Some(stage.into()));
+            let result = store.append(record("interrupted"), false);
+            FAIL_AT.with(|s| *s.borrow_mut() = None);
+            assert!(result.is_err(), "fault {stage} reached");
+            GENERATION_DECODES.with(|count| count.set(0));
+            let after = store.append(record("after-restart"), false).unwrap();
+            // Before activation: recovery checks old, then append checks old again (2).
+            // After activation: recovery checks next, finish checks next and old,
+            // then append checks next (4). Commit itself adds no decodes.
+            assert_eq!(
+                GENERATION_DECODES.with(|count| count.get()),
+                expected_decodes,
+                "full recovery verification at {stage}"
+            );
+            let entries = store.read().unwrap();
+            assert_eq!(entries[0].cid, protected);
+            assert_eq!(entries.last().unwrap().cid, after);
+            let expected = if stage == "activate" {
+                vec![
+                    record("protected"),
+                    record("interrupted"),
+                    record("after-restart"),
+                ]
+            } else {
+                vec![record("protected"), record("after-restart")]
+            };
+            let actual: Vec<_> = entries.into_iter().map(|entry| entry.record).collect();
+            assert_eq!(
+                actual, expected,
+                "activation determines survivors at {stage}"
+            );
+            assert!(!dir(&store).join("transaction.json").exists());
+        }
+    }
+
     #[test]
     fn feedback_crash_and_disk_full_at_every_transition_preserve_acknowledged_survivors() {
         for stage in [
