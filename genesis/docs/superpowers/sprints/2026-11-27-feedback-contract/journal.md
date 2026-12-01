@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a2d015958a15119f | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:c02864101e528fee | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1529,3 +1529,13 @@ proposal, with a probe built from synthetic generations and never from a person'
 One correction of the session's own. The entry above and two lines elsewhere were dated a day
 ahead: the session carried a date across a summary of its own context and did not look at the
 clock. They are corrected to the day the device's clock and the commits give.
+
+The node was a day old when its premise was read against history. The integrating session asked
+which past releases had changed a stored form, so that the fixtures' list would be known before
+anyone built an old recorder. A delegated reading of the stored types' history, checked commit by
+commit, answered none: the store's types entered dev in one commit and nothing since has touched
+their form. The fear has no instance yet. That makes the test cheaper and not less needed: the
+first fixture is today's form and can be written by today's recorder, and the day to commit it is
+the day before the form first changes. It also showed that the version number has not moved since
+before the store existed, which is the same fact the release-order station met from the other
+side: a recorder is told apart by its address and by nothing else.
