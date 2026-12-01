@@ -928,6 +928,10 @@ const EPR_REA_UNCOMPILED = Object.freeze(['.epr-meta', 'Cargo.toml', 'README.md'
 // Files outside the crate that name a path under its tests/ as a selection input or in a
 // comment, and read nothing there.
 const EPR_REA_TESTS_MENTIONS = Object.freeze([
+  // The habit register's projection carries each habit's newest ledger line as prose, and a line may
+  // name a test by its path (private-feedback-loop's of 2026-12-01 names epr-rea's tests/feedback_forms.rs).
+  // The projection reads no file it names.
+  'genesis/manifests/habits.yaml',
   'genesis/orchestrator/fleet-roll-guard.test.mjs',
   'genesis/orchestrator/gate-input-audit.test.mjs',
   'genesis/orchestrator/graph-walker.test.mjs',
