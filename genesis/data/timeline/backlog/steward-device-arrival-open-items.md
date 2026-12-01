@@ -3944,3 +3944,21 @@ Genesis #1802 and #1804 (and, by ethosengine's reading, #1800 and #1801) ended u
 ## Row 169, delta 2 (2026-12-01)
 
 Selection facts met while landing this row's cure, each a place where a small change selects more or less than its author expects: source under `elohim/eprfs/epr-cli` selects no Edge build (`device-runtime` and `elohim/epr-rea/src` do); a change to a citation fingerprint in the seam map's frontmatter selects the storybook; `genesis/manifests/habits.yaml` selects no gate although `gate-input-audit.test.mjs` reads it; a fixture read from a `cfg(test)` module under `src/` re-keys five gates. The guard added with this row reddened dev for half an hour by reading prose in a generated projection, and was given an allow-list (b400afc7f9f9); wanted, that it does not scan generated projections at all.
+
+## Row 175, delta (2026-12-01): the gap is proven, and its plain cure locks the human out; held for the steward
+
+Ethosengine, by reading and by tests on a branch (no cure cut). The code is `elohim/epr-rea/src/participants.rs`; the verbs are in `epr-cli` `actor.rs`.
+
+- Contested means a signed Contest row from a roster member whose signer still stands; mutual contests retire both, and a device cannot counter its own contest. Any standing device can contest any other with only a basis line.
+- Open in three places, because `members()` ignores contests: `device_authorize`, `device_bind`, and the roster read itself (a directly written or merged row grants standing). Five tests are red.
+- The lock-out, by a passing characterization test: a stolen device contests the root; the root is retired; the root contesting back makes a cycle and nothing stands. Today the only way back is the contested root authorizing a fresh device, which is the path the cure closes. No human-held key, quorum or root precedence exists in the code, and a new genesis reads as a rival root. A read-side cascade would retire every binding the contested root made.
+- The steward's, put to him and not ruled: what standing route a human keeps when every device is contested (the chain root keeps authorizing while contested; a recovery key or quorum outside the device plane; or lock-out accepted, with recovery by a new lineage re-pinned out of band), and whether a binding made before its authorizer was contested survives it, given that line order is not time.
+- Side finding, untested: `standing_human` does not consult binding standing.
+
+## Row 176, delta (2026-12-01): both stages are red from the repository, in every retained build
+
+Read by a CI investigator through the public stage API (builds #1788, #1795, #1800, #1802, #1804 to #1806; Jenkins retains nothing older, so the last green build is not known).
+
+- Seed REA Commitments: `seed-operator-bindings.ts:321` throws `OPERATOR_STEWARD_STORAGE_MISSING` before any request; nothing in the Jenkinsfile or `genesis/scripts/ci` sets `OPERATOR_STEWARD_STORAGE_URL`. The steward's: supply the URL to the pipeline, or the stage takes the seeder's skipped path until he does.
+- E2E Verification: the failures are `features/dataplane/operator-answers-pain.feature`, whose steps are undefined and whose header says it is born red on purpose and counts in the lane; five scenarios of `features/delivery/workspace-to-fleet-release.feature` are pending. The steward's: whether a story that is red by design goes on marking the lane, since every roll's orchestrator run then ends unstable and a new genesis red would not show.
+- Verify Deployment: `doorway-prod` answers empty because prod has been paused since 2026-05-22; wanted, its entry leaves `VERSION_ENDPOINTS` while prod is paused. `app-alpha` serves commit `469bdb8e`, older than dev: stale, cause not read.
