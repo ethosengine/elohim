@@ -4199,8 +4199,10 @@ fn identity_runs_a_candidate_from_its_own_directory_told_no_release_address_and_
         dir.path().join("candidate.sh"),
         format!(
             "#!/bin/sh\n\
-             printf '%s|%s|%s|%s\\n' \"$(pwd -P)\" \"$0\" \"${{EPR_FEEDBACK_ROOT+feedback-root}}\" \
-             \"${{EPR_BIN_RECORD+bin-record}}\" >> '{runs}'\n\
+             printf '%s|%s|%s|%s|%s|%s|%s\\n' \"$(pwd -P)\" \"$0\" \
+             \"${{EPR_FEEDBACK_ROOT+feedback-root}}\" \"${{EPR_BIN_RECORD+bin-record}}\" \
+             \"${{EPR_FEEDBACK_EMITTER+feedback-emitter}}\" \"${{EPR_FEEDBACK_CLAIM+feedback-claim}}\" \
+             \"${{EPR_FEEDBACK_INVOCATION+feedback-invocation}}\" >> '{runs}'\n\
              d=$(pwd -P)\n\
              while [ -n \"$d\" ]; do\n\
              if [ -f \"$d/.epr-meta/feedback-policy.json\" ] || [ -n \"${{EPR_FEEDBACK_ROOT+x}}\" ]; then\n\
@@ -4231,6 +4233,9 @@ fn identity_runs_a_candidate_from_its_own_directory_told_no_release_address_and_
         .env("IDENTITY_PROBE_RUNNER", dir.path())
         .env("EPR_FEEDBACK_ROOT", &policy)
         .env("EPR_BIN_RECORD", "release:someone-else")
+        .env("EPR_FEEDBACK_EMITTER", "release:someone-else")
+        .env("EPR_FEEDBACK_CLAIM", "someone/else")
+        .env("EPR_FEEDBACK_INVOCATION", "someone-elses-invocation")
         .env("PATH", path)
         .output()
         .unwrap();
@@ -4255,6 +4260,15 @@ fn identity_runs_a_candidate_from_its_own_directory_told_no_release_address_and_
         assert_eq!(
             run[3], "",
             "a candidate is told no release address: {run:?}"
+        );
+        assert_eq!(
+            run[4], "",
+            "a candidate is told no feedback emitter: {run:?}"
+        );
+        assert_eq!(run[5], "", "a candidate is told no feedback claim: {run:?}");
+        assert_eq!(
+            run[6], "",
+            "a candidate is told no feedback invocation: {run:?}"
         );
     }
     // Ingest runs the candidate from its private stage directory, the directory it was
