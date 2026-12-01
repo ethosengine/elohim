@@ -1058,25 +1058,29 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
 
     // The total is counted from fetch entry, not from the accepted manifest (backlog row 168):
     // the dial and the manifest are charged to it. The holder waits `manifest_delay` before its
-    // manifest answer and `chunk_delay` before every chunk answer, one chunk at a time.
-    // From entry: the manifest is accepted after at least 1.5 s, inside the 3 s `total`; the
-    // first chunk cannot arrive before 1.5 s + 2 s = 3.5 s, past the deadline. So the deadline
-    // passes in the chunk phase with the manifest's length known and nothing held: exactly
-    // `fetched` 0 of `byte_len`. A slow machine only makes the chunk later.
-    // From the manifest instead: the deadline would fall at 1.5 s + 3 s = 4.5 s, and the first
-    // chunk, held at 3.5 s, would be counted, so `fetched` would be one chunk, not 0.
-    let manifest_delay = Duration::from_millis(1500);
-    let chunk_delay = Duration::from_secs(2);
+    // manifest answer and `chunk_delay` before every chunk answer, one chunk at a time, under
+    // `entry_total`.
+    // From entry: the manifest is answered after at least 1 s, and the dial and the manifest
+    // have until 3.5 s to be accepted, 2.5 s of slack for a loaded machine; the first chunk
+    // cannot arrive before 1 s + 3 s = 4 s, past the deadline. So the deadline passes in the
+    // chunk phase with the manifest's length known and nothing held: exactly `fetched` 0 of
+    // `byte_len`. A slow machine only makes the chunk later.
+    // From the manifest instead: accepted at t, the deadline would fall at t + 3.5 s and the
+    // first chunk arrive at t + 3 s, so it would be counted and `fetched` would be one chunk,
+    // not 0.
+    let manifest_delay = Duration::from_secs(1);
+    let chunk_delay = Duration::from_secs(3);
+    let entry_total = Duration::from_millis(3500);
     assert!(
-        manifest_delay < total,
+        manifest_delay < entry_total,
         "the manifest is accepted before the deadline"
     );
     assert!(
-        manifest_delay + chunk_delay > total,
+        manifest_delay + chunk_delay > entry_total,
         "from entry, no chunk can arrive before the deadline"
     );
     assert!(
-        chunk_delay < total,
+        chunk_delay < entry_total,
         "from the manifest, a chunk would arrive before the deadline"
     );
     let late = scripted(
@@ -1099,7 +1103,7 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
             &[late.holder(&t.a.did, &held.manifest_cid)],
             &FetchBudget {
                 stall: Duration::from_secs(5),
-                total,
+                total: entry_total,
                 in_flight_per_holder: 1,
                 ..FetchBudget::default()
             },
