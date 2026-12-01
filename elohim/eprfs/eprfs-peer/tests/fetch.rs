@@ -284,6 +284,8 @@ struct Faults {
     manifest_warming: usize,
     /// Every manifest ask answers established absence.
     manifest_no_record: bool,
+    /// Every manifest answer waits this long first (the ask is timed on arrival).
+    delay_manifest: Option<Duration>,
     /// Every chunk answer waits this long first.
     delay_chunks: Option<Duration>,
     /// The first this many payload-chunk asks to this holder are answered at once, and
@@ -350,6 +352,9 @@ impl Scripted {
                     .lock()
                     .expect("manifest attempt times")
                     .push(Instant::now());
+                if let Some(delay) = self.faults.delay_manifest {
+                    tokio::time::sleep(delay).await;
+                }
                 let answered = self.manifest_answered.fetch_add(1, Ordering::SeqCst);
                 let reason = if answered < self.faults.manifest_warming {
                     Some(ReachReason::IndexWarming)
@@ -1049,6 +1054,67 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
         }
         other => panic!("expected DeadlineExceeded, got {other:?}"),
     }
+    assert!(!is_held(store.as_ref(), &held.manifest_cid).await);
+
+    // The total is counted from fetch entry, not from the accepted manifest (backlog row 168):
+    // the dial and the manifest are charged to it. The holder waits `manifest_delay` before its
+    // manifest answer and `chunk_delay` before every chunk answer, one chunk at a time.
+    // From entry: the manifest is accepted after at least 1.5 s, inside the 3 s `total`; the
+    // first chunk cannot arrive before 1.5 s + 2 s = 3.5 s, past the deadline. So the deadline
+    // passes in the chunk phase with the manifest's length known and nothing held: exactly
+    // `fetched` 0 of `byte_len`. A slow machine only makes the chunk later.
+    // From the manifest instead: the deadline would fall at 1.5 s + 3 s = 4.5 s, and the first
+    // chunk, held at 3.5 s, would be counted, so `fetched` would be one chunk, not 0.
+    let manifest_delay = Duration::from_millis(1500);
+    let chunk_delay = Duration::from_secs(2);
+    assert!(
+        manifest_delay < total,
+        "the manifest is accepted before the deadline"
+    );
+    assert!(
+        manifest_delay + chunk_delay > total,
+        "from entry, no chunk can arrive before the deadline"
+    );
+    assert!(
+        chunk_delay < total,
+        "from the manifest, a chunk would arrive before the deadline"
+    );
+    let late = scripted(
+        &held,
+        Faults {
+            delay_manifest: Some(manifest_delay),
+            delay_chunks: Some(chunk_delay),
+            ..Faults::default()
+        },
+    )
+    .await;
+    let (_edir, store) = payload();
+    let gap = within(
+        "the deadline counted from entry",
+        fetch_artifact(
+            &endpoint,
+            store.as_ref(),
+            &key,
+            &output,
+            &[late.holder(&t.a.did, &held.manifest_cid)],
+            &FetchBudget {
+                stall: Duration::from_secs(5),
+                total,
+                in_flight_per_holder: 1,
+                ..FetchBudget::default()
+            },
+        ),
+    )
+    .await
+    .expect_err("the deadline passes");
+    match gap {
+        FetchGap::DeadlineExceeded { fetched, total } => {
+            assert_eq!(total, held.manifest.byte_len, "the manifest was accepted");
+            assert_eq!(fetched, 0, "the manifest's wait was charged to the total");
+        }
+        other => panic!("expected DeadlineExceeded, got {other:?}"),
+    }
+    assert_eq!(late.tier.manifest_asks(), 1);
     assert!(!is_held(store.as_ref(), &held.manifest_cid).await);
 }
 
