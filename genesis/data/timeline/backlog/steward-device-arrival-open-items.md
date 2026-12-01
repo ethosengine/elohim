@@ -3834,3 +3834,10 @@ The pin is brit 0.3.17 with this row's landing (`a861c4ed1f5b`). It changes no b
 
 Edge #1944 (dev `d9cd252af976`) finished green with no unstable mark, so the storage test step was not killed in that build. One build; the row stays open.
 
+## Row 167, delta (2026-12-01)
+
+Read from the history of the stored types: no release has yet changed a stored form. Every stored type of the feedback store entered dev in one commit, `4487b67b2f80` of 2026-11-11, with the migration beside it; the only later commits to those paths are the six of row 162's cure, and none touches a struct, an enum, a serde attribute or a field. So the refusal this row names has no known instance: it is a risk of the next change of form, and a session whose `epr` is older than that commit has no feedback verb at all. The workspace version has not moved since before the store was on dev, so a version number does not tell one recorder's form from another's.
+
+- The test is cheapest now, while one form exists: today's form written by today's recorder into a scratch store as the first fixture; one test that decodes and appends to every committed fixture; one that pins the form the recorder being built writes against the newest fixture, so a change of form turns it red and the cure is a new fixture beside the old one. FB-1's third missing node carries it. Not built.
+- Not read: the spool's notes, which are brit's form, and `signal.json`, whose types accept unknown fields.
+
