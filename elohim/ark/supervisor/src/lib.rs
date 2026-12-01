@@ -20,7 +20,8 @@ pub use driver::{Driver, DriverError, Fingerprint, Started};
 pub use native::{sha256_file, NativeDriver};
 pub use pipes::{spawn_line_reader, StreamTap};
 pub use reaper::{
-    become_subreaper, proc_status_sample, reap_with_rusage, wait_nowait, ReapError, WaitEvent,
+    become_subreaper, default_sigchld, proc_status_sample, reap_with_rusage, wait_nowait,
+    ReapError, WaitEvent,
 };
 pub use spool::{Spool, SpoolError, WitnessSummary};
 pub use supervisor::{RunOutcome, Supervisor, SupervisorError, SystemClock};

@@ -296,3 +296,90 @@ fn running_identity_reads_the_executed_inode_after_path_replacement() {
     assert_eq!(observed.as_deref(), Some(original.as_str()));
     assert_eq!(NativeDriver.running_artifact_sha256(started.pid), None);
 }
+
+/// Runs one named test of this binary again in a fresh process whose SIGCHLD is ignored before
+/// the test code runs, as an ignoring parent leaves it across exec. The re-run asserts; this
+/// side only reports whether it passed.
+fn rerun_under_ignored_sigchld(test: &str, marker: &str) {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env(marker, "1");
+    // SAFETY: between fork and exec the closure only calls `sigaction`, which is
+    // async-signal-safe, and touches no lock or allocation.
+    unsafe {
+        command.pre_exec(|| {
+            use nix::sys::signal::{signal, SigHandler, Signal};
+            signal(Signal::SIGCHLD, SigHandler::SigIgn)
+                .map(drop)
+                .map_err(std::io::Error::from)
+        });
+    }
+    let output = command.output().unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && printed.contains("1 passed"),
+        "{printed}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The SIGCHLD bit of `/proc/self/status` `SigIgn`: whether this process ignores SIGCHLD.
+fn sigchld_ignored() -> bool {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let mask = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
+        .unwrap();
+    mask & (1 << (nix::libc::SIGCHLD - 1)) != 0
+}
+
+const UNDER_IGNORED_SIGCHLD: &str = "ARK_TEST_UNDER_IGNORED_SIGCHLD";
+
+/// Started by a parent that ignores SIGCHLD, the reaper still learns the death without
+/// consuming it, then reaps it with its exit class and rusage, once `default_sigchld` (what
+/// `ark` calls first) has run. Without it the kernel reaps the child at death and both waits
+/// answer `ECHILD`.
+#[test]
+fn the_reaper_keeps_the_exit_under_a_parent_that_ignores_sigchld() {
+    if std::env::var_os(UNDER_IGNORED_SIGCHLD).is_none() {
+        rerun_under_ignored_sigchld(
+            "the_reaper_keeps_the_exit_under_a_parent_that_ignores_sigchld",
+            UNDER_IGNORED_SIGCHLD,
+        );
+        return;
+    }
+    assert!(
+        sigchld_ignored(),
+        "the re-run must start with SIGCHLD ignored"
+    );
+    ark_supervisor::reaper::default_sigchld().unwrap();
+    assert!(!sigchld_ignored());
+
+    let mut child = std::process::Command::new(shell())
+        .args(["-c", "exit 7"])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match wait_nowait(pid).expect("the death is observable") {
+            WaitEvent::Exited { class, .. } => {
+                assert_eq!(class, ExitClass::Exited { code: 7 });
+                break;
+            }
+            WaitEvent::StillRunning => {
+                assert!(std::time::Instant::now() < deadline, "child never died");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+    let (class, sample) = reap_with_rusage(pid).expect("the zombie is still ours to reap");
+    assert_eq!(class, ExitClass::Exited { code: 7 });
+    assert!(sample.max_rss_bytes.is_some() && sample.user_us.is_some());
+    // The reaper consumed the death, so std's own wait finds no such child.
+    assert!(child.try_wait().is_err());
+}

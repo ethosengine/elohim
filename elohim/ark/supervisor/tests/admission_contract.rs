@@ -730,3 +730,50 @@ fn sleeping_reader_is_killed_and_reaped_at_the_deadline() {
         "reader was not reaped"
     );
 }
+
+/// A reader reaped behind the resolver's back (here by an ignored SIGCHLD, which the re-run
+/// inherits as from an ignoring parent) is refused as unobserved. The no-signal half of the
+/// contract is held by the scripted seam in `recorded_requirement.rs`: a kill sent after
+/// `ECHILD` goes to a pid nothing in a test can stand behind.
+#[test]
+fn a_reader_reaped_behind_the_resolver_is_refused_as_unobserved() {
+    use ark_supervisor::admission::ResolveGap;
+    use serde_json::json;
+    const MARKER: &str = "ARK_TEST_READER_UNDER_IGNORED_SIGCHLD";
+    if std::env::var_os(MARKER).is_none() {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "a_reader_reaped_behind_the_resolver_is_refused_as_unobserved",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(MARKER, "1");
+        // SAFETY: between fork and exec the closure only calls `sigaction`, which is
+        // async-signal-safe, and touches no lock or allocation.
+        unsafe {
+            command.pre_exec(|| {
+                use nix::sys::signal::{signal, SigHandler, Signal};
+                signal(Signal::SIGCHLD, SigHandler::SigIgn)
+                    .map(drop)
+                    .map_err(std::io::Error::from)
+            });
+        }
+        let output = command.output().unwrap();
+        let printed = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && printed.contains("1 passed"),
+            "{printed}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let gap =
+        support::stub_bytes(compute_cid(b"output"), None, json!(null), 0, "", "").unwrap_err();
+    assert!(
+        matches!(&gap, ResolveGap::ReaderGap(message) if message.contains("unobserved")),
+        "{gap:?}"
+    );
+}
