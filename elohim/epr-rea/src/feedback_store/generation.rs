@@ -891,6 +891,85 @@ mod tests {
     }
 
     #[test]
+    fn feedback_capacity_append_refuses_a_link_to_an_unretained_occurrence_and_stays_readable() {
+        let (_root, store) = setup();
+        let kept = store.append(record("kept"), false).unwrap();
+        let absent = Entry::captured(store.policy.clone(), record("absent"), true, false)
+            .unwrap()
+            .cid;
+        let refusal = store
+            .append(
+                Feedback::CommitmentLink {
+                    occurrence: absent,
+                    commitment: kept,
+                },
+                true,
+            )
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("occurrence reference is not retained"),
+            "{refusal}"
+        );
+        let held: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert_eq!(held, vec![kept]);
+    }
+
+    #[test]
+    fn feedback_append_checks_the_line_it_is_about_to_write_and_not_only_the_entry_it_was_given() {
+        // `append` is handed an entry and its serialized line. Both come from one constructor
+        // today, so through the store's own calls they cannot disagree. Each case below hands
+        // it a line that is not the entry's, as a fault in serialization would, and each is
+        // refused by one of the two checks made on the line parsed back: without the check the
+        // line would be committed and every later decode of the generation would fail.
+        let (_root, store) = setup();
+        let kept = store.append(record("kept"), false).unwrap();
+        let honest = Entry::captured(store.policy.clone(), record("honest"), true, false).unwrap();
+
+        // A line whose address is not the address of its content: `written.verify()`.
+        let mut forged =
+            Entry::captured(store.policy.clone(), record("forged"), true, false).unwrap();
+        forged.cid = honest.cid;
+        let line = serde_json::to_string(&forged).unwrap();
+        {
+            let _guard = store.coordinate(true).unwrap();
+            let refusal = append(&store, honest.clone(), line).unwrap_err();
+            assert!(
+                matches!(refusal, FabricError::Integrity { .. }),
+                "{refusal}"
+            );
+        }
+
+        // A line that verifies and links to a record the store does not hold:
+        // `validate_links(&entries, &written.record)`.
+        let link = Entry::captured(
+            store.policy.clone(),
+            Feedback::CommitmentLink {
+                occurrence: honest.cid,
+                commitment: kept,
+            },
+            false,
+            false,
+        )
+        .unwrap();
+        let line = serde_json::to_string(&link).unwrap();
+        {
+            let _guard = store.coordinate(true).unwrap();
+            let refusal = append(&store, honest, line).unwrap_err();
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("occurrence reference is not retained"),
+                "{refusal}"
+            );
+        }
+
+        let held: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert_eq!(held, vec![kept]);
+    }
+
+    #[test]
     fn feedback_crash_and_disk_full_at_every_transition_preserve_acknowledged_survivors() {
         for stage in [
             "journal",
