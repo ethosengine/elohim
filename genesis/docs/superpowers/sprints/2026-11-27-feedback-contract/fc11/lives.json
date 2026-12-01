@@ -4986,9 +4986,9 @@
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
    "quote": "return invalid(\"feedback record retention limit; retained evidence preserved\");"
   },
-  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),": {
+  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit_verified(store, Some(state),": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        commit(store, Some(state), next, text.as_bytes(), None)?;"
+   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        commit_verified(store, Some(state), next, text.as_bytes())?;"
   },
   "object#32": {
    "version": 2,
@@ -5008,9 +5008,9 @@
     }
    }
   },
-  "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)": {
+  "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-   "quote": "decode(&contents(store, &checkpoint(store)?)?)"
+   "quote": "verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"
   },
   "object#34": {
    "version": 2,
@@ -5194,9 +5194,9 @@
    "message": null,
    "detail": null
   },
-  "cite:generation.rs:let chosen = selection(store, &text,": {
+  "cite:generation.rs:let chosen = selection_with_entries(store, &text,": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-   "quote": "let chosen = selection(store, &text, &incoming, line.len() as u64 + 1)?;"
+   "quote": "let chosen =\n            selection_with_entries(store, &text, &entries, &incoming, line.len() as u64 + 1)?;"
   },
   "entry:occ:passed/alice/incoming": {
    "policy": "capacity-fixture@1",
@@ -5378,9 +5378,9 @@
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
    "quote": "return invalid(\"feedback store retention limit; protected evidence preserved\");"
   },
-  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2": {
+  "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed": {
    "path": "elohim/epr-rea/src/feedback_store/generation.rs",
-   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        commit(store, Some(state), next, kept.as_bytes(), None)?;\n        observe(store)?;"
+   "quote": "next.rejected_capture = next.rejected_capture.saturating_add(1);\n        if reclaimed {\n            commit(store, Some(state), next, kept.as_bytes(), None)?;\n        } else {\n            commit_verified(store, Some(state), next, kept.as_bytes())?;\n        }\n        observe(store)?;"
   },
   "object#47": {
    "policyCid": "capacity-policy",
@@ -16984,7 +16984,7 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback record retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit_verified(store, Some(state),"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
      ],
      "error": "feedback record retention limit; retained evidence preserved",
@@ -17003,7 +17003,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17028,7 +17028,7 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback record retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit_verified(store, Some(state),"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
      ],
      "error": "feedback record retention limit; retained evidence preserved",
@@ -17047,7 +17047,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17166,7 +17166,7 @@
      "cite": [
       {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "holds": {
@@ -17196,7 +17196,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17322,9 +17322,9 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -17354,7 +17354,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17379,9 +17379,9 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -17400,7 +17400,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17489,7 +17489,7 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -17508,7 +17508,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17568,7 +17568,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17720,7 +17720,7 @@
      "cite": [
       {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "holds": {
@@ -17758,7 +17758,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17839,7 +17839,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -17950,7 +17950,7 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -17969,7 +17969,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18037,7 +18037,7 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
       {
        "path": "elohim/eprfs/epr-cli/src/feedback/spool.rs",
@@ -18062,7 +18062,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18205,9 +18205,9 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -18237,7 +18237,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18262,9 +18262,9 @@
      "by": "code",
      "cite": [
       {"$": "cite:generation.rs:return invalid(\"feedback store retention limit;"},
-      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); commit(store, Some(state),#2"},
+      {"$": "cite:generation.rs:next.rejected_capture = next.rejected_capture.saturating_add(1); if reclaimed"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "error": "feedback store retention limit; protected evidence preserved",
@@ -18283,7 +18283,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18309,7 +18309,7 @@
      "cite": [
       {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"}
      ],
      "holds": {
@@ -18344,7 +18344,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18463,7 +18463,7 @@
      "cite": [
       {"$": "cite:generation.rs:kept.push_str(&line); kept.push('\\n');"},
       {"$": "cite:generation.rs:next.active = old.as_ref().map_or(0, |s| 1"},
-      {"$": "cite:generation.rs:let chosen = selection(store, &text,"},
+      {"$": "cite:generation.rs:let chosen = selection_with_entries(store, &text,"},
       {"$": "cite:retention.rs:<= capacity.target().saturating_sub(reserved_bytes)"},
       {"$": "cite:generation.rs:if c.bound()?.approached_by(text.len() as f64)"},
       {"$": "cite:feedback_capacity.rs:f64::from(self.parameters.trigger_percent),"},
@@ -18498,7 +18498,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true
@@ -18763,7 +18763,7 @@
      },
      "by": "code",
      "cite": [
-      {"$": "cite:generation.rs:decode(&contents(store, &checkpoint(store)?)?)"}
+      {"$": "cite:generation.rs:verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)"}
      ],
      "holds": {
       "@unchanged": true

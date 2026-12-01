@@ -185,7 +185,7 @@ fn active_contents(store: &FeedbackStore) -> Result<(Checkpoint, String, Vec<Ent
     Ok((state, text, entries))
 }
 pub(super) fn read(store: &FeedbackStore) -> Result<Vec<Entry>> {
-    decode(&contents(store, &checkpoint(store)?)?)
+    verified_contents(store, &checkpoint(store)?).map(|(_, entries)| entries)
 }
 
 fn accounting(store: &FeedbackStore) -> Result<(u64, u64)> {
@@ -276,8 +276,17 @@ fn selection(
     incoming: &BTreeSet<Cid>,
     reserved_bytes: u64,
 ) -> Result<retention::Selection> {
+    selection_with_entries(store, text, &decode(text)?, incoming, reserved_bytes)
+}
+fn selection_with_entries(
+    store: &FeedbackStore,
+    text: &str,
+    entries: &[Entry],
+    incoming: &BTreeSet<Cid>,
+    reserved_bytes: u64,
+) -> Result<retention::Selection> {
     retention::select(
-        &decode(text)?,
+        entries,
         &text.split_inclusive('\n').collect::<Vec<_>>(),
         capacity(store)?,
         &flow_refs(store)?,
@@ -452,7 +461,7 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
     let mut next = state.clone();
     if line.len() as u64 + 1 > c.parameters.record_bytes {
         next.rejected_capture = next.rejected_capture.saturating_add(1);
-        commit(store, Some(state), next, text.as_bytes(), None)?;
+        commit_verified(store, Some(state), next, text.as_bytes())?;
         return invalid("feedback record retention limit; retained evidence preserved");
     }
     let mut kept = None;
@@ -464,7 +473,8 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
     if c.bound()?.approached_by(text.len() as f64)
         || text.len() as u64 + line.len() as u64 + 1 > c.parameters.active_bytes
     {
-        let chosen = selection(store, &text, &incoming, line.len() as u64 + 1)?;
+        let chosen =
+            selection_with_entries(store, &text, &entries, &incoming, line.len() as u64 + 1)?;
         if !chosen.selected.is_empty() {
             let survivors: String = text
                 .split_inclusive('\n')
@@ -481,7 +491,11 @@ pub(super) fn append(store: &FeedbackStore, entry: Entry, line: String) -> Resul
     // Exactly fitting writes remain admissible even though Bound signals at capacity.
     if kept.len() as u64 + line.len() as u64 + 1 > c.parameters.active_bytes {
         next.rejected_capture = next.rejected_capture.saturating_add(1);
-        commit(store, Some(state), next, kept.as_bytes(), None)?;
+        if reclaimed {
+            commit(store, Some(state), next, kept.as_bytes(), None)?;
+        } else {
+            commit_verified(store, Some(state), next, kept.as_bytes())?;
+        }
         observe(store)?;
         return invalid("feedback store retention limit; protected evidence preserved");
     }
@@ -519,8 +533,8 @@ fn commit(
 ) -> Result<()> {
     commit_with(store, old, next, bytes, legacy_digest, Verification::Full)
 }
-// For an append whose bytes are a generation this process verified: the active text it
-// read under the store's exclusive coordination, plus one line it parsed back and checked.
+// For an append whose bytes are a generation this process verified: unchanged active text,
+// that text plus one checked line, or survivors plus a new line decoded together in full.
 fn commit_verified(
     store: &FeedbackStore,
     old: Option<Checkpoint>,
@@ -846,6 +860,145 @@ mod tests {
             .map(|entry| entry.cid)
             .collect();
         assert_eq!(actual, expected);
+    }
+
+    // Fixed serialized lengths keep the capacity arms independent of policy/record overhead.
+    fn sized_record(store: &FeedbackStore, run: &str, bytes: usize, deliberate: bool) -> Feedback {
+        let mut value = record(run);
+        let mut padding = 0;
+        // As in the capacity exact-fit test, changing a CID can change its JSON length.
+        for attempt in 0..1000 {
+            if let Feedback::Occurrence(o) = &mut value {
+                o.source.run = format!("{run}-{attempt:04}");
+                o.detail = json!("x".repeat(padding));
+            }
+            let entry =
+                Entry::captured(store.policy.clone(), value.clone(), !deliberate, false).unwrap();
+            let actual = serde_json::to_vec(&entry).unwrap().len() + 1;
+            if actual == bytes {
+                return value;
+            }
+            assert!(
+                padding + bytes >= actual,
+                "fixture overhead exceeds byte budget"
+            );
+            padding = padding + bytes - actual;
+        }
+        panic!("serialized fixture did not reach {bytes} bytes");
+    }
+
+    #[test]
+    fn feedback_read_verifies_the_generation_once() {
+        let (_root, store) = setup();
+        let id = store.append(record("read"), false).unwrap();
+        GENERATION_DECODES.with(|count| count.set(0));
+        let entries = store.read().unwrap();
+        assert_eq!(GENERATION_DECODES.with(|count| count.get()), 1);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].cid, id);
+    }
+
+    #[test]
+    fn feedback_append_at_trigger_without_reclaim_verifies_the_generation_once() {
+        let (_root, store) = setup();
+        let mut expected = Vec::new();
+        for i in 0..5 {
+            expected.push(
+                store
+                    .append(sized_record(&store, &format!("held-{i}"), 9000, true), true)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(checkpoint(&store).unwrap().bytes, 45000);
+        let incoming = sized_record(&store, "at-trigger", 2000, true);
+        GENERATION_DECODES.with(|count| count.set(0));
+        expected.push(store.append(incoming, true).unwrap());
+        assert_eq!(GENERATION_DECODES.with(|count| count.get()), 1);
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.bytes, 47000);
+        assert!(state.receipts.is_empty());
+        let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn feedback_retention_refusal_with_nothing_reclaimed_verifies_once() {
+        let (_root, store) = setup();
+        for i in 0..5 {
+            store
+                .append(sized_record(&store, &format!("held-{i}"), 9000, true), true)
+                .unwrap();
+        }
+        let before = store.read().unwrap();
+        let rejected = checkpoint(&store).unwrap().rejected_capture;
+        let incoming = sized_record(&store, "refused", 9000, true);
+        GENERATION_DECODES.with(|count| count.set(0));
+        let error = store.append(incoming, true).unwrap_err();
+        assert!(error.to_string().contains("feedback store retention limit"));
+        assert_eq!(
+            GENERATION_DECODES.with(|count| count.get()),
+            1,
+            "refused with nothing reclaimed"
+        );
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.rejected_capture, rejected + 1);
+        assert_eq!(state.bytes, 45000);
+        assert!(state.receipts.is_empty());
+        assert_eq!(store.read().unwrap(), before);
+    }
+
+    #[test]
+    fn feedback_retention_refusal_after_reclaim_keeps_full_verification() {
+        let (_root, store) = setup();
+        let eligible = store
+            .append(sized_record(&store, "eligible", 2000, false), false)
+            .unwrap();
+        let mut survivors = Vec::new();
+        for i in 0..5 {
+            survivors.push(
+                store
+                    .append(sized_record(&store, &format!("held-{i}"), 9000, true), true)
+                    .unwrap(),
+            );
+        }
+        let before = checkpoint(&store).unwrap();
+        assert_eq!(before.bytes, 47000);
+        assert!(before.receipts.is_empty());
+        let incoming = sized_record(&store, "refused", 9000, true);
+        GENERATION_DECODES.with(|count| count.set(0));
+        let error = store.append(incoming, true).unwrap_err();
+        assert!(error.to_string().contains("feedback store retention limit"));
+        // Initial active decode, then commit's full read-back of survivors and old (3).
+        assert_eq!(
+            GENERATION_DECODES.with(|count| count.get()),
+            3,
+            "refused after reclaim did not make room"
+        );
+        let state = checkpoint(&store).unwrap();
+        assert_eq!(state.rejected_capture, before.rejected_capture + 1);
+        assert_eq!(state.bytes, 45000);
+        assert_eq!(state.receipts.len(), 1);
+        assert_eq!(state.receipts[0]["removedRecords"], json!(1));
+        let actual: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+        assert!(!actual.contains(&eligible));
+        assert_eq!(actual, survivors);
+    }
+
+    #[test]
+    fn feedback_oversized_record_refusal_reuses_verified_text() {
+        let (_root, store) = setup();
+        store.append(record("held"), false).unwrap();
+        let before = store.read().unwrap();
+        let rejected = checkpoint(&store).unwrap().rejected_capture;
+        let incoming = sized_record(&store, "oversized", 10001, false);
+        GENERATION_DECODES.with(|count| count.set(0));
+        let error = store.append(incoming, false).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("feedback record retention limit"));
+        assert_eq!(GENERATION_DECODES.with(|count| count.get()), 1);
+        assert_eq!(checkpoint(&store).unwrap().rejected_capture, rejected + 1);
+        assert_eq!(store.read().unwrap(), before);
     }
 
     #[test]
