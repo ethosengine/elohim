@@ -341,6 +341,74 @@ fn qualification_writes_nothing_in_the_device_session_store() {
 }
 
 #[test]
+fn a_success_captured_under_another_operation_or_claim_fails_the_pair() {
+    let contracted_success =
+        "code=0; operation=status; outcome=passed; claim=brit/command:status;;";
+    for (name, success) in [
+        // The claim names `log`: the right outcome, under the wrong operation.
+        (
+            "claim-log",
+            "code=0; operation=log; outcome=passed; claim=brit/command:log;;",
+        ),
+        // An operation capture of `log`.
+        (
+            "operation-log",
+            "code=0; operation=log; outcome=passed; claim=;;",
+        ),
+        // The right operation, but not the claim the pinned success probe captures.
+        (
+            "operation-status",
+            "code=0; operation=status; outcome=passed; claim=;;",
+        ),
+        (
+            "claim-other",
+            "code=0; operation=status; outcome=passed; claim=brit/command:other;;",
+        ),
+    ] {
+        let root = fixture();
+        let script = contracted(":", "echo 'feedback capture gap' >&2", ":");
+        assert!(script.contains(contracted_success));
+        let brit = write_brit(
+            root.path(),
+            &format!("fixture-brit-{name}"),
+            &script.replace(contracted_success, success),
+        );
+        let (output, witness) = run(root.path(), &["--brit", brit.to_str().expect("path")]);
+        assert!(!output.status.success(), "{name}: {witness}");
+        assert_eq!(witness["outcome"], "failed", "{name}");
+        assert_eq!(
+            witness["summary"], "Retained command outcome does not match.",
+            "{name}"
+        );
+        assert_eq!(witness["observed"]["pairQualified"], false, "{name}");
+    }
+}
+
+#[test]
+fn another_runs_capture_of_the_same_operation_and_outcome_is_not_counted() {
+    let root = fixture();
+    // The success is retained under another run's invocation, with this probe's operation,
+    // outcome and claim: two rows, the right words, and only the run attribution is wrong.
+    let brit = write_brit(
+        root.path(),
+        "fixture-brit-foreign",
+        &contracted(
+            r#"[ "$operation" = status ] && export EPR_FEEDBACK_INVOCATION="success-foreign$$""#,
+            "echo 'feedback capture gap' >&2",
+            ":",
+        ),
+    );
+    let (output, witness) = run(root.path(), &["--brit", brit.to_str().expect("path")]);
+    assert!(!output.status.success(), "{witness}");
+    assert_eq!(witness["outcome"], "failed");
+    assert_eq!(
+        witness["summary"],
+        "Retained invocation correlation does not match."
+    );
+    assert_eq!(witness["observed"]["pairQualified"], false);
+}
+
+#[test]
 fn unavailable_prerequisites_are_unmeasured_and_never_green() {
     let empty = tempfile::tempdir().expect("fixture");
     let (output, witness) = run(empty.path(), &["--recorder-only"]);

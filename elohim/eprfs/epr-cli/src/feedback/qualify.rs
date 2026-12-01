@@ -161,7 +161,7 @@ fn qualify(options: &BTreeMap<String, String>, recorder_only: bool) -> Checked<V
         }
     }
     let list = probe.feedback(&["list"])?;
-    let (occurrences, refusal) = check_outcomes(&list, &probe)?;
+    let (occurrences, refusal) = check_outcomes(&list, &probe, brit.is_some())?;
     if probe.feedback(&["list"])? != list {
         return Err(failed("Reopening changed retained experiences."));
     }
@@ -314,13 +314,19 @@ impl Probe<'_> {
     /// operation capture), or the reporting unit a claim capture derives from it and the
     /// inherited session, exactly as Brit and the recorder compute it.
     fn runs(&self, id: &str) -> [String; 2] {
+        self.runs_with(id, &|name| std::env::var(name).ok())
+    }
+    /// `runs` over a given environment. The invocation is always set, so the claimed key is
+    /// `invocation-…` whatever the clock: never the `day-…` key of a capture with neither a
+    /// session nor an invocation, which would change at midnight and match another run's.
+    fn runs_with(&self, id: &str, env: &dyn Fn(&str) -> Option<String>) -> [String; 2] {
         let invocation = self.invocation(id);
         let claimed = super::claim::session_key(
             &|name| {
                 if name == super::claim::INVOCATION_VAR {
                     Some(invocation.clone())
                 } else {
-                    std::env::var(name).ok()
+                    env(name)
                 }
             },
             0,
@@ -426,13 +432,30 @@ impl Probe<'_> {
     }
 }
 
-fn check_outcomes(list: &Value, probe: &Probe) -> Checked<(Vec<String>, String)> {
+/// The operation a retained occurrence names: the `brit/command:<operation>` claim of a claim
+/// capture, or the `brit:<operation>` subject of an operation capture. A claim capture stores no
+/// operation field of its own; its claim is where the operation is kept.
+fn operation(occurrence: &Value) -> Option<&str> {
+    let subject = occurrence["subject"].as_str()?;
+    subject
+        .strip_prefix("brit/command:")
+        .or_else(|| subject.strip_prefix("brit:"))
+}
+
+/// Each probe's row is the one this run's own invocation correlates (another run's capture of
+/// the same operation and outcome is not counted), with the probe's outcome and its operation.
+/// In a pair the success is the claim the pinned probe captures, `brit/command:status`; the
+/// simulated producer of a recorder-only check captures operations, not claims.
+fn check_outcomes(list: &Value, probe: &Probe, pair: bool) -> Checked<(Vec<String>, String)> {
     let rows = list["experiences"]
         .as_array()
         .filter(|rows| rows.len() == 2)
         .ok_or_else(|| failed("The pair did not retain both command outcomes."))?;
     let mut ids = Vec::new();
-    for (id, outcome) in [("success", "passed"), ("refusal", "refused")] {
+    for (id, outcome, args) in [
+        ("success", "passed", SUCCESS_PROBE),
+        ("refusal", "refused", REFUSAL_PROBE),
+    ] {
         let runs = probe.runs(id);
         let row = rows
             .iter()
@@ -441,9 +464,15 @@ fn check_outcomes(list: &Value, probe: &Probe) -> Checked<(Vec<String>, String)>
                     .any(|run| row["occurrence"]["source"]["run"] == *run)
             })
             .ok_or_else(|| failed("Retained invocation correlation does not match."))?;
-        if row["occurrence"]["outcome"] != outcome
-            || row["occurrence"]["count"] != 1
-            || row["occurrence"]["source"]["producer"] != "brit"
+        let occurrence = &row["occurrence"];
+        let claimed = !pair
+            || id != "success"
+            || occurrence["subject"] == format!("brit/command:{}", args[0]);
+        if occurrence["outcome"] != outcome
+            || operation(occurrence) != Some(args[0])
+            || !claimed
+            || occurrence["count"] != 1
+            || occurrence["source"]["producer"] != "brit"
         {
             return Err(failed("Retained command outcome does not match."));
         }
@@ -531,6 +560,31 @@ fn check_triage(triage: &Value, occurrences: &[String]) -> Checked<()> {
 mod tests {
     use super::*;
     use elohim_epr_rea::{atom_cid, AgentRef, Intent, ReaVerb, ResourceSpec};
+
+    #[test]
+    fn a_probe_without_a_session_keys_its_claim_on_the_invocation_never_the_day() {
+        let root = Path::new("/fixture");
+        let probe = Probe {
+            root,
+            recorder: root,
+            run: "run1".into(),
+        };
+        let no_session = |_: &str| None;
+        let [invocation, claimed] = probe.runs_with("success", &no_session);
+        assert_eq!(invocation, "success-run1");
+        assert!(claimed.starts_with("invocation-"), "{claimed}");
+        // The recorder keys a claim capture at its own clock; the key must not depend on it.
+        let at = |unix_seconds| {
+            super::super::claim::session_key(
+                &|name| (name == super::super::claim::INVOCATION_VAR).then(|| invocation.clone()),
+                unix_seconds,
+            )
+        };
+        assert_eq!(claimed, at(0));
+        assert_eq!(claimed, at(86_400 * 20_000 + 1));
+        assert!(!at(86_400 * 20_000 + 1).starts_with("day-"));
+        assert_ne!(claimed, probe.runs_with("refusal", &no_session)[1]);
+    }
 
     #[test]
     fn proposal_scope_uses_the_native_field_and_rejects_extra_acts() {
