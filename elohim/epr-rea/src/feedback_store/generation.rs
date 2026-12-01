@@ -1177,6 +1177,75 @@ mod tests {
     }
 
     #[test]
+    fn feedback_finish_refuses_a_slot_whose_bytes_changed_since_they_were_verified() {
+        // On an append's commit, `finish` does not decode the two generations again: it reads
+        // each slot back and compares its length and digest with the journal's. That
+        // read-back is the only check that what is on disk is what was verified, so each of
+        // its two calls is driven here. An append is stopped after activation and before
+        // `finish`; one byte of one slot is changed, as a fault of the disk would; and
+        // `finish` is run as that append's commit would have run it.
+        for changed_new in [true, false] {
+            let (_root, store) = setup();
+            let acknowledged = vec![
+                store.append(record("first"), false).unwrap(),
+                store.append(record("second"), false).unwrap(),
+            ];
+            FAIL_AT.with(|s| *s.borrow_mut() = Some("directory".into()));
+            let interrupted = store.append(record("interrupted"), false);
+            FAIL_AT.with(|s| *s.borrow_mut() = None);
+            assert!(interrupted.is_err(), "the append stopped before finish");
+            let d = dir(&store);
+            let txn: Transaction = parse(&fs::read(d.join("transaction.json")).unwrap()).unwrap();
+            let old = txn.old.clone().unwrap();
+            let (new_slot, old_slot) = (slot(&d, txn.next.active), slot(&d, old.active));
+            let target = if changed_new { &new_slot } else { &old_slot };
+            let mut bytes = fs::read(target).unwrap();
+            let at = bytes.len() / 2;
+            bytes[at] ^= 1;
+            fs::write(target, &bytes).unwrap();
+
+            let refusal = {
+                let _guard = store.coordinate(true).unwrap();
+                finish(&store, &txn, Verification::PreviouslyVerified).unwrap_err()
+            };
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("feedback generation integrity mismatch"),
+                "changed_new={changed_new}: {refusal}"
+            );
+            assert!(old_slot.exists(), "the old generation is not removed");
+            assert!(d.join("transaction.json").exists(), "the journal stays");
+
+            // Nothing later removes anything either: the next append refuses in recovery.
+            let again = store.append(record("after"), false).unwrap_err();
+            assert!(
+                again
+                    .to_string()
+                    .contains("feedback generation integrity mismatch"),
+                "changed_new={changed_new}: {again}"
+            );
+            assert!(old_slot.exists() && new_slot.exists());
+            assert!(d.join("transaction.json").exists());
+
+            if changed_new {
+                // The active generation is the damaged one, so a read refuses; what was
+                // acknowledged is still on disk, whole, in the old slot.
+                assert!(store.read().is_err());
+                let text = String::from_utf8(fs::read(&old_slot).unwrap()).unwrap();
+                let held: Vec<_> = decode(&text).unwrap().iter().map(|e| e.cid).collect();
+                assert_eq!(held, acknowledged);
+            } else {
+                // The active generation is sound: a read returns what was acknowledged and
+                // the record of the append that was activated before it stopped.
+                let held: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
+                assert_eq!(held.len(), 3);
+                assert_eq!(held[..2], acknowledged[..]);
+            }
+        }
+    }
+
+    #[test]
     fn feedback_crash_and_disk_full_at_every_transition_preserve_acknowledged_survivors() {
         for stage in [
             "journal",
