@@ -981,10 +981,28 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
 
     // Alone, a trickler that answers within the stall bound runs out the total deadline: a typed
     // gap naming what is held, never a partial install.
+    //
+    // The window, by arithmetic (backlog row 168, CI eprfs #283 saw "0 of 6291456"). The fetch is
+    // keyed, so no method record is asked (`accept_manifest` asks one only without a key). After
+    // the manifest every chunk waits `delay` at the holder, and at one request in flight they go
+    // one at a time, so the k-th chunk is held no earlier than k × `delay` after the manifest.
+    // Lower bound: the first chunk needs `delay` (1 s); `total` (3 s) leaves 2 s beside it for
+    // the dial, the manifest and one chunk's transfer, verify and store on a loaded runner (700 ms
+    // under 1.8 s left 1.1 s, which #283 spent). Upper bound, by construction: holding every chunk
+    // takes at least `chunks` × `delay` (this artifact cuts into 4 distinct chunks: 4 s), more
+    // than `total`, so a fast machine still stops short of the whole artifact. The assertion
+    // below keeps that true if the chunker's cut ever changes.
+    let delay = Duration::from_secs(1);
+    let total = Duration::from_secs(3);
+    let chunks = u32::try_from(distinct(&held.manifest).len()).expect("a few chunks");
+    assert!(
+        delay * chunks > total,
+        "{chunks} chunks at {delay:?} must outlast the {total:?} deadline"
+    );
     let slow = scripted(
         &held,
         Faults {
-            delay_chunks: Some(Duration::from_millis(700)),
+            delay_chunks: Some(delay),
             ..Faults::default()
         },
     )
@@ -1000,7 +1018,7 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
             &[slow.holder(&t.a.did, &held.manifest_cid)],
             &FetchBudget {
                 stall: Duration::from_secs(5),
-                total: Duration::from_millis(1800),
+                total,
                 in_flight_per_holder: 1,
                 ..FetchBudget::default()
             },
