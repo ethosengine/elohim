@@ -561,12 +561,18 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // files are appended at every enrolment or affiliation and would re-key these five on each append.
   // Replayed onto dev 22bca9e9d: nothing removed, checked by diffing each read set against that dev's
   // (elohim-storage and steward-node gain the first two paths only, the other three as stated).
+  // 2026-12-01 (row 169): all five lose one read, elohim/epr-rea/tests/fixtures/roster-2026-11-30.jsonl.
+  // Their steps now name elohim/epr-rea/src/** and its Cargo.toml in place of the crate's whole tree, so
+  // the audit no longer scans the crate's tests/roster_signatures.rs for them: that test runs in the
+  // crate's own gate (elohim-epr), which still keys on it. Nothing else moved and nothing was added,
+  // checked by diffing each read set against dev 722a1bdf9's; the other fixture under that tests/,
+  // depedge-before-to-resource.flows.jsonl, stays in all five because src/store.rs's test module reads it.
   const expected = new Map([
-    ['elohim-storage', '5d84da35ca3305c6867e5773bb6e5926f94a3ff5d5226637a0f561649078fd4e'],
-    ['steward-node', 'a99ae0226d1c56010fcae8e4817ff67a4887ac731d2549c6367a3072d88120e6'],
-    ['elohim-ark', 'ee8fed6742c36ee49eaa742953c0b70c51bb52af0224ca35625e71f2237aaf22'],
-    ['cargo-bridge', '79df42d5c933281109f817839ea352cf3d4a3476d6cb74e6f751340f4793f06f'],
-    ['jenkins-bridge', '6cac52c27089d86d29e1af552b235391d5c0e875b9c884d269682d3ba9968ef2'],
+    ['elohim-storage', '6374a41a5e47857cdb79b4602737ffee7002fa2854d80cb8f119778c83b9197e'],
+    ['steward-node', 'afe26313a79ab4bf2b79b29131c6b6d775560bfc8029e111c5b6a4e6726a8519'],
+    ['elohim-ark', '2df407ba2844c9416ba291681d68d17ec7ed1df9c7280285c6f31d0e15f49658'],
+    ['cargo-bridge', 'f55690ae53a63deb350ba11b7dcde47355971c33dd8ec10afb8378c5e319d0b1'],
+    ['jenkins-bridge', '93ebb9553c4accdba44bb3dacfe4b46125f9d958310ef135011270039738a0e3'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
@@ -921,7 +927,11 @@ const EPR_REA = 'elohim/epr-rea';
 const EPR_REA_UNCOMPILED = Object.freeze(['.epr-meta', 'Cargo.toml', 'README.md', 'seam-registry.yaml']);
 // Files outside the crate that name a path under its tests/ as a selection input or in a
 // comment, and read nothing there.
-const EPR_REA_TESTS_MENTIONS = Object.freeze(['genesis/orchestrator/gate-input-audit.test.mjs']);
+const EPR_REA_TESTS_MENTIONS = Object.freeze([
+  'genesis/orchestrator/fleet-roll-guard.test.mjs',
+  'genesis/orchestrator/gate-input-audit.test.mjs',
+  'genesis/orchestrator/graph-walker.test.mjs',
+]);
 // What a build, a gate or a pipeline reads; documents and append-only records are not scanned.
 const BUILD_READ_KIND = /(?:\.(?:rs|toml|lock|json|mjs|cjs|js|ts|sh|bash|py|ya?ml|nix|groovy)|(?:^|\/)(?:justfile|Jenkinsfile[^/]*|Dockerfile[^/]*))$/;
 

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkGraph, topoSort } from './graph-walker.mjs';
-import { resolveStep } from './manifest-utils.mjs';
+import { loadManifests, resolveStep } from './manifest-utils.mjs';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -386,4 +386,59 @@ describe('run classes — the walker exposes each stale step\'s class and the pi
     assert.deepEqual(edge.reasons, ['source: edge/manifests/a.yaml']);
     assert.equal(edge.runClass, 'deploy');
   });
+});
+
+// ── Row 169: a test-only change to a path crate selects the crate's own test step ────────────────
+
+describe('REAL manifests: a change under elohim/epr-rea/tests selects its own test step and no consumer', () => {
+  const manifests = loadManifests(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
+  const testsOnly = [
+    'elohim/epr-rea/tests/feedback_forms.rs',
+    'elohim/epr-rea/tests/fixtures/feedback-forms/form-0001/store/state.json',
+  ];
+  // The ten pipelines the measured walk of row 169 recorded for those two paths before the
+  // consumers' sources were narrowed (path mode); a compiled input must still select every one.
+  const consumers = ['cargo-bridge', 'jenkins-bridge', 'k8s-bridge', 'elohim-ark', 'elohim-epr', 'elohim-eprfs',
+    'elohim-edge', 'elohim-placement', 'elohim-orchestrator', 'elohim-steward'];
+  const names = result => result.pipelines.map(p => p.name);
+  const steps = result => result.pipelines.flatMap(p => p.steps.map(s => `${p.name}:${s.name}`));
+
+  for (const ci of [false, true]) {
+    const mode = ci ? 'CI prediction' : 'path walk';
+
+    it(`${mode}: tests and fixtures select elohim-epr's rust-build-test, and no build or deploy of a consumer`, () => {
+      const result = walkGraph(manifests, testsOnly, { ci });
+      assert.deepEqual(names(result), ['elohim-epr']);
+      assert.ok(steps(result).includes('elohim-epr:rust-build-test'));
+      for (const step of steps(result)) {
+        assert.doesNotMatch(step, /build-storage|build-edge-image|deploy/, step);
+      }
+      for (const pipeline of ['elohim-edge', 'elohim-steward']) assert.ok(!names(result).includes(pipeline), pipeline);
+      const projects = result.projects.map(p => p.name);
+      assert.ok(projects.includes('elohim-epr'), 'the crate\'s own gate project still runs its tests');
+      for (const project of ['elohim-storage', 'epr-storage', 'steward-node', 'eprfs', 'orchestrator', 'elohim-ark',
+        'elohim-placement', 'cargo-bridge', 'jenkins-bridge', 'k8s-bridge']) {
+        assert.ok(!projects.includes(project), project);
+      }
+    });
+
+    for (const compiled of ['elohim/epr-rea/src/model.rs', 'elohim/epr-rea/Cargo.toml']) {
+      it(`${mode}: ${compiled} still selects every consumer`, () => {
+        const result = walkGraph(manifests, [compiled], { ci });
+        // CI does not dispatch the manual-only steward pipeline, here or before the narrowing.
+        for (const pipeline of consumers.filter(name => !(ci && name === 'elohim-steward'))) {
+          assert.ok(names(result).includes(pipeline), pipeline);
+        }
+        assert.ok(steps(result).includes('elohim-edge:cargo-build-storage'));
+        if (ci) {
+          assert.ok(steps(result).includes('elohim-edge:build-edge-image'));
+          assert.ok(steps(result).includes('elohim-edge:deploy-manifests'));
+        } else {
+          assert.deepEqual(names(result), consumers);
+        }
+        const projects = result.projects.map(p => p.name);
+        for (const project of ['elohim-storage', 'epr-storage', 'steward-node']) assert.ok(projects.includes(project), project);
+      });
+    }
+  }
 });

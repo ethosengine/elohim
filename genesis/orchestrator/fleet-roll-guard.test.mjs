@@ -585,6 +585,17 @@ test('real manifests: the incident witnesses select an Edge build', () => {
   assert.ok(probe('elohim/holochain-conductor')[0].why.includes('elohim-conductor:build-conductor-image'));
 });
 
+test('real manifests: a test-only change to the epr-rea path crate is no red, and its compiled inputs still are (row 169)', () => {
+  for (const path of ['elohim/epr-rea/tests/feedback_forms.rs', 'elohim/epr-rea/tests/fixtures/feedback-forms/form-0001/store/state.json']) {
+    assert.equal(verdict(probe(path)), 'no row', path);
+  }
+  for (const path of ['elohim/epr-rea/src/model.rs', 'elohim/epr-rea/Cargo.toml']) {
+    const rows = probe(path);
+    assert.equal(verdict(rows), 'REFUSED', path);
+    assert.ok(rows[0].why.includes('cargo-build-storage'), path);
+  }
+});
+
 test('real manifests: a brit or rakia pin alone is a WARN about CI\'s checkout', () => {
   for (const path of ['elohim/brit', 'elohim/rakia']) {
     const here = probe(path);
