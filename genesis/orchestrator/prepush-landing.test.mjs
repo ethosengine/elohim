@@ -79,7 +79,11 @@ function fixture(t) {
     origin = join(dir, "origin.git"),
     repo = join(dir, "repo"),
     hooks = join(repo, "hooks");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A test can end while a detached settle process still writes here; a removal that lists the
+  // directory before that write lands fails with ENOTEMPTY (seen 2026-12-01 under load), so retry.
+  t.after(() =>
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  );
   git(dir, "init", "--bare", origin);
   git(dir, "init", repo);
   git(repo, "config", "user.email", "fixture@example.test");
