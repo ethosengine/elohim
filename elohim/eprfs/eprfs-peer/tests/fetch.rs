@@ -286,6 +286,10 @@ struct Faults {
     manifest_no_record: bool,
     /// Every chunk answer waits this long first.
     delay_chunks: Option<Duration>,
+    /// The first this many payload-chunk asks to this holder are answered at once, and
+    /// `delay_chunks` applies only after them. Manifest asks and a method-record ask are not
+    /// counted.
+    undelayed_first: usize,
     /// This chunk is answered with other bytes under its CID.
     corrupt: Option<BlobCid>,
     /// After this many chunk answers, the holder hangs up on the next chunk asked.
@@ -296,10 +300,14 @@ struct Faults {
 struct Scripted {
     store: Arc<MemoryStorage>,
     manifest: (BlobCid, Bytes),
+    /// The method record's CID, asked under the artifact like a chunk but not a payload chunk.
+    method: BlobCid,
     faults: Faults,
     asked: Arc<Mutex<Vec<TierRequest>>>,
     connections: Arc<AtomicUsize>,
     answered: Arc<AtomicUsize>,
+    /// Payload-chunk asks seen by this holder (not the manifest, not the method record).
+    payload_asked: Arc<AtomicUsize>,
     manifest_answered: Arc<AtomicUsize>,
     manifest_answered_at: Arc<Mutex<Vec<Instant>>>,
 }
@@ -379,7 +387,10 @@ impl Scripted {
                     connection.close(VarInt::from_u32(9), b"hung up");
                     return;
                 }
-                if let Some(delay) = self.faults.delay_chunks {
+                let undelayed = *cid != self.method
+                    && self.payload_asked.fetch_add(1, Ordering::SeqCst)
+                        < self.faults.undelayed_first;
+                if let Some(delay) = self.faults.delay_chunks.filter(|_| !undelayed) {
                     tokio::time::sleep(delay).await;
                 }
                 let bytes = self
@@ -495,10 +506,12 @@ async fn scripted(held: &Held, faults: Faults) -> Running {
     let tier = Scripted {
         store: held.store.clone(),
         manifest: (held.manifest_cid.clone(), held.manifest_bytes.clone()),
+        method: held.manifest.record.key.method.clone(),
         faults,
         asked: Arc::default(),
         connections: Arc::default(),
         answered: Arc::default(),
+        payload_asked: Arc::default(),
         manifest_answered: Arc::default(),
         manifest_answered_at: Arc::default(),
     };
@@ -982,27 +995,30 @@ async fn a_trickling_holder_is_abandoned_on_the_total_deadline_and_the_chunk_re_
     // Alone, a trickler that answers within the stall bound runs out the total deadline: a typed
     // gap naming what is held, never a partial install.
     //
-    // The window, by arithmetic (backlog row 168, CI eprfs #283 saw "0 of 6291456"). The fetch is
-    // keyed, so no method record is asked (`accept_manifest` asks one only without a key). After
-    // the manifest every chunk waits `delay` at the holder, and at one request in flight they go
-    // one at a time, so the k-th chunk is held no earlier than k × `delay` after the manifest.
-    // Lower bound: the first chunk needs `delay` (1 s); `total` (3 s) leaves 2 s beside it for
-    // the dial, the manifest and one chunk's transfer, verify and store on a loaded runner (700 ms
-    // under 1.8 s left 1.1 s, which #283 spent). Upper bound, by construction: holding every chunk
-    // takes at least `chunks` × `delay` (this artifact cuts into 4 distinct chunks: 4 s), more
-    // than `total`, so a fast machine still stops short of the whole artifact. The assertion
-    // below keeps that true if the chunker's cut ever changes.
-    let delay = Duration::from_secs(1);
+    // The window, by construction (backlog row 168: CI eprfs #283 saw "0 of 6291456" when a sleep
+    // sat in front of the first chunk and a loaded runner spent the rest of the deadline). The
+    // fetch is keyed, so no method record is asked (`accept_manifest` asks one only without a
+    // key). The holder answers its first payload chunk at once and waits `delay` before every
+    // later one, and at one request in flight the chunks go one at a time.
+    // Lower bound: no sleep stands before the first chunk; it is held once the dial, the manifest
+    // and one transfer, verify and store are done, and only those must fit in `total` (3 s).
+    // Upper bound: the other `chunks` - 1 chunks each wait `delay` in turn, so holding every chunk
+    // takes at least (`chunks` - 1) × `delay`. This artifact cuts into 4 distinct chunks, which
+    // gives 3 × 1.5 s = 4.5 s, more than `total`, so a fast machine still stops short of the
+    // whole artifact. At a 1 s delay, 3 × 1 s would only equal `total`. The assertion below
+    // keeps this true if the chunker's cut ever changes.
+    let delay = Duration::from_millis(1500);
     let total = Duration::from_secs(3);
     let chunks = u32::try_from(distinct(&held.manifest).len()).expect("a few chunks");
     assert!(
-        delay * chunks > total,
-        "{chunks} chunks at {delay:?} must outlast the {total:?} deadline"
+        delay * (chunks - 1) > total,
+        "{chunks} chunks, all but the first at {delay:?}, must outlast the {total:?} deadline"
     );
     let slow = scripted(
         &held,
         Faults {
             delay_chunks: Some(delay),
+            undelayed_first: 1,
             ..Faults::default()
         },
     )
