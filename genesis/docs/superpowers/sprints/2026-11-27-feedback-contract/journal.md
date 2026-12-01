@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:6c9e698448411104 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a2d015958a15119f | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1487,7 +1487,7 @@ is working for those two seconds, not waiting. The session had written that node
 and, after a summary of its own context, found it again as if new; the plan was read before
 anything was added to it, and the node was updated and not doubled.
 
-### 2026-12-02, what a capture costs, measured, and a cure that changes only the cost
+### 2026-12-01, what a capture costs, measured, and a cure that changes only the cost
 
 The node the session had found twice was measured once. On a synthetic store outside the
 repository one capture cost a tenth of a second plus more than a third of a second for each
@@ -1510,3 +1510,22 @@ line to be pinned by a test that hands the store a line that is not its entry's.
 leg, asked to extend the saving to recovery, stopped at the old generation: this process has
 not read it, and a newer recorder may not be able to. That became a question for the steward,
 written into the store's register with no position.
+
+### 2026-12-01, the cure is on dev and in no recorder anyone runs
+
+The six commits landed with a roll, and the landing's gate printed the test that counts one
+whole decode where there were six. Nothing changed for an agent. A session runs the recorder
+it started with, the device's head is an older build still, and from the main checkout every
+brit command waits its two seconds as before. The plan now says so in the node itself: on dev,
+not reached, the real command not timed. A cure in source is not a cure a person has, and the
+distance between the two is an ingest and a landing that belong to another lane.
+
+Reading the cure turned up the next node. The store refuses any field it does not know, each
+entry carries its whole policy, and a device ordinarily runs two recorders at once, the one a
+session started with and the head. No test decodes one release's store with another's. The
+integrating session wrote the risk as a backlog row; the node is written into the plan as a
+proposal, with a probe built from synthetic generations and never from a person's store.
+
+One correction of the session's own. The entry above and two lines elsewhere were dated a day
+ahead: the session carried a date across a summary of its own context and did not look at the
+clock. They are corrected to the day the device's clock and the commits give.
