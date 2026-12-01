@@ -47,17 +47,48 @@ fn run(root: &Path, args: &[&str]) -> (Output, Value) {
     (output, value)
 }
 
-fn producer(root: &Path) -> std::path::PathBuf {
-    let script = root.join("fixture-brit");
-    std::fs::write(&script, r#"#!/bin/sh
+/// The probe contract brit-cli/tests/feedback.rs pins at brit-v0.3.13, brit-v0.3.16 and
+/// brit-v0.3.17, as a shell: `status --no-write` exits 0 in a repository with a commit and
+/// captures claim brit/command:status, operation status, outcome passed; `log
+/// --unknown-secret-option` exits 2 and captures operation log, outcome refused, never the
+/// option. A display (`--version`, `--help`) captures nothing, as since brit f3831cc3f.
+const CONTRACT: &str = r#"#!/bin/sh
 [ "$1" = --exec-probe ] && exit 0
-case "$1" in --version) code=0; outcome=passed;; *) code=2; outcome=refused;; esac
-epr feedback capture --producer brit --operation log --outcome "$outcome" --invocation "$EPR_FEEDBACK_INVOCATION" --root "$EPR_FEEDBACK_ROOT" --json >/dev/null 2>&1 || echo 'feedback capture gap' >&2
+case "$*" in
+  "status --no-write")
+    git rev-parse --verify --quiet HEAD >/dev/null 2>&1 || exit 1
+    code=0; operation=status; outcome=passed; claim=brit/command:status;;
+  "log --unknown-secret-option") code=2; operation=log; outcome=refused; claim=;;
+  *) exit 0;;
+esac
+@SUCCESS_CAPTURE@
+EPR_FEEDBACK_CLAIM=$claim epr feedback capture --producer brit --operation "$operation" --outcome "$outcome" --invocation "$EPR_FEEDBACK_INVOCATION" --root "$EPR_FEEDBACK_ROOT" --json >/dev/null 2>&1 || @NOTICE@
+@MARK@
 exit "$code"
-"#).expect("producer");
+"#;
+
+/// Write `body` as an executable Brit, settled past ETXTBSY before anything runs it.
+fn write_brit(root: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let script = root.join(name);
+    std::fs::write(&script, body).expect("producer");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("executable");
     exec_settle::settle_exec(&script, &["--exec-probe"]);
     script
+}
+
+fn contracted(success_capture: &str, notice: &str, mark: &str) -> String {
+    CONTRACT
+        .replace("@SUCCESS_CAPTURE@", success_capture)
+        .replace("@NOTICE@", notice)
+        .replace("@MARK@", mark)
+}
+
+fn producer(root: &Path) -> std::path::PathBuf {
+    write_brit(
+        root,
+        "fixture-brit",
+        &contracted(":", "echo 'feedback capture gap' >&2", ":"),
+    )
 }
 
 #[test]
@@ -99,25 +130,90 @@ fn pair_qualification_exercises_capture_proposal_and_recorder_failure() {
     assert!(!root.path().join(".eprfs").exists());
 }
 
+#[test]
+fn a_brit_capturing_on_the_contracted_probes_qualifies_the_pair_in_a_committed_fixture() {
+    let root = fixture();
+    let brit = producer(root.path());
+    let (output, witness) = run(root.path(), &["--brit", brit.to_str().expect("path")]);
+    assert!(output.status.success(), "{witness}");
+    assert_eq!(witness["outcome"], "passed");
+    assert_eq!(witness["observed"]["mode"], "pair");
+    assert_eq!(witness["observed"]["pairQualified"], true);
+}
+
+#[test]
+fn a_brit_that_captures_nothing_on_the_success_probe_fails_the_pair() {
+    let root = fixture();
+    // Exit 0 on the success probe with no capture, as brit 0.3.17 does on `--version`.
+    let brit = write_brit(
+        root.path(),
+        "fixture-brit-silent",
+        &contracted(
+            r#"[ "$operation" = status ] && exit 0"#,
+            "echo 'feedback capture gap' >&2",
+            ":",
+        ),
+    );
+    let (output, witness) = run(root.path(), &["--brit", brit.to_str().expect("path")]);
+    assert!(!output.status.success(), "{witness}");
+    assert_eq!(witness["outcome"], "failed");
+    assert_eq!(
+        witness["summary"],
+        "The pair did not retain both command outcomes."
+    );
+    assert_eq!(witness["observed"]["mode"], "pair");
+    assert_eq!(witness["observed"]["pairQualified"], false);
+}
+
+#[test]
+fn two_consecutive_qualifications_in_one_session_both_pass() {
+    let root = fixture();
+    // Brit records a success once per claim, outcome and session. These markers outlive each
+    // qualification's fixture, keyed like Brit's on the inherited session and the invocation,
+    // so only a run that is its own session captures its success again.
+    let markers = tempfile::tempdir().expect("markers");
+    let brit = write_brit(
+        root.path(),
+        "fixture-brit-marked",
+        &contracted(
+            r#"key=$(printf '%s|' "$ELOHIM_SESSION_ID" "$CLAUDE_SESSION_ID" "$CLAUDE_CODE_SESSION_ID" "$CODEX_THREAD_ID" "$CODEX_SESSION_ID" "$EPR_FEEDBACK_INVOCATION" "$claim" "$outcome" | cksum | tr ' ' -); [ -n "$claim" ] && [ -e "$FEEDBACK_TEST_MARKERS/$key" ] && exit "$code""#,
+            "echo 'feedback capture gap' >&2",
+            r#"[ -n "$claim" ] && : > "$FEEDBACK_TEST_MARKERS/$key""#,
+        ),
+    );
+    for attempt in ["first", "second"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+            .args(["feedback", "qualify", "--brit"])
+            .arg(&brit)
+            .arg("--root")
+            .arg(root.path())
+            .arg("--json")
+            .env("FEEDBACK_TEST_MARKERS", markers.path())
+            .output()
+            .expect("qualification");
+        let witness: Value = serde_json::from_slice(&output.stdout).expect("structured witness");
+        assert!(output.status.success(), "{attempt}: {witness}");
+        assert_eq!(witness["observed"]["pairQualified"], true, "{attempt}");
+    }
+    assert!(
+        std::fs::read_dir(markers.path()).expect("markers").count() >= 2,
+        "each run kept a success marker of its own"
+    );
+}
+
 /// A Brit that prints its capture-gap notice once per session, the way brit sprint 5 item 7 does:
 /// silent under BRIT_QUIET=1, and otherwise only when it can claim the notice file under
 /// $XDG_CACHE_HOME/brit/feedback-notices.
 fn once_per_session_producer(root: &Path) -> std::path::PathBuf {
-    let script = root.join("fixture-brit-once");
-    std::fs::write(&script, r#"#!/bin/sh
-[ "$1" = --exec-probe ] && exit 0
-case "$1" in --version) code=0; outcome=passed;; *) code=2; outcome=refused;; esac
-if ! epr feedback capture --producer brit --operation log --outcome "$outcome" --invocation "$EPR_FEEDBACK_INVOCATION" --root "$EPR_FEEDBACK_ROOT" --json >/dev/null 2>&1; then
-  if [ "$BRIT_QUIET" != 1 ]; then
-    notices="$XDG_CACHE_HOME/brit/feedback-notices"
-    mkdir -p "$notices" && ( set -C; : > "$notices/session-fixture" ) 2>/dev/null && echo 'feedback capture gap' >&2
-  fi
-fi
-exit "$code"
-"#).expect("producer");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("executable");
-    exec_settle::settle_exec(&script, &["--exec-probe"]);
-    script
+    write_brit(
+        root,
+        "fixture-brit-once",
+        &contracted(
+            ":",
+            r#"{ [ "$BRIT_QUIET" = 1 ] || { notices="$XDG_CACHE_HOME/brit/feedback-notices"; mkdir -p "$notices" && ( set -C; : > "$notices/session-fixture" ) 2>/dev/null && echo 'feedback capture gap' >&2; }; }"#,
+            ":",
+        ),
+    )
 }
 
 #[test]

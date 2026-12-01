@@ -21,7 +21,7 @@ const SESSION_VARS: [&str; 5] = [
     "CODEX_THREAD_ID",
     "CODEX_SESSION_ID",
 ];
-const INVOCATION_VAR: &str = "EPR_FEEDBACK_INVOCATION";
+pub(crate) const INVOCATION_VAR: &str = "EPR_FEEDBACK_INVOCATION";
 const CLAIM_MAX: usize = 128;
 const EMITTER_MAX: usize = 256;
 
