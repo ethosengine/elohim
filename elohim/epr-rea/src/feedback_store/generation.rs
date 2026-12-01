@@ -150,10 +150,16 @@ fn decode(text: &str) -> Result<Vec<Entry>> {
     super::decode(text)
 }
 
-// Reuse semantic verification only within the committing process.
+// What the caller of `finish` has itself decoded and verified, in this process. Whatever it
+// has not is read back and decoded in full; what it has is read back by length and digest.
 #[derive(Clone, Copy)]
 enum Verification {
+    // Neither generation.
     Full,
+    // The new generation only: recovery of an activated transaction, which has just decoded
+    // it. The old generation was verified by the interrupted process and not by this one.
+    NextOnly,
+    // Both: an append's commit.
     PreviouslyVerified,
 }
 
@@ -661,8 +667,13 @@ fn recover_active(store: &FeedbackStore) -> Result<Option<(Checkpoint, String, V
         None
     };
     if current.as_ref().is_some_and(|s| s.cid == txn.next.cid) {
+        // `contents` decodes the activated generation in full, here, in this process.
+        // `finish` then proves the slot still holds those bytes by length and digest
+        // and does not decode them a second time. The old generation is another matter: the
+        // interrupted process verified it, this one has not, so it is decoded in full before
+        // it is removed, as it always was.
         contents(store, &txn.next)?;
-        finish(store, &txn, Verification::Full)?;
+        finish(store, &txn, Verification::NextOnly)?;
     } else {
         match (&current, &txn.old) {
             (Some(a), Some(b)) if a.cid == b.cid => {
@@ -695,14 +706,14 @@ fn finish(store: &FeedbackStore, txn: &Transaction, verification: Verification) 
         Verification::Full => {
             contents(store, &txn.next)?;
         }
-        Verification::PreviouslyVerified => {
+        Verification::NextOnly | Verification::PreviouslyVerified => {
             generation_bytes(store, &txn.next)?;
         }
     }
     if let Some(old) = &txn.old {
         if slot(&d, old.active).exists() {
             match verification {
-                Verification::Full => {
+                Verification::Full | Verification::NextOnly => {
                     contents(store, old)?;
                 }
                 Verification::PreviouslyVerified => {
@@ -1003,7 +1014,7 @@ mod tests {
 
     #[test]
     fn feedback_pending_transactions_keep_full_verification_before_the_next_append() {
-        for (stage, expected_decodes) in [("generation", 2), ("activate", 4)] {
+        for (stage, expected_decodes) in [("generation", 2), ("activate", 3)] {
             let (_root, store) = setup();
             let protected = store
                 .append_protected(record("protected"), true, true)
@@ -1015,8 +1026,8 @@ mod tests {
             GENERATION_DECODES.with(|count| count.set(0));
             let after = store.append(record("after-restart"), false).unwrap();
             // Before activation: recovery checks old, then append checks old again (2).
-            // After activation: recovery checks next, finish checks next and old,
-            // then append checks next (4). Commit itself adds no decodes.
+            // After activation: recovery decodes next, finish decodes old (next it reads
+            // back by length and digest), then append decodes next (3). Commit adds none.
             assert_eq!(
                 GENERATION_DECODES.with(|count| count.get()),
                 expected_decodes,
@@ -1120,6 +1131,49 @@ mod tests {
 
         let held: Vec<_> = store.read().unwrap().iter().map(|e| e.cid).collect();
         assert_eq!(held, vec![kept]);
+    }
+
+    #[test]
+    fn feedback_recovery_of_an_activated_transaction_decodes_the_new_generation_once() {
+        // "activate" and "directory" stop after the new generation is active and before
+        // finish runs: recovery decodes it, finish decodes the old one and removes it, the
+        // append decodes the active one (3). "retire" stops after finish removed the old
+        // slot and before the journal goes: recovery decodes the new generation, there is no
+        // old one left to decode, the append decodes the active one (2).
+        for (stage, expected_decodes) in [("activate", 3), ("directory", 3), ("retire", 2)] {
+            let (_root, store) = setup();
+            let first = store.append(record("first"), false).unwrap();
+            FAIL_AT.with(|s| *s.borrow_mut() = Some(stage.into()));
+            let result = store.append(record("interrupted"), false);
+            FAIL_AT.with(|s| *s.borrow_mut() = None);
+            assert!(result.is_err(), "fault {stage} reached");
+            assert!(dir(&store).join("transaction.json").exists(), "{stage}");
+            GENERATION_DECODES.with(|count| count.set(0));
+            let after = store.append(record("after-restart"), false).unwrap();
+            assert_eq!(
+                GENERATION_DECODES.with(|count| count.get()),
+                expected_decodes,
+                "recovery of an activated transaction at {stage}"
+            );
+            let entries = store.read().unwrap();
+            let records: Vec<_> = entries.iter().map(|entry| entry.record.clone()).collect();
+            assert_eq!(
+                records,
+                vec![
+                    record("first"),
+                    record("interrupted"),
+                    record("after-restart")
+                ],
+                "an activated append survives at {stage}"
+            );
+            assert_eq!(entries[0].cid, first);
+            assert_eq!(entries[2].cid, after);
+            assert!(!dir(&store).join("transaction.json").exists(), "{stage}");
+            let slots = (0..2u8)
+                .filter(|active| slot(&dir(&store), *active).exists())
+                .count();
+            assert_eq!(slots, 1, "one generation remains at {stage}");
+        }
     }
 
     #[test]
