@@ -1754,7 +1754,8 @@ export const refusalInventory = [
     "status": "NOT REPRESENTABLE",
     "condition": "Pair qualification only: git cannot make the private fixture a repository with one commit (git absent, or `init` or the empty commit exits non-zero), so Brit's pinned probes have no born repository to run in. The witness is skipped, never passed.",
     "texts": [
-      "Git could not be run, or could not commit the private qualification repository; coverage is unmeasured."
+      "Git could not be run; coverage is unmeasured.",
+      "Git could not commit the private qualification repository; coverage is unmeasured."
     ],
     "notes": [
       "Backlog row 170: brit-cli/tests/feedback.rs pins `status --no-write` and `log --unknown-secret-option` in a repository with a commit; an unborn one is pinned only from brit 0.3.19."
@@ -1792,7 +1793,7 @@ const refusalSiteCounts = {
   "elohim/eprfs/epr-cli/src/feedback/claim.rs": 3,
   "elohim/eprfs/epr-cli/src/feedback/genesis.rs": 14,
   "elohim/eprfs/epr-cli/src/feedback/mod.rs": 22,
-  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 29,
+  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 30,
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
   "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
   "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10

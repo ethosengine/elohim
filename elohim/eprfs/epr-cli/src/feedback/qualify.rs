@@ -282,7 +282,9 @@ fn commit_fixture(root: &Path) -> Checked<()> {
             "qualification fixture",
         ][..],
     ] {
-        let status = crate::git::native_command(root)
+        // Two causes, two cures: a git that cannot be started (install it, or put it on PATH),
+        // and a git that ran and exited non-zero (read why init or the commit failed).
+        let Ok(status) = crate::git::native_command(root)
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -297,10 +299,13 @@ fn commit_fixture(root: &Path) -> Checked<()> {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
-        if !status.is_ok_and(|status| status.success()) {
+            .status()
+        else {
+            return Err(absent("Git could not be run; coverage is unmeasured."));
+        };
+        if !status.success() {
             return Err(absent(
-                "Git could not be run, or could not commit the private qualification repository; coverage is unmeasured.",
+                "Git could not commit the private qualification repository; coverage is unmeasured.",
             ));
         }
     }
