@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
 import {
+  absentManifestReads,
   appendGateReadings,
   costLineAndDefer,
   emitGateReading,
@@ -2032,32 +2033,102 @@ describe('selection oracle — shadow, rakia, path', () => {
     assert.ok(projects.some(p => p.name === 'sophia'));
   });
 
-  test('rakia mode falls back to path selection and says so when the oracle is unavailable', () => {
+  test('rakia mode falls back to path selection, selects the one-hop consumer the oracle would, and says so', () => {
     const lines = [];
-    const names = projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: noOracle, log: l => lines.push(l) }).map(p => p.name);
+    const projects = projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: noOracle, log: l => lines.push(l) });
+    const names = projects.map(p => p.name);
     assert.ok(names.includes('sophia'));
-    assert.ok(!names.includes('elohim-app'));
-    // Backlog row 106: the fallback also names what it may be missing, one hop down, and adds none of it.
+    // Ruling 2026-12-01 (backlog row 169's finding): a selection that loses a project must refuse or
+    // say so where the hook reads it. The hook reads stdout names, so the one-hop consumer is SELECTED.
+    assert.ok(names.includes('elohim-app'), 'the one-hop consumer the oracle adds is never lost');
+    assert.deepEqual(projects.find(p => p.name === 'elohim-app').reasons, ['upstream: one hop downstream of the change (graph oracle unavailable)']);
     assert.deepEqual(lines, [
       '[gate] brit build affected unavailable (no reason reported) — path-only selection',
-      '[gate] path-only selection may be missing elohim-app: one hop downstream of the change, selected only by the graph oracle — not selected here',
+      '[gate] path-only selection adds elohim-app: one hop downstream of the change, which the graph oracle would select — selected here',
     ]);
   });
 
-  test('the fallback names nothing when no project is one hop down, or when the walk cannot be made; with the oracle it is never asked', () => {
+  test('the fallback adds nothing when no project is one hop down; a walk that cannot be made refuses; with the oracle it is never asked', () => {
     const fallback = ['[gate] brit build affected unavailable (no reason reported) — path-only selection'];
-    for (const dependents of [() => [], () => [{ name: 'sophia' }], () => { throw new Error('bad manifest'); }]) {
+    for (const dependents of [() => [], () => [{ name: 'sophia' }]]) {
       const lines = [];
       projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: noOracle, dependents, log: l => lines.push(l) });
       assert.deepEqual(lines, fallback);
     }
+    assert.throws(
+      () => projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: noOracle, dependents: () => { throw new Error('bad manifest'); }, log: () => {} }),
+      /^Error: \[gate\] selection refused: the graph oracle is unavailable and the one-hop walk could not be made \(bad manifest\), so path-only selection cannot know what it lacks; initialise the submodules \(`just dev prep`/,
+    );
     const lines = [];
-    const names = projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: noOracle, dependents: () => [{ name: 'x' }, { name: 'y' }], log: l => lines.push(l) }).map(p => p.name);
-    assert.equal(lines[1], '[gate] path-only selection may be missing x y: one hop downstream of the change, selected only by the graph oracle — not selected here');
-    assert.ok(!names.includes('x'), 'named, never selected');
-    const withOracle = [];
-    projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'path', dependents: () => { throw new Error('must not be asked'); }, log: l => withOracle.push(l) });
-    assert.deepEqual(withOracle, []);
+    const names = projectsForChanges(MANIFESTS, ['sophia'], {
+      oracle: 'rakia', ask: noOracle, dependents: () => [{ name: 'elohim-app' }, { name: 'epr-ts' }], log: l => lines.push(l),
+    }).map(p => p.name);
+    assert.equal(lines[1], '[gate] path-only selection adds elohim-app epr-ts: one hop downstream of the change, which the graph oracle would select — selected here');
+    assert.ok(names.includes('elohim-app') && names.includes('epr-ts'), 'named and selected');
+    const pathLines = [];
+    projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'path', dependents: () => { throw new Error('must not be asked'); }, log: l => pathLines.push(l) });
+    assert.deepEqual(pathLines, []);
+    const answered = projectsForChanges(MANIFESTS, ['sophia'], { oracle: 'rakia', ask: withOracle, dependents: () => { throw new Error('must not be asked'); }, log: () => {} });
+    assert.deepEqual(answered.map(p => p.name).sort(), ['elohim-app', 'sophia'], 'an answering oracle selects as before');
+  });
+
+  describe('a worktree whose attested submodules are not initialised', () => {
+    // The integrator's finding, 2026-12-01: with sophia's manifest absent, `brit build affected` fails
+    // on an unresolved dependency and the path-only fallback dropped epr-ts from the names the hook
+    // reads. THIN is the repository's manifests without the attested submodules' own.
+    const THIN = mkdtempSync(resolve(tmpdir(), 'gate-runner-thin-'));
+    const attested = ['sophia', 'elohim/brit', 'elohim/rakia'].map(m => `${m}/build-manifest.json`);
+    for (const path of discoverManifests(MANIFESTS)) {
+      if (attested.includes(path.replace(/^\.\//, ''))) continue;
+      mkdirSync(dirname(resolve(THIN, path)), { recursive: true });
+      writeFileSync(resolve(THIN, path), readFileSync(resolve(MANIFESTS, path)));
+    }
+    after(() => rmSync(THIN, { recursive: true, force: true }));
+    const change = 'elohim/epr-rea/tests/feedback_forms.rs';
+
+    test('an oracle failure with a known one-hop miss selects it: epr-ts is in the names, never silently absent', () => {
+      const lines = [];
+      const names = projectsForChanges(THIN, [change], {
+        oracle: 'rakia', env: { GATE_INPUTS: 'off' }, ask: noOracle, log: l => lines.push(l), inputsLog: () => {},
+      }).map(p => p.name);
+      const answered = projectsForChanges(MANIFESTS, [change], {
+        oracle: 'path', env: { GATE_INPUTS: 'off' }, log: () => {}, inputsLog: () => {},
+      }).map(p => p.name);
+      assert.ok(!answered.includes('epr-ts'), 'the path walk alone lacks epr-ts (the premise)');
+      assert.ok(names.includes('epr-ts'), `epr-ts is selected: ${names.join(' ')}`);
+      assert.ok(names.includes('elohim-epr'));
+      assert.ok(lines.some(l => /^\[gate\] path-only selection adds .*epr-ts.*— selected here$/.test(l)), lines.join('\n'));
+    });
+
+    test('a change only an absent attested manifest reads cannot be judged, and refuses naming the cure', () => {
+      for (const changed of ['sophia', 'sophia/packages/x.ts', 'sophia.Jenkinsfile', 'elohim/brit']) {
+        assert.throws(
+          () => projectsForChanges(THIN, [changed], { oracle: 'rakia', env: { GATE_INPUTS: 'off' }, ask: noOracle, dependents: () => [], log: () => {}, inputsLog: () => {} }),
+          new RegExp(`^Error: \\[gate\\] selection refused: the graph oracle is unavailable and path-only selection cannot know what ${changed.replace(/[.*/]/g, '\\$&')} \\(read by the absent .* manifest\\) selects; initialise the submodules`),
+          changed,
+        );
+      }
+      // With the manifest present the same change is judged (the fallback selects by its manifest).
+      assert.ok(projectsForChanges(MANIFESTS, ['sophia.Jenkinsfile'], { oracle: 'rakia', ask: noOracle, dependents: () => [], log: () => {} })
+        .some(p => p.name === 'sophia'));
+      assert.deepEqual(absentManifestReads(loadManifests(THIN), ['sophia', 'docs/a.md']), ['sophia (read by the absent sophia manifest)']);
+      assert.deepEqual(absentManifestReads(loadManifests(MANIFESTS), ['sophia', 'docs/a.md']), []);
+    });
+
+    test('the CLI the hook reads: names carry the one-hop consumer, and a refusal exits 1 with no names on stdout', () => {
+      const run = input => spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), '--changed-file-list', '--names'], {
+        cwd: ROOT, encoding: 'utf8', input,
+        env: { ...process.env, GATE_ROOT: THIN, GATE_ORACLE: 'rakia', GATE_INPUTS: 'off', BRIT_BIN: '/nonexistent/brit', PATH: process.env.PATH },
+      });
+      const lost = run(`${change}\n`);
+      assert.equal(lost.status, 0, lost.stderr);
+      assert.ok(lost.stdout.split('\n').includes('epr-ts'), `stdout: ${lost.stdout}`);
+      assert.match(lost.stderr, /\[gate\] path-only selection adds .*epr-ts/);
+      const blind = run('sophia.Jenkinsfile\n');
+      assert.equal(blind.status, 1, blind.stderr);
+      assert.equal(blind.stdout, '');
+      assert.match(blind.stderr, /^\[gate\] selection refused: .*sophia\.Jenkinsfile \(read by the absent sophia manifest\).*just dev prep/m);
+    });
   });
 
   test('a gitlink path and files beneath it select the component once, reasons merged', () => {
@@ -2163,13 +2234,14 @@ describe('the hook parses stdout as project names — diagnostics never ride on 
     assert.equal(out.stdout.trim(), 'sophia');
     assert.match(out.stderr, /\[gate\] oracle-diff: \+elohim-app/);
   });
-  test('rakia mode without a brit binary: --names stdout is only names; the fallback line goes to stderr', () => {
+  test('rakia mode without a brit binary: --names stdout is only names, the one-hop consumer among them; the fallback lines go to stderr', () => {
     const out = spawnSync(process.execPath, [cli, '--changed-file-list', '--names'], {
       cwd: ROOT, encoding: 'utf8', input: 'sophia\n', env: { ...process.env, GATE_ORACLE: 'rakia', BRIT_BIN: '/nonexistent/brit' },
     });
     assert.equal(out.status, 0, out.stderr);
-    assert.equal(out.stdout.trim(), 'sophia');
+    assert.equal(out.stdout.trim(), 'sophia\nelohim-app');
     assert.match(out.stderr, /\[gate\] brit build affected unavailable \(no brit executable \(BRIT_BIN or PATH\)\) — path-only selection/);
+    assert.match(out.stderr, /\[gate\] path-only selection adds elohim-app: one hop downstream of the change, which the graph oracle would select — selected here/);
   });
   test('shadow mode without a binary also says so, so the flip evidence cannot silently never arrive', () => {
     const lines = [];

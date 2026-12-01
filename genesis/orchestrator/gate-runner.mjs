@@ -41,7 +41,9 @@ import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affec
 import { isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
 import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, stopRequested } from './gate-live.mjs';
-import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
+import {
+  ATTESTED_OUTSIDE_INPUTS, ATTESTED_SUBMODULES, emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight,
+} from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 
@@ -84,6 +86,44 @@ function oracleDiffLine(pathProjects, oracleProjects) {
   if (plus.length === 0 && minus.length === 0) return null;
   const parts = [...plus.map(n => `+${n}`), ...minus.map(n => `-${n}`)];
   return `[gate] oracle-diff: ${parts.join(' ')}`;
+}
+
+/** The cure a refused fallback names: the submodules' manifests make the oracle's graph whole. */
+export const FALLBACK_CURE = 'initialise the submodules (`just dev prep`, or `git submodule update --init`) so the graph oracle can answer';
+
+/**
+ * Changed paths that only an absent attested manifest reads: with a submodule not checked out its
+ * manifest is not loaded, so neither walk can say what its gitlink, a path under it or an input it
+ * declares outside it (ATTESTED_OUTSIDE_INPUTS) selects, nor which steps depend on that.
+ */
+export function absentManifestReads(manifests, files, { modules = ATTESTED_SUBMODULES, outside = ATTESTED_OUTSIDE_INPUTS } = {}) {
+  const loaded = new Set(manifests.map(m => m.path.replace(/^\.[\\/]/, '').replace(/\\/g, '/')));
+  return modules.filter(module => !loaded.has(`${module}/build-manifest.json`)).flatMap(module =>
+    files.filter(path => path === module || path.startsWith(`${module}/`) || (outside[module] || []).includes(path))
+      .map(path => `${path} (read by the absent ${module} manifest)`));
+}
+
+/**
+ * The projects one hop downstream of the change that the path-only selection `chosen` lacks, to be
+ * selected with it, and one line naming them. Throws, refusing the selection, when it cannot know
+ * what it lacks.
+ */
+function fallbackDependents(root, manifests, files, chosen, dependents, log) {
+  const blind = absentManifestReads(manifests, files);
+  if (blind.length) throw new Error(`[gate] selection refused: the graph oracle is unavailable and path-only selection cannot know what ${blind.join(', ')} selects; ${FALLBACK_CURE}`);
+  let found;
+  try {
+    found = dependents(root, files);
+  } catch (error) {
+    throw new Error(`[gate] selection refused: the graph oracle is unavailable and the one-hop walk could not be made (${String(error?.message || error).split('\n')[0]}), so path-only selection cannot know what it lacks; ${FALLBACK_CURE}`);
+  }
+  const added = [];
+  for (const project of found) {
+    if (chosen.some(c => c.name === project.name) || added.some(a => a.name === project.name)) continue;
+    added.push({ name: project.name, dir: project.dir, reasons: ['upstream: one hop downstream of the change (graph oracle unavailable)'] });
+  }
+  if (added.length) log(`[gate] path-only selection adds ${added.map(p => p.name).join(' ')}: one hop downstream of the change, which the graph oracle would select — selected here`);
+  return added;
 }
 
 export function selectGateProjects(registry, target) {
@@ -152,19 +192,21 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
   let chosen = selected.byPath;
   const oracleAvailable = mode !== 'path' && selected.stale !== null;
   const reason = selected.reason || 'no reason reported';
+  // Keep the array contract; reuse callers also need to know whether selection fell back. Said
+  // before the fallback, which may refuse, so a caller asking only for availability still learns it.
+  opts.onOracle?.(oracleAvailable, oracleAvailable ? null : reason);
   if (mode !== 'path') {
     if (selected.stale === null) {
       // Said in both modes: in shadow mode an absent binary would otherwise mean the
       // flip evidence silently never arrives.
       log(`[gate] brit build affected unavailable (${reason}) — path-only selection`);
-      // The path walk does not follow dependencies. Name the projects one hop downstream that it
-      // therefore lacks, so whoever carries or lands this change knows; nothing is added to the
-      // selection, and a walk that cannot be made says nothing more.
-      try {
-        const lacking = (opts.dependents || oneHopDependents)(root, files).map(project => project.name)
-          .filter(name => !chosen.some(project => project.name === name));
-        if (lacking.length) log(`[gate] path-only selection may be missing ${lacking.join(' ')}: one hop downstream of the change, selected only by the graph oracle — not selected here`);
-      } catch { /* the fallback line above stands alone */ }
+      // The path walk does not follow dependencies, and the pre-push hook reads only the names on
+      // stdout, so a project the fallback lacks must never be lost there (2026-12-01: a worktree
+      // whose submodules were not initialised dropped epr-ts). The oracle adds exactly one hop
+      // (oneHopDependents), so those projects are SELECTED here and a line says so. What the
+      // fallback cannot know refuses: a walk that cannot be made, or a change only an absent
+      // attested manifest reads (absentManifestReads).
+      chosen = [...chosen, ...fallbackDependents(root, manifests, files, chosen, opts.dependents || oneHopDependents, log)];
     } else {
       const byOracle = projectsFromStale(manifests, selected.stale, files);
       if (mode === 'rakia') {
@@ -175,9 +217,6 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
       }
     }
   }
-  // Keep the array contract; reuse callers also need to know whether selection fell back.
-  opts.onOracle?.(oracleAvailable, oracleAvailable ? null : reason);
-
   // Shadow: the same question under SOURCES, inside its budget; it changes nothing chosen above.
   // The classes differ by exactly the files a step lists as its own buildProcess. When no changed path
   // is one, no step is directly stale under one class and not the other, and so no step's one-hop
@@ -2384,7 +2423,13 @@ if (isMain) {
     process.exit(0);
   } else if (args.includes('--changed-file-list')) {
     changedFiles = readFileSync(0, 'utf8').split('\n').map(value => value.trim()).filter(Boolean);
-    projects = projectsForChanges(ROOT, changedFiles);
+    try {
+      projects = projectsForChanges(ROOT, changedFiles);
+    } catch (error) {
+      // Fail closed with the reason alone on stderr; stdout (the names the hook reads) stays empty.
+      process.stderr.write(`${String(error?.message || error)}\n`);
+      process.exit(1);
+    }
   } else {
     const index = args.indexOf('--target');
     if (index < 0 || !args[index + 1]) {

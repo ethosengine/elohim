@@ -941,6 +941,9 @@ const EPR_REA_TESTS_MENTIONS = Object.freeze([
   'genesis/manifests/habits.yaml',
   'genesis/orchestrator/fleet-roll-guard.test.mjs',
   'genesis/orchestrator/gate-input-audit.test.mjs',
+  // The selection test replays the 2026-12-01 fallback finding with that path as its changed file;
+  // it hands the name to the selector and reads nothing under it.
+  'genesis/orchestrator/gate-runner.test.mjs',
   'genesis/orchestrator/graph-walker.test.mjs',
 ]);
 // What a build, a gate or a pipeline reads; documents and append-only records are not scanned.

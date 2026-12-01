@@ -2553,10 +2553,10 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-11-26b (no status change; four follow-ups from the first real thin push after 6777ad140, arrival backlog row 106): a first hand-over to a new ref now skips cargo-lock and cargo-deny by its branch since origin/dev, as the attested question does (no origin/dev or no merge base runs them); a session epr without `flow reading` hands the readings to the device head once and one line says which wrote them; `just dev prep` says first that TMPDIR is inside a git repository and names an empty `.git` placeholder as one, removing nothing; the path-only fallback names the one-hop dependents it may be missing and selects none of them. Checks, run through the gate's own runner after prep at 419c08c99: `suite-run.mjs named` 1549 tests 0 failed, `suite-run.mjs tree` 702 tests 700 passed 2 skipped; no `just gate` and no push ran.
-    evidence-fingerprint: sha256:7d0e94036b60f004
-    evidence-bytes: 17394
-    evidence-entries: 17
+      DELTA 2026-12-01 (no status change; a fallback selection never loses a project silently, ruling on the integrator's row-169 finding): when `brit build affected` is unavailable (a worktree whose submodules are not initialised), the path-only selection now SELECTS the projects one hop downstream (the hop the oracle adds) and one stderr line names them; a walk that cannot be made, or a change only an absent attested manifest reads, refuses with exit 1 and the cure (`just dev prep`). Reproduced in a scratch worktree without submodules, `elohim/epr-rea/tests/feedback_forms.rs`: before, stdout `elohim-epr address-profile-lint rust-style` exit 0; after, `elohim-epr address-profile-lint rust-style epr-ts` exit 0 (the oracle's set); `sophia.Jenkinsfile` refused, exit 1. Checks: gate-runner 129/129 (six red without the cure), prepush-submodules 14/14, worktree-prep 40/40, orchestrator-integration 41/41, gate-inputs 39/39, gate-input-audit 70/70, `suite-run.mjs named` 2106 tests 0 failed; no `just gate`, no push.
+    evidence-fingerprint: sha256:78a41a2ee5096a14
+    evidence-bytes: 18412
+    evidence-entries: 18
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.

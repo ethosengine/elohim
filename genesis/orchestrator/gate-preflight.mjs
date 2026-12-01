@@ -130,8 +130,8 @@ export const ATTESTED_OUTSIDE_INPUTS = Object.freeze({ sophia: ['sophia.Jenkinsf
  * path-only selection the gate falls back to when `brit build affected` is unavailable (it is,
  * whenever a submodule manifest another step depends on is absent) does not propagate through
  * dependencies (graph-walker.mjs walkGraph, phase 3+4); the oracle adds exactly this hop
- * (gate-oracle.mjs: `upstream` of a directly stale step). The attested question is asked of these
- * too, so a dependent the fallback dropped is still judged. It selects and keys nothing.
+ * (gate-oracle.mjs: `upstream` of a directly stale step), so the fallback selects these too
+ * (gate-runner.mjs fallbackDependents). The attested question is asked of them as well. It keys nothing.
  */
 export function oneHopDependents(root, changed) {
   const manifests = loadManifests(root);
@@ -913,8 +913,12 @@ export function main(argv, env = process.env) {
         modules: modulePaths(readFileSync(join(ROOT, '.gitmodules'), 'utf8')), targets: env.GATE_PUSH_TARGETS,
         oracle: () => {
           let unavailable = 'the oracle gave no answer';
-          projectsForChanges(ROOT, changed, { env, log: () => {}, inputsLog: () => {}, announce: false,
-            onOracle: (available, reason) => { unavailable = available ? null : (reason || 'GATE_ORACLE=path'); } });
+          // A fallback that refuses its selection (gate-runner.mjs fallbackDependents) has already
+          // said the oracle is unavailable; that answer is the one asked for here.
+          try {
+            projectsForChanges(ROOT, changed, { env, log: () => {}, inputsLog: () => {}, announce: false,
+              onOracle: (available, reason) => { unavailable = available ? null : (reason || 'GATE_ORACLE=path'); } });
+          } catch (error) { if (unavailable === 'the oracle gave no answer') throw error; }
           return unavailable;
         },
       });
