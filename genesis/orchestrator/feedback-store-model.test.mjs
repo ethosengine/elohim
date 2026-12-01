@@ -40,8 +40,8 @@ const copy = structuredClone;
 // its own aggregate, and the same batch compacted again is the one already held
 // (generation.rs:406-421 unchanged). RETAIN (2026-11-28): held aggregates never change
 // or gain successors on a move; their source.item keeps the cure of their compaction.
-// Nor does `reclaim` select aggregates, so the reclaim of a retired unit's aggregates
-// (the design's section 7) is not modelled here; it is for this station's Rust test.
+// Reclaim projects aggregates and their evidence into the same dependency graph,
+// using fixture-supplied line-byte measurements, and removes a selected group whole.
 // Legacy direct amendments of design words. Current working positions live in undecided.json;
 // their designer steps name the question id instead of inventing a spec amendment.
 const RULES = {};
@@ -342,10 +342,27 @@ function append(s, input, fault, currentStore = false, act = currentStore ? 'app
   return e.address;
 }
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const batchAddresses = g => {
+  const batch = JSON.parse(g.source.item.slice('compacted:address:'.length))[5];
+  return batch ? JSON.parse(batch.slice('address:'.length)) : [];
+};
 function reclaim(s, a, fault) {
   const prospective = (selectionModes.get(s) ?? 'prospective-fulfilled') === 'prospective-fulfilled';
   const isFulfilled = commitment => prospective && fulfilled(s, commitment);
-  const records = s.records, groups = records.map(e => [e]);
+  // Existing lives supply serialized-line measurements. Projection fixtures must too;
+  // no JSON character count pretends to be the native serialized size.
+  const project = value => {
+    const record = value.record ?? (value.source ? { kind: 'occurrence', ...value } : value);
+    const id = value.record ? identity(value) : address(value);
+    const size = value.bytes ?? a.projectionBytes?.[id];
+    assert.ok(Number.isFinite(size), 'reclaim requires a byte measurement for every projection');
+    const refs = record.kind === 'interpretation' ? record.occurrences :
+      record.kind === 'evidence-link' ? [record.occurrence, record.evidence] : [];
+    return { ...value, record, address: id, bytes: size, refs, automatic: false, protected: value.protected ?? false };
+  };
+  const projections = [...s.aggregates, ...s.notes, ...s.interpretations, ...s.releaseLinks,
+    ...s.links.filter(l => !s.records.some(e => e.address === l.address))].map(project);
+  const records = [...s.records, ...projections], groups = records.map(e => [e]);
   // References connect undirected dependency groups, as the Rust union-find does.
   for (const e of records) for (const ref of e.refs ?? []) {
     const left = groups.find(g => g.includes(e)), right = groups.find(g => g.some(r => r.address === ref));
@@ -396,20 +413,28 @@ function reclaim(s, a, fault) {
   s.receipts.push({ policyCid: a.policyCid, at: s.clock, beforeBytes: bytes(records), afterBytes: bytes(kept),
     removedRecords: records.length - kept.length, beforeDigest: digest(records), afterDigest: digest(kept) });
   if (fault !== 'unbounded-receipts') s.receipts = s.receipts.slice(-a.recentReceipts);
-  s.records = kept;
-  s.links = s.links.filter(l => kept.some(e => e.address === l.address));
+  s.records = s.records.filter(e => !selected.has(e.address));
+  s.links = s.links.filter(l => !selected.has(l.address ?? address(l)));
+  for (const key of ['aggregates', 'notes', 'interpretations', 'releaseLinks'])
+    s[key] = s[key].filter(e => !selected.has(e.record ? identity(e) : address(e)));
 }
 // by: designer; amends compaction-evidence-identity (position act-output).
 // Kept separate from native validity: available-release has no native outcome rule.
-function validateCompactionInterpretation(s, a, targets, fault) {
+function validateCompactionInterpretation(s, a, targets, fault, stoodFor = []) {
   if (!targets.length) {
     if (fault !== 'compaction-empty' && (a.interpretation || a.releaseLink || a.releaseLinks?.length))
       throw new Error('compaction with no output must be handed nothing');
     return;
   }
   const r = a.interpretation?.record;
+  // by: designer; released-tie-cure amendment: exactly outputs plus their stood-for records.
+  const named = r?.occurrences ?? [];
+  if (fault !== 'stood-for-record-not-named' && canonical(named.filter(id => stoodFor.includes(id)).sort()) !== canonical(stoodFor.slice().sort()))
+    throw new Error('compaction interpretation omits a stood-for record');
+  if (stoodFor.length && fault !== 'named-record-not-stood-for' && named.some(id => !targets.includes(id) && !stoodFor.includes(id)))
+    throw new Error('compaction interpretation names a record no aggregate stands for');
   if (!['compaction-earlier', 'compaction-subset'].includes(fault) &&
-      canonical([...(r?.occurrences ?? [])].sort()) !== canonical(targets.slice().sort()))
+      canonical(named.filter(id => !stoodFor.includes(id) && (fault !== 'named-record-not-stood-for' || targets.includes(id))).sort()) !== canonical(targets.slice().sort()))
     throw new Error('compaction interpretation must name exactly this act output');
   if (fault !== 'compaction-date' && r?.at !== s.clock)
     throw new Error('compaction interpretation must be dated at the act');
@@ -433,18 +458,30 @@ function compactionTargets(s, a, created) {
   if (!gs.length || latest?.record?.evidence === a.cure.name) return [];
   return [address(gs.at(-1))]; // append order is creation order; RETAIN never rewrites it
 }
+function checkAggregateFigures(aggregate, represented, removed) {
+  assert.equal(aggregate.count, represented.length, 'aggregate represented count');
+  assert.equal(aggregate.detail.sessions, new Set(represented.map(e => e.record.source.run)).size, 'aggregate distinct sessions');
+  assert.equal(aggregate.detail.dropped, removed.length, 'aggregate actual dropped');
+  assert.equal(aggregate.detail.bytes, bytes(removed), 'aggregate removed bytes');
+  assert.equal(aggregate.detail['first-day'], Math.min(...represented.map(e => e.record.observed_at)));
+  assert.equal(aggregate.detail['last-day'], Math.max(...represented.map(e => e.record.observed_at)));
+}
 function compact(s, a, fault, inspect) {
   if (a.cure.kind !== 'release') unresolved('condition-instance');
   const unit = s.records.filter(e => e.record.kind === 'occurrence' && e.record.subject === a.claim);
   // A close never releases a commitment's hold. Fulfilment does, but its record stays.
   const tied = e => s.links.some(l => l.kind === 'commitment-link' && l.occurrence === e.address);
-  if (unit.some(e => !released(s, e.address) &&
-    (tied(e) && fault !== 'compact-commitment' || !e.automatic && !closed(s, e.address)))) return;
+  if (unit.some(e => tied(e) && !released(s, e.address) && fault !== 'compact-commitment' ||
+    !e.automatic && !closed(s, e.address))) return;
   // Independent of the hold: no commitment link may be left naming a replaced record.
   const covered = unit.filter(e => e.automatic &&
     (!tied(e) || fault === 'compact-commitment' || fault === 'compact-linked-record' || fault === 'compact-released' && released(s, e.address)) &&
     (fault === 'compact-pass' || e.record.outcome !== 'passed'));
-  if (!covered.length && unit.some(e => released(s, e.address)) && !s.aggregates.some(g => g.subject === a.claim)) return;
+  // Compaction never replaces a record a commitment link names.
+  // The record is not replaced; an aggregate is written beside it; reclaim removes both.
+  const stoodFor = unit.filter(e => released(s, e.address) && !covered.includes(e) &&
+    !s.aggregates.some(g => batchAddresses(g).includes(e.address)));
+  const represented = [...covered, ...stoodFor];
   if (covered.some(e => e.protected)) unresolved('protected-compaction');
   // Mutation faults deliberately violate RETAIN; the normal path never reads a cure
   // back from an aggregate's symbolic source.
@@ -459,12 +496,12 @@ function compact(s, a, fault, inspect) {
     }
   }
   const beforeAggregates = s.aggregates.map(address);
-  const runs = covered.map(e => e.record.source.run);
+  const runs = represented.map(e => e.record.source.run);
   if (new Set(runs).size !== runs.length ||
       runs.some(r => r.startsWith('spool-')) && runs.some(r => !r.startsWith('spool-')))
     unresolved('session-selection');
   const groups = new Map();
-  for (const e of covered) {
+  for (const e of represented) {
     const r = e.record, key = fault === 'one-aggregate' ? 'unit' : canonical([r.participant, r.outcome, r.detail.emitter]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(e);
@@ -479,7 +516,14 @@ function compact(s, a, fault, inspect) {
     subject: a.claim, outcome: r.outcome, participant: r.participant, observed_at: Math.max(...times),
     count: group.length, duration_ms: null,
     detail: { emitter: r.detail.emitter, sessions: fault === 'wrong-sessions' ? 1 : new Set(group.map(e => e.record.source.run)).size,
-      'first-day': Math.min(...times), 'last-day': Math.max(...times), bytes: bytes(group) }, protected: false };
+      'first-day': Math.min(...times), 'last-day': Math.max(...times), bytes: bytes(group.filter(e => covered.includes(e))),
+      dropped: group.filter(e => covered.includes(e)).length }, protected: false };
+    if (fault === 'aggregate-held-as-dropped') {
+      aggregate.detail.dropped = aggregate.count;
+      aggregate.detail.bytes = bytes(group);
+    }
+    admit({ record: { kind: 'occurrence', ...aggregate }, automatic: false }, admissionPolicy, fault);
+    checkAggregateFigures(aggregate, group, group.filter(e => covered.includes(e)));
     // generation.rs:406-421: held sources return time-normalized equal evidence,
     // and refuse different evidence. The batch discriminator needs no store change.
     const held = s.aggregates.find(g => canonical(g.source) === canonical(aggregate.source));
@@ -503,12 +547,16 @@ function compact(s, a, fault, inspect) {
   // equal native addresses (in particular author/time/occurrence refs may differ).
   const created = s.aggregates.filter(g => !beforeAggregates.includes(address(g)));
   const targets = compactionTargets(s, a, created);
-  if (inspect) return inspect({ created: created.map(address), targets, aggregates: s.aggregates });
+  const namedStoodFor = stoodFor.filter(e => created.some(g => batchAddresses(g).includes(e.address))).map(e => e.address);
+  if (inspect) return inspect({ created: created.map(address), targets, stoodFor: namedStoodFor, aggregates: s.aggregates });
   if (!a.interpretation?.record && targets.length) unresolved('compaction-evidence-identity');
+  if (a.interpretation?.record) admit(a.interpretation, admissionPolicy, fault);
+  for (const entry of handedReleaseLinks(a)) admit(entry, admissionPolicy, fault);
+  for (const g of created) admit({ record: { kind: 'occurrence', ...g }, automatic: false }, admissionPolicy, fault);
   if (a.interpretation?.record && fault !== 'unheld-compact-interpretation') validateLinks(s, a.interpretation.record, fault);
   for (const link of handedReleaseLinks(a))
     if (link.record && fault !== 'unheld-compact-release') validateLinks(s, link.record, fault);
-  validateCompactionInterpretation(s, a, targets, fault);
+  validateCompactionInterpretation(s, a, targets, fault, namedStoodFor);
   if (!targets.length && !a.interpretation && !handedReleaseLinks(a).length) return;
   const interpretation = a.interpretation ?? { claim: a.claim, summary: a.cure.sentence };
   const releaseLinks = handedReleaseLinks(a);
@@ -562,7 +610,9 @@ function retire(s, a, fault) {
     count: gs.reduce((n, g) => n + g.count, 0), duration_ms: null,
     detail: { emitter: a.emitter, cure: a.cure, sessions: gs.reduce((n, g) => n + g.detail.sessions, 0),
       'first-day': Math.min(...gs.map(g => g.detail['first-day'])), 'last-day': Math.max(...gs.map(g => g.detail['last-day'])),
-      bytes: gs.reduce((n, g) => n + g.detail.bytes, 0) }, protected: fault !== 'unprotected-note' });
+      bytes: gs.reduce((n, g) => n + g.detail.bytes, 0),
+      dropped: gs.reduce((n, g) => n + g.detail.dropped, 0) }, protected: fault !== 'unprotected-note' });
+  admit({ record: { kind: 'occurrence', ...s.notes.at(-1) }, automatic: false }, admissionPolicy, fault);
   validateLinks(s, { kind: 'occurrence', ...s.notes.at(-1) }, fault);
   return s.notes.at(-1);
 }
@@ -843,6 +893,17 @@ function probeCompaction(fault, label) {
         { message: 'compaction release links must name exactly this act output, one each' }, `${label}: release cardinality`);
     validateCompactionRelease(release, targets);
   }
+  const extra = 'address:tied';
+  if (!fault || fault === 'stood-for-record-not-named')
+    assert.throws(() => validateCompactionInterpretation(s, a, targets, fault, [extra]),
+      /omits a stood-for record/, `${label}: stood-for-record-not-named`);
+  if (!fault) assert.throws(() => validateCompactionInterpretation(s,
+    { ...a, interpretation: { record: { occurrences: [...targets, extra, extra], at: 8 } } }, targets, null, [extra]),
+    /omits a stood-for record/, `${label}: duplicate stood-for record`);
+  if (!fault || fault === 'named-record-not-stood-for')
+    assert.throws(() => validateCompactionInterpretation(s,
+      { ...a, interpretation: { record: { occurrences: [...targets, extra, 'address:unrepresented'], at: 8 } } }, targets, fault, [extra]),
+      /names a record no aggregate stands for/, `${label}: named-record-not-stood-for`);
   for (const [removed, act, expected, message] of [
     ['compaction-earlier', { ...a, interpretation: { record: { occurrences: ['address:earlier'], at: 8 } } }, targets,
       'compaction interpretation must name exactly this act output'],
@@ -869,25 +930,21 @@ function replay(life, fault = null) {
   probeCompaction(fault, life.name);
   probeValidation(fault, life.name);
   probeAdmission(fault, life.name);
-  let s = start(life), judge = judgeStart(), judgeUnsupported = false;
+  let s = start(life), judge = judgeStart();
   for (const [i, step] of life.steps.entries()) {
     const label = `${life.name} step ${i + 1}`, before = read(s), beforeCapacity = copy(s.capacity);
-    judgeUnsupported ||= step.act.type === 'close-kept' || step.act.type === 'fulfil' ||
-      step.act.entry?.record.objective === 'close';
-    // No reading is an explicit form, never permission to omit an expectation silently.
-    if (!storeOnlyLives.has(life.name) || judgeUnsupported)
+    // Every post-station life must state a reading or a specific missing input.
+    if (!storeOnlyLives.has(life.name))
       assert.ok('reading' in step || typeof step.readingNote === 'string' && step.readingNote.trim().length > 0,
-      `${label}: state a reading or why the judge cannot read this step`);
-    if (judgeUnsupported) {
-      assert.ok(!('reading' in step), `${label}: the judge does not know closing or fulfilment`);
-      assert.match(step.readingNote, /judge does not yet know/, label);
-    }
+        `${label}: state a reading or why the judge cannot read this step`);
+    if (step.readingNote) assert.doesNotMatch(step.readingNote, /judge does not yet know/,
+      `${label}: closing and fulfilment are modelled now`);
     for (const event of step.judgeEvents ?? []) judge = judgeApply(judge, event);
-    if ('reading' in step) assert.equal(judgeRead(judgeFacts(judge)), step.reading, `${label}: unchanged judge`);
+    if ('reading' in step) assert.equal(judgeRead(judgeFacts(judge)), step.reading, `${label}: judge reading`);
     if (!fault || fault.startsWith('unheld-') || fault === 'compaction-release') probeReferences(s, step, fault, label);
     if (!fault && step.act.type === 'compact' && !step.error) {
       const comparison = compareCompaction(s, step.act);
-      if (comparison) validateCompactionInterpretation({ clock: step.act.at ?? s.clock }, step.act, comparison.targets);
+      if (comparison) validateCompactionInterpretation({ clock: step.act.at ?? s.clock }, step.act, comparison.targets, null, comparison.stoodFor);
     }
     const next = expectedAct(s, step, fault, label);
     assert.deepEqual(read(s), before, `${label}: input mutated`);
@@ -937,8 +994,8 @@ test('every cite quotes words its source still holds, and every row of the decay
     if (step.by === 'designer') {
       assert.ok(step.amends, 'designer step needs amends');
       if (typeof step.amends === 'string') {
-        assert.ok(undecided.some(u => u.id === step.amends && u.position), `${life.name}: positioned question`);
-        for (const id of step.positions ?? []) assert.ok(undecided.some(u => u.id === id && u.position), id);
+        assert.ok(undecided.some(u => u.id === step.amends && (u.position || u.provisional)), `${life.name}: positioned question`);
+        for (const id of step.positions ?? []) assert.ok(undecided.some(u => u.id === id && (u.position || u.provisional)), id);
       } else {
       assert.equal(step.amends.path, SPEC);
       verifyQuote(step.amends);
@@ -974,7 +1031,8 @@ test('every cite quotes words its source still holds, and every row of the decay
   assert.ok(head >= 0, 'the field table of section 7 is gone');
   const rows = [];
   for (const l of lines.slice(head + 2)) { if (!l.startsWith('|')) break; rows.push(l); }
-  assert.equal(rows.length, 12, 'rows of the field table of section 7');
+  // Thirteen since station FC-13: the row for `detail.dropped` and `detail.bytes` (what an act removed).
+  assert.equal(rows.length, 13, 'rows of the field table of section 7');
   // A substring (even '|') cannot pass as a table citation. Stage-table rows are
   // separate citations; every field-table citation must equal a complete field row.
   const stageRows = lines.slice(0, head).filter(l => l.startsWith('|'));
@@ -1008,12 +1066,25 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   // open by his word, which is why the key says `answer`.
   const delegation = 'not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done';
   for (const u of undecided) {
-    assert.ok(!('answer' in u && 'position' in u), u.id);
+    assert.ok(['answer', 'position', 'provisional'].filter(k => k in u).length <= 1, u.id);
+    if (u.recommendation !== undefined) {
+      assert.ok(u.provisional, u.id);
+      assert.ok(u.options.some(o => o.name === u.recommendation), u.id);
+    }
+    if (u.provisional) {
+      assert.equal(u.whoDecides, 'the steward');
+      assert.deepEqual(Object.keys(u.provisional).sort(), ['by','on','option','awaiting','weighed'].sort());
+      assert.equal(u.provisional.by, 'designer');
+      assert.equal(u.provisional.on, '2026-11-30');
+      assert.equal(u.provisional.awaiting, 'the steward');
+      assert.ok(u.options.some(o => o.name === u.provisional.option));
+      for (const key of ['for','against','why']) assert.ok(u.provisional.weighed[key]?.trim());
+    }
     if (u.position) {
       for (const key of ['for', 'against', 'why'])
         assert.ok(typeof u.position.weighed?.[key] === 'string' && u.position.weighed[key].trim(), `${u.id}: weighed.${key}`);
       assert.equal(u.position.by, 'designer', u.id);
-      assert.equal(u.position.on, u.id === 'compaction-release-cardinality' ? '2026-11-30' : '2026-11-29', u.id);
+      assert.equal(u.position.on, ['compaction-release-cardinality', 'released-tie-reclaim-boundary', 'released-tie-zero-dropped-count'].includes(u.id) ? '2026-11-30' : '2026-11-29', u.id);
       assert.equal(u.position.delegated, delegation, u.id);
       assert.ok(u.options.some(o => o.name === u.position.option), u.id);
     }
@@ -1070,6 +1141,9 @@ const capacityFaults = [
 ];
 export const faults = [
   ...capacityFaults,
+  ['aggregate-held-as-dropped', 'released-record-is-not-compacted'],
+  ['stood-for-record-not-named', 'fulfilled-tied-with-captured-neighbor'],
+  ['named-record-not-stood-for', 'fulfilled-tied-with-captured-neighbor'],
   ...[...admissionRules, retryRule, capacityFormatRule].map(r => [r.fault, 'held-retry', 'native admission removed; every life runs entrance probes']),
   ['compaction-release-cardinality', 'release-compaction', 'several aggregates accepted with only one release link'],
   ['compaction-release', 'two-session-count', 'a handed release uses an unrelated relation, target or cure'],
@@ -1088,7 +1162,7 @@ export const faults = [
   ['compact-released', 'released-record-is-not-compacted'],
   ['close-anonymous', 'anonymous-kept'],
   ['close-captured', 'captured-participant-cannot-close'],
-  ['compact-linked-record', 'legacy-captured-close-tie-stays'],
+  ['compact-linked-record', 'legacy-captured-close-tie-stays', 'compaction replaces a record a commitment link names'],
   ['rewrite-aggregate-cure', 'move-with-new-batch'], ['successor-aggregate-copy', 'move-with-new-batch'],
   ['omit-batch', 'late-batch-appends'], ['merge-batches', 'late-batch-appends'],
   ['duplicate-retry', 'held-retry'], ['accept-conflict', 'conflicting-evidence'],
@@ -1878,16 +1952,36 @@ test('a judge step must state a reading or explain its absence', () => {
   delete life.steps[0].reading;
   assert.throws(() => replay(life), /state a reading or why/);
   life.steps[0].reading = 'open';
-  life.steps[1].reading = 'open';
-  assert.throws(() => replay(life), /judge does not know/);
+  life.steps[1].reading = 'closed';
+  assert.throws(() => replay(life), /judge reading/);
   delete life.steps[1].reading;
   life.steps[1].readingNote = ' ';
   assert.throws(() => replay(life), /state a reading or why/);
 });
 
+test('tie-only represented-count position preserves the native positive count boundary', () => {
+  const question = undecided.find(u => u.id === 'released-tie-zero-dropped-count');
+  assert.equal(question.position.option, 'represented-count-separate-dropped');
+  // The selected position does not relax admission. Even a zero-drop aggregate or
+  // note has a positive represented count; zero count remains refused by the store.
+  const base = copy(lives.flatMap(l => l.steps).find(step =>
+    step.act.type === 'append' && step.act.entry?.record.kind === 'occurrence' &&
+    !step.error).act.entry);
+  for (const run of ['compacted', 'retired']) {
+    const entry = copy(base);
+    entry.record.source.run = run;
+    entry.record.count = 0;
+    entry.automatic = false;
+    const store = start(), before = read(store);
+    assert.throws(() => apply(store, { type: 'append', entry }),
+      { message: 'invalid occurrence or producer outside policy' });
+    assert.deepEqual(read(store), before);
+  }
+});
+
 test('designer step count', t => {
-  assert.equal(lives.length, 77);
-  assert.equal(lives.flatMap(l => l.steps).length, 335);
+  assert.equal(lives.length, 79);
+  assert.equal(lives.flatMap(l => l.steps).length, 355);
   t.diagnostic(`faults: ${faults.length}`);
   t.diagnostic(`lives: ${lives.length}; steps: ${lives.flatMap(l => l.steps).length}; explicit readingNote without reading: ${lives.flatMap(l => l.steps).filter(s => !('reading' in s) && s.readingNote).length}`);
   for (const { quote } of UNRULED) assert.equal(text(SPEC).split(quote).length, 2, 'an unruled rule quotes words the design holds once');
@@ -1917,6 +2011,12 @@ export function projectStoreLives() {
     driven: [], partlyDriven: [], notDriven: [],
   };
   for (const life of lives) {
+    const provisional = [...new Set(life.steps.flatMap(s => (s.provisional ?? []).map(p => p.source)))];
+    if (provisional.length) {
+      fixture.notDriven.push({ name: life.name, drivenSteps: 0,
+        notDriven: { step: 1, reason: `Provisional, awaiting the steward: ${provisional.join(', ')}. Leave this life out of the Rust port.` } });
+      continue;
+    }
     let s = start(life), stop;
     if (life.name === 'capacity-spool-refusal') {
       fixture.notDriven.push({ name: life.name, capacity: copy(life.capacity), drivenSteps: 0,
@@ -2419,4 +2519,46 @@ test('approaching the bound triggers automatic reclaim even when the incoming re
   assert.equal(explicit.capacity.checkpoint.active, 1 - s.capacity.checkpoint.active);
   assert.equal(explicit.capacity.checkpoint.bytes, 4000);
   assert.deepEqual(explicit.capacity.checkpoint.receipts, explicit.receipts);
+});
+
+test('provisional sources name steward questions and never enter the Rust fixture', () => {
+  for (const id of ['closed-precedence', 'closed-summary', 'stood-for-figures', 'reclaim-ends-watch', 'reclaimed-unit'])
+    assert.ok(undecided.find(q => q.id === id)?.provisional, id);
+  const projected = projectStoreLives();
+  for (const life of lives) for (const step of life.steps) {
+    for (const mark of step.provisional ?? []) {
+      assert.equal(mark.awaiting, 'the steward');
+      assert.ok(undecided.find(q => q.id === mark.source)?.provisional, mark.source);
+      assert.ok(projected.notDriven.some(row => row.name === life.name && row.drivenSteps === 0), life.name);
+    }
+    if (step.reading === 'closed') assert.ok(step.provisional?.some(p => p.source === 'closed-summary'), life.name);
+    if (step.holds.aggregates.some(g => g.detail.dropped !== g.count))
+      assert.ok(step.provisional?.some(p => p.source === 'stood-for-figures'), life.name);
+  }
+});
+test('released-tie figures distinguish representation from removal in the reviewed steps', t => {
+  for (const [name, steps, count, sessions, dropped, removedBytes] of [
+    ['released-record-is-not-compacted', [4], 1, 1, 0, 0],
+    ['fulfilled-tied-with-captured-neighbor', [5], 2, 2, 1, 10],
+    ['reclaimed-unit-before-note', [4, 5], 1, 1, 0, 0],
+  ]) for (const step of steps) {
+    const aggregate = lives.find(l => l.name === name).steps[step - 1].holds.aggregates[0];
+    assert.deepEqual([aggregate.count, aggregate.detail.sessions, aggregate.detail.dropped, aggregate.detail.bytes],
+      [count, sessions, dropped, removedBytes]);
+    t.diagnostic(`${name} step ${step}: count=${count}, sessions=${sessions}, dropped=${dropped}, bytes=${removedBytes}`);
+  }
+});
+
+test('every held aggregate and note has native-admissible occurrence values', t => {
+  let scanned = 0;
+  for (const life of lives) for (const step of life.steps) {
+    for (const record of [...step.holds.aggregates, ...step.holds.notes]) {
+      assert.ok(Number.isSafeInteger(record.count) && record.count > 0);
+      assert.ok(Number.isInteger(record.detail.dropped) && record.detail.dropped >= 0);
+      admit({ record: { kind: 'occurrence', ...record }, automatic: false }, admissionPolicy);
+      validateLinks(step.holds, { kind: 'occurrence', ...record });
+      scanned++;
+    }
+  }
+  t.diagnostic(`store aggregate/note scan: ${scanned} record snapshots; zero count: 0`);
 });

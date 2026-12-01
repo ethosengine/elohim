@@ -35,7 +35,7 @@ test('generated stock is fresh and includes every life and both-posture step', t
   assert.equal(header.steps, livesSteps + extraSteps);
   assert.equal(steps.length, livesSteps + extraSteps);
   assert.ok(steps.length > 0);
-  assert.ok(Buffer.byteLength(actual) < 350_000, 'stock must stay below 350 kB');
+  assert.ok(Buffer.byteLength(actual) < 450_000, 'stock must stay below 450 kB');
 });
 
 test('what the model compares and the release grammar refuses is refused by the declaration schema too', () => {

@@ -770,7 +770,7 @@
       {
         "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
         "section": "7",
-        "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link for each aggregate (the designer's working position `compaction-release-cardinality`; no command compacts yet, so nothing writes one today), whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
+        "quote": "| Cured, on watch | At each compaction, one aggregate occurrence for each participant, outcome and emitter among the records it replaces or stands for without replacing (section 6, R2), carrying its count, sessions and days; for a release cure, one `Interpretation` whose summary is the release's own sentence; one `AvailableRelease` link for each aggregate (the designer's working position `compaction-release-cardinality`; no command compacts yet, so nothing writes one today), whose evidence is the release, named by producer and version as the declaration's entry names it | The claim's `retireWhen` is met, or a person's ruling (section 6, R8) |"
       }
     ],
     "position": {
@@ -826,5 +826,454 @@
     ],
     "whoDecides": "the steward",
     "note": "Open; no position, and none that changes code. Today's code takes the first reading: on recovery `finish` decodes the old generation before removing it (elohim/epr-rea/src/feedback_store/generation.rs). Raised on 2026-12-01, while a change was being prepared that stops recovery decoding the NEW generation a second time (on dev since `23c744287e7e`). A delegated leg declined to extend that to the old one: the journal's digest pins bytes and not the rules that judged them, and a recorder replaced between an interruption and its recovery may judge an old record differently. The integrating session ruled that this is the steward's, because it decides what may disappear from a person's store unread. Why it is more than a corner: a producer that stops its recorder after two seconds leaves activated transactions pending as a matter of routine, and replacing the recorder is an ordinary upgrade; the second condition, a release whose decoding rejects a record an earlier release stored, is forbidden by nothing, and the designing session knows of no test that decodes with one release a generation written by another (device backlog row 167). Whether the refusing case has happened on a device is not known. The store's model does not script crashes, so no life shows either reading."
+  },
+  {
+    "id": "closed-reading",
+    "cases": [
+      "N8"
+    ],
+    "question": "what a unit reads when every record it holds is a report its author has closed, and no cure exists.",
+    "options": [
+      {
+        "name": "stays-open",
+        "holds": "The unchanged judge: open. Hides that the author closed it."
+      },
+      {
+        "name": "retired",
+        "holds": "The reading a cure's note gives. Hides that nothing was cured."
+      },
+      {
+        "name": "closed",
+        "holds": "A new reading. The unit reads closed while it has failed, holds no aggregate, and every record it holds is a kept record its author has closed; a later failure adds a record that is not closed, so the unit no longer reads closed."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Arose after the steward's sentence, in the design of the two acts that sentence covered; named to him as his to overrule.",
+    "position": {
+      "by": "designer",
+      "on": "2026-11-29",
+      "option": "closed",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "It says what happened, a person closed their own report, without borrowing the meaning of a cure.",
+        "against": "A new word in the model, the mapping, the lives and the Rust judge.",
+        "why": "Left open, the author's act changes nothing anyone can read, against the ruling's words that the claim may then be noted as closed; retired means a cure's note was written, and nothing was cured. It keeps and releases exactly what the open reading does; what it sends is the separate question closed-summary."
+      }
+    }
+  },
+  {
+    "id": "closed-summary",
+    "cases": [
+      "N8"
+    ],
+    "question": "what a summary sends for a unit that reads closed.",
+    "options": [
+      {
+        "name": "nothing",
+        "holds": "The row in reading-to-state.json has state: null, as superseded has."
+      },
+      {
+        "name": "retired",
+        "holds": "Send retired for a unit its author closed, although no cure was noted."
+      },
+      {
+        "name": "new-wire-state",
+        "holds": "Add a new closed state to the wire schema and send it."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward: it decides what leaves a person's device.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "nothing",
+      "weighed": {
+        "for": "No state on the wire truthfully says closed by its author with nothing cured, and the draft schema's states are a closed list a receiver checks.",
+        "against": "A producer that was sent open never hears that the author closed the claim.",
+        "why": "It is the cautious option: it sends less. What a person's closure says off their device is the steward's kind of question, and this position is named to him."
+      },
+      "awaiting": "the steward"
+    }
+  },
+  {
+    "id": "released-tie-cure",
+    "cases": [
+      "N2"
+    ],
+    "question": "how a claim drains when a record a fulfilled commitment is tied to is still held and a cure is present, given that such a record is never replaced.",
+    "options": [
+      {
+        "name": "stays-open-until-reclaimed",
+        "holds": "Keep the claim open until the tied record is reclaimed."
+      },
+      {
+        "name": "aggregate-stands-for-it",
+        "holds": "A compaction under a cure writes its aggregate for every covered failing occurrence AND every released tied occurrence of the unit; covered records are replaced as before; a released tied record is NOT replaced: it stays in place with its link until its group is reclaimed; the act's interpretation names the aggregate and every record the aggregate stands for but did not replace, so a reader can tell; a record an aggregate stands for is not counted again and is not compacted a second time. An unreleased tie is untouched and still holds the unit."
+      },
+      {
+        "name": "read-as-covered-only",
+        "holds": "Read the released tie as covered without writing an aggregate for it; retain the record and its link."
+      },
+      {
+        "name": "replace-it",
+        "holds": "Replace the released tied record with an aggregate; the commitment link would lose its held target."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Arose after the steward's sentence, in the design of the two acts that sentence covered; named to him as his to overrule.",
+    "position": {
+      "by": "designer",
+      "on": "2026-11-29",
+      "option": "aggregate-stands-for-it",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The claim reaches watch and retirement like any other, and the record a commitment names is never replaced.",
+        "against": "Until its group is reclaimed, the occurrence exists both as a record and inside an aggregate, and an aggregate now means stood for, not only replaced; counts of what was dropped must count only what was removed.",
+        "why": "Left open until reclaimed, a claim whose cure shipped vanishes without ever reading cured, against the ruling's words compacted, watched and closed like any other; replacing the record breaks the link that names it. This position is not the cautious one; the ruling requires it."
+      }
+    },
+    "amendments": [
+      {
+        "by": "designer",
+        "on": "2026-11-30",
+        "amends": "compaction-evidence-identity",
+        "says": "The compaction's interpretation names exactly the aggregates the act creates, plus exactly the released tied records those aggregates stand for (none, when there are none).",
+        "faults": [
+          "stood-for-record-not-named",
+          "named-record-not-stood-for"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "closure-count",
+    "cases": [
+      "N8"
+    ],
+    "question": "whether closures appear in the stock figures.",
+    "options": [
+      {
+        "name": "no-counter",
+        "holds": "The tally's sum is unchanged; a unit's own facts say whether it is closed."
+      },
+      {
+        "name": "count-closing-records",
+        "holds": "Add a figure counting closing records."
+      },
+      {
+        "name": "count-closed-reports",
+        "holds": "Add a figure counting the reports named by admitted closures."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Arose after the steward's sentence, in the design of the two acts that sentence covered; named to him as his to overrule.",
+    "position": {
+      "by": "designer",
+      "on": "2026-11-29",
+      "option": "no-counter",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "The tally of occurrences still adds up exactly, and a closing record is not an occurrence.",
+        "against": "The count line does not show how many reports were closed.",
+        "why": "It is the cautious option: no new figure."
+      }
+    }
+  },
+  {
+    "id": "reclaimed-unit",
+    "cases": [
+      "N2"
+    ],
+    "question": "what the judge reads after a fulfilled group has been reclaimed whole.",
+    "options": [
+      {
+        "name": "no-unit",
+        "holds": "With no record left there is no unit and no reading; a later failure of the claim starts a fresh unit."
+      },
+      {
+        "name": "retain-a-trace",
+        "holds": "Keep a trace after reclaim so that the unit still has a reading."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Depends on reclaim-ends-watch; awaiting the steward.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "no-unit",
+      "weighed": {
+        "for": "It is what the store and the judge already do when nothing of a unit is held, and it needs no new retention rule.",
+        "against": "A tied claim that was fulfilled and never cured disappears from the device's reading without a trace.",
+        "why": "The steward's ruling that a fulfilled group is reclaimable after its age already permits the disappearance. This position is not the cautious one, and is named to him."
+      },
+      "awaiting": "the steward"
+    }
+  },
+  {
+    "id": "released-tie-reclaim-boundary",
+    "cases": [
+      "N2",
+      "C4"
+    ],
+    "question": "Does reclaim remove the released tied record and its standing aggregate together, or must the aggregate survive that record's reclaim?",
+    "options": [
+      {
+        "name": "whole-group",
+        "holds": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both. The interpretation naming both joins their dependency group. Once every occurrence is resolved and the group is old enough, the tied record, its link, the aggregate, its release link and the interpretation go together."
+      },
+      {
+        "name": "aggregate-survives",
+        "holds": "The aggregate and watch survive reclaim of the released tied record. This needs a changed retention/reference boundary: today's group selection and interpretation validation do not permit retaining that interpretation while removing its named record. The integrator's reclaim removes both condition cannot hold as written."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Positioned by the designer on 2026-11-30: whole-group. Corrects the earlier released-tie-cure weighed.for; the aggregate does not outlive the tied record’s reclaim. Before a retirement note exists reclaim leaves no unit; a protected retirement note survives when written first.",
+    "cite": [
+      {
+        "path": "elohim/epr-rea/src/feedback_store/retention.rs",
+        "quote": "let a = root(&parent, i);\n                let b = root(&parent, *j);\n                parent[a] = b;"
+      },
+      {
+        "path": "elohim/epr-rea/src/feedback_store/retention.rs",
+        "quote": "result.selected.extend(group.iter().copied());"
+      },
+      {
+        "path": "elohim/epr-rea/src/feedback_store.rs",
+        "quote": "for cid in occurrences {\n                occurrence(entries, cid)?;\n            }"
+      }
+    ],
+    "position": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "whole-group",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "It is what retention already does with records an interpretation names together, and it needs no new boundary.",
+        "against": "The tied record is kept as long as the aggregate that stands for it, which is longer than fulfilment alone would keep it.",
+        "why": "It is the cautious option: it keeps more. The alternative needs a way to name the record an aggregate stands for without joining its group, and no existing kind has one."
+      }
+    }
+  },
+  {
+    "id": "released-tie-zero-dropped-count",
+    "cases": [
+      "N2",
+      "C4",
+      "H12"
+    ],
+    "question": "What admissible aggregate and archival-note count represents a unit containing only a released tied record, when compaction removes no original record and dropped must count only removals?",
+    "options": [
+      {
+        "name": "represented-count-separate-dropped",
+        "holds": "Keep occurrence count positive as the count of represented occurrences. Other figures are the separate question stood-for-figures."
+      },
+      {
+        "name": "allow-zero-occurrence-count",
+        "holds": "Keep section 7’s replaced/dropped count meaning and permit zero on the aggregate and note. This requires a future change to native append admission; it cannot satisfy this station’s requirement that every model record be accepted by the unchanged real store."
+      },
+      {
+        "name": "different-retirement-carrier",
+        "holds": "Keep native nonzero occurrence admission and dropped counting only removals; choose an existing non-occurrence carrier for zero-drop retirement. This changes the specified archival occurrence and requires a new carrier/read-back decision."
+      }
+    ],
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Narrow fact only: count is positive and counts occurrences stood in for. The meanings of dropped, bytes and sessions await the steward in stood-for-figures.",
+    "cite": [
+      {
+        "path": "elohim/epr-rea/src/feedback_store.rs",
+        "quote": "|| o.count == 0"
+      },
+      {
+        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+        "section": "7",
+        "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; provisional `stood-for-figures` | The same count across its batches, always positive; provisional `stood-for-figures` |"
+      }
+    ],
+    "position": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "represented-count-separate-dropped",
+      "delegated": "not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done",
+      "weighed": {
+        "for": "An aggregate's count says how many occurrences it stands in for, which is what a reader of the claim needs, and the store's rule that a count is positive holds.",
+        "against": "A count no longer equals the number of records removed, so the figures of what was dropped must be kept apart and said to be so.",
+        "why": "Permitting a zero count needs a change to the real store's admission, and another carrier needs a record kind an older epr refuses."
+      }
+    }
+  },
+  {
+    "id": "closed-precedence",
+    "cases": [
+      "N8"
+    ],
+    "question": "Should an author's close outrank reopened and stale-emitter?",
+    "options": [
+      {
+        "name": "counter-evidence-first",
+        "holds": "A closed report can still read and send reopened, or read stale-emitter."
+      },
+      {
+        "name": "close-first",
+        "holds": "The author's close of every record makes the unit read closed and send nothing, whatever recurred."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "counter-evidence-first",
+      "awaiting": "the steward",
+      "weighed": {
+        "for": "A failure on a release that claimed the cure is evidence against the producer's claim, and it reaches the producer whether or not the reporter later closes their own report.",
+        "against": "The person who closed their report still sees the claim read reopened, and their closing changes nothing the producer hears.",
+        "why": "The other answer lets a close silence evidence that a cure failed; which should win is about what a person's act on their own record means, and that is the steward's."
+      }
+    }
+  },
+  {
+    "id": "stood-for-figures",
+    "cases": [
+      "N2"
+    ],
+    "question": "First: what do represented count, removed records and bytes mean when a record is still held? Second: which sessions can native fields deduplicate? Third: where do immutable removal totals live without admitting a zero-count Occurrence?",
+    "options": [
+      {
+        "name": "stood-for-counted-once",
+        "holds": "Count represents occurrences; dropped and bytes measure actual removals; days span represented occurrences. Sum aggregate session numbers plus distinct held-record sessions excluding sessions of HELD records named as stood for. Native aggregates keep no session keys: a held record sharing a session with a REPLACED record is counted twice (the two frozen 1-to-2 pins remain). Count on BOTH aggregates and notes is positive represented occurrences. detail.dropped and detail.bytes on BOTH count only records removed by the act, either may be 0. detail is the adapter-owned structured value: dropped is a new KEY, not a new record kind or type. The spec section 7 field table gains that row; the designer writes that prose. Summaries read detail.dropped and detail.bytes, never count for removal."
+      },
+      {
+        "name": "aggregate-only-after-reclaim",
+        "holds": "The aggregate carries zero for a stood-for record until that record is reclaimed."
+      },
+      {
+        "name": "count-everything",
+        "holds": "Read aggregate count as dropped and count held stood-for sessions twice."
+      },
+      {
+        "name": "aggregate-session-keys",
+        "holds": "Deduplicate across aggregates and held records by retaining a key per session in every aggregate: bytes grow with sessions, and session identity remains in the store after the records are gone."
+      },
+      {
+        "name": "derive-dropped-from-held-stood-for",
+        "holds": "Option not taken: count less stood-for records still held requires no new key, but changes the removal figure when a stood-for record is later reclaimed."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "stood-for-counted-once",
+      "awaiting": "the steward",
+      "weighed": {
+        "for": "Each visible session is told to the producer once: held stood-for records expose overlap. Positive count has one represented meaning; explicit detail.dropped preserves actual removal totals.",
+        "against": "Replaced records leave no session keys, so overlap with held records remains counted twice; detail.dropped adds a key to the adapter-owned structured value.",
+        "why": "Use only native fields AND values admitted by append_protected and validate_links. Retain the two frozen overlap limits. Deriving dropped from count minus still-held stood-for records was not taken because later reclamation changes the figure. All three parts remain provisional awaiting the steward; no new ruling."
+      }
+    }
+  },
+  {
+    "id": "reclaim-ends-watch",
+    "cases": [
+      "N2"
+    ],
+    "question": "When a whole group is reclaimed on watch, should the unit vanish without sending retired?",
+    "options": [
+      {
+        "name": "watch-ends-silently",
+        "holds": "The unit vanishes as the model runs today."
+      },
+      {
+        "name": "hold-until-note",
+        "holds": "A group is not reclaimable while its unit is on watch."
+      },
+      {
+        "name": "send-on-reclaim",
+        "holds": "Something is sent when the unit vanishes."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "watch-ends-silently",
+      "awaiting": "the steward",
+      "weighed": {
+        "for": "It is what the store does with any group that is resolved and old enough, and it adds no rule.",
+        "against": "A producer told the claim was cured never hears whether it held, and the device forgets a watch it was keeping.",
+        "why": "Holding the group keeps more and is the cautious option, but it makes retention depend on the judge's reading, which the store does not know; which is right is about what a person's device forgets, and that is the steward's."
+      }
+    }
+  },
+  {
+    "id": "note-beside-later-aggregates",
+    "cases": [
+      "N2"
+    ],
+    "question": "Which figures should a summary carry when a held note omits a later aggregate, under the same or a later cure?",
+    "options": [
+      {
+        "name": "latest-note",
+        "holds": "Use the latest immutable note and omit later batches."
+      },
+      {
+        "name": "union-held-batches",
+        "holds": "Combine the note with only the later batches, summing native session numbers. Identifying which batches a note includes must be established without inventing fields; session-key deduplication is the separate stood-for-figures alternative."
+      },
+      {
+        "name": "new-note",
+        "holds": "Require a successor note before sending figures."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
+    "recommendation": "union-held-batches",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "latest-note",
+      "awaiting": "the steward",
+      "weighed": {
+        "for": "It is what the design's sentence says today, so nothing a summary sends changes without his word.",
+        "against": "Batches compacted after the note are held and are left out of what the producer is told.",
+        "why": "The union of held batches is the more truthful figure and is the designer's recommendation to him; it is not taken provisionally because it would change what is sent before he has seen it."
+      }
+    }
+  },
+  {
+    "id": "closed-with-cure-present",
+    "cases": [
+      "N8"
+    ],
+    "question": "When a report is closed by its author and a fix for the claim has shipped but no clean run has proven it on this device, is the producer told anything?",
+    "options": [
+      {
+        "name": "nothing",
+        "holds": "What the model runs: the unit reads closed and sends nothing."
+      },
+      {
+        "name": "cured-or-retired",
+        "holds": "The producer is told its fix was taken, though no clean run proved it."
+      },
+      {
+        "name": "new-wire-state",
+        "holds": "Send the word closed on the wire, as in closed-summary."
+      }
+    ],
+    "whoDecides": "the steward",
+    "note": "Awaiting the steward: the producer shipped a fix, but the device has not seen it work. Both orders are shown by the judge lives closed-with-cure-present-fix-then-close and closed-with-cure-present-close-then-fix.",
+    "provisional": {
+      "by": "designer",
+      "on": "2026-11-30",
+      "option": "nothing",
+      "weighed": {
+        "for": "The device has not seen the fix work, and why a person closes their report is theirs; it does not say cured on a guess.",
+        "against": "A producer that shipped a fix for the claim hears nothing further about it, where in closed-summary's case no producer had done anything.",
+        "why": "It is the same choice as closed-summary and sends less; it is asked apart because here the producer did the work, and the honest answer may differ."
+      },
+      "awaiting": "the steward"
+    }
   }
 ]

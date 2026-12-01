@@ -12,15 +12,15 @@ export const loadLives = () => JSON.parse(readFileSync(new URL('lives.json', dir
 
 export function generateReadTable() {
   const names = Object.keys(JSON.parse(readFileSync(new URL('facts.json', directory), 'utf8')).facts);
-  if (names.length !== 16) throw new Error('expected sixteen facts');
+  if (names.length !== 17) throw new Error('expected seventeen facts');
   const readings = [null, 'reopened', 'stale-emitter', 'cure-available', 'on-watch',
-    'retired', 'superseded', 'review-due', 'unrecorded', 'open'];
+    'retired', 'closed', 'superseded', 'review-due', 'unrecorded', 'open'];
   let codes = '';
   for (let i = 0; i < 2 ** names.length; i++) {
     const f = Object.fromEntries(names.map((name, bit) => [name, Boolean(i & (1 << bit))]));
     const code = readings.indexOf(read(f));
     if (code < 0) throw new Error(`unknown reading at ${i}`);
-    codes += String(code);
+    codes += code.toString(36); // one character per combination, including the eleventh reading code
   }
   return JSON.stringify({ facts: names, readings, noReading: '0', codes }) + '\n';
 }
@@ -86,9 +86,9 @@ export function generate(lives = loadLives()) {
   const steps = runs.reduce((n, run) => n + run.life.steps.length, 0);
   const lines = [{ format: 'feedback-stock-v1', columns: ['run', 'step', 'stock', 'facts', 'reading'], steps, livesSteps, extraSteps: steps - livesSteps,
     starts: { true: start(true), false: start(false) },
-    runs: runs.map(({ name, life, posture }) => ({ name, life: life.name, posture, steps: life.steps.length })) }];
+    runs: runs.map(({ name, life, posture }) => ({ name, life: life.name, posture, closedPrecedence: life.closedPrecedence ?? "counter-evidence-first", provisional: [...new Set(life.steps.flatMap(s => (s.provisional ?? []).map(p => p.source)))], steps: life.steps.length })) }];
   for (const [run, { name, life, posture }] of runs.entries()) {
-    let unit = start(posture);
+    let unit = start(posture, life.closedPrecedence);
     for (const [index, step] of life.steps.entries()) {
       let next;
       try { next = apply(unit, step.event); }
@@ -96,7 +96,7 @@ export function generate(lives = loadLives()) {
       const stock = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
         JSON.stringify(value) !== JSON.stringify(unit[key])));
       const f = facts(next);
-      lines.push([run, index + 1, stock, Object.keys(f).filter(key => f[key]), read(f)]);
+      lines.push([run, index + 1, stock, Object.keys(f).filter(key => f[key]), read(f, next.closedPrecedence)]);
       unit = next;
     }
   }

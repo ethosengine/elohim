@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { read, start, facts, apply, summaryState, KEPT_REPORT_HOLDS_A_CLAIM_OPEN } from './reading-and-summary-model.mjs';
+import { read, start, facts, apply, summaryState, summaryFigures, stockProjection, KEPT_REPORT_HOLDS_A_CLAIM_OPEN } from './reading-and-summary-model.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const sprint = join(root, 'genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4');
 const load = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -107,10 +107,10 @@ test('each refused directory and the refusal table name exactly the same files',
       fixturePath('refused', kind));
   }
 });
-test('the nine readings agree with the mapping and its states and display words', () => {
+test('the ten readings agree with the mapping and its states and display words', () => {
   const tableStates = {open:'open', 'stale-emitter':null, unrecorded:null,
     'cure-available':'open', 'on-watch':'cured', retired:{untilNoteWritten:'cured',then:'retired'},
-    reopened:'reopened', 'review-due':'open', superseded:null};
+    reopened:'reopened', 'review-due':'open', superseded:null, closed:null};
   const schema = schemas();
   const entries = mapping();
   assert.deepEqual([...schema.reading.properties.reading.enum].sort(), Object.keys(tableStates).sort());
@@ -149,7 +149,7 @@ test('every precedence case uses declared facts and returns its expected reading
 test('every combination of the declared facts gives exactly one reading, or none only when nothing failed', () => {
   const names = Object.keys(load(join(sprint, 'facts.json')).facts);
   const readings = new Set(schemas().reading.properties.reading.enum);
-  assert.ok(names.includes('failed') && names.length <= 16, `facts.json must declare failed and at most 16 facts, has ${names.length}`);
+  assert.ok(names.includes('failed') && names.length <= 17, `facts.json must declare failed and at most 17 facts, has ${names.length}`);
   const reached = new Set();
   for (let bits = 0; bits < 2 ** names.length; bits++) {
     const facts = Object.fromEntries(names.map((name, i) => [name, Boolean(bits & (1 << i))]));
@@ -158,7 +158,7 @@ test('every combination of the declared facts gives exactly one reading, or none
     else assert.ok(readings.has(reading), `no reading for ${JSON.stringify(facts)}`);
     if (reading) reached.add(reading);
   }
-  assert.deepEqual([...reached].sort(), [...readings].sort(), 'every one of the nine readings must be reachable');
+  assert.deepEqual([...reached].sort(), [...readings].sort(), 'every one of the ten readings must be reachable');
 });
 test('the cases include every step of one unit in order', () => {
   assert.deepEqual(cases().filter(c => c.sequence === 'one-unit').map(c => c.step),
@@ -190,7 +190,7 @@ test('the story uses only declared reading and state words', () => {
 // R1–R16: each life asserts both projections after every event, independently of static cases.
 const lives = load(join(sprint, 'lives.json'));
 for (const life of lives) test(`life: ${life.name}`, () => {
-  let unit = start(life.decision10 === 'machine-may-close' ? false : KEPT_REPORT_HOLDS_A_CLAIM_OPEN);
+  let unit = start(life.decision10 === 'machine-may-close' ? false : KEPT_REPORT_HOLDS_A_CLAIM_OPEN, life.closedPrecedence);
   for (const [index, step] of life.steps.entries()) {
     const label = `${life.name} step ${index + 1} (${step.event.type}): ${step.rule}`;
     assert.equal(Object.hasOwn(step, 'open'), false, `${label}: ${step.open}`);
@@ -198,7 +198,7 @@ for (const life of lives) test(`life: ${life.name}`, () => {
     assert.match(step.rule, /\bR(?:[1-9]|1[0-8])\b/, label);
     const before = structuredClone(unit);
     const next = apply(unit, step.event);
-    if (step.event.type === 'commit' && !unit.records.some(r => r.session === step.event.session && r.kind === 'covered')) assert.deepEqual(next, unit, `${label}: kept-only commit changed the unit`);
+    if (step.event.type === 'commit' && step.event.recordId === undefined && !unit.records.some(r => r.session === step.event.session && r.kind === 'covered')) assert.deepEqual(next, unit, `${label}: kept-only commit changed the unit`);
     assert.deepEqual(unit, before, `${label}: apply mutated its input (R1)`);
     assert.deepEqual(next, apply(unit, step.event), `${label}: apply is not deterministic (R1)`);
     if (step.event.type === 'retire') { // R1, R2, R5, R7, R8
@@ -222,13 +222,15 @@ for (const life of lives) test(`life: ${life.name}`, () => {
       if (step.event.record === 'kept') assert.deepEqual(next.records.filter(r => r.kind === 'covered'),
         before.records.filter(r => r.kind === 'covered'), `${label}: kept failure changed covered records`);
     }
+    if (step.unchanged) assert.deepEqual(next, before, `${label}: refused act changed stock`);
     unit = next;
-    const f = facts(unit), reading = read(f);
+    const f = facts(unit), reading = read(f, unit.closedPrecedence);
     assert.deepEqual(Object.keys(f).sort(), Object.keys(load(join(sprint, 'facts.json')).facts).sort(), label);
     if (step.stock) for (const [key, value] of Object.entries(step.stock))
-      assert.deepEqual(unit[key], value, `${label}: ${key}`);
+      assert.deepEqual(stockProjection(unit[key]), value, `${label}: ${key}`);
     assert.equal(reading, step.reading, label);
     assert.equal(summaryState(reading, f), step.state, label);
+    if (step.figures !== undefined) assert.deepEqual(summaryFigures(unit), step.figures, `${label}: figures`);
   }
 });
 test('f-only-kept remains open under both decision-10 postures', () => {
@@ -262,7 +264,8 @@ test('commitment lives follow each decision-10 posture and change only the recor
       if (step.event.type === 'commit') {
         const expected = structuredClone(unit);
         expected.tick++;
-        expected.records.find(r => r.session === step.event.session && r.kind === 'covered').kind = 'kept';
+        const record = expected.records.find(r => r.session === step.event.session && r.kind === 'covered');
+        record.kind = 'tied'; record.commitment = `session:${step.event.session}`;
         assert.deepEqual(next, expected, life.name);
       }
       unit = next;
@@ -271,10 +274,10 @@ test('commitment lives follow each decision-10 posture and change only the recor
     }
   }
 });
-test('R9–R16: scripted lives reach all nine readings', () => {
+test('R9–R16: scripted lives reach all ten readings', () => {
   const seen = new Set();
   for (const life of lives) {
-    let unit = start(life.decision10 === 'machine-may-close' ? false : KEPT_REPORT_HOLDS_A_CLAIM_OPEN);
+    let unit = start(life.decision10 === 'machine-may-close' ? false : KEPT_REPORT_HOLDS_A_CLAIM_OPEN, life.closedPrecedence);
     for (const step of life.steps) {
       assert.equal(Object.hasOwn(step, 'open'), false, `${life.name}: ${step.open}`);
       unit = apply(unit, step.event);
@@ -294,24 +297,24 @@ test('R9–R16: facts declare exactly the predicates read uses, with rule citati
 test('rule mutations are killed by scripted lives', () => {
   const source = readFileSync(new URL('./reading-and-summary-model.mjs', import.meta.url), 'utf8');
   const model = source.slice(source.indexOf('const KEPT_REPORT_HOLDS_A_CLAIM_OPEN'), source.indexOf('\nexport {'))
-    .replaceAll('export function ', 'function ');
+    .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
   const mutations = [
     ['decision10-i-hold-before-stale', "if (f.pinLag", "if (f.keptRecordHolds) return 'open'; if (f.pinLag", ['reviewer4-N3-held-then-stale-emitter']],
     ['decision10-j-hold-masks-superseded', "if (f.superseded)", "if (!f.keptRecordHolds && f.superseded)", ['reviewer4-N2-held-then-superseded']],
     ['decision10-k-hold-masks-review', "if (f.horizonNoCure)", "if (!f.keptRecordHolds && f.horizonNoCure)", ['reviewer4-N4-held-review-due-no-cure']],
     ['decision10-l-hold-masks-unrecorded', "if (f.unknownRelease)", "if (!f.keptRecordHolds && f.unknownRelease)", ['reviewer4-N5-held-unrecorded']],
     ['decision10-m-commit-first-kind', "u.records.find(r => r.session === session && r.kind === 'covered')", "u.records.find(r => r.session === session)", ['commit-on-a-session-with-a-persons-record-and-a-covered-one-if-decision-10-lets-the-machine-close']],
-    ['decision10-n-commit-only-kept-throws', "if (record?.kind === 'kept') return unit;", "if (record?.kind === 'kept') throw new Error('not modelled: kept only');", ['commit-on-only-kept-records-changes-nothing']],
+    ['decision10-n-commit-only-kept-throws', "if (record?.kind === 'kept' && e.recordId === undefined) return unit;", "if (record?.kind === 'kept' && e.recordId === undefined) throw new Error('not modelled: kept only');", ['commit-on-only-kept-records-changes-nothing']],
     ['decision10-a-second-branch-only', 'if (!f.keptRecordHolds && f.curePresent && (f.coveredRecords ||\n      (f.aggregates && f.currentCureCountedAgainst && f.differentCure)))', 'if (f.curePresent && (f.coveredRecords || (f.aggregates && f.currentCureCountedAgainst && f.differentCure && !f.keptRecordHolds)))', ['same-session-covered-then-kept']],
     ['decision10-b-watch-unguarded', '!f.keptRecordHolds && f.aggregates', 'f.aggregates', ['a-persons-report-arrives-during-the-watch']],
     ['decision10-c-retired-unguarded', '!f.keptRecordHolds && (f.retireMet', '(f.retireMet', ['a-persons-report-arrives-during-the-watch']],
-    ['decision10-d-commitment-ignored', "u.records.some(r => r.kind === 'kept')", "u.records.some(r => r.kind === 'kept' && r.at !== undefined)", ['a-commitment-keeps-one-of-two-records']],
-    ['decision10-e-counted-against-only', "u.records.some(r => r.kind === 'kept')", "recurrence.some(({ o }) => o && u.records.some(r => r.kind === 'kept' && r.session === o.session))", ['a-persons-report-before-the-cure-beside-a-covered-record']],
+    ['decision10-d-commitment-ignored', "u.records.some(r =>\n      authored(r) && !r.closed || r.kind === 'tied' && !r.fulfilled)", "u.records.some(r => r.kind === 'kept' && r.at !== undefined)", ['a-commitment-keeps-one-of-two-records']],
+    ['decision10-e-counted-against-only', "u.records.some(r =>\n      authored(r) && !r.closed || r.kind === 'tied' && !r.fulfilled)", "recurrence.some(({ o }) => o && u.records.some(r => r.kind === 'kept' && r.session === o.session))", ['a-persons-report-before-the-cure-beside-a-covered-record']],
     ['decision10-f-kept-suppresses-covered', "!x.passed && x.record === 'covered' && x.session", '!x.passed && x.session', ['reviewer3-X2-kept-then-covered-same-session-if-decision-10-lets-the-machine-close']],
     ['decision10-g-commit-ignores-session', 'const session = e.session;', 'const session = Math.max(...u.records.map(r => r.session));', ['named-commit-keeps-older-participant-if-decision-10-lets-the-machine-close']],
-    ['r1-commit-adds-record', "record.kind = 'kept';", "u.records.push({ ...record, kind: 'kept' });",
-      ['a-commitment-makes-the-only-record-kept']],
-    ['r1-commit-no-op', "record.kind = 'kept';", '',
+    ['r1-commit-adds-record', "record.kind = 'tied';", "u.records.push({ ...record, kind: 'kept' });",
+      ['a-commitment-makes-the-only-record-tied']],
+    ['r1-commit-no-op', "record.kind = 'tied';", '',
       ['a-commitment-tied-while-the-cure-waits']],
     ['r1-second-failure-adds-record', '!coveredBefore', 'true',
       ['reviewer5-default-second-covered-participant']],
@@ -340,7 +343,7 @@ test('rule mutations are killed by scripted lives', () => {
     ['a', 'a.participant !== null &&', 'true &&'],
     ['b', 'last.afterHead && last.at > u.landed', 'true'],
     ['c', 'u.known && u.horizon && !present(u)', 'u.known && u.horizon'],
-    ['d', "u.records.filter(r => r.kind === 'covered').map", 'u.records.map'],
+    ['d', "selected.map", 'u.records.map'],
     ['e', "!(reading === 'on-watch' && e.ruling)", '!e.ruling', ['witness-e-under-the-default']],
     ['f-current-cure-only', 'recurrence.some(({ c }) => c.id === u.current)', 'recurrence.length > 0'],
     ['h-head-bound', 'u.declaration = e.entries.filter(([release]) => compareRelease(release, e.release) <= 0).map',
@@ -352,33 +355,59 @@ test('rule mutations are killed by scripted lives', () => {
     ['r10-withdrawn-cures-again', "n.state === 'cured' &&", 'true &&'],
     ['j-quiet-watch', '!failures.some(f => f.at > o.at)', 'true'],
     ['g', '!coveredBefore', 'true'],
-    ['commit-kept-falls-back-to-newest', "if (record?.kind === 'kept') return unit;",
-      "if (record?.kind === 'kept') { const newest = u.records.find(r => r.session === Math.max(...u.records.map(r => r.session)) && r.kind === 'covered'); if (newest) newest.kind = 'kept'; return u; }",
+    ['commit-kept-falls-back-to-newest', "if (record?.kind === 'kept' && e.recordId === undefined) return unit;",
+      "if (record?.kind === 'kept' && e.recordId === undefined) { const newest = u.records.find(r => r.session === Math.max(...u.records.map(r => r.session)) && r.kind === 'covered'); if (newest) newest.kind = 'kept'; return u; }",
       ['reviewer5-named-kept-older-than-covered-if-decision-10-lets-the-machine-close', ['witness-commit-kept-falls-back-to-newest-under-the-default', 'stock check']]],
-    ['commit-compacted-with-person-throws', "if (record?.kind === 'kept') return unit;",
-      "if (record?.kind === 'kept') { if (u.aggregates.length) throw new Error('not modelled: compacted'); return unit; }",
+    ['commit-compacted-with-person-throws', "if (record?.kind === 'kept' && e.recordId === undefined) return unit;",
+      "if (record?.kind === 'kept' && e.recordId === undefined) { if (u.aggregates.length) throw new Error('not modelled: compacted'); return unit; }",
       ['reviewer5-U3-named-after-compaction-with-kept-if-decision-10-lets-the-machine-close', 'witness-commit-compacted-with-person-throws-under-the-default']],
   ];
+  mutations.push(
+    ['fc13-one-release-bit', 'r.closed = true;', 'r.closed = true; for (const r of u.records) if (r.closed) r.fulfilled = true;'],
+    ['fc13-close-releases-tie', "r.kind === 'tied' && !r.fulfilled", "r.kind === 'tied' && !r.fulfilled && !r.closed"],
+    ['fc13-fulfil-closes-report', 'r.fulfilled = true;', 'r.fulfilled = true; for (const r of u.records) if (r.fulfilled) r.closed = true;'],
+    ['fc13-closed-survives-failure', 'u.records.every(r =>', 'u.records.some(r =>', ['close-then-later-failure']],
+    ['fc13-closed-with-unclosed-record', 'authored(r) && r.closed &&', 'authored(r) &&', ['close-one-of-two-kept-reports']],
+    ['fc13-retire-drops-tie', "r.kind === 'kept' || r.kind === 'tied'", "r.kind === 'kept'", ['released-tie-only-through-retirement']],
+    ['fc13-tie-compacted-twice', '!represented(u, r)', 'true'],
+    ['fc13-stood-for-counted-twice', 'count: group.length,', 'count: group.length + ties.length,'],
+    ['fc13-closed-sends-state', "const state = reading === null", "if (reading === 'closed') return 'retired'; const state = reading === null"],
+  );
+  mutations.push(
+    ['figures-session-double-count', 'const records = u.records.filter(r => !represented(u, r));\n  const stoodForSessions = new Set(u.records.filter(r => represented(u, r)).map(r => r.measurement.session));', 'const records = u.records;\n  const stoodForSessions = new Set();', ['days-stood-for-excluded-beside-distinct-session']],
+    ['figures-dropped-from-count', 'a.detail.dropped', 'a.count', ['released-tie-only-through-retirement']],
+    ['figures-note-dropped-from-count', 'note.detail.dropped', 'note.count', ['released-tie-only-through-retirement']],
+    ['figures-bytes-held-record', "records.filter(r => r.kind === 'covered').reduce", 'records.reduce', ['released-tie-only-through-retirement']],
+    ['figures-non-native-field', 'const aggregates = u.aggregates.map(a => a.detail);', 'const aggregates = u.aggregates.map(a => ({ ...a.detail, sessions: a.detail.occurrences?.length ?? 0 }));'],
+    ['figures-held-stood-for-session', '!stoodForSessions.has(r.measurement.session)', 'true', ['stood-for-session-counted-once-with-held-report']],
+    ['figures-open-carries-dropped', "state !== 'open' &&", 'true &&'],
+  );
   const expectedKinds = Object.fromEntries(mutations.map(([name]) => [name, 'reading']));
-  for (const name of ['r1-commit-adds-record', 'r1-kept-replaces-covered', 'd', 'r5-rewrites-aggregate-cure']) expectedKinds[name] = 'stock check';
-  for (const name of ['decision10-n-commit-only-kept-throws', 'commit-compacted-with-person-throws']) expectedKinds[name] = 'throw';
+  for (const [name] of mutations.filter(([n]) => n.startsWith('figures-'))) expectedKinds[name] = 'figures';
+  expectedKinds['fc13-stood-for-counted-twice'] = 'stock check';
+  expectedKinds['fc13-closed-sends-state'] = 'summary state';
+  expectedKinds['fc13-retire-drops-tie'] = 'stock check';
+  for (const name of ['r1-commit-adds-record', 'r1-kept-replaces-covered', 'r5-rewrites-aggregate-cure']) expectedKinds[name] = 'stock check';
+  for (const name of ['decision10-n-commit-only-kept-throws', 'commit-compacted-with-person-throws', 'd', 'e']) expectedKinds[name] = 'throw';
   for (const [name, from, to, required = []] of mutations) {
     assert.ok(model.includes(from), `mutation ${name}: missing target`);
     const m = new Function('assert', 'mapping', model.replace(from, to) +
-      ';return {start,apply,facts,read,summaryState};')(assert, mapping);
+      ';return {start,apply,facts,read,summaryState,summaryFigures,stockProjection};')(assert, mapping);
     const killed = lives.flatMap(life => {
-      let u = m.start(life.decision10 === 'machine-may-close' ? false : undefined);
+      let u = m.start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
       const hits = [];
       for (const [i, step] of life.steps.entries()) {
+        const before = structuredClone(u);
         try { u = m.apply(u, step.event); } catch (error) {
-          assert.match(error.message, /^not modelled:/);
+          assert.match(error.message, /^(not modelled:|native occurrence needs)/);
           if (step.reading !== null) hits.push({ life: life.name, kind: 'throw', step: i + 1 });
           break;
         }
-        const f = m.facts(u), r = m.read(f);
+        const f = m.facts(u), r = m.read(f, u.closedPrecedence);
         assert.equal(Object.hasOwn(step, 'open'), false);
         const kind = r !== step.reading ? 'reading' : m.summaryState(r, f) !== step.state ? 'summary state' :
-          Object.entries(step.stock ?? {}).some(([k, v]) => JSON.stringify(u[k]) !== JSON.stringify(v)) ? 'stock check' : null;
+          (step.unchanged && JSON.stringify(before) !== JSON.stringify(u) || step.event.type === 'retire' && before.records.some(r => r.kind === 'tied' && !u.records.some(n => JSON.stringify(n) === JSON.stringify(r)))) ? 'stock check' :
+          Object.entries(step.stock ?? {}).some(([k, v]) => JSON.stringify(m.stockProjection(u[k])) !== JSON.stringify(v)) ? 'stock check' : step.figures !== undefined && JSON.stringify(m.summaryFigures(u)) !== JSON.stringify(step.figures) ? 'figures' : null;
         if (kind) hits.push({ life: life.name, kind, step: i + 1 });
       }
       return hits;
@@ -386,7 +415,7 @@ test('rule mutations are killed by scripted lives', () => {
     assert.ok(killed.length, `mutation ${name} survived`);
     const retained = { 'r1-kept-dropped-after-compaction': 'kept-failure-in-an-already-compacted-session', 'e': 'mutation-e-ruling-on-open', 'r1-second-failure-adds-record': 'mutation-g-one-record-per-session', 'r1-two-kept-collapse': 'two-kept-reports-in-one-session', 'd4-condition-also-counted-against': 'release-cure-qualifies-before-the-condition-if-decision-10-lets-the-machine-close' };
     if (retained[name]) assert.ok(killed.some(k => k.life === retained[name]), `mutation ${name}: original witness survived`);
-    if (['e', 'r1-kept-dropped-after-compaction'].includes(name)) assert.ok(killed.some(k => k.life === retained[name] && k.kind === 'stock check'), `mutation ${name}: original stock check survived`);
+    if (['e', 'r1-kept-dropped-after-compaction'].includes(name)) assert.ok(killed.some(k => k.life === retained[name] && k.kind === (name === 'e' ? 'throw' : 'stock check')), `mutation ${name}: original stock/admission witness survived`);
     const kind = expectedKinds[name];
     assert.ok(kind, `mutation ${name}: expected kill kind missing`);
     const witnesses = required.length ? required : [killed.find(k => k.kind === kind)?.life];
@@ -396,5 +425,92 @@ test('rule mutations are killed by scripted lives', () => {
       if (life.startsWith('reviewer5-default-') || life.startsWith('witness-')) assert.equal(lives.find(l => l.name === life).decision10, undefined);
       console.log(`${name}: ${hit.kind} killed by ${hit.life} step ${hit.step}`);
     }
+  }
+});
+
+test('figure coverage and provisional sources are explicit', t => {
+  let frozen = 0, derived = 0, stopped = 0;
+  for (const life of lives) {
+    let u = start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
+    for (const step of life.steps) {
+      u = apply(u, step.event);
+      if (step.state !== null) assert.ok(Object.hasOwn(step, 'figures'), life.name);
+      if (step.figures?.stopped) {
+        assert.equal(step.figures.stopped, 'note-beside-later-aggregates'); stopped++;
+      } else if (step.figuresSource?.startsWith('Frozen')) frozen++;
+      else if (step.figuresSource?.startsWith('Derived')) derived++;
+      const sources = (step.provisional ?? []).map(p => {
+        assert.equal(p.awaiting, 'the steward'); return p.source;
+      });
+      if (step.reading === 'closed') assert.ok(sources.includes('closed-summary'), life.name);
+      if (u.aggregates.some(a => a.standsFor)) assert.ok(sources.includes('stood-for-figures'), life.name);
+      if (step.event.type === 'close' && ['reopened', 'stale-emitter'].includes(step.reading))
+        assert.ok(sources.includes('closed-precedence'), life.name);
+    }
+  }
+  t.diagnostic(`figures: ${frozen} frozen regression pins; ${derived} derived steps; ${stopped} stopped figures`);
+  t.diagnostic(`judge lives: ${lives.length}; steps: ${lives.reduce((n, l) => n + l.steps.length, 0)}`);
+});
+
+test('figures read only section 7 native aggregate and note fields', t => {
+  const fields = ['dropped', 'sessions', 'first-day', 'last-day', 'bytes'];
+  let checked = 0;
+  for (const life of lives) {
+    let u = start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
+    for (const step of life.steps) {
+      u = apply(u, step.event);
+      const guarded = structuredClone(u);
+      for (const record of [...guarded.aggregates, ...guarded.notes]) {
+        assert.deepEqual(Object.keys(record.detail).sort(), [...fields].sort());
+        record.detail = new Proxy(record.detail, { get(target, key) {
+          assert.ok(fields.includes(key), `non-native figure field: ${String(key)}`);
+          return target[key];
+        } });
+      }
+      assert.deepEqual(summaryFigures(guarded), summaryFigures(u));
+      checked++;
+    }
+  }
+  t.diagnostic(`native figure field boundary: ${checked} steps checked; no occurrence lists retained`);
+});
+
+test('native occurrence values and positive counts hold across every judge life', t => {
+  let scanned = 0;
+  for (const life of lives) {
+    let u = start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
+    for (const step of life.steps) {
+      u = apply(u, step.event);
+      for (const record of [...u.aggregates, ...u.notes]) {
+        assert.ok(Number.isSafeInteger(record.count) && record.count > 0);
+        assert.ok(Number.isFinite(record.at));
+        assert.ok(Number.isInteger(record.detail.dropped) && record.detail.dropped >= 0);
+        scanned++;
+      }
+    }
+  }
+  t.diagnostic(`judge aggregate/note scan: ${scanned} record snapshots; zero count: 0`);
+});
+
+test('zero-count aggregate and note acceptance faults are killed', t => {
+  const source = readFileSync(new URL('./reading-and-summary-model.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('const KEPT_REPORT_HOLDS_A_CLAIM_OPEN'), source.indexOf('\nexport {'))
+    .replaceAll('export function ', 'function ').replaceAll('export const ', 'const ');
+  for (const [kind, key] of [['aggregate', 'aggregates'], ['note', 'notes']]) {
+    let witness;
+    for (const life of lives) {
+      let u = start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
+      for (const step of life.steps) {
+        u = apply(u, step.event);
+        if (u[key].length) { witness = structuredClone(u); break; }
+      }
+      if (witness) break;
+    }
+    assert.ok(witness, `${kind} witness`);
+    witness[key][0].count = 0;
+    const event = { type: 'known', value: true };
+    assert.throws(() => apply(witness, event), /positive count/);
+    const mutant = new Function('assert', 'mapping', body.replace('record.count > 0', 'record.count >= 0') + ';return apply;')(assert, mapping);
+    assert.throws(() => assert.throws(() => mutant(witness, event)), /Missing expected exception/);
+    t.diagnostic(`${kind}-zero-count-accepted: killed by native occurrence admission probe`);
   }
 });

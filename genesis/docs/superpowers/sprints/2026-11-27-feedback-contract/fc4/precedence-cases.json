@@ -820,5 +820,55 @@
     },
     "expect": "stale-emitter",
     "because": "R1, R10, R11, R12, R13, R14, R15, R16: Hold preserves the remaining precedence."
+  },
+  {
+    "name": "closed-and-reopened",
+    "facts": {
+      "failed": true,
+      "closed": true,
+      "recurred": true
+    },
+    "expect": "reopened",
+    "because": "R10–R15 and designer closed-reading: instructed order after retired, before superseded."
+  },
+  {
+    "name": "closed-and-stale-emitter",
+    "facts": {
+      "failed": true,
+      "closed": true,
+      "pinLag": true
+    },
+    "expect": "stale-emitter",
+    "because": "R10–R15 and designer closed-reading: instructed order after retired, before superseded."
+  },
+  {
+    "name": "closed-and-superseded",
+    "facts": {
+      "failed": true,
+      "closed": true,
+      "superseded": true
+    },
+    "expect": "closed",
+    "because": "R10–R15 and designer closed-reading: instructed order after retired, before superseded."
+  },
+  {
+    "name": "closed-and-review-due",
+    "facts": {
+      "failed": true,
+      "closed": true,
+      "horizonNoCure": true
+    },
+    "expect": "closed",
+    "because": "R10–R15 and designer closed-reading: instructed order after retired, before superseded."
+  },
+  {
+    "name": "closed-and-unrecorded",
+    "facts": {
+      "failed": true,
+      "closed": true,
+      "unknownRelease": true
+    },
+    "expect": "closed",
+    "because": "R10–R15 and designer closed-reading: instructed order after retired, before superseded."
   }
 ]

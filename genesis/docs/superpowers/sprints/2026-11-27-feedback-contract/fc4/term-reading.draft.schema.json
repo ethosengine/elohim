@@ -29,7 +29,8 @@
         "retired",
         "reopened",
         "review-due",
-        "superseded"
+        "superseded",
+        "closed"
       ]
     }
   },

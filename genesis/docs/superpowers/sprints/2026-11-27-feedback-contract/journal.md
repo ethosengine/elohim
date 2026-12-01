@@ -7,8 +7,8 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:72d927451a08fe16 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
-  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:adcca11811c34474 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:a1511124e01bc0b9 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:713a83da797ad0d8 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
 
@@ -1464,6 +1464,57 @@ Two smaller corrections came the same way. Ingest takes a release's version diff
 tool, and the session had written brit's way as everyone's. And a commit went in with a test red
 and a message that said green, because the command did not stop on the test; nobody had been
 given it, and it was replaced.
+
+### 2026-11-30, the judge learns two acts, and five questions go back to the steward
+
+The judge's model now knows the author's close and the release of a commitment's tie. A tied
+record is counted apart from kept records, and an authored report can be tied: closing the
+report ends one hold, fulfilment the other. A compaction can stand for a released tied record
+without replacing it, and its aggregate and the record go together when their resolved group
+is reclaimed after its age. A report whose author closed it can read `closed`. These are lives
+of the model, not the Rust judge or a command. The judge holds 165 lives and 1,072 steps; the
+store holds 69 lives and 305 steps.
+
+The committed account of the implementation (`5dea194c8c`) records four legs, three of which
+stopped at a point nothing fixed and came back with a registered question. Each stop was right:
+a life needs an outcome fixed by code, a ruling or a named position, and a leg cannot supply
+one by guessing. That account does not name the question at each stop. The regression script
+that was first kept in scratch is now committed (`67735a78df`): it replays the base's 140 lives
+and 960 steps through both models and finds no changed reading or summary state. It does not
+compare summary figures, which the base did not compute.
+
+The integrator's reader found something in each of three rounds. The first (`8c35dba358`)
+found a double count that nothing computed: an aggregate stood for a still-held record, and
+the summary rule counted both, while reading dropped from a count that included a record
+never removed. The model now computes the figures and the lives assert them. There are now
+114 step expectations derived by hand and 931 frozen from the model as regression pins. The
+latter are not independent evidence.
+
+The second round (`581de064af`) found a figure the native store could not compute. The model
+had kept a list of sessions in every aggregate and used it to remove overlaps; a native
+aggregate keeps their number, not their keys. Those lists are gone and a probe forbids reading
+fields the native record does not carry. The reader's example of two kept reports in one
+session beside an aggregate did not change: it is two sessions, not three. The designer was
+right about that example. The sentence saying sessions were summed was not exact enough.
+
+The third round (`e9bcea980a`) found an overlap the native store can see: a held report shares
+a session with a held stood-for record, whose own run still names it. That session is now
+counted once. It also found that count meant two things: represented occurrences on an
+aggregate and removed records on a note, which could make the note's count zero and fail the
+real store's admission. Count now has one positive meaning on both; `detail.dropped` and
+`detail.bytes` hold actual removals. The designer was wrong about the invented session list
+and wrong about the two meanings of count, and right about the two-report example. The
+shared session of a held record and a replaced record remains counted twice, because nothing
+held identifies that overlap. The lives now show days moving both earlier on late arrival and
+later on reclaim of the earliest group.
+
+Six questions go back to the steward: `closed-precedence`, `closed-summary`, `closed-with-cure-present`,
+`stood-for-figures` in three parts, `reclaim-ends-watch` with `reclaimed-unit`, and
+`note-beside-later-aggregates`. Each decides what one of his rulings does in a case he was not
+shown, and none was on the list his delegation answered. Their provisional choices and
+alternatives are in the lifecycle spec, section 16, item 17. The Rust judge does not assert
+them. FC-13 stays unmarked until the Rust port and its comparison on every life that rests on
+none of them. No command performs either act.
 
 ### 2026-12-01, the store's own run of a candidate is an emitter
 

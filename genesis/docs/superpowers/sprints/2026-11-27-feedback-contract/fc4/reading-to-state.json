@@ -55,5 +55,11 @@
     "shownAs": "open",
     "unknownEmitterState": null,
     "rule": "R17: An unknown emitter sends no summary, whatever its reading."
+  },
+  "closed": {
+    "state": null,
+    "shownAs": "closed",
+    "unknownEmitterState": null,
+    "rule": "R17; designer closed-summary: no wire state truthfully says authored closure without cure."
   }
 }
