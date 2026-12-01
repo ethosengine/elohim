@@ -1745,6 +1745,21 @@ export const refusalInventory = [
       "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
     ],
     "reason": "Qualification writes only a private temporary fixture, never the real store. Included for completeness; no life has qualification process/fixture inputs. failed/absent construct errors, command constructs Command (neither returns an error)."
+  },
+  {
+    "id": "C12",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/qualify.rs commit_fixture"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "Pair qualification only: git cannot make the private fixture a repository with one commit (git absent, or `init` or the empty commit exits non-zero), so Brit's pinned probes have no born repository to run in. The witness is skipped, never passed.",
+    "texts": [
+      "Private qualification repository could not be committed; coverage is unmeasured."
+    ],
+    "notes": [
+      "Backlog row 170: brit-cli/tests/feedback.rs pins `status --no-write` and `log --unknown-secret-option` in a repository with a commit; an unborn one is pinned only from brit 0.3.19."
+    ],
+    "reason": "The refused write is git's, into the private temporary qualification fixture, before any feedback is captured; it never reaches the feedback store. The model has no qualification act and no git, and no life's outcome depends on a qualification fixture, as for C10."
   }
 ];
 // Lexical refusal-site pattern, across the whole file (including helpers/tests).
@@ -1777,7 +1792,7 @@ const refusalSiteCounts = {
   "elohim/eprfs/epr-cli/src/feedback/claim.rs": 3,
   "elohim/eprfs/epr-cli/src/feedback/genesis.rs": 14,
   "elohim/eprfs/epr-cli/src/feedback/mod.rs": 22,
-  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 28,
+  "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 29,
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
   "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
   "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10
