@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, matchesGlob, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -907,4 +908,175 @@ test('suiteReadSet: declared reads, named files outside the list dir, the instal
   for (const bad of ['not json', '{}', JSON.stringify({ groups: [{ files: [{ file: 'a.test.mjs' }] }] })]) {
     assert.equal(suiteReadSet(bad, 'genesis/orchestrator/suite-reads.json'), null, bad);
   }
+});
+
+// ── Row 169: a consumer may select on elohim/epr-rea/src/** and Cargo.toml alone ────────────────
+// Narrowing a consumer step's source from the crate's whole tree to its src/ and Cargo.toml is
+// safe only while three things hold. Each leg below goes red when one stops holding, and the
+// cure is then to widen the consumers' sources again (or name the new input in them), never to
+// relax the leg.
+const EPR_REA = 'elohim/epr-rea';
+// Tracked files of the crate outside src/ and tests/ that no build compiles. A build.rs, a
+// benches/ or examples/ target, or any other new top-level file is not here on purpose.
+const EPR_REA_UNCOMPILED = Object.freeze(['.epr-meta', 'Cargo.toml', 'README.md', 'seam-registry.yaml']);
+// Files outside the crate that name a path under its tests/ as a selection input or in a
+// comment, and read nothing there.
+const EPR_REA_TESTS_MENTIONS = Object.freeze(['genesis/orchestrator/gate-input-audit.test.mjs']);
+// What a build, a gate or a pipeline reads; documents and append-only records are not scanned.
+const BUILD_READ_KIND = /(?:\.(?:rs|toml|lock|json|mjs|cjs|js|ts|sh|bash|py|ya?ml|nix|groovy)|(?:^|\/)(?:justfile|Jenkinsfile[^/]*|Dockerfile[^/]*))$/;
+
+function repoRoot() {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+}
+
+function gitLines(args) {
+  const result = spawnSync('git', args, { cwd: repoRoot(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // git grep exits 1 when nothing matches.
+  if (result.status !== 0 && !(args[0] === 'grep' && result.status === 1)) {
+    throw new Error(result.error?.message || result.stderr || `git ${args[0]} failed`);
+  }
+  return result.stdout.split('\0').filter(Boolean);
+}
+
+/** Rust source with comments and literal bodies blanked, offsets kept, and each string literal's span. */
+function rustCode(text) {
+  const out = text.split('');
+  const strings = [];
+  const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' '; };
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i); const to = end === -1 ? text.length : end;
+      blank(i, to); i = to; continue;
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      let depth = 1, k = i + 2;
+      while (k < text.length && depth > 0) {
+        if (text[k] === '/' && text[k + 1] === '*') { depth++; k += 2; } else if (text[k] === '*' && text[k + 1] === '/') { depth--; k += 2; } else k++;
+      }
+      blank(i, k); i = k; continue;
+    }
+    const raw = /^b?r(#*)"/.exec(text.slice(i, i + 40));
+    if (raw && !/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) {
+      const open = i + raw[0].length, close = text.indexOf(`"${raw[1]}`, open);
+      const end = close === -1 ? text.length : close;
+      strings.push({ start: i, end: end + 1 + raw[1].length, value: text.slice(open, end) });
+      blank(open, end); i = end + 1 + raw[1].length; continue;
+    }
+    if (c === '"') {
+      let k = i + 1;
+      while (k < text.length && text[k] !== '"') k += text[k] === '\\' ? 2 : 1;
+      strings.push({ start: i, end: k + 1, value: text.slice(i + 1, k) });
+      blank(i + 1, k); i = k + 1; continue;
+    }
+    if (c === "'") {
+      const ch = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'])'/.exec(text.slice(i, i + 16));
+      if (ch) { blank(i + 1, i + ch[0].length - 1); i += ch[0].length; continue; }
+    }
+    i++;
+  }
+  return { code: out.join(''), strings };
+}
+
+/** Spans of every `#[cfg(test)] mod <name> { … }` in blanked Rust source. */
+function cfgTestModules(code) {
+  const spans = [];
+  const head = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\](?:\s*#\s*\[[^\]]*\])*\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{/g;
+  for (let m; (m = head.exec(code));) {
+    let depth = 1, k = head.lastIndex;
+    while (k < code.length && depth > 0) { if (code[k] === '{') depth++; else if (code[k] === '}') depth--; k++; }
+    spans.push([m.index, k]);
+  }
+  return spans;
+}
+
+/**
+ * Compile-time reads of one Rust source that leave `srcDir`: every `include_str!`, `include_bytes!`,
+ * `include!` and `#[path = …]`, with where it resolves and whether a `#[cfg(test)]` module holds it.
+ * An argument that is not one string literal resolves to null: it cannot be judged, so it counts.
+ */
+function compileReadsLeavingSrc(file, text, srcDir) {
+  const { code, strings } = rustCode(text);
+  const modules = cfgTestModules(code);
+  const literalAt = at => strings.find(s => s.start === at + code.slice(at).search(/\S/));
+  const rows = [];
+  const add = (index, how, literal, literalOnly) => {
+    const target = literal && literalOnly ? resolve('/', dirname(file), literal.value).slice(1) : null;
+    if (target && (target === srcDir || target.startsWith(`${srcDir}/`))) return;
+    rows.push({
+      file, line: code.slice(0, index).split('\n').length, how, target,
+      inCfgTest: modules.some(([from, to]) => index >= from && index < to),
+    });
+  };
+  for (const m of code.matchAll(/\b(include_str|include_bytes|include)\s*!\s*[([{]/g)) {
+    const at = m.index + m[0].length, literal = literalAt(at);
+    add(m.index, m[1], literal, Boolean(literal) && /^\s*,?\s*[)\]}]/.test(code.slice(literal.end)));
+  }
+  for (const m of code.matchAll(/#\s*!?\s*\[\s*path\s*=/g)) {
+    const at = m.index + m[0].length, literal = literalAt(at);
+    add(m.index, 'path', literal, Boolean(literal) && /^\s*\]/.test(code.slice(literal.end)));
+  }
+  return rows;
+}
+
+test('compile-time reads leaving src are found, and only a #[cfg(test)] module excuses one', () => {
+  const text = `// include_str!("../tests/commented.json")
+const NOTE: &str = "include_str!(\\"../tests/in-a-string.json\\")";
+const INSIDE: &str = include_str!("data/inside.json");
+const LEAK: &str = include_str!("../tests/fixtures/leak.json");
+#[path = "../tests/support/shared.rs"]
+mod shared;
+const BUILT: &str = include_str!(concat!(env!("OUT_DIR"), "/x.rs"));
+#[cfg(test)]
+mod tests {
+    fn brace() -> char { '{' }
+    #[test]
+    fn reads() { let _ = include_bytes!("../tests/fixtures/ok.bin"); }
+}
+#[cfg(test)]
+const LOOSE: &str = include_str!("../tests/fixtures/loose.json");
+`;
+  assert.deepEqual(compileReadsLeavingSrc('crates/example/src/lib.rs', text, 'crates/example/src'), [
+    { file: 'crates/example/src/lib.rs', line: 4, how: 'include_str', target: 'crates/example/tests/fixtures/leak.json', inCfgTest: false },
+    { file: 'crates/example/src/lib.rs', line: 7, how: 'include_str', target: null, inCfgTest: false },
+    { file: 'crates/example/src/lib.rs', line: 12, how: 'include_bytes', target: 'crates/example/tests/fixtures/ok.bin', inCfgTest: true },
+    { file: 'crates/example/src/lib.rs', line: 15, how: 'include_str', target: 'crates/example/tests/fixtures/loose.json', inCfgTest: false },
+    { file: 'crates/example/src/lib.rs', line: 5, how: 'path', target: 'crates/example/tests/support/shared.rs', inCfgTest: false },
+  ]);
+});
+
+test('REAL row 169: every epr-rea file outside src/ and tests/ is a named uncompiled file, and Cargo.toml names no build script', () => {
+  const files = gitLines(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', EPR_REA])
+    .filter(path => existsSync(resolve(repoRoot(), path)));
+  assert.ok(files.includes(`${EPR_REA}/src/lib.rs`), 'the crate is where this guard looks');
+  const unexpected = files.map(path => path.slice(EPR_REA.length + 1))
+    .filter(path => !path.startsWith('src/') && !path.startsWith('tests/') && !EPR_REA_UNCOMPILED.includes(path));
+  assert.deepEqual(unexpected, [],
+    'a new file outside src/ and tests/ may be a build input (build.rs, benches/, examples/): name it in the consumer steps\' sources, or in EPR_REA_UNCOMPILED when nothing compiles it');
+  const cargo = readFileSync(resolve(repoRoot(), EPR_REA, 'Cargo.toml'), 'utf8').replace(/#.*$/gm, '');
+  assert.doesNotMatch(cargo, /^\s*build\s*=/m, 'a build script is a build input outside src/');
+  // A target's `path` (lib, bin, example, bench, test) may name src/ or tests/ only; a dependency's
+  // `path` sits inside braces or a [dependencies.*] table and is another crate's tree.
+  const targetPaths = [...cargo.matchAll(/^\s*path\s*=\s*"([^"]*)"/gm)].map(m => m[1]);
+  assert.deepEqual(targetPaths.filter(path => !/^(?:src|tests)\//.test(path)), []);
+});
+
+test('REAL row 169: epr-rea src reaches outside src only from inside a #[cfg(test)] module', () => {
+  const srcDir = `${EPR_REA}/src`;
+  const sources = gitLines(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', `${srcDir}/*.rs`])
+    .filter(path => existsSync(resolve(repoRoot(), path)));
+  const reads = sources.flatMap(file => compileReadsLeavingSrc(file, readFileSync(resolve(repoRoot(), file), 'utf8'), srcDir));
+  // The two known fixture reads, both in store.rs's test module; found, so the scan is not blind.
+  const fixture = `${EPR_REA}/tests/fixtures/depedge-before-to-resource.flows.jsonl`;
+  assert.equal(reads.filter(row => row.file === `${srcDir}/store.rs` && row.target === fixture && row.inCfgTest).length, 2);
+  assert.deepEqual(reads.filter(row => !row.inCfgTest), [],
+    'a non-test build of epr-rea would read a file the consumer steps no longer select on');
+});
+
+test('REAL row 169: nothing outside epr-rea that a build or gate reads names a path under its tests/', () => {
+  const mentions = gitLines(['grep', '-z', '-l', '-I', '--untracked', '-F', '-e', 'epr-rea/tests', '--', '.', `:(exclude)${EPR_REA}`])
+    .filter(path => BUILD_READ_KIND.test(path));
+  assert.deepEqual(mentions.filter(path => !EPR_REA_TESTS_MENTIONS.includes(path)).sort(), [],
+    'a reader of epr-rea/tests outside the crate makes those files an input of its own step: name them in that step\'s sources; a file that only names the path goes in EPR_REA_TESTS_MENTIONS');
 });
