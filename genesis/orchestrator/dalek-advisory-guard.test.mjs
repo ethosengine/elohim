@@ -22,6 +22,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +83,40 @@ export const ALLOWED_AFFECTED = [
   },
 ];
 
+// QUOTED_PINS (reader LOW-1): every line the config scan reads that selects the AVX-512 path but is
+// kept out by its trailing `advisory-guard: quoted, not a build` mark, pinned one by one as its path
+// and the sha256 of its trimmed text (quotedPinKey says why not a line number). The set as found at
+// 21ea4a25d plus this suite's own NATIVE_FLAGS fixture: each is a quotation in a test (an assertion,
+// a fixture, the guard's own patterns and messages) that builds nothing. Adding a pin, like widening
+// ALLOWED_AFFECTED, is the integrator's ruling that the line quotes and does not build, never an edit
+// here alone; the repository test fails on a marked occurrence missing here, and on a pin no line holds.
+const C_BASELINE_PIN = 'genesis/orchestrator/c-baseline-pin.test.mjs';
+const THIS_SUITE = 'genesis/orchestrator/dalek-advisory-guard.test.mjs';
+export const QUOTED_PINS = [
+  { path: C_BASELINE_PIN, sha: 'e85bafec522e682a', quotes: 'cpuLevelLines fixture, a cargo config with a native CPU' },
+  { path: C_BASELINE_PIN, sha: '83d77778435bd9e8', quotes: 'targetCpuProblems fixture, a pool-policy override with a native CPU' },
+  { path: C_BASELINE_PIN, sha: '1d1f57dd3d975d79', quotes: 'targetCpuProblems fixture, the run.cargo.rustflags of a manifest with a native CPU' },
+  { path: THIS_SUITE, sha: 'd6bc13778ad2b464', quotes: 'ADVISORY_CONFIG: the backend-cfg pattern' },
+  { path: THIS_SUITE, sha: '70641427f8007f52', quotes: 'ADVISORY_CONFIG: the avx512 target-feature pattern' },
+  { path: THIS_SUITE, sha: 'c6b83cec42e49def', quotes: 'fixture: full-line comments quoting all three are not hits' },
+  { path: THIS_SUITE, sha: '1177691dd729d5f0', quotes: 'fixture line 2: cargo config rustflags, native' },
+  { path: THIS_SUITE, sha: 'd9e08c34e403c228', quotes: 'fixture line 3: RUSTFLAGS backend cfg' },
+  { path: THIS_SUITE, sha: 'f36214dfeaf57cfa', quotes: 'fixture line 4: RUSTFLAGS avx512 target features' },
+  { path: THIS_SUITE, sha: '94deba23f3a25c77', quotes: 'fixture line 6: RUSTFLAGS target_cpu znver4' },
+  { path: THIS_SUITE, sha: '7a007fe7e03c90e8', quotes: 'fixture line 7: CARGO_ENCODED_RUSTFLAGS sapphirerapids' },
+  { path: THIS_SUITE, sha: '8ccb0c5600a141b5', quotes: 'fixture line 8: a manifest env RUSTFLAGS icelake-server' },
+  { path: THIS_SUITE, sha: '07e3b3ff9ca352c6', quotes: 'the expected [line, what] pairs of that fixture' },
+  { path: THIS_SUITE, sha: '16eca353521f14ed', quotes: 'quoted fixture 1: a Python env line carrying the mark' },
+  { path: THIS_SUITE, sha: '9864cf70882a9956', quotes: 'quoted fixture 2: a JS const carrying the mark' },
+  { path: THIS_SUITE, sha: '35c7dff8c0536a65', quotes: 'quoted fixture 3: the mark inside a string' },
+  { path: THIS_SUITE, sha: '26e1747fe91b33c5', quotes: 'quoted fixture 4: no mark' },
+  { path: THIS_SUITE, sha: '0f29c2447933c77b', quotes: 'quoted fixture 5: the mark followed by more text' },
+  { path: THIS_SUITE, sha: '0990a047243a4632', quotes: 'the expected quotedAdvisoryLines of those fixtures' },
+  { path: THIS_SUITE, sha: '1a088b8215eee935', quotes: 'NATIVE_FLAGS, the one quoted selection of the LOW-1 fixtures' },
+  { path: THIS_SUITE, sha: 'fcde0070b94f607b', quotes: 'the failure message of the repository test, first line' },
+  { path: THIS_SUITE, sha: '719c1a1e6be425bc', quotes: 'the failure message of the repository test, second line' },
+];
+
 // ---- pure checks (proved against fixtures below, then applied to the repository) ----
 
 /**
@@ -123,7 +158,8 @@ export function isAffectedCurve(version) {
  * Is this tracked path a build config or build script the AVX-512 selection could live in? Every
  * build-type file and every script that can set RUSTFLAGS, CARGO_* or the backend cfg for a build,
  * wherever it sits (cargo config, toolchain files, justfiles, shell, Python, TypeScript and
- * JavaScript, nix, Jenkinsfiles, devfiles, Dockerfiles, build manifests, pool-policy), so a script
+ * JavaScript, nix, Groovy, Jenkinsfiles, devfiles, GitHub workflows and actions, Dockerfiles in any
+ * case, build manifests, pool-policy; package.json scripts are read by scanConfigs), so a script
  * that builds sweettest or the gate cannot escape by its location or its language. False positives
  * are kept out by what a line says (advisoryConfigLines), never by the file's extension.
  */
@@ -133,13 +169,20 @@ export function isBuildConfig(path) {
     /(^|\/)\.cargo\/config(\.toml)?$/.test(path) ||
     ['Cargo.toml', 'rust-toolchain', 'rust-toolchain.toml', 'nextest.toml', 'justfile', 'Justfile'].includes(name) ||
     ['build-manifest.json', 'pool-policy.json'].includes(name) ||
-    /\.(sh|bash|nix|just|py|ts|mts|cts|js|mjs|cjs)$/.test(name) ||
+    /\.(sh|bash|nix|just|py|ts|mts|cts|js|mjs|cjs|groovy)$/.test(name) ||
     /^Jenkinsfile/.test(name) ||
     /^devfile.*\.ya?ml$/.test(name) ||
-    (/^Dockerfile(\.[\w-]+)?$/.test(name) && !name.endsWith('.md')) ||
-    name.endsWith('.Dockerfile')
+    // reader LOW-1: GitHub workflows and composite actions run shell steps with their own env.
+    /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(path) ||
+    /(^|\/)\.github\/actions\/.+\/action\.ya?ml$/.test(path) ||
+    // Dockerfile, Dockerfile.<x>, <x>.Dockerfile, in any case (dockerfile, DOCKERFILE.ci), never a .md about one.
+    (/^dockerfile(\.[\w.-]+)?$/i.test(name) && !/\.md$/i.test(name)) ||
+    /\.dockerfile$/i.test(name)
   );
 }
+
+/** A package.json, whose `scripts` entries (and nothing else in it) the config scan reads. */
+export const isPackageJson = path => basename(path) === 'package.json';
 
 // LLVM's x86 CPUs whose feature set carries avx512ifma, which the 5.0.x backend selects on.
 const IFMA_CPUS = [
@@ -157,8 +200,10 @@ const ADVISORY_CONFIG = [
 ];
 
 // A line that QUOTES a selection without making it (a test fixture, an assertion, the guard's own
-// patterns and messages) says so in a trailing comment carrying QUOTED_MARK; every such line is
-// printed by the repository test, so a mark on a real build line is visible, never silent.
+// patterns and messages) says so in a trailing comment carrying QUOTED_MARK. The mark alone is not
+// a variance: every marked occurrence must be one of QUOTED_PINS below (reader LOW-1), so a mark on
+// a real build line, a new mark, or a marked line that moved to another file or changed is a red
+// that names it, never a diagnostic nobody reads.
 const QUOTED_MARK = 'advisory-guard: quoted, not a build';
 const QUOTED_RE = new RegExp(`(#|//)\\s*${QUOTED_MARK}\\s*$`);
 const isQuoted = line => QUOTED_RE.test(line);
@@ -187,6 +232,76 @@ export function advisoryConfigLines(text) {
 /** The lines that match a selection but carry the quoted mark. */
 export function quotedAdvisoryLines(text) {
   return selectingLines(text).filter(h => h.quoted).map(({ n, what, line }) => ({ n, what, line }));
+}
+
+/**
+ * The config scan over files given as { path, text }: `hits` are selections (as '<at>: <what>:
+ * <line>'), `quoted` the marked occurrences ({ at, path, what, line }). A build config is read line by
+ * line (at = path:n); a package.json only through its `scripts` entries, each read as one command
+ * (at = path:scripts.<name>), and one that does not parse is a hit, since its scripts went unread.
+ * Any other file is not read.
+ */
+export function scanConfigs(files) {
+  const hits = [];
+  const quoted = [];
+  const take = (path, at, text) => {
+    const marked = new Map(); // a marked line is one occurrence, whatever number of selections it quotes
+    for (const h of selectingLines(text)) {
+      if (!h.quoted) hits.push(`${at(h.n)}: ${h.what}: ${h.line}`);
+      else if (marked.has(h.n)) marked.get(h.n).what += `, ${h.what}`;
+      else marked.set(h.n, { at: at(h.n), path, what: h.what, line: h.line });
+    }
+    quoted.push(...marked.values());
+  };
+  for (const { path, text } of files) {
+    if (isPackageJson(path)) {
+      let scripts;
+      try {
+        scripts = JSON.parse(text).scripts ?? {};
+      } catch (e) {
+        hits.push(`${path}: unparseable package.json, its scripts unread: ${e.message}`);
+        continue;
+      }
+      for (const [name, cmd] of Object.entries(scripts)) take(path, () => `${path}:scripts.${name}`, String(cmd));
+    } else if (isBuildConfig(path)) {
+      take(path, n => `${path}:${n}`, text);
+    }
+  }
+  return { hits, quoted };
+}
+
+/**
+ * The pin of one marked occurrence: its path and the sha256 (first 16 hex) of its trimmed line.
+ * Path plus the line's own bytes, not a line number: an unrelated edit above it leaves the pin
+ * standing, while a mark added anywhere, a marked line changed in any byte but its indentation, or one
+ * moved to another file is a new occurrence. (A marked line moved within its own file, unchanged,
+ * keeps its pin: it still quotes the same thing in the same file.)
+ */
+export const quotedPinKey = (path, line) => `${path}#${createHash('sha256').update(line.trim()).digest('hex').slice(0, 16)}`;
+
+/**
+ * Compare the marked occurrences found with the pins (each { path, sha }), as multisets: `unpinned`
+ * names every occurrence beyond its pin's count, `stale` every pin no occurrence holds any more.
+ */
+export function unpinnedQuoted(quoted, pins) {
+  const want = new Map();
+  for (const { path, sha } of pins) want.set(`${path}#${sha}`, (want.get(`${path}#${sha}`) || 0) + 1);
+  const found = new Map();
+  for (const q of quoted) {
+    const key = quotedPinKey(q.path, q.line);
+    found.set(key, [...(found.get(key) || []), q]);
+  }
+  const unpinned = [];
+  for (const [key, occurrences] of found) {
+    if (occurrences.length > (want.get(key) || 0)) {
+      for (const q of occurrences) unpinned.push(`${q.at}: ${q.what}: ${q.line} (pin ${key})`);
+    }
+  }
+  const stale = [];
+  for (const [key, count] of want) {
+    if ((found.get(key)?.length || 0) < count) stale.push(key);
+  }
+  return { unpinned, stale };
 }
 
 function trackedFiles() {
@@ -313,12 +428,18 @@ test('fixture: build-config selection and advisory lines', () => {
     'genesis/orchestrator/rust-toolchain-pin.test.mjs', 'genesis/orchestrator/gate-evidence.mjs',
     'scripts/ci/publish_eprfs.py', 'genesis/agentic/x.py', 'genesis/a2o/scripts/look.ts', 'a/b.mts', 'a/b.cts',
     'a/b.js', 'a/b.cjs',
+    // reader LOW-1: groovy, GitHub workflows and actions, and any Dockerfile in any case.
+    'genesis/orchestrator/build-graph.groovy', 'genesis/orchestrator/scripts/deploy-helpers.groovy',
+    '.github/workflows/init.yml', '.github/workflows/ci.yaml', 'sub/.github/workflows/x.yml',
+    '.github/actions/setup/action.yml', 'a/dockerfile', 'a/DOCKERFILE', 'a/dockerfile.ci', 'a/Dockerfile.ci-builder.v2',
+    'a/storage.dockerfile',
   ]) {
     assert.equal(isBuildConfig(p), true, p);
   }
   for (const p of [
-    'docs/devfile.md', 'docs/Dockerfiles.md', 'docs/Dockerfile.md', 'cargo/config.toml', 'Cargo.lock',
-    'genesis/a2o/reports/x.json', 'a/b.pyc', 'a/b.d.ts.map', 'a/notes.txt',
+    'docs/devfile.md', 'docs/Dockerfiles.md', 'docs/Dockerfile.md', 'docs/dockerfile.MD', 'cargo/config.toml', 'Cargo.lock',
+    'genesis/a2o/reports/x.json', 'a/b.pyc', 'a/b.d.ts.map', 'a/notes.txt', 'a/package.json', 'a/.dockerignore',
+    '.github/workflows/README.md', '.github/CODEOWNERS', 'a/my_dockerfile_notes.json',
   ]) {
     assert.equal(isBuildConfig(p), false, p);
   }
@@ -353,6 +474,66 @@ test('fixture: build-config selection and advisory lines', () => {
   ].join('\n');
   assert.deepEqual(advisoryConfigLines(quoted).map(h => [h.n, h.what]), [[3, cpu], [4, cpu], [5, 'an avx512 target feature']]);
   assert.deepEqual(quotedAdvisoryLines(quoted).map(h => [h.n, h.what]), [[1, cpu], [2, 'curve25519_dalek_backend']]); // advisory-guard: quoted, not a build
+});
+
+// One quoted selection the fixtures below build their lines from, so each fixture line quotes it by
+// name and only this line carries (and pins) the mark.
+const NATIVE_FLAGS = 'RUSTFLAGS="-C target-cpu=native"'; // advisory-guard: quoted, not a build
+
+test('fixture (reader LOW-1): a marked line outside the pinned set is a red that names it', () => {
+  const cargoConfig = { path: 'x/.cargo/config.toml', text: `[env]\n${NATIVE_FLAGS} # ${QUOTED_MARK}\n` };
+  const { hits, quoted } = scanConfigs([cargoConfig]);
+  assert.deepEqual(hits, [], 'the mark keeps the line out of the hits; the pin decides whether it may');
+  const key = quotedPinKey(cargoConfig.path, `${NATIVE_FLAGS} # ${QUOTED_MARK}`);
+  const pin = { path: cargoConfig.path, sha: key.split('#')[1] };
+  // No pin: red, naming path:line and the line.
+  const none = unpinnedQuoted(quoted, []);
+  assert.equal(none.unpinned.length, 1);
+  assert.match(none.unpinned[0], /^x\/\.cargo\/config\.toml:2: a target CPU of native or one with IFMA: RUSTFLAGS=.* \(pin x\/\.cargo\/config\.toml#[0-9a-f]{16}\)$/);
+  // Pinned: clear, and an unrelated edit above it leaves the pin standing.
+  assert.deepEqual(unpinnedQuoted(quoted, [pin]), { unpinned: [], stale: [] });
+  const shifted = scanConfigs([{ ...cargoConfig, text: `# a note\n[build]\n${cargoConfig.text}` }]).quoted;
+  assert.deepEqual(unpinnedQuoted(shifted, [pin]), { unpinned: [], stale: [] });
+  // A second copy of the pinned line: the extra occurrence reds.
+  const twice = scanConfigs([{ ...cargoConfig, text: `${cargoConfig.text}${NATIVE_FLAGS} # ${QUOTED_MARK}\n` }]).quoted;
+  assert.equal(unpinnedQuoted(twice, [pin]).unpinned.length, 2);
+  // Changed, or moved to another file: unpinned and the old pin stale.
+  const changed = scanConfigs([{ ...cargoConfig, text: `${NATIVE_FLAGS} -Copt-level=3 # ${QUOTED_MARK}\n` }]).quoted;
+  assert.deepEqual(unpinnedQuoted(changed, [pin]).stale, [key]);
+  assert.equal(unpinnedQuoted(changed, [pin]).unpinned.length, 1);
+  const moved = scanConfigs([{ path: 'y/.cargo/config.toml', text: cargoConfig.text }]).quoted;
+  assert.deepEqual(unpinnedQuoted(moved, [pin]).stale, [key]);
+  assert.match(unpinnedQuoted(moved, [pin]).unpinned[0], /^y\/\.cargo\/config\.toml:2: /);
+});
+
+test('fixture (reader LOW-1): groovy, a workflow, a package.json script and any-case Dockerfile are scanned', () => {
+  const files = [
+    { path: 'genesis/orchestrator/build-graph.groovy', text: `def build() {\n  sh "${NATIVE_FLAGS} cargo build"\n}\n` },
+    { path: '.github/workflows/ci.yml', text: `jobs:\n  b:\n    steps:\n      - run: ${NATIVE_FLAGS} cargo build\n` },
+    { path: '.github/actions/setup/action.yaml', text: `runs:\n  steps:\n    - run: export ${NATIVE_FLAGS}\n` },
+    { path: 'app/x/package.json', text: JSON.stringify({ description: NATIVE_FLAGS, scripts: { lint: 'eslint .', build: `${NATIVE_FLAGS} cargo build` } }, null, 2) },
+    { path: 'steward/dockerfile', text: `FROM rust\nRUN ${NATIVE_FLAGS} cargo build\n` },
+    { path: 'a/DOCKERFILE.ci', text: `ENV ${NATIVE_FLAGS}\n` },
+    { path: 'a/storage.dockerfile', text: `ENV ${NATIVE_FLAGS}\n` },
+    { path: 'a/broken/package.json', text: '{ "scripts": ' },
+    { path: 'docs/dockerfile.md', text: `ENV ${NATIVE_FLAGS}\n` },
+  ];
+  const cpu = 'a target CPU of native or one with IFMA';
+  assert.deepEqual(scanConfigs(files).hits.map(h => h.split(': ').slice(0, 2).join(': ')), [
+    `genesis/orchestrator/build-graph.groovy:2: ${cpu}`,
+    `.github/workflows/ci.yml:4: ${cpu}`,
+    `.github/actions/setup/action.yaml:3: ${cpu}`,
+    `app/x/package.json:scripts.build: ${cpu}`,
+    `steward/dockerfile:2: ${cpu}`,
+    `a/DOCKERFILE.ci:1: ${cpu}`,
+    `a/storage.dockerfile:1: ${cpu}`,
+    'a/broken/package.json: unparseable package.json, its scripts unread',
+  ]);
+  // A package.json script that ends in a shell comment carrying the mark is a marked occurrence, so it
+  // needs a pin like any other.
+  const marked = scanConfigs([{ path: 'p/package.json', text: JSON.stringify({ scripts: { b: `${NATIVE_FLAGS} cargo build # ${QUOTED_MARK}` } }) }]);
+  assert.deepEqual(marked.hits, []);
+  assert.match(unpinnedQuoted(marked.quoted, []).unpinned[0], /^p\/package\.json:scripts\.b: /);
 });
 
 // ---- the repository ----
@@ -395,15 +576,13 @@ test('no tracked Cargo.lock resolves curve25519-dalek 5.0.x outside the listed a
 });
 
 test('no tracked build config selects the curve25519-dalek AVX-512 backend (RUSTSEC-2026-0620)', t => {
-  const scanned = trackedFiles().filter(isBuildConfig);
+  const scanned = trackedFiles().filter(p => isBuildConfig(p) || isPackageJson(p));
   assert.ok(scanned.some(p => basename(p) === 'Cargo.toml'), 'git ls-files found no Cargo.toml to scan');
   assert.ok(scanned.some(p => /^Jenkinsfile/.test(basename(p))), 'git ls-files found no Jenkinsfile to scan');
-  const hits = [];
-  for (const path of scanned) {
-    const text = read(path);
-    for (const { n, what, line } of advisoryConfigLines(text)) hits.push(`${path}:${n}: ${what}: ${line}`);
-    for (const { n, what } of quotedAdvisoryLines(text)) t.diagnostic(`QUOTED, not a build (by its own mark): ${path}:${n}: ${what}`);
-  }
+  assert.ok(scanned.some(p => p.endsWith('.groovy')), 'git ls-files found no .groovy to scan');
+  assert.ok(scanned.some(isPackageJson), 'git ls-files found no package.json to scan');
+  const { hits, quoted } = scanConfigs(scanned.map(path => ({ path, text: read(path) })));
+  for (const q of quoted) t.diagnostic(`QUOTED, not a build (pinned mark): ${q.at}: ${q.what}`);
   assert.deepEqual(
     hits,
     [],
@@ -411,6 +590,16 @@ test('no tracked build config selects the curve25519-dalek AVX-512 backend (RUST
       `target-cpu=native or an avx512 target feature), which 5.0.x compiles in on stable.\nhits:\n${hits.join('\n')}\n` + // advisory-guard: quoted, not a build
       `scanned (${scanned.length})`,
   );
+  const { unpinned, stale } = unpinnedQuoted(quoted, QUOTED_PINS);
+  assert.deepEqual(
+    unpinned,
+    [],
+    `RUSTSEC-2026-0620 (reader LOW-1): a line carries the \`${QUOTED_MARK}\` mark but is not one of the pinned ` +
+      `occurrences in QUOTED_PINS. The mark is no variance on its own: this occurrence needs a ruling (the ` +
+      `integrator's) that it quotes a selection and builds nothing, and only then a pin; if it is a real build ` +
+      `line, remove the mark and the selection.\n${unpinned.join('\n')}`,
+  );
+  assert.deepEqual(stale, [], `a pinned marked occurrence is gone or its line changed; delete its pin:\n${stale.join('\n')}`);
 });
 
 test('the allowance names exactly the lock-and-version pairs ruled in row 155 (RUSTSEC-2026-0620)', () => {
