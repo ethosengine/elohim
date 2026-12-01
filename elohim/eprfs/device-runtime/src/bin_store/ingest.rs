@@ -396,6 +396,13 @@ impl Store {
         ];
         let binary = directory.join(&self.config.bins[0]);
         let mut spec = CommandSpec::new(binary.to_string_lossy(), ["--version"]);
+        // A candidate is only being identified, not yet ingested: it runs from its own
+        // directory, told no release address and no feedback root (lifecycle spec section 12),
+        // so it cannot find a checkout's `.epr-meta/feedback-policy.json` by cwd ancestry, or
+        // EPR_FEEDBACK_ROOT, and capture feedback under another release's EPR_BIN_RECORD.
+        spec.cwd = Some(directory.into());
+        spec.env.insert("EPR_BIN_RECORD".into(), None);
+        spec.env.insert("EPR_FEEDBACK_ROOT".into(), None);
         let started = std::time::Instant::now();
         let mut retries = 0;
         let out = loop {
