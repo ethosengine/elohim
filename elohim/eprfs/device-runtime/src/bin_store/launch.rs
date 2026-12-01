@@ -511,7 +511,33 @@ pub fn launch_os(registry: &Registry, invoked: &Path, args: &[std::ffi::OsString
             }
         }
     }
+    // An ignored SIGCHLD survives exec, and under it the kernel reaps the tool's children the
+    // moment they die: epr, brit and ark each wait on theirs, and would lose every exit. This
+    // process is replaced by the exec, or ends with the refusal below when the exec fails, so
+    // the reset is never restored and nothing here relies on the disposition it inherited.
+    default_sigchld()?;
     Err(Refusal::new("exec-failed", command.exec().to_string()))
+}
+
+/// Sets SIGCHLD to its default disposition, clearing `SA_NOCLDWAIT` with it.
+fn default_sigchld() -> Result<()> {
+    // SAFETY: `sigaction` is plain old data; zeroed it is `SIG_DFL` with no flags, and
+    // `sigemptyset` writes only the mask of this local.
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = libc::SIG_DFL;
+    // SAFETY: as above, the mask is a live local of the right type.
+    unsafe { libc::sigemptyset(&mut action.sa_mask) };
+    // SAFETY: installing `SIG_DFL` runs no handler code; the old action is not asked for.
+    if unsafe { libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()) } != 0 {
+        return Err(Refusal::new(
+            "exec-failed",
+            format!(
+                "setting SIGCHLD to its default: {}",
+                std::io::Error::last_os_error()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 // Reuse the arrival hook's detached, flock-guarded entry; no second build workflow.
