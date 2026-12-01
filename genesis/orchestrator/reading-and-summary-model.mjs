@@ -249,23 +249,22 @@ export function validateSummaryRecord(record) {
 }
 export function summaryFigures(u, state = summaryState(read(facts(u), u.closedPrecedence), facts(u))) {
   if (state === null) return null;
-  // Provisional latest-note: later batches are omitted until the steward rules.
+  // Designer position note-beside-later-aggregates: the note snapshots batches at its act.
+  // Later acts are not covered; existing compaction act times establish membership.
   const note = u.notes.at(-1);
   const aggregates = u.aggregates.map(a => a.detail);
   const records = u.records.filter(r => !represented(u, r));
   const stoodForSessions = new Set(u.records.filter(r => represented(u, r)).map(r => r.measurement.session));
   const held = records.length ? { ...measureRecords(records),
     sessions: new Set(records.filter(r => !stoodForSessions.has(r.measurement.session)).map(r => r.measurement.session)).size } : null;
-  const base = note ? [note.detail] : aggregates;
+  const base = note ? [note.detail, ...u.aggregates.filter(a => a.at > note.at).map(a => a.detail)] : aggregates;
   const measures = state === 'open' ? [...base, ...(held ? [held] : [])] :
-    state === 'retired' ? [note.detail] :
-    state === 'cured' ? aggregates : base.length ? base : [measureRecords(records)];
+    state === 'retired' || state === 'cured' ? base : base.length ? base : [measureRecords(records)];
   const total = combineMeasures(measures);
   const result = { sessions: total.sessions,
     'first-day': total['first-day'], 'last-day': total['last-day'] };
   if (state !== 'open' && (state !== 'reopened' || base.length)) {
-    result.dropped = state === 'retired' || state === 'reopened' && note
-      ? note.detail.dropped : u.aggregates.reduce((n, a) => n + a.detail.dropped, 0);
+    result.dropped = total.dropped;
     result.bytes = total.bytes;
   }
   return result;

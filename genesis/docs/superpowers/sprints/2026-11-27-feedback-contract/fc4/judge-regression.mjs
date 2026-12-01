@@ -2,8 +2,8 @@
 // at that revision and the judge's model in this checkout. It prints how many steps read or send
 // something different, and exits 1 if any does. A change to the judge's model that claims to leave
 // every existing life as it was is checked by running this, not by its author's word.
-// It compares READINGS and summary STATES only. It does not compare a summary's figures (sessions,
-// days, dropped, bytes): those were first computed in station FC-13 and the base has none to compare.
+// It compares READINGS and summary STATES on every base step, and figures when the base
+// computes them. Figure changes are permitted only beside a note and a later held aggregate.
 //
 //   node genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4/judge-regression.mjs <base-rev>
 //
@@ -46,15 +46,16 @@ try {
   const after = await import(pathToFileURL(join(root, model)).href);
   const lives = JSON.parse(show(`${sprint}lives.json`).toString());
   let steps = 0, readingDifferences = 0, summaryStateDifferences = 0;
-  const differing = [];
+  const differing = [], figureDifferences = [];
+  const figureLives = new Set();
   for (const life of lives) {
     const posture = life.decision10 === 'machine-may-close' ? false : undefined;
-    let a = before.start(posture), b = after.start(posture);
+    let a = before.start(posture, life.closedPrecedence), b = after.start(posture, life.closedPrecedence);
     for (const [index, step] of life.steps.entries()) {
       a = before.apply(a, step.event);
       b = after.apply(b, step.event);
       const af = before.facts(a), bf = after.facts(b);
-      const ar = before.read(af), br = after.read(bf);
+      const ar = before.read(af, a.closedPrecedence), br = after.read(bf, b.closedPrecedence);
       const as = before.summaryState(ar, af), bs = after.summaryState(br, bf);
       // The base's own lives must hold under the base's own model, or the comparison means nothing.
       assert.equal(ar, step.reading, `${life.name} step ${index + 1}: the base model does not give the base life's reading`);
@@ -62,10 +63,19 @@ try {
       if (ar !== br) readingDifferences++;
       if (as !== bs) summaryStateDifferences++;
       if (ar !== br || as !== bs) differing.push(`${life.name} step ${index + 1}: ${ar}/${as} -> ${br}/${bs}`);
+      if (before.summaryFigures) {
+        const oldFigures = before.summaryFigures(a), newFigures = after.summaryFigures(b);
+        if (step.figures !== undefined) assert.deepEqual(oldFigures, step.figures, life.name + ': base figures');
+        if (JSON.stringify(oldFigures) !== JSON.stringify(newFigures)) {
+          assert.ok(b.notes.length && b.aggregates.some(g => g.at > b.notes.at(-1).at), life.name + ': unrelated figures changed');
+          figureLives.add(life.name);
+          figureDifferences.push({ life: life.name, step: index + 1, before: oldFigures, after: newFigures });
+        }
+      }
       steps++;
     }
   }
-  console.log(JSON.stringify({ base, lives: lives.length, steps, readingDifferences, summaryStateDifferences }));
+  console.log(JSON.stringify({ base, lives: lives.length, steps, readingDifferences, summaryStateDifferences, figureLives: [...figureLives], figureDifferences }));
   for (const line of differing) console.log(line);
   process.exitCode = readingDifferences + summaryStateDifferences ? 1 : 0;
 } finally {

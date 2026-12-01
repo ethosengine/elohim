@@ -1141,7 +1141,7 @@
   },
   {
     "name": "g-late-own-emitter",
-    "about": "R11, R12, R14: an old-emitter record made before head landing arrives after the note; no pin lag.",
+    "about": "R11, R12, R14: an old-emitter record made before head landing arrives after the note; no pin lag. The note and later batches are summed. A session in both the note and a later batch is counted twice, the limit question 3b accepts.",
     "steps": [
       {
         "event": {
@@ -1275,17 +1275,23 @@
         "state": "retired",
         "rule": "R14, R5, R7, R8",
         "figures": {
-          "sessions": 1,
+          "sessions": 2,
           "first-day": "2026-11-01",
           "last-day": "2026-11-01",
-          "dropped": 1,
-          "bytes": 10
+          "dropped": 2,
+          "bytes": 20
         },
-        "figuresSource": "Derived: the first batch removes one 10-byte record, session 1, November 1. The note snapshots 1 session, November 1–1, dropped 1, bytes 10. Latest-note omits the later batch and the reopened record.",
-        "provisional": [
+        "figuresSource": "Derived: the note holds one session, one removal and 10 bytes; the later batch adds one session, one removal and 10 bytes. Days span both.",
+        "by": "designer",
+        "amends": "note-beside-later-aggregates",
+        "positions": [
+          "note-beside-later-aggregates"
+        ],
+        "cite": [
           {
-            "source": "note-beside-later-aggregates",
-            "awaiting": "the steward"
+            "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+            "section": "5.5",
+            "quote": "For `retired`, all five combine the latest archival note with only the held batches compacted after it: sessions, dropped and bytes are summed and the days span both; a session in both the note and a later batch is counted twice."
           }
         ]
       }
@@ -3013,21 +3019,28 @@
         "state": "reopened",
         "rule": "R1–R17: Revised lifecycle rules; R4/R10 count only the applicable release cure; R13/R14 block the invalidated current cure; R17 suppresses unknown-emitter summaries.",
         "figures": {
-          "sessions": 1,
+          "sessions": 2,
           "first-day": "2026-11-01",
           "last-day": "2026-11-01",
-          "dropped": 1,
-          "bytes": 10
+          "dropped": 2,
+          "bytes": 20
         },
-        "figuresSource": "Derived: the first batch removes one 10-byte record, session 1, November 1. The note snapshots 1 session, November 1–1, dropped 1, bytes 10. Latest-note omits the later batch and the reopened record.",
-        "provisional": [
+        "figuresSource": "Derived: the note holds one session, one removal and 10 bytes; the later batch adds one session, one removal and 10 bytes. Days span both.",
+        "by": "designer",
+        "amends": "note-beside-later-aggregates",
+        "positions": [
+          "note-beside-later-aggregates"
+        ],
+        "cite": [
           {
-            "source": "note-beside-later-aggregates",
-            "awaiting": "the steward"
+            "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+            "section": "5.5",
+            "quote": "For `retired`, all five combine the latest archival note with only the held batches compacted after it: sessions, dropped and bytes are summed and the days span both; a session in both the note and a later batch is counted twice."
           }
         ]
       }
-    ]
+    ],
+    "about": " The note and later batches are summed. A session in both the note and a later batch is counted twice, the limit question 3b accepts."
   },
   {
     "name": "reviewer-A6-superseded-then-again",
@@ -10970,11 +10983,10 @@
           "last-day": "2026-11-01"
         },
         "figuresSource": "Frozen corrected regression pin after hand derivation: aggregate sessions 1 + distinct held sessions 1 = 2; only the named stood-for record is excluded. Held-session identity cannot be compared with a replaced record. Days unchanged.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -18083,11 +18095,10 @@
           "last-day": "2026-11-01"
         },
         "figuresSource": "Frozen corrected regression pin after hand derivation: aggregate sessions 1 + distinct held sessions 1 = 2; only the named stood-for record is excluded. Held-session identity cannot be compared with a replaced record. Days unchanged.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       }
     ]
@@ -18368,11 +18379,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -18621,11 +18631,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       },
       {
@@ -18714,11 +18723,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -18789,11 +18797,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -18996,11 +19003,10 @@
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
         "figuresNote": "The batch stands for its selected failing occurrences, one per stated session; each is measured at 10 bytes on 2026-11-01. Covered records are removed; tied records remain. Count includes both; dropped and bytes include only covered removals. Days span those occurrences. A note snapshots these batch figures.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19019,11 +19025,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19043,11 +19048,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19065,11 +19069,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19087,11 +19090,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19116,11 +19118,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       }
     ]
@@ -19248,11 +19249,10 @@
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
         "figuresNote": "The batch stands for its selected failing occurrences, one per stated session; each is measured at 10 bytes on 2026-11-01. Covered records are removed; tied records remain. Count includes both; dropped and bytes include only covered removals. Days span those occurrences. A note snapshots these batch figures.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19271,11 +19271,10 @@
           "bytes": 10
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19295,11 +19294,10 @@
           "bytes": 10
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19317,11 +19315,10 @@
           "bytes": 10
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19339,11 +19336,10 @@
           "bytes": 10
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19368,11 +19364,10 @@
           "bytes": 10
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       }
     ]
@@ -19467,11 +19462,10 @@
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
         "figuresNote": "The batch stands for its selected failing occurrences, one per stated session; each is measured at 10 bytes on 2026-11-01. Covered records are removed; tied records remain. Count includes both; dropped and bytes include only covered removals. Days span those occurrences. A note snapshots these batch figures.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19491,11 +19485,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19513,11 +19506,10 @@
           "bytes": 0
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -19532,11 +19524,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "reclaim-ends-watch",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "reclaim-ends-watch",
+        "positions": [
+          "reclaim-ends-watch"
         ]
       },
       {
@@ -19556,11 +19547,10 @@
           "last-day": "2026-11-01"
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "reclaim-ends-watch",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "reclaim-ends-watch",
+        "positions": [
+          "reclaim-ends-watch"
         ]
       }
     ]
@@ -19610,11 +19600,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -19668,11 +19657,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -19723,11 +19711,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary"
         ]
       }
     ]
@@ -19788,11 +19775,10 @@
           "last-day": "2026-11-01"
         },
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-precedence",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-precedence",
+        "positions": [
+          "closed-precedence"
         ]
       }
     ]
@@ -19841,11 +19827,10 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-precedence",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-precedence",
+        "positions": [
+          "closed-precedence"
         ]
       }
     ]
@@ -20014,15 +19999,11 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          },
-          {
-            "source": "closed-precedence",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary",
+          "closed-precedence"
         ]
       }
     ],
@@ -20072,15 +20053,11 @@
         "rule": "R1, R9–R17; section 16 items 13–14; designer closure-admission, closure-note, closed-reading, closed-summary, released-record-status, released-tie-cure, released-tie-zero-dropped-count.",
         "figures": null,
         "figuresSource": "Derived: each fail adds its stated session (newSession:false shares it); default measured records are 10 bytes on 2026-11-01. Passes add no failing record; close and fulfil remove none.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          },
-          {
-            "source": "closed-precedence",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary",
+          "closed-precedence"
         ]
       }
     ],
@@ -20193,11 +20170,10 @@
         },
         "figuresSource": "Derived: A on November 2 is one session; compaction stands for A without removing it: count 1, sessions 1, dropped 0, bytes 0. B has not yet arrived.",
         "figuresNote": "A is held and named as stood for. B shares A’s visible session, so contributes 0 additional sessions; its day still extends the last day to November 5.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -20213,18 +20189,17 @@
         },
         "reading": "open",
         "state": "open",
-        "rule": "R1, R17; provisional stood-for-figures awaiting the steward.",
+        "rule": "R1, R17; designer position stood-for-figures, which the steward may overrule.",
         "figures": {
           "sessions": 1,
           "first-day": "2026-11-02",
           "last-day": "2026-11-05"
         },
         "figuresSource": "Derived: aggregate sessions 1 + distinct held sessions outside held stood-for A’s session 0 = 1. A and B both carry session 1. B still extends the last day to November 5.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       }
     ]
@@ -20594,11 +20569,10 @@
         },
         "figuresSource": "Derived: A on November 2 is one session; compaction stands for A without removing it: count 1, sessions 1, dropped 0, bytes 0. B has not yet arrived.",
         "figuresNote": "A is named as stood for: count 1, sessions 1, dropped 0, bytes 0, day 2. Later B is a distinct session on day 5, so open sends 2 sessions, days 2–5.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       },
       {
@@ -20614,25 +20588,24 @@
         },
         "reading": "open",
         "state": "open",
-        "rule": "R1, R17; provisional stood-for-figures awaiting the steward.",
+        "rule": "R1, R17; designer position stood-for-figures, which the steward may overrule.",
         "figures": {
           "sessions": 2,
           "first-day": "2026-11-02",
           "last-day": "2026-11-05"
         },
         "figuresSource": "Derived by hand: aggregate represents A session 1 on day 2; interpretation names held A, so exclude A. B is session 2 on day 5: sessions 1 + 1 = 2, days 2–5. Open omits dropped and bytes.",
-        "provisional": [
-          {
-            "source": "stood-for-figures",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "stood-for-figures",
+        "positions": [
+          "stood-for-figures"
         ]
       }
     ]
   },
   {
     "name": "closed-with-cure-present-fix-then-close",
-    "about": "A person reports a failure and closes their report; a producer ships a declared cure, but no clean run proves it on this device. With no covered record or aggregate, cure-available cannot hold. Closing and shipping in either order ends closed and sends nothing, provisionally awaiting the steward.",
+    "about": "A person reports a failure and closes their report; a producer ships a declared cure, but no clean run proves it on this device. With no covered record or aggregate, cure-available cannot hold. Closing and shipping in either order ends closed and sends nothing, under the designer position, which the steward may overrule.",
     "steps": [
       {
         "event": {
@@ -20687,22 +20660,18 @@
         "rule": "R1, R12, R16; section 16 items 13 and 17; designer closure-admission, closure-note, closed-reading. The sole authored report is not covered; a release adds no record or aggregate, and its author's close leaves no open report.",
         "figures": null,
         "figuresSource": "Derived: one failing report in one session on 2026-11-01; release and close add no failing record and remove none. Open carries that session and day; closed sends no state or figures.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          },
-          {
-            "source": "closed-with-cure-present",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary",
+          "closed-with-cure-present"
         ]
       }
     ]
   },
   {
     "name": "closed-with-cure-present-close-then-fix",
-    "about": "A person reports a failure and closes their report; a producer ships a declared cure, but no clean run proves it on this device. With no covered record or aggregate, cure-available cannot hold. Closing and shipping in either order ends closed and sends nothing, provisionally awaiting the steward.",
+    "about": "A person reports a failure and closes their report; a producer ships a declared cure, but no clean run proves it on this device. With no covered record or aggregate, cure-available cannot hold. Closing and shipping in either order ends closed and sends nothing, under the designer position, which the steward may overrule.",
     "steps": [
       {
         "event": {
@@ -20736,15 +20705,11 @@
         "rule": "R1, R12, R16; section 16 items 13 and 17; designer closure-admission, closure-note, closed-reading. The sole authored report is not covered; a release adds no record or aggregate, and its author's close leaves no open report.",
         "figures": null,
         "figuresSource": "Derived: one failing report in one session on 2026-11-01; release and close add no failing record and remove none. Open carries that session and day; closed sends no state or figures.",
-        "provisional": [
-          {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          },
-          {
-            "source": "closed-with-cure-present",
-            "awaiting": "the steward"
-          }
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary",
+          "closed-with-cure-present"
         ]
       },
       {
@@ -20763,14 +20728,230 @@
         "rule": "R1, R12, R16; section 16 items 13 and 17; designer closure-admission, closure-note, closed-reading. The sole authored report is not covered; a release adds no record or aggregate, and its author's close leaves no open report.",
         "figures": null,
         "figuresSource": "Derived: one failing report in one session on 2026-11-01; release and close add no failing record and remove none. Open carries that session and day; closed sends no state or figures.",
-        "provisional": [
+        "by": "designer",
+        "amends": "closed-summary",
+        "positions": [
+          "closed-summary",
+          "closed-with-cure-present"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "note-beside-two-later-batches",
+    "about": "R14, R17: one archival note beside TWO later batches; their sessions, dropped and bytes sum and days span both. A session in both the note and a later batch is counted twice, the limit question 3b accepts.",
+    "steps": [
+      {
+        "event": {
+          "type": "fail",
+          "release": 0,
+          "participant": "p",
+          "record": "covered",
+          "afterHead": false
+        },
+        "reading": "open",
+        "state": "open",
+        "rule": "R16, R1, R10",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01"
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "release",
+          "release": 1,
+          "entries": [
+            [
+              1,
+              "cured"
+            ]
+          ]
+        },
+        "reading": "cure-available",
+        "state": "open",
+        "rule": "R12, R4",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01"
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "retire"
+        },
+        "reading": "on-watch",
+        "state": "cured",
+        "rule": "R13, R5, R7, R8",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01",
+          "dropped": 1,
+          "bytes": 10
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5).",
+        "figuresNote": "The batch stands for its selected failing occurrences, one per stated session; each is measured at 10 bytes on 2026-11-01. Covered records are removed; tied records remain. Count includes both; dropped and bytes include only covered removals. Days span those occurrences. A note snapshots these batch figures."
+      },
+      {
+        "event": {
+          "type": "pass",
+          "participant": "p",
+          "newSession": true
+        },
+        "reading": "on-watch",
+        "state": "cured",
+        "rule": "R13, R4, R6",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01",
+          "dropped": 1,
+          "bytes": 10
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "watch"
+        },
+        "reading": "retired",
+        "state": "cured",
+        "rule": "R14, R6",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01",
+          "dropped": 1,
+          "bytes": 10
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "retire"
+        },
+        "reading": "retired",
+        "state": "retired",
+        "rule": "R14, R5, R7, R8",
+        "figures": {
+          "sessions": 1,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-01",
+          "dropped": 1,
+          "bytes": 10
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "fail",
+          "release": 0,
+          "participant": "p",
+          "record": "covered",
+          "afterHead": false,
+          "day": "2026-11-03",
+          "bytes": 20
+        },
+        "reading": "cure-available",
+        "state": "open",
+        "rule": "R12, R1, R10",
+        "figures": {
+          "sessions": 2,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-03"
+        },
+        "figuresSource": "Frozen model regression pin, not an independent expectation (section 5.5)."
+      },
+      {
+        "event": {
+          "type": "retire"
+        },
+        "reading": "retired",
+        "state": "retired",
+        "rule": "R14, R5, R7, R8",
+        "figures": {
+          "sessions": 2,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-03",
+          "dropped": 2,
+          "bytes": 30
+        },
+        "figuresSource": "Derived: note 1/1/10 on November 1 plus batch 1/1/20 on November 3.",
+        "by": "designer",
+        "amends": "note-beside-later-aggregates",
+        "positions": [
+          "note-beside-later-aggregates"
+        ],
+        "cite": [
           {
-            "source": "closed-summary",
-            "awaiting": "the steward"
-          },
+            "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+            "section": "5.5",
+            "quote": "For `retired`, all five combine the latest archival note with only the held batches compacted after it: sessions, dropped and bytes are summed and the days span both; a session in both the note and a later batch is counted twice."
+          }
+        ]
+      },
+      {
+        "event": {
+          "type": "fail",
+          "release": 0,
+          "participant": "p",
+          "record": "covered",
+          "afterHead": false,
+          "day": "2026-11-05",
+          "bytes": 30
+        },
+        "reading": "cure-available",
+        "state": "open",
+        "rule": "R12, R1, R10",
+        "figures": {
+          "sessions": 3,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-05"
+        },
+        "by": "designer",
+        "amends": "note-beside-later-aggregates",
+        "positions": [
+          "note-beside-later-aggregates"
+        ],
+        "figuresSource": "Derived: note, later batch and held session each contribute one session; open omits removals.",
+        "cite": [
           {
-            "source": "closed-with-cure-present",
-            "awaiting": "the steward"
+            "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+            "section": "5.5",
+            "quote": "For `retired`, all five combine the latest archival note with only the held batches compacted after it: sessions, dropped and bytes are summed and the days span both; a session in both the note and a later batch is counted twice."
+          }
+        ]
+      },
+      {
+        "event": {
+          "type": "retire"
+        },
+        "reading": "retired",
+        "state": "retired",
+        "rule": "R14, R5, R17",
+        "figures": {
+          "sessions": 3,
+          "first-day": "2026-11-01",
+          "last-day": "2026-11-05",
+          "dropped": 3,
+          "bytes": 60
+        },
+        "by": "designer",
+        "amends": "note-beside-later-aggregates",
+        "positions": [
+          "note-beside-later-aggregates"
+        ],
+        "figuresSource": "Derived: note 1/1/10 plus later batches 1/1/20 and 1/1/30; dates span November 1–5.",
+        "cite": [
+          {
+            "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
+            "section": "5.5",
+            "quote": "For `retired`, all five combine the latest archival note with only the held batches compacted after it: sessions, dropped and bytes are summed and the days span both; a session in both the note and a later batch is counted twice."
           }
         ]
       }

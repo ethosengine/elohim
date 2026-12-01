@@ -805,8 +805,25 @@
         "holds": "A new transaction kind commits replacement and removal together."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "For later stations FB-5 and FB-6, not this station. A refused append already commits partial effects after reclaim; nothing in the store compacts today."
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "For later stations FB-5 and FB-6, not this station. A refused append already commits partial effects after reclaim; nothing in the store compacts today. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. The aggregate, its links, its interpretation and any note are written in the same generation commit as the removal, and a short reserve refuses before anything is changed. An ordinary append can already reclaim old records, commit the survivors, and then refuse the incoming record (generation.rs, append, refusal after selection); writing the aggregate first by an ordinary append would not be safe.",
+    "position": {
+      "by": "designer",
+      "on": "2026-12-01",
+      "option": "atomic-replacement",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
+      "weighed": {
+        "for": "A new transaction kind commits replacement and removal together; a short reserve refuses before anything changes.",
+        "against": "Requires a new transaction kind; partial effects or an ordinary append before removal would reuse existing operations.",
+        "why": "Ordinary append can commit reclaimed survivors before refusing the incoming record, so write-before-remove does not guarantee that refusal removes nothing."
+      }
+    },
+    "cite": [
+      {
+        "path": "elohim/epr-rea/src/feedback_store/generation.rs",
+        "quote": "if reclaimed {\n            commit(store, Some(state), next, kept.as_bytes(), None)?;\n        } else {\n            commit_verified(store, Some(state), next, kept.as_bytes())?;\n        }\n        observe(store)?;\n        return invalid(\"feedback store retention limit; protected evidence preserved\");"
+      }
+    ]
   },
   {
     "id": "recovery-retires-unread-generation",
@@ -824,8 +841,19 @@
         "holds": "Activation is the commit point, so the old generation is obsolete once the new one is active. Recovery checks, by length and digest, that the old slot still holds the bytes the interrupted process verified, and removes it. Records reclaimed out of the new generation are then gone without this recorder having read them."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Open; no position, and none that changes code. Today's code takes the first reading: on recovery `finish` decodes the old generation before removing it (elohim/epr-rea/src/feedback_store/generation.rs). Raised on 2026-12-01, while a change was being prepared that stops recovery decoding the NEW generation a second time (on dev since `23c744287e7e`). A delegated leg declined to extend that to the old one: the journal's digest pins bytes and not the rules that judged them, and a recorder replaced between an interruption and its recovery may judge an old record differently. The integrating session ruled that this is the steward's, because it decides what may disappear from a person's store unread. Why it is more than a corner: a producer that stops its recorder after two seconds leaves activated transactions pending as a matter of routine, and replacing the recorder is an ordinary upgrade; the second condition, a release whose decoding rejects a record an earlier release stored, is forbidden by nothing, and the designing session knows of no test that decodes with one release a generation written by another (device backlog row 167). Whether the refusing case has happened on a device is not known. The store's model does not script crashes, so no life shows either reading."
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "The designer's position of 2026-12-01 is the first reading, and it changes no code. Today's code takes the first reading: on recovery `finish` decodes the old generation before removing it (elohim/epr-rea/src/feedback_store/generation.rs). Raised on 2026-12-01, while a change was being prepared that stops recovery decoding the NEW generation a second time (on dev since `23c744287e7e`). A delegated leg declined to extend that to the old one: the journal's digest pins bytes and not the rules that judged them, and a recorder replaced between an interruption and its recovery may judge an old record differently. The integrating session ruled that this is the steward's, because it decides what may disappear from a person's store unread. Why it is more than a corner: a producer that stops its recorder after two seconds leaves activated transactions pending as a matter of routine, and replacing the recorder is an ordinary upgrade; the second condition, a release whose decoding rejects a record an earlier release stored, is forbidden by nothing, and the designing session knows of no test that decodes with one release a generation written by another (device backlog row 167). Whether the refusing case has happened on a device is not known. The store's model does not script crashes, so no life shows either reading. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. The position is incomplete without the store telling a person that recovery is blocked and what to do, written as a missing node of the plan and not built. Keeping the old bytes aside under another name was weighed and set aside until it has a bound and a crash-tested design.",
+    "position": {
+      "by": "designer",
+      "on": "2026-12-01",
+      "option": "never-delete-what-this-binary-cannot-read",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
+      "weighed": {
+        "for": "Recovery decodes the old generation in full before removing it, and refuses when it cannot; this is what the code does today.",
+        "against": "Every append and reclaim fails until someone intervenes even though the active generation is valid; finishing the committed transaction would remove the old slot after checking length and digest.",
+        "why": "Keep bytes this binary cannot read. The position is incomplete without telling a person that recovery is blocked and what to do. Keeping bytes under another name is set aside until bounded and crash-tested."
+      }
+    }
   },
   {
     "id": "closed-reading",
@@ -881,18 +909,18 @@
         "holds": "Add a new closed state to the wire schema and send it."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward: it decides what leaves a person's device.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "It decides what leaves a person's device, and was held as the steward's question. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. A new word on the wire, \"closed\", is the designer's recommendation for when the summary's format is next revised; nothing is built toward it.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "nothing",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "No state on the wire truthfully says closed by its author with nothing cured, and the draft schema's states are a closed list a receiver checks.",
         "against": "A producer that was sent open never hears that the author closed the claim.",
         "why": "It is the cautious option: it sends less. What a person's closure says off their device is the steward's kind of question, and this position is named to him."
-      },
-      "awaiting": "the steward"
+      }
     }
   },
   {
@@ -995,18 +1023,18 @@
         "holds": "Keep a trace after reclaim so that the unit still has a reading."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Depends on reclaim-ends-watch; awaiting the steward.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Depends on reclaim-ends-watch; awaiting the steward. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. For now; to be decided again when compaction is built on the real store.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "no-unit",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "It is what the store and the judge already do when nothing of a unit is held, and it needs no new retention rule.",
         "against": "A tied claim that was fulfilled and never cured disappears from the device's reading without a trace.",
         "why": "The steward's ruling that a fulfilled group is reclaimable after its age already permits the disappearance. This position is not the cautious one, and is named to him."
-      },
-      "awaiting": "the steward"
+      }
     }
   },
   {
@@ -1086,7 +1114,7 @@
       {
         "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
         "section": "7",
-        "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; provisional `stood-for-figures` | The same count across its batches, always positive; provisional `stood-for-figures` |"
+        "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; designer position `stood-for-figures` | The same count across its batches, always positive; designer position `stood-for-figures` |"
       }
     ],
     "position": {
@@ -1117,13 +1145,13 @@
         "holds": "The author's close of every record makes the unit read closed and send nothing, whatever recurred."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "counter-evidence-first",
-      "awaiting": "the steward",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "A failure on a release that claimed the cure is evidence against the producer's claim, and it reaches the producer whether or not the reporter later closes their own report.",
         "against": "The person who closed their report still sees the claim read reopened, and their closing changes nothing the producer hears.",
@@ -1159,17 +1187,17 @@
         "holds": "Option not taken: count less stood-for records still held requires no new key, but changes the removal figure when a stood-for record is later reclaimed."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. Fixed in stored records from the first real compaction: whether an aggregate keeps its sessions' keys or only their number, and whether what was removed is a value written when the act happens. Re-ask before FB-5 ships.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "stood-for-counted-once",
-      "awaiting": "the steward",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "Each visible session is told to the producer once: held stood-for records expose overlap. Positive count has one represented meaning; explicit detail.dropped preserves actual removal totals.",
         "against": "Replaced records leave no session keys, so overlap with held records remains counted twice; detail.dropped adds a key to the adapter-owned structured value.",
-        "why": "Use only native fields AND values admitted by append_protected and validate_links. Retain the two frozen overlap limits. Deriving dropped from count minus still-held stood-for records was not taken because later reclamation changes the figure. All three parts remain provisional awaiting the steward; no new ruling."
+        "why": "Use only native fields AND values admitted by append_protected and validate_links. Retain the two frozen overlap limits. Deriving dropped from count minus still-held stood-for records was not taken because later reclamation changes the figure. All three parts are the designer's position of 2026-12-01 and not the steward's ruling."
       }
     }
   },
@@ -1193,13 +1221,13 @@
         "holds": "Something is sent when the unit vanishes."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. For now; to be decided again when compaction is built on the real store.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "watch-ends-silently",
-      "awaiting": "the steward",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "It is what the store does with any group that is resolved and old enough, and it adds no rule.",
         "against": "A producer told the claim was cured never hears whether it held, and the device forgets a watch it was keeping.",
@@ -1227,18 +1255,18 @@
         "holds": "Require a successor note before sending figures."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward; only dependent outcomes are provisional or stopped.",
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it.",
     "recommendation": "union-held-batches",
-    "provisional": {
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
-      "option": "latest-note",
-      "awaiting": "the steward",
+      "on": "2026-12-01",
+      "option": "union-held-batches",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
-        "for": "It is what the design's sentence says today, so nothing a summary sends changes without his word.",
-        "against": "Batches compacted after the note are held and are left out of what the producer is told.",
-        "why": "The union of held batches is the more truthful figure and is the designer's recommendation to him; it is not taken provisionally because it would change what is sent before he has seen it."
+        "for": "It tells the producer of everything the device holds for the claim: a batch compacted after the note is held, and it is counted.",
+        "against": "A session that is in the note and in a later batch is counted twice, because a note and an aggregate each keep a number of sessions and not which ones; and the figures a summary would carry differ from what the design's sentence said until 2026-12-01.",
+        "why": "Leaving a held batch out understates what the device holds. The double count is the limit already accepted under stood-for-figures. Nothing is sent today, so the change reaches no producer until sending is built, and the steward may overrule it before then."
       }
     }
   },
@@ -1262,18 +1290,18 @@
         "holds": "Send the word closed on the wire, as in closed-summary."
       }
     ],
-    "whoDecides": "the steward",
-    "note": "Awaiting the steward: the producer shipped a fix, but the device has not seen it work. Both orders are shown by the judge lives closed-with-cure-present-fix-then-close and closed-with-cure-present-close-then-fix.",
-    "provisional": {
+    "whoDecides": "designer, with a recommendation to the steward",
+    "note": "Held as the steward's question: the producer shipped a fix, but the device has not seen it work. Both orders are shown by the judge lives closed-with-cure-present-fix-then-close and closed-with-cure-present-close-then-fix. Position taken on 2026-12-01 under the steward's words to the designing session, after conferring with the integrating session; it is not his answer and he may overrule it. For now; a new word on the wire, \"closed\", is recommended when the format is next revised, as for closed-summary; held less firmly than that one. Nothing is built toward it.",
+    "position": {
       "by": "designer",
-      "on": "2026-11-30",
+      "on": "2026-12-01",
       "option": "nothing",
+      "delegated": "don't wait on me.. consult and confer with the other session here.",
       "weighed": {
         "for": "The device has not seen the fix work, and why a person closes their report is theirs; it does not say cured on a guess.",
         "against": "A producer that shipped a fix for the claim hears nothing further about it, where in closed-summary's case no producer had done anything.",
         "why": "It is the same choice as closed-summary and sends less; it is asked apart because here the producer did the work, and the honest answer may differ."
-      },
-      "awaiting": "the steward"
+      }
     }
   }
 ]

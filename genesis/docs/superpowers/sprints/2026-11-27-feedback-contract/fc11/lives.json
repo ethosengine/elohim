@@ -1618,7 +1618,7 @@
   },
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `count` | The number": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-   "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; provisional `stood-for-figures` | The same count across its batches, always positive; provisional `stood-for-figures` |",
+   "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; designer position `stood-for-figures` | The same count across its batches, always positive; designer position `stood-for-figures` |",
    "section": "7",
    "table": "decay-fields"
   },
@@ -3593,7 +3593,7 @@
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `count` | The number#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
    "section": "7",
-   "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; provisional `stood-for-figures` | The same count across its batches, always positive; provisional `stood-for-figures` |"
+   "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; designer position `stood-for-figures` | The same count across its batches, always positive; designer position `stood-for-figures` |"
   },
   "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `detail` | `emitter`, `sessions`,#2": {
    "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
@@ -4806,7 +4806,8 @@
   "list:values#25": [
    "released-tie-reclaim-boundary",
    "released-tie-zero-dropped-count",
-   "compaction-release-cardinality"
+   "compaction-release-cardinality",
+   "stood-for-figures"
   ],
   "address:list:values#11": {
    "@address": [
@@ -12674,7 +12675,7 @@
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
        "section": "6",
-       "quote": "- The numbers of a summary (section 5.5) are now computed and asserted by the model, on the provisional choices `stood-for-figures` and `note-beside-later-aggregates`. Which figures should be sent remains the steward's question: where an earlier note omits later aggregates, the current choice uses the latest note and omits those batches. The designer recommends the union of held batches (section 16, item 17). A late batch under a cure already noted still leaves the first note's numbers unchanged (`g-late-own-emitter`)."
+       "quote": "- The numbers of a summary (section 5.5) are computed and asserted by the model, on the designer positions `stood-for-figures` and `note-beside-later-aggregates`. A summary combines the latest note with only its later held batches, summing sessions, dropped and bytes and spanning their days; overlap of sessions is counted twice. The immutable note itself is unchanged (`g-late-own-emitter`). These are designer positions, not the steward's answers (section 16, item 17)."
       }
      ],
      "holds": {
@@ -14305,11 +14306,8 @@
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "closed-summary"
      ]
     },
     {
@@ -14336,18 +14334,15 @@
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "closed-summary"
      ]
     },
     {
      "act": {
       "type": "read"
      },
-     "by": "spec",
+     "by": "designer",
      "cite": [
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:the author writes a closing"}
      ],
@@ -14357,11 +14352,9 @@
      "judgeEvents": [],
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "amends": "closed-summary",
+     "positions": [
+      "closed-summary"
      ]
     },
     {
@@ -14385,11 +14378,8 @@
      "judgeEvents": [],
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "closed-summary"
      ]
     }
    ]
@@ -14950,11 +14940,8 @@
      ],
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "closed-summary"
      ]
     }
    ]
@@ -16152,7 +16139,7 @@
       {"$": "cite:2026-11-26-feedback-as-a-lifecycle-item-design.md:| `source.item` | `compacted:` and#3"},
       {
        "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-       "quote": "| `detail.dropped`, `detail.bytes` | The number of records the act removed, which can be zero, and their bytes; provisional `stood-for-figures` | The same removal totals across its batches; provisional `stood-for-figures` |",
+       "quote": "| `detail.dropped`, `detail.bytes` | The number of records the act removed, which can be zero, and their bytes; designer position `stood-for-figures` | The same removal totals across its batches; designer position `stood-for-figures` |",
        "section": "7",
        "table": "decay-fields"
       }
@@ -16195,13 +16182,7 @@
      ],
      "reading": "on-watch",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward."
     }
    ]
   },
@@ -16443,11 +16424,8 @@
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "closed-summary"
      ]
     },
     {
@@ -16608,17 +16586,12 @@
      "positions": [
       "closure-marker",
       "closure-note",
-      "unknown-author"
+      "unknown-author",
+      "closed-summary"
      ],
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     },
     {
      "act": {
@@ -16661,17 +16634,12 @@
      "positions": [
       "closure-marker",
       "closure-note",
-      "unknown-author"
+      "unknown-author",
+      "closed-summary"
      ],
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     }
    ]
   },
@@ -16892,13 +16860,7 @@
       }
      ],
      "reading": "on-watch",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     }
    ]
   },
@@ -17039,17 +17001,12 @@
      "positions": [
       "closure-marker",
       "closure-note",
-      "unknown-author"
+      "unknown-author",
+      "closed-summary"
      ],
      "judgeEvents": {"$": "list:object"},
      "reading": "closed",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "closed-summary",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     },
     {
      "act": {
@@ -17102,13 +17059,7 @@
       }
      ],
      "reading": "on-watch",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     }
    ]
   },
@@ -17510,13 +17461,7 @@
       }
      ],
      "reading": "on-watch",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     }
    ]
   },
@@ -17752,13 +17697,7 @@
      ],
      "reading": "on-watch",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward."
     }
    ]
   },
@@ -19805,13 +19744,7 @@
      ],
      "reading": "on-watch",
      "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward."
     },
     {
      "act": {
@@ -19836,13 +19769,10 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward.",
+     "positions": [
+      "stood-for-figures"
+     ]
     },
     {
      "act": {
@@ -19884,13 +19814,10 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward.",
+     "positions": [
+      "stood-for-figures"
+     ]
     },
     {
      "act": {
@@ -19949,13 +19876,10 @@
      "reading": "on-watch",
      "judgeEvents": [],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward.",
+     "positions": [
+      "stood-for-figures"
+     ]
     },
     {
      "act": {
@@ -19981,17 +19905,11 @@
      "reading": "on-watch",
      "judgeEvents": [],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both. The release evidence is external and absent from flow references, so the whole group remains despite its age.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      },
-      {
-       "source": "reclaim-ends-watch",
-       "awaiting": "the steward"
-      }
-     ],
-     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; provisional stood-for-figures awaits the steward."
+     "figuresNote": "Count stands for occurrences, including the retained tie. Sessions are distinct runs. Only the captured neighbor is removed: tie alone count=1, sessions=1, dropped=0, bytes=0; with neighbor count=2, sessions=2, dropped=1, bytes=10. The note copies these figures; designer position stood-for-figures may be overruled by the steward.",
+     "positions": [
+      "stood-for-figures",
+      "reclaim-ends-watch"
+     ]
     },
     {
      "act": {
@@ -20051,11 +19969,8 @@
      "reading": null,
      "judgeEvents": {"$": "list:object#4"},
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both. The release evidence is explicitly present in flowRefs; no retained occurrence address is protected by that input.",
-     "provisional": [
-      {
-       "source": "reclaim-ends-watch",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "reclaim-ends-watch"
      ]
     },
     {
@@ -20268,13 +20183,7 @@
       }
      ],
      "reading": "on-watch",
-     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
-     ]
+     "readingBy": "section 16 items 13–14; closed-reading, closed-summary, released-tie-cure, reclaimed-unit; R9–R17"
     },
     {
      "act": {
@@ -20299,11 +20208,8 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     },
     {
@@ -20346,11 +20252,8 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     },
     {
@@ -20374,11 +20277,8 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     },
     {
@@ -20420,11 +20320,8 @@
       }
      ],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     },
     {
@@ -20451,11 +20348,8 @@
      "reading": "retired",
      "judgeEvents": [],
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both. The release evidence is external and absent from flow references, so the whole group remains despite its age.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     },
     {
@@ -20521,11 +20415,8 @@
      "reading": "retired",
      "judgeEvents": {"$": "list:object#4"},
      "about": "Compaction never replaces a record a commitment link names. The record is not replaced; an aggregate is written beside it; reclaim removes both. The release evidence is explicitly present in flowRefs; no retained occurrence address is protected by that input.",
-     "provisional": [
-      {
-       "source": "stood-for-figures",
-       "awaiting": "the steward"
-      }
+     "positions": [
+      "stood-for-figures"
      ]
     }
    ]

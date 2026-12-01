@@ -1065,10 +1065,18 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
   // apart. And an answer is not always a ruling: a pick that names no option leaves the question
   // open by his word, which is why the key says `answer`.
   const delegation = 'not my call, dispatch agents to weigh pros/cons whatever you need to take a working position, and get it done';
+  const conferred = ["closed-precedence","closed-summary","stood-for-figures","reclaim-ends-watch","reclaimed-unit","note-beside-later-aggregates","closed-with-cure-present","compaction-partial-effect","recovery-retires-unread-generation"];
+  const conferredDelegation = "don't wait on me.. consult and confer with the other session here.";
+  for (const id of conferred) {
+    const u = undecided.find(u => u.id === id);
+    assert.ok(u?.position, id);
+    assert.equal(u.whoDecides, 'designer, with a recommendation to the steward', id);
+    assert.ok(!('awaiting' in u), id);
+  }
   for (const u of undecided) {
     assert.ok(['answer', 'position', 'provisional'].filter(k => k in u).length <= 1, u.id);
     if (u.recommendation !== undefined) {
-      assert.ok(u.provisional, u.id);
+      assert.ok(u.provisional || conferred.includes(u.id) && u.position, u.id);
       assert.ok(u.options.some(o => o.name === u.recommendation), u.id);
     }
     if (u.provisional) {
@@ -1084,8 +1092,8 @@ test('case accounting is total, exclusive, bidirectional, and has no orphan', ()
       for (const key of ['for', 'against', 'why'])
         assert.ok(typeof u.position.weighed?.[key] === 'string' && u.position.weighed[key].trim(), `${u.id}: weighed.${key}`);
       assert.equal(u.position.by, 'designer', u.id);
-      assert.equal(u.position.on, ['compaction-release-cardinality', 'released-tie-reclaim-boundary', 'released-tie-zero-dropped-count'].includes(u.id) ? '2026-11-30' : '2026-11-29', u.id);
-      assert.equal(u.position.delegated, delegation, u.id);
+      assert.equal(u.position.on, conferred.includes(u.id) ? '2026-12-01' : ['compaction-release-cardinality', 'released-tie-reclaim-boundary', 'released-tie-zero-dropped-count'].includes(u.id) ? '2026-11-30' : '2026-11-29', u.id);
+      assert.equal(u.position.delegated, conferred.includes(u.id) ? conferredDelegation : delegation, u.id);
       assert.ok(u.options.some(o => o.name === u.position.option), u.id);
     }
   }
@@ -2495,12 +2503,13 @@ test('current-code selection never consumes fulfilment; prospective FC-12 remain
   assert.ok(replay(life).records.length < held.length);
 });
 
-test('future compaction partial effects remain an unpositioned steward question', () => {
+test('future compaction partial effects carry the designer atomic-replacement position', () => {
   const question = undecided.find(q => q.id === 'compaction-partial-effect');
-  assert.equal(question.whoDecides, 'the steward');
+  assert.equal(question.whoDecides, 'designer, with a recommendation to the steward');
+  assert.equal(question.position.option, 'atomic-replacement');
   assert.deepEqual(question.options.map(o => o.name),
     ['partial-effects-allowed', 'write-before-remove', 'atomic-replacement']);
-  for (const key of ['position', 'answer', 'provisionalChoice']) assert.ok(!(key in question));
+  for (const key of ['answer', 'provisional', 'provisionalChoice']) assert.ok(!(key in question));
 });
 
 
@@ -2521,19 +2530,21 @@ test('approaching the bound triggers automatic reclaim even when the incoming re
   assert.deepEqual(explicit.capacity.checkpoint.receipts, explicit.receipts);
 });
 
-test('provisional sources name steward questions and never enter the Rust fixture', () => {
+test('positioned sources name designer questions and steps declare their amendments', () => {
   for (const id of ['closed-precedence', 'closed-summary', 'stood-for-figures', 'reclaim-ends-watch', 'reclaimed-unit'])
-    assert.ok(undecided.find(q => q.id === id)?.provisional, id);
-  const projected = projectStoreLives();
+    assert.ok(undecided.find(q => q.id === id)?.position, id);
   for (const life of lives) for (const step of life.steps) {
-    for (const mark of step.provisional ?? []) {
-      assert.equal(mark.awaiting, 'the steward');
-      assert.ok(undecided.find(q => q.id === mark.source)?.provisional, mark.source);
-      assert.ok(projected.notDriven.some(row => row.name === life.name && row.drivenSteps === 0), life.name);
+    assert.equal(step.provisional, undefined, life.name);
+    for (const id of step.positions ?? []) {
+      if (['closed-precedence', 'closed-summary', 'stood-for-figures', 'reclaim-ends-watch', 'reclaimed-unit', 'note-beside-later-aggregates', 'closed-with-cure-present'].includes(id)) {
+        assert.equal(step.by, 'designer');
+        assert.ok(step.amends);
+      }
+      assert.ok(undecided.find(q => q.id === id)?.position, id);
     }
-    if (step.reading === 'closed') assert.ok(step.provisional?.some(p => p.source === 'closed-summary'), life.name);
+    if (step.reading === 'closed') assert.ok(step.positions?.includes('closed-summary'), life.name);
     if (step.holds.aggregates.some(g => g.detail.dropped !== g.count))
-      assert.ok(step.provisional?.some(p => p.source === 'stood-for-figures'), life.name);
+      assert.ok(step.positions?.includes('stood-for-figures'), life.name);
   }
 });
 test('released-tie figures distinguish representation from removal in the reviewed steps', t => {

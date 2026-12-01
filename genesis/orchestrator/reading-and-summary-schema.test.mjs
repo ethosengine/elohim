@@ -375,11 +375,13 @@ test('rule mutations are killed by scripted lives', () => {
   );
   mutations.push(
     ['figures-session-double-count', 'const records = u.records.filter(r => !represented(u, r));\n  const stoodForSessions = new Set(u.records.filter(r => represented(u, r)).map(r => r.measurement.session));', 'const records = u.records;\n  const stoodForSessions = new Set();', ['days-stood-for-excluded-beside-distinct-session']],
-    ['figures-dropped-from-count', 'a.detail.dropped', 'a.count', ['released-tie-only-through-retirement']],
-    ['figures-note-dropped-from-count', 'note.detail.dropped', 'note.count', ['released-tie-only-through-retirement']],
+    ['figures-dropped-from-count', 'const aggregates = u.aggregates.map(a => a.detail);', 'const aggregates = u.aggregates.map(a => ({ ...a.detail, dropped: a.count }));', ['released-tie-only-through-retirement']],
+    ['figures-note-dropped-from-count', '[note.detail, ...u.aggregates', '[{ ...note.detail, dropped: note.count }, ...u.aggregates', ['released-tie-only-through-retirement']],
     ['figures-bytes-held-record', "records.filter(r => r.kind === 'covered').reduce", 'records.reduce', ['released-tie-only-through-retirement']],
     ['figures-non-native-field', 'const aggregates = u.aggregates.map(a => a.detail);', 'const aggregates = u.aggregates.map(a => ({ ...a.detail, sessions: a.detail.occurrences?.length ?? 0 }));'],
     ['figures-held-stood-for-session', '!stoodForSessions.has(r.measurement.session)', 'true', ['stood-for-session-counted-once-with-held-report']],
+    ['figures-later-batches-omitted', 'a.at > note.at', 'false', ['note-beside-two-later-batches']],
+    ['figures-note-batches-counted-again', 'a.at > note.at', 'true', ['note-beside-two-later-batches']],
     ['figures-open-carries-dropped', "state !== 'open' &&", 'true &&'],
   );
   const expectedKinds = Object.fromEntries(mutations.map(([name]) => [name, 'reading']));
@@ -428,7 +430,7 @@ test('rule mutations are killed by scripted lives', () => {
   }
 });
 
-test('figure coverage and provisional sources are explicit', t => {
+test('figure coverage and positioned sources are explicit', t => {
   let frozen = 0, derived = 0, stopped = 0;
   for (const life of lives) {
     let u = start(life.decision10 === 'machine-may-close' ? false : undefined, life.closedPrecedence);
@@ -439,9 +441,19 @@ test('figure coverage and provisional sources are explicit', t => {
         assert.equal(step.figures.stopped, 'note-beside-later-aggregates'); stopped++;
       } else if (step.figuresSource?.startsWith('Frozen')) frozen++;
       else if (step.figuresSource?.startsWith('Derived')) derived++;
-      const sources = (step.provisional ?? []).map(p => {
-        assert.equal(p.awaiting, 'the steward'); return p.source;
-      });
+      assert.equal(step.provisional, undefined, life.name);
+      const sources = step.positions ?? [];
+      const register = load(join(sprint, '../fc11/undecided.json'));
+      for (const id of sources) {
+        assert.equal(step.by, 'designer');
+        assert.ok(step.amends);
+        assert.ok(register.find(q => q.id === id)?.position, id);
+      }
+      if (step.by === 'designer') assert.ok(register.find(q => q.id === step.amends)?.position, life.name);
+      for (const cite of step.cite ?? []) {
+        const source = readFileSync(join(root, cite.path), 'utf8');
+        assert.equal(source.split(cite.quote).length, 2, life.name + ': unique current spec quote');
+      }
       if (step.reading === 'closed') assert.ok(sources.includes('closed-summary'), life.name);
       if (u.aggregates.some(a => a.standsFor)) assert.ok(sources.includes('stood-for-figures'), life.name);
       if (step.event.type === 'close' && ['reopened', 'stale-emitter'].includes(step.reading))

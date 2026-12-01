@@ -86,7 +86,7 @@ export function generate(lives = loadLives()) {
   const steps = runs.reduce((n, run) => n + run.life.steps.length, 0);
   const lines = [{ format: 'feedback-stock-v1', columns: ['run', 'step', 'stock', 'facts', 'reading'], steps, livesSteps, extraSteps: steps - livesSteps,
     starts: { true: start(true), false: start(false) },
-    runs: runs.map(({ name, life, posture }) => ({ name, life: life.name, posture, closedPrecedence: life.closedPrecedence ?? "counter-evidence-first", provisional: [...new Set(life.steps.flatMap(s => (s.provisional ?? []).map(p => p.source)))], steps: life.steps.length })) }];
+    runs: runs.map(({ name, life, posture }) => ({ name, life: life.name, posture, closedPrecedence: life.closedPrecedence ?? "counter-evidence-first", positions: [...new Set(life.steps.flatMap(s => s.positions ?? []))], steps: life.steps.length })) }];
   for (const [run, { name, life, posture }] of runs.entries()) {
     let unit = start(posture, life.closedPrecedence);
     for (const [index, step] of life.steps.entries()) {

@@ -517,7 +517,7 @@
     "kind": "a",
     "spec": {
       "path": "genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md",
-      "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; provisional `stood-for-figures` | The same count across its batches, always positive; provisional `stood-for-figures` |"
+      "quote": "| `count` | The number of occurrences it stands in for, those it replaced and those it stands for without replacing, always positive; designer position `stood-for-figures` | The same count across its batches, always positive; designer position `stood-for-figures` |"
     },
     "surveyWords": "\u201crecords replaced\u201d / \u201crecords dropped in all\u201d",
     "lives": [

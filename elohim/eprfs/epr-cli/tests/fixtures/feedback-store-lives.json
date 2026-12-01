@@ -4531,6 +4531,118 @@
       }
     },
     {
+      "name": "released-record-is-not-compacted",
+      "reclaimDay": 0,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "T",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
       "name": "closing-interpretation-store-carrier",
       "reclaimDay": 0,
       "drivenSteps": 3,
@@ -4695,6 +4807,230 @@
       }
     },
     {
+      "name": "close-then-fulfil-person-tied",
+      "reclaimDay": 0,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "K",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": "My report",
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
+      "name": "fulfil-then-close-person-tied",
+      "reclaimDay": 0,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "K",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": "My report",
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
       "name": "captured-participant-cannot-close",
       "reclaimDay": 0,
       "drivenSteps": 2,
@@ -4803,6 +5139,337 @@
       ],
       "notDriven": {
         "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
+      "name": "legacy-captured-close-tie-stays",
+      "reclaimDay": 0,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "T",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "interpretation",
+                "occurrences": [
+                  {
+                    "ordinal": 1
+                  }
+                ],
+                "author": "alice",
+                "at": 2,
+                "summary": "I close my report.",
+                "objective": "close"
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 4,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
+      "name": "fulfilled-tied-with-captured-neighbor",
+      "reclaimDay": 0,
+      "drivenSteps": 3,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "T",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 3,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "neighbor-session",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 3,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2,
+              3
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 4,
         "reason": "The first designer step is outside the code-fixed prefix."
       }
     },
@@ -5144,6 +5811,230 @@
         "step": 7,
         "reason": "Step 7 needs day 30 after day 20; the public store uses Utc::now and has no clock injection."
       }
+    },
+    {
+      "name": "reclaimed-unit-before-note",
+      "reclaimDay": 80,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "T",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
+    },
+    {
+      "name": "released-tie-note-survives-reclaim",
+      "reclaimDay": 80,
+      "drivenSteps": 2,
+      "steps": [
+        {
+          "step": 1,
+          "act": {
+            "type": "append",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "occurrence",
+                "source": {
+                  "producer": "brit",
+                  "run": "T",
+                  "item": "brit/claim failed release:one"
+                },
+                "participant": "alice",
+                "subject": "brit/claim",
+                "outcome": "failed",
+                "count": 1,
+                "impact": null,
+                "message": null,
+                "detail": {
+                  "emitter": "release:one"
+                },
+                "observedAt": 0,
+                "durationMs": null
+              },
+              "automatic": true,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 1,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1
+            ],
+            "links": 0,
+            "receipts": 0
+          }
+        },
+        {
+          "step": 2,
+          "act": {
+            "type": "link",
+            "entry": {
+              "policy": {
+                "id": "fixture@1",
+                "authority": "operator-test",
+                "participant": null,
+                "producers": [
+                  "brit",
+                  "human",
+                  "epr"
+                ],
+                "automaticCapture": true,
+                "deliberateEvidence": true,
+                "response": "report",
+                "sharing": "separately-authorized"
+              },
+              "record": {
+                "kind": "commitmentLink",
+                "occurrence": {
+                  "ordinal": 1
+                },
+                "commitment": {
+                  "external": "commitment"
+                }
+              },
+              "automatic": false,
+              "protected": false
+            }
+          },
+          "expected": {
+            "returned": {
+              "ordinal": 2,
+              "new": true
+            },
+            "refusal": null,
+            "held": [
+              1,
+              2
+            ],
+            "links": 1,
+            "receipts": 0
+          }
+        }
+      ],
+      "notDriven": {
+        "step": 3,
+        "reason": "The first designer step is outside the code-fixed prefix."
+      }
     }
   ],
   "notDriven": [
@@ -5431,8 +6322,8 @@
       "name": "kept-only-author-closes",
       "drivenSteps": 0,
       "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: closed-summary. Leave this life out of the Rust port."
+        "step": 2,
+        "reason": "The first designer step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
       }
     },
     {
@@ -5463,8 +6354,8 @@
       "name": "unknown-provenance-named-participant",
       "drivenSteps": 0,
       "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: closed-summary. Leave this life out of the Rust port."
+        "step": 2,
+        "reason": "The first designer step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
       }
     },
     {
@@ -5484,59 +6375,19 @@
       }
     },
     {
-      "name": "released-record-is-not-compacted",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures. Leave this life out of the Rust port."
-      }
-    },
-    {
       "name": "closed-claim-fails-again",
       "drivenSteps": 0,
       "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: closed-summary. Leave this life out of the Rust port."
+        "step": 2,
+        "reason": "The first designer step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
       }
     },
     {
       "name": "second-differing-author-close",
       "drivenSteps": 0,
       "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: closed-summary. Leave this life out of the Rust port."
-      }
-    },
-    {
-      "name": "close-then-fulfil-person-tied",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures. Leave this life out of the Rust port."
-      }
-    },
-    {
-      "name": "fulfil-then-close-person-tied",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: closed-summary, stood-for-figures. Leave this life out of the Rust port."
-      }
-    },
-    {
-      "name": "legacy-captured-close-tie-stays",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures. Leave this life out of the Rust port."
-      }
-    },
-    {
-      "name": "fulfilled-tied-with-captured-neighbor",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures. Leave this life out of the Rust port."
+        "step": 2,
+        "reason": "The first designer step is outside the code-fixed prefix. Omitted prefix contains only plain first-time appends (or is empty)."
       }
     },
     {
@@ -5555,22 +6406,6 @@
       "notDriven": {
         "step": 2,
         "reason": "Drain requires a native spool parsing/removal adapter; this leg does not drive drain."
-      }
-    },
-    {
-      "name": "reclaimed-unit-before-note",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures, reclaim-ends-watch. Leave this life out of the Rust port."
-      }
-    },
-    {
-      "name": "released-tie-note-survives-reclaim",
-      "drivenSteps": 0,
-      "notDriven": {
-        "step": 1,
-        "reason": "Provisional, awaiting the steward: stood-for-figures. Leave this life out of the Rust port."
       }
     }
   ]
