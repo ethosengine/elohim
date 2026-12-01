@@ -11,7 +11,14 @@ use std::{
 };
 
 const CHECK: &str = "private-feedback-loop";
-const PRIVATE_ARGUMENT: &str = "--feedback-probe-private-argument";
+// brit-cli/tests/feedback.rs pins both probes at tags brit-v0.3.13, brit-v0.3.16 and brit-v0.3.17, in capture_sends_claim_and_emitter_in_environment_without_changing_argv (`status --no-write` exits 0 and captures claim brit/command:status, operation status, outcome passed) and capture_is_structured_correlated_and_subordinate_to_the_command (`log --unknown-secret-option` exits 2 and captures operation log, outcome refused, never the option's text).
+// Not `--version`: since brit f3831cc3f (0.3.17) a version or help display spawns no feedback
+// recorder, so it captures nothing. Not `rev-parse HEAD`: it captures a pass only since 0.3.17,
+// and it needs a born HEAD. Both pinned tests run in a repository with one commit (an unborn one
+// is pinned only from brit 0.3.19), so the fixture is made one before Brit is probed.
+const SUCCESS_PROBE: [&str; 2] = ["status", "--no-write"];
+const REFUSAL_PROBE: [&str; 2] = ["log", "--unknown-secret-option"];
+const PRIVATE_ARGUMENT: &str = REFUSAL_PROBE[1];
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const COMMAND_SECONDS: f64 = 10.0;
 
@@ -122,33 +129,39 @@ fn qualify(options: &BTreeMap<String, String>, recorder_only: bool) -> Checked<V
         .tempdir()
         .map_err(|_| absent("Private qualification fixture could not be created."))?;
     prepare(fixture.path(), &policy, &recorder)?;
+    if brit.is_some() {
+        commit_fixture(fixture.path())?;
+    }
     let probe = Probe {
         root: fixture.path(),
         recorder: &recorder,
+        run: run_token(fixture.path()),
     };
     probe.feedback(&["migrate", "--legacy-writers-quiesced"])?;
     for (id, outcome, args, expected) in [
-        ("success", "passed", vec!["--version"], 0),
-        ("refusal", "refused", vec!["log", PRIVATE_ARGUMENT], 2),
+        ("success", "passed", SUCCESS_PROBE, 0),
+        ("refusal", "refused", REFUSAL_PROBE, 2),
     ] {
+        let invocation = probe.invocation(id);
         if let Some(brit) = &brit {
             probe.brit(brit, id, &args, expected, fixture.path())?;
         } else {
+            // The simulated producer names the operation the probe's own argv names.
             probe.feedback(&[
                 "capture",
                 "--producer",
                 "brit",
                 "--operation",
-                "log",
+                args[0],
                 "--outcome",
                 outcome,
                 "--invocation",
-                id,
+                &invocation,
             ])?;
         }
     }
     let list = probe.feedback(&["list"])?;
-    let (occurrences, refusal) = check_outcomes(&list)?;
+    let (occurrences, refusal) = check_outcomes(&list, &probe)?;
     if probe.feedback(&["list"])? != list {
         return Err(failed("Reopening changed retained experiences."));
     }
@@ -174,8 +187,8 @@ fn qualify(options: &BTreeMap<String, String>, recorder_only: bool) -> Checked<V
     if let Some(brit) = &brit {
         let before = probe.feedback(&["list"])?;
         for (id, args, expected) in [
-            ("recorder-success", vec!["--version"], 0),
-            ("recorder-refusal", vec!["log", PRIVATE_ARGUMENT], 2),
+            ("recorder-success", SUCCESS_PROBE, 0),
+            ("recorder-refusal", REFUSAL_PROBE, 2),
         ] {
             let output =
                 probe.brit(brit, id, &args, expected, &fixture.path().join("no-policy"))?;
@@ -228,11 +241,92 @@ fn prepare(root: &Path, policy: &Policy, recorder: &Path) -> Checked<()> {
     operation().map_err(|_| absent("Private qualification fixture could not be prepared."))
 }
 
+/// A token of this run's own: each qualification is its own reporting session, so a success
+/// marker a Brit kept from an earlier qualification can never stand in for this run's capture
+/// (Brit records a success once per claim, outcome and session).
+fn run_token(fixture: &Path) -> String {
+    let name = fixture.file_name().map(|name| name.to_string_lossy());
+    let token: String = name
+        .as_deref()
+        .unwrap_or_default()
+        .trim_start_matches("brit-feedback-qualify-")
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!("{token}{}{nanos}", std::process::id())
+}
+
+/// The pinned probes run in a repository with one commit. Git builds it offline, with a fixed
+/// identity and date and no system, global or template configuration, so no user setup is read.
+fn commit_fixture(root: &Path) -> Checked<()> {
+    for args in [
+        &["init", "--quiet", "--template=", "--initial-branch=main"][..],
+        &[
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--no-verify",
+            "-m",
+            "qualification fixture",
+        ][..],
+    ] {
+        let status = crate::git::native_command(root)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env("GIT_AUTHOR_NAME", "epr qualification")
+            .env("GIT_AUTHOR_EMAIL", "qualification@fixture.invalid")
+            .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_NAME", "epr qualification")
+            .env("GIT_COMMITTER_EMAIL", "qualification@fixture.invalid")
+            .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if !status.is_ok_and(|status| status.success()) {
+            return Err(absent(
+                "Private qualification repository could not be committed; coverage is unmeasured.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 struct Probe<'a> {
     root: &'a Path,
     recorder: &'a Path,
+    run: String,
 }
 impl Probe<'_> {
+    /// The declared invocation of one probe, unique to this run.
+    fn invocation(&self, id: &str) -> String {
+        format!("{id}-{}", self.run)
+    }
+    /// The runs a retained capture of probe `id` may carry: the declared invocation (an
+    /// operation capture), or the reporting unit a claim capture derives from it and the
+    /// inherited session, exactly as Brit and the recorder compute it.
+    fn runs(&self, id: &str) -> [String; 2] {
+        let invocation = self.invocation(id);
+        let claimed = super::claim::session_key(
+            &|name| {
+                if name == super::claim::INVOCATION_VAR {
+                    Some(invocation.clone())
+                } else {
+                    std::env::var(name).ok()
+                }
+            },
+            0,
+        );
+        [invocation, claimed]
+    }
     fn command(&self, binary: &Path, args: &[&str]) -> Command {
         let mut command = Command::new(binary);
         command.args(args).current_dir(self.root);
@@ -304,13 +398,16 @@ impl Probe<'_> {
         // day). The probe's own session may already have claimed it, so each invocation gets a
         // cache of its own and no inherited BRIT_QUIET: the notice this probe asserts is then
         // printed by every invocation, under a Brit that claims once and one that does not.
+        // Brit's gap spool lives under $XDG_STATE_HOME: it stays in the fixture too, so a
+        // qualification neither reads nor leaves a spool entry outside its own run.
         command
             .env_remove("BRIT_QUIET")
             .env(
                 "XDG_CACHE_HOME",
                 self.root.join(".brit-notice-cache").join(id),
             )
-            .env("EPR_FEEDBACK_INVOCATION", id)
+            .env("XDG_STATE_HOME", self.root.join(".brit-state"))
+            .env(super::claim::INVOCATION_VAR, self.invocation(id))
             .env("EPR_FEEDBACK_ROOT", capture_root);
         let output = self.invoke(command)?;
         if output.status != Some(expected) {
@@ -320,16 +417,20 @@ impl Probe<'_> {
     }
 }
 
-fn check_outcomes(list: &Value) -> Checked<(Vec<String>, String)> {
+fn check_outcomes(list: &Value, probe: &Probe) -> Checked<(Vec<String>, String)> {
     let rows = list["experiences"]
         .as_array()
         .filter(|rows| rows.len() == 2)
         .ok_or_else(|| failed("The pair did not retain both command outcomes."))?;
     let mut ids = Vec::new();
-    for (run, outcome) in [("success", "passed"), ("refusal", "refused")] {
+    for (id, outcome) in [("success", "passed"), ("refusal", "refused")] {
+        let runs = probe.runs(id);
         let row = rows
             .iter()
-            .find(|row| row["occurrence"]["source"]["run"] == run)
+            .find(|row| {
+                runs.iter()
+                    .any(|run| row["occurrence"]["source"]["run"] == *run)
+            })
             .ok_or_else(|| failed("Retained invocation correlation does not match."))?;
         if row["occurrence"]["outcome"] != outcome
             || row["occurrence"]["count"] != 1
