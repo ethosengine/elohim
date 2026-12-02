@@ -291,9 +291,9 @@ governance paths, so the slice batches them into as few landings as it can.
 | C2 | declare `carry-unanswered@1` and `carry-grant-expired@1`, and add the headline slots for them and the existing `carry-grant-unverified@1` | `measures.yaml`, epr-cli report | eprfs, orchestrator | nothing |
 | C3 | the `processes[]` entry under `epr device supervise` | `workspace-device.manifest.json` | Edge watch glob | an authorised Edge roll |
 
-The proposed code landing batches X1 to X3 and C1 to C2 for one full run without an Edge roll.
-Row 141 remains ahead of carrier implementation. The integrator has yet to say which row 141
-milestone releases C1. The shared X1 work does not by itself release it.
+On 2026-12-02, **2 of 7 stations have passed their implementation checks**. X3's carried-run write checks landed in `9ff4c28af`. C2's three readings passed both native headline tests in the eprfs gate on integration candidate `83695ffc34`. X1 still has unresolved recipe inputs. X2, X2b, C1 and C3 remain open.
+
+For C1 implementation the integrator chose row 141's first milestone, local gate selection matching CI for governance files. That milestone is met. The fix in `086be212e` reduced selection for the habit-only edit from 17 gates to zero, matching CI. Ethosengine independently passed orchestrator, orchestrator-tree, eprfs-live-corpus and eprfs on dev landing `9e5e002a4`. Work on C1 starts with reading the bounds after the device verifies its local grant. Activating the recipe-closure key still needs the steward's ruling.
 Before C3, an authorised trial could exercise the foreground pass with the session variables removed.
 The unattended station’s proof needs the lander’s reuse line. The carrier must notice the folded
 miss without a person or another agent cueing a session on the carrying device. The watcher’s own
