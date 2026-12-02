@@ -492,6 +492,23 @@ impl Fixture {
     }
 }
 
+#[cfg(feature = "peer")]
+fn assert_grant_crossing(event: &elohim_epr_rea::FlowEvent) {
+    use eprfs_peer::CrossingAllowList;
+
+    assert_eq!(event.classified_as[0], "dev-landing:grant");
+    assert_eq!(event.classified_as[1], event.resource.to_string());
+    let policy = CrossingAllowList::new([("dev-landing@1", ["grant"])]);
+    assert!(policy.admits(event));
+    assert!(!CrossingAllowList::new([("dev-landing@1", ["carry"])]).admits(event));
+
+    // The old writer omitted the subject on both kinds of Cite. Re-reading its signed
+    // bytes must not newly export old statements whose historical voids may be unavailable.
+    let mut legacy = event.clone();
+    legacy.classified_as.remove(1);
+    assert!(!policy.admits(&legacy));
+}
+
 fn grant_until(delta: TimeDelta) -> String {
     (Utc::now() + delta).to_rfc3339()
 }
@@ -1162,6 +1179,8 @@ fn grants_carry_writes_the_exact_commitment_and_refuses_same_words() {
         .collect::<Vec<_>>();
     assert_eq!(grant_events.len(), 1, "one crossing grant Cite");
     let event = grant_events[0];
+    #[cfg(feature = "peer")]
+    assert_grant_crossing(event);
     assert_eq!(event.action, ReaVerb::Cite);
     assert_eq!(event.resource.to_string(), commitment_cid);
     let valid_from = recorded["clause"]["validFrom"].as_str().unwrap();
@@ -1593,6 +1612,8 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
         })
         .collect::<Vec<_>>();
     assert_eq!(voids.len(), 1);
+    #[cfg(feature = "peer")]
+    assert_grant_crossing(voids[0]);
     assert_eq!(
         voids[0]
             .classified_as

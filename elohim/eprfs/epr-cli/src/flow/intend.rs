@@ -915,12 +915,14 @@ pub(crate) fn event_record(
         .iter()
         .find_map(|(key, value)| (key == "change").then(|| value.clone()))
         .unwrap_or_default();
-    let mut classified_as = vec![format!("dev-landing:{kind}")];
-    // Every existing kind keeps its positional `change` slot, empty or not, so its records stay
-    // byte-identical; only the new `grant` kind, which carries no change, omits an empty one.
-    if !(change.is_empty() && kind == "grant") {
-        classified_as.push(change);
-    }
+    // The peer channel reads qualifiers after the tag and positional subject. Both a grant
+    // statement and its void address the Commitment; other landing events use their change.
+    let subject = if kind == "grant" && change.is_empty() {
+        resource.to_string()
+    } else {
+        change
+    };
+    let mut classified_as = vec![format!("dev-landing:{kind}"), subject];
     classified_as.extend([
         format!("{REASON_SLOT_PREFIX}{kind}"),
         format!("{MEASURE_SLOT_PREFIX}{LANDING_MEASURE}"),

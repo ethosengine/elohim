@@ -250,6 +250,11 @@ itself stays on the device (his ruling "Both, quote stays home"): no record that
   `just status device` shows the Degraded crossing-drop line, whose cure is to refresh the policy and restart
   through `epr device supervise` (device/arrival.rs:2860-2940). Every receiver needs that before its lander can
   check a grant; until then it finds no grant and reuses no carried verdict, so it fails closed.
+  The writer places the Commitment CID in the second classification slot on both the grant Cite and its
+  verifier-authored void. The peer channel reads the measure and kind after that slot. Earlier writers
+  omitted the slot from both records, so those signed records stay local even after a policy refresh.
+  Repeating a grant or void does not republish it, and a channel cursor may already have passed it.
+  A new grant still requires new steward words. A raw covenant revocation remains local as described above.
 - **Addresses.** `words:<clause cid>` is brit's own stored clause CID, over the signed clause's canonical bytes
   (brit-epr/src/elohim/attestation/covenant.rs:228-236), signature included. Without the signature every other
   field of the clause is known or crosses (kind, session, party, payload, validity, agent), so a short quote
