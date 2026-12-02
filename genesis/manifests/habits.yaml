@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-11-25 (still UNWIRED, inactive; no check added to this habit): the acts a device performs for its other devices (a gate verdict crossing and the sibling verdict read, a hand-over's intent and misses, the lander's carry read, the household head landing, berth's steward lease view) now run the device's head epr through one resolver, `genesis/orchestrator/device-epr.mjs`, whatever release the invoking session is pinned to; readings, cycle timing and session identity keep the session's pin. After review the rule is the landed head, full stop: neither `EPR_BIN` nor the session's pin is consulted and no age is compared (a rolled-back head is the device's decision); the head is admitted only as a regular executable file inside the bin store, is re-read on every resolution, and an unreadable head keeps the old resolution with one line. Evidence: `device-epr.test.mjs` 11/11 against a fake bin store, berth's enabled-resolver tests 4/4. Not shown: a crossing on two real devices.
-    evidence-fingerprint: sha256:2050f4f94ec04f84
-    evidence-bytes: 2561
-    evidence-entries: 3
+      DELTA 2026-12-02 (unwired, X1): five gate-evidence checks pass on Ethosengine for sibling reuse inventory, including separate eprfs helper edits changing the closure key and an unchanged pinned gate consuming a changed parent step. The pin fixture also verifies refusal when the module store is missing.
+    evidence-fingerprint: sha256:cb35d65ff2ff3883
+    evidence-bytes: 2866
+    evidence-entries: 4
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

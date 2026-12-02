@@ -308,11 +308,12 @@ export function enrichmentsIn(text) {
  */
 export function rawModes(text) {
   const fields = String(text ?? '').split('\0');
-  const modes = {};
-  for (let i = 0; i + 1 < fields.length; i += 2) {
+  if (fields.pop() !== '' || fields.length % 2 !== 0) return null;
+  const modes = new Map();
+  for (let i = 0; i < fields.length; i += 2) {
     const head = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*$/.exec(fields[i]);
     if (!head || !fields[i + 1]) return null;
-    modes[fields[i + 1]] = [head[1], head[2]];
+    modes.set(fields[i + 1], [head[1], head[2]]);
   }
-  return modes;
+  return Object.fromEntries(modes);
 }

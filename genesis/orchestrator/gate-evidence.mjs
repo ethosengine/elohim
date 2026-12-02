@@ -25,13 +25,14 @@
 // writer reads the commit's note before `build put`, and brit's two refusals (`REFUSED
 // concurrent update`, `refusing to write`) are expected outcomes, never a gate failure.
 
+import { rawModes } from './gate-grade.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'path';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
-import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
+import { closureDigest, dirtyInView, git, gitEnv, moduleStore, packageClosure, suiteInventory, treeEntries } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
   readBuildNote, signedFor, unverifiableNotes,
@@ -458,6 +459,15 @@ export const COMPILER_GATE_INPUTS = [
   'genesis/agentic/bin/pool-lib.sh',
 ];
 
+// _gate-eprfs also invokes these repository programs. Key the recipe that runs them,
+// and use the same paths when checking the working tree and sibling governance.
+const EPRFS_PROGRAMS = ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'];
+function programInputs(project) {
+  return project.run?.kind === 'root-just' && project.run.recipe === '_gate-eprfs'
+    ? [...COMPILER_GATE_INPUTS, ...EPRFS_PROGRAMS]
+    : COMPILER_GATE_INPUTS;
+}
+
 /**
  * The closure material: the canonical JSON (sorted keys, no whitespace) of everything the
  * verdict is a function of. A gate run as an ark Task names these exact bytes as its input
@@ -514,7 +524,7 @@ export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', 
   if (!sources) return null;
   // A basename read (`**\/.epr-meta`) is a glob pathspec, so a NEW untracked match anywhere is dirt too.
   const pathspec = path => (isReadPattern(path) ? `:(glob)${path}` : path);
-  const paths = [...COMPILER_GATE_INPUTS, 'genesis/orchestrator/run-local-gate.sh', project.dir, project.manifestPath, ...sources.map(source => source.endsWith('/**') ? source.slice(0, -2) : source), recipePath,
+  const paths = [...programInputs(project), 'genesis/orchestrator/run-local-gate.sh', project.dir, project.manifestPath, ...sources.map(source => source.endsWith('/**') ? source.slice(0, -2) : source), recipePath,
     ...(reads.scope === 'paths' ? reads.oids.map(row => pathspec(row.path)) : ['.'])];
   const out = gitRead(root, ['status', '--porcelain', '--untracked-files=normal', '--', ...new Set(paths),
     ...GATE_EXHAUST.map(path => `:(top,glob,exclude)${path}`)], spawn);
@@ -599,6 +609,13 @@ export function ageOf(iso, now = Date.now()) {
 // bytes that change the gate, its crossing substrate, admission, or measure vocabulary.
 export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   ...COMPILER_GATE_INPUTS,
+  ...EPRFS_PROGRAMS,
+  'genesis/orchestrator/attested-list.mjs',
+  'genesis/orchestrator/file-lock.mjs',
+  'genesis/orchestrator/enrich-sample.mjs',
+  '.epr-meta/rust-style-policy.json',
+  '.epr-meta/rust-style/**',
+  'genesis/docs/rust-style-guide.md',
   'genesis/orchestrator/run-local-gate.sh',
   'genesis/orchestrator/rust-style.sh',
   'genesis/orchestrator/rust-style/**',
@@ -642,22 +659,34 @@ export function isSiblingGovernancePath(path) {
 const MANIFEST_NAME = 'build-manifest.json';
 const isManifestPath = path => path === MANIFEST_NAME || path.endsWith(`/${MANIFEST_NAME}`);
 
-/** Every build manifest in `rev`'s tree, parsed: `{ manifests }`, or `{ why }` (fail closed). */
-function manifestsAt(root, rev, spawn) {
-  const at = String(rev).slice(0, 9);
-  const names = gitRead(root, ['ls-tree', '-r', '--name-only', rev], spawn);
-  if (names === null) return { why: `manifest list unreadable at ${at}` };
+/** Read the manifests at immutable superproject and module commits, including unchanged
+ * module consumers of a changed step. A missing object store withholds sibling reuse.
+ */
+function manifestsAt(root, rev, spawn, cache, visiting = new Set()) {
+  const key = `${root}\0${rev}`;
+  if (cache.has(key)) return cache.get(key);
+  if (visiting.has(rev)) throw new Error(`recursive module pin at ${rev}`);
+  const ancestors = new Set(visiting).add(rev);
   const manifests = [];
-  for (const path of names.split('\n').filter(isManifestPath)) {
-    const text = gitRead(root, ['cat-file', 'blob', `${rev}:${path}`], spawn);
-    if (text === null) return { why: `${path} unreadable at ${at}` };
-    try {
-      manifests.push({ path, content: JSON.parse(text) });
-    } catch {
-      return { why: `${path} is not JSON at ${at}` };
+  const env = gitEnv();
+  for (const { type, path, oid } of treeEntries(root, rev, env, spawn)) {
+    if (type === 'commit') {
+      const store = moduleStore(root, path, oid, env, spawn);
+      if (!store) throw new Error(`pinned manifests unreadable: ${path} at ${oid}`);
+      for (const row of manifestsAt(store, oid, spawn, cache, ancestors)) {
+        manifests.push({ ...row, path: `${path}/${row.path}` });
+      }
+    } else if (isManifestPath(path)) {
+      const text = git(['cat-file', 'blob', oid], { cwd: root, env, spawn });
+      try {
+        manifests.push({ path, content: JSON.parse(text) });
+      } catch {
+        throw new Error(`${path} is not JSON at ${rev.slice(0, 9)}`);
+      }
     }
   }
-  return { manifests };
+  cache.set(key, manifests);
+  return manifests;
 }
 
 /**
@@ -701,12 +730,14 @@ function gateGovernanceView(manifests) {
  * hop) edited, narrowed, renamed or removed. The rest of a manifest is not governance. Fail closed.
  */
 function manifestsGovernanceChange(root, base, head, spawn) {
-  const before = manifestsAt(root, base, spawn);
-  if (before.why) return { changed: true, why: `build-manifest ${before.why}`, paths: [] };
-  const after = manifestsAt(root, head, spawn);
-  if (after.why) return { changed: true, why: `build-manifest ${after.why}`, paths: [] };
-  const a = gateGovernanceView(before.manifests);
-  const b = gateGovernanceView(after.manifests);
+  const cache = new Map();
+  let a, b;
+  try {
+    a = gateGovernanceView(manifestsAt(root, base, spawn, cache));
+    b = gateGovernanceView(manifestsAt(root, head, spawn, cache));
+  } catch (error) {
+    return { changed: true, why: `build-manifest ${error.message}`, paths: [] };
+  }
   const same = (x, y) => JSON.stringify(sortedObject(x ?? null)) === JSON.stringify(sortedObject(y ?? null));
   for (const path of [...new Set([...Object.keys(a.projects), ...Object.keys(b.projects)])].sort()) {
     if (!same(a.projects[path], b.projects[path])) {
@@ -752,14 +783,16 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
 }
 
 function governanceChangeAt({ root, base, head, env, spawn }) {
-  const names = gitRead(root, ['diff', '--name-only', base, head], spawn);
-  if (names === null) return { changed: true, why: 'governance diff unavailable' };
-  const changedNames = names.split('\n').filter(Boolean);
+  const diff = gitRead(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, head], spawn);
+  const modes = diff === null ? null : rawModes(diff);
+  if (!modes) return { changed: true, why: 'governance diff unavailable' };
+  const changedNames = Object.keys(modes);
   const paths = changedNames.filter(isSiblingGovernancePath);
   if (paths.length > 0) {
     return { changed: true, why: `governance-class change: ${paths[0]}`, paths };
   }
-  if (changedNames.some(isManifestPath)) {
+  const pinMoved = Object.values(modes).some(pair => pair.includes('160000'));
+  if (pinMoved || changedNames.some(isManifestPath)) {
     const manifests = manifestsGovernanceChange(root, base, head, spawn);
     if (manifests.changed) return manifests;
   }
@@ -1040,7 +1073,9 @@ export function gateKeyMaterials(project, {
     if (!blob) return { error: `unavailable (manifest ${project.manifestPath} absent at ${String(commit).slice(0, 9)})` };
     const recipe = recipeAt(project, root, commit, spawn);
     const runner = manifestBlob(root, commit, 'genesis/orchestrator/run-local-gate.sh', spawn);
-    const compilerTools = COMPILER_GATE_INPUTS.map(path => ({ path, oid: manifestBlob(root, commit, path, spawn) }));
+    const compilerTools = programInputs(project).map(path => ({ path, oid: manifestBlob(root, commit, path, spawn) }));
+    const missingProgram = compilerTools.find(row => EPRFS_PROGRAMS.includes(row.path) && !row.oid);
+    if (missingProgram) return { error: `unavailable (program ${missingProgram.path} absent at ${String(commit).slice(0, 9)})` };
     const dirTree = project.dir === '.'
       ? gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null
       : projectTree(root, commit, project.dir, spawn);
