@@ -1620,6 +1620,25 @@ describe('manifest-driven local gate registry', () => {
     assert.match(unknown.stderr, /Unknown gate project or path/);
   });
 
+  test('a carried CLI target selects only its claimed half and an interactive target runs both', () => {
+    const cli = resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs');
+    const names = (target, runKind) => {
+      const env = { ...process.env, GATE_ROOT: ROOT };
+      if (runKind) env.GATE_RUN_KIND = runKind;
+      else delete env.GATE_RUN_KIND;
+      const run = spawnSync(process.execPath, [cli, '--target', target, '--names'], {
+        cwd: ROOT, env, encoding: 'utf8',
+      });
+      assert.equal(run.status, 0, run.stderr);
+      return run.stdout.trim().split('\n');
+    };
+    const halves = ['orchestrator', 'orchestrator-tree'];
+    for (const target of halves) {
+      assert.deepEqual(names(target, 'carried'), [target]);
+      assert.deepEqual(names(target), [target, ...halves.filter(name => name !== target)]);
+    }
+  });
+
   test('an empty rustflags declaration CLEARS RUSTFLAGS instead of inheriting', () => {
     // Regression: run-local-gate.sh used ${9:-__inherit__}, so `rustflags: ""`
     // — how every native crate drops the ambient WASM getrandom cfg — collapsed

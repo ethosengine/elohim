@@ -101,10 +101,10 @@ export function selectGateProjects(registry, target) {
 /**
  * A target a person names runs every gate project with the same dir, steps and inputs as it: the
  * orchestrator suite's two halves (E11), so `just gate orchestrator` runs the whole suite. Pre-push
- * runs each selected project by name and `--recipe` takes exactly one, so neither is expanded.
+ * selects each half by name. A carrier's claim names one project, and `--recipe` takes one too.
  */
 export function withHalves(registry, projects, { env = process.env } = {}) {
-  if (env.GATE_RUN_KIND === 'pre-push' || projects.length !== 1) return projects;
+  if (projects.length !== 1 || ['pre-push', 'carried'].includes(env.GATE_RUN_KIND)) return projects;
   const [one] = projects;
   const shape = p => JSON.stringify([p.dir, p.steps ?? null, p.inputs ?? null]);
   return [one, ...[...registry.values()].filter(p => p.name !== one.name && shape(p) === shape(one))];
