@@ -864,6 +864,68 @@ fn carrier_headlines_read_the_declared_bounds_and_only_witnessed_observations() 
     );
 }
 
+#[test]
+fn carrier_headline_belongs_to_the_pinned_trigger_in_the_primary_recipe() {
+    let dir = fixture();
+    let root = dir.path();
+    let slot = "carry-grant-unverified";
+    let trigger = "carry-grant-unverified-trigger";
+    let measures = r#"measures:
+  - {id: carry-grant-unverified, version: 1, unit: grants, status: active}
+  - {id: carry-grant-unverified, version: 2, unit: grants, status: active}
+lenses:
+"#;
+    let lens = |id: &str, version, measure, hard, status: &str| {
+        format!(
+        "  - {{id: {id}, version: {version}, class: measure, consumes: [{slot}@{measure}], headline: {slot}, compare: at-or-above, hard: {hard}, status: {status}}}\n"
+    )
+    };
+    let competing = lens("aa-other-lens", 1, 1, 100, "active");
+    let canonical = lens(trigger, 1, 1, 1, "active");
+    let current = format!("{measures}{competing}{canonical}");
+    std::fs::write(measures_path(root), &current).unwrap();
+    fold(root, "carry-grant-unverified@1", GOSPEL, 1.0);
+    fold(root, "carry-grant-unverified@2", GOSPEL, 1.0);
+    let payload = report(root, &options(root)).unwrap();
+    assert_eq!(
+        outcome_for(&payload, "aa-other-lens@1").outcome,
+        OutcomeStatus::Passed
+    );
+    assert!(payload.headline_line(slot).contains("⚠ failed"));
+
+    // The alternate still has the exact trigger. The primary has only a different bound,
+    // a different trigger version, the right trigger id over the wrong measure, and a retired label.
+    write(root, "governance/current/measures.yaml", &current);
+    let mut opts = options(root);
+    opts.recipes
+        .push(Recipe::at_dir(root, Path::new("governance/current")));
+    let other_version = lens(trigger, 2, 1, 1, "active");
+    let other_measure = lens(trigger, 1, 2, 1, "active");
+    let retired = lens("aa-former-lens", 1, 1, 1, "superseded");
+    std::fs::write(
+        measures_path(root),
+        format!("{measures}{competing}{other_version}{other_measure}{retired}"),
+    )
+    .unwrap();
+    let payload = report(root, &opts).unwrap();
+    assert_eq!(payload.recipes[1].totals.failed, 1);
+    assert_eq!(
+        payload.headline_line(slot),
+        format!("{slot}: skipped (no bound declared)")
+    );
+
+    let retired = lens(trigger, 1, 1, 1, "superseded");
+    std::fs::write(
+        measures_path(root),
+        format!("{measures}{competing}{retired}"),
+    )
+    .unwrap();
+    assert!(report(root, &opts)
+        .unwrap()
+        .headline_line(slot)
+        .starts_with(&format!("{slot}: retired")));
+}
+
 // ── (6) method CIDs ─────────────────────────────────────────────────────────────────────────
 
 #[test]

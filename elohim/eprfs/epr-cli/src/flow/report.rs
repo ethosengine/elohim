@@ -101,6 +101,19 @@ fn ordered_slot(name: &str) -> Option<&'static str> {
     HEADLINE_ORDER.iter().copied().find(|&slot| slot == name)
 }
 
+/// A carrier reading names a versioned trigger and the measure version it consumes.
+/// Other lenses over the same events keep their own verdicts.
+fn carrier_slot(bound: &str, measure: &str) -> Option<&'static str> {
+    match (bound, measure) {
+        ("carry-unanswered-trigger@1", "carry-unanswered@1") => Some("carry-unanswered"),
+        ("carry-grant-expired-trigger@1", "carry-grant-expired@1") => Some("carry-grant-expired"),
+        ("carry-grant-unverified-trigger@1", "carry-grant-unverified@1") => {
+            Some("carry-grant-unverified")
+        }
+        _ => None,
+    }
+}
+
 /// The line prefix each slot prints under.
 fn slot_prefix(slot: &str) -> &'static str {
     match slot {
@@ -128,8 +141,14 @@ fn slot_prefix(slot: &str) -> &'static str {
 const RECALL_WINDOW_BOUND: &str = "recall-journey-window-ceiling@";
 
 fn headline_slot(bound: &Bound) -> Option<&'static str> {
+    if let Some(slot) = carrier_slot(&bound.id, &bound.measure.to_string()) {
+        return Some(slot);
+    }
     if let Some(declared) = &bound.headline {
         let declared = declared.trim().to_ascii_lowercase();
+        if declared.starts_with("carry-") {
+            return None;
+        }
         // The sense line summarizes the whole report. Every other ordered slot can own a bound.
         if let Some(slot) = ordered_slot(&declared).filter(|&slot| slot != "sense") {
             return Some(slot);
@@ -2358,6 +2377,14 @@ impl ReportPayload {
 ///
 /// Needed because a retired bound never becomes an outcome, and its slot still has to render.
 fn headline_slot_of(bound: &Bound) -> Option<String> {
+    if bound.measure.id.starts_with("carry-")
+        || bound
+            .headline
+            .as_ref()
+            .is_some_and(|name| name.trim().to_ascii_lowercase().starts_with("carry-"))
+    {
+        return headline_slot(bound).map(str::to_owned);
+    }
     if let Some(slot) = &bound.headline {
         return Some(slot.trim().to_string());
     }
@@ -2382,20 +2409,19 @@ fn slot_of_measure(id: &str) -> Option<&'static str> {
         Some("budget")
     } else if is_cost_measure(id) {
         Some("cost")
-    } else if id.starts_with("carry-") {
-        ordered_slot(id)
     } else {
         None
     }
 }
 
-/// Recover a rendered outcome's slot from its measure id.
+/// Recover a rendered outcome's slot from its carrier trigger and measure pins, or its measure id.
 ///
 /// The outcome payload deliberately carries no slot field: the headline is a *projection* of the
 /// outcomes, not a property of them, and storing the slot would make the same fact true in two
 /// places that could disagree.
 fn slot_of_outcome(outcome: &BoundOutcome) -> Option<&'static str> {
-    slot_of_measure(outcome.measure.split('@').next().unwrap_or_default())
+    carrier_slot(&outcome.bound, &outcome.measure)
+        .or_else(|| slot_of_measure(outcome.measure.split('@').next().unwrap_or_default()))
 }
 
 /// Fold the scope slot's magnitude onto its declared bound. Re-exported from [`super::scope`] so
