@@ -432,14 +432,32 @@ pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>
 
 /// Read the single durable session binding as published, without acquiring a lifecycle guard.
 pub(crate) fn inspect_envelope_runtime(id: &str, device: &str) -> Result<Option<String>> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     let Some(id) = covenant_envelope_id(id) else {
         return Ok(None);
     };
     let key = home()?;
     let parent = key.parent().ok_or("device key has no parent")?;
-    Ok(Store::read_snapshot(&parent.join("sessions"), id)
-        .map_err(err)?
-        .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
+    let path = parent.join("sessions").join(format!("{id}.json"));
+    // A lifecycle guard creates a lock. This private read only observes the published binding.
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err(e)),
+    };
+    if !file.metadata().map_err(err)?.is_file() {
+        return Err("session-invalid: envelope must be a regular file".into());
+    }
+    let record: Envelope = serde_json::from_reader(file).map_err(err)?;
+    if record.id() != id {
+        return Err("session-invalid: record key differs".into());
+    }
+    Ok((record.device == device).then_some(record.identity.runtime))
 }
 
 /// Require an explicit live envelope on this device without creating or taking over any state.

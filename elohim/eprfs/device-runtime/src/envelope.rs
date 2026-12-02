@@ -424,17 +424,13 @@ impl Store {
     }
     /// Validate a P1 key without sanitizing it into another session's name.
     pub fn path(&self, id: &str) -> Result<PathBuf> {
-        Self::path_in(&self.directory, id)
-    }
-
-    fn path_in(directory: &Path, id: &str) -> Result<PathBuf> {
         if !is_envelope_id(id) {
             return Err(Refusal::new(
                 "session-invalid",
                 "P1 id must be a simple local name (1–96 characters)",
             ));
         }
-        let path = directory.join(format!("{id}.json"));
+        let path = self.directory.join(format!("{id}.json"));
         if path.is_symlink() {
             return Err(Refusal::new(
                 "session-invalid",
@@ -445,13 +441,7 @@ impl Store {
     }
     /// Read a binding, distinguishing absence from corrupt state.
     pub fn read(&self, id: &str) -> Result<Option<Envelope>> {
-        Self::read_snapshot(&self.directory, id)
-    }
-
-    /// Inspect one atomically published envelope without creating a session directory or lock.
-    /// This snapshot confers no guard for a subsequent mutation.
-    pub fn read_snapshot(directory: &Path, id: &str) -> Result<Option<Envelope>> {
-        let path = Self::path_in(directory, id)?;
+        let path = self.path(id)?;
         match fs::read(path) {
             Ok(bytes) => {
                 let record: Envelope = serde_json::from_slice(&bytes)?;
