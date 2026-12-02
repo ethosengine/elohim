@@ -538,3 +538,11 @@ In flight at midnight:
 - accepted and waiting: verdict dating 0a906cf0a, reader coverage (lane L) df151e2e5, sibling-read 1b4e5aa61.
 - in review on the laptop: carry lane 893a5a7c5 and enrichment sampler 01a956779.
 - brit 0.3.5 publish in CI, pin not moved.
+
+## 2 December 2026 — handoff after roll 5
+
+Shem verified that roll 5 reached `dev` at `501af520fe9a` at 03:28 UTC and that the landing lease was released. In its first invocation on that commit, Ethosengine’s preflight reported missing submodules. The same invocation continued, ran the eprfs project in 1,129 seconds with zero failures, and recorded receipt `bafyreiaej43tv5v6ml6hgd4qoyg6xe3pxpfythfrfgue3nnhynmwofejuu`. The enclosing command returned 1 for the preflight failure. After initializing the pinned submodules, Ethosengine reran the command on the same commit. Preflight passed, the gate reused that device’s signed receipt, and the command returned 0. In Edge #1952, storage waited for doorway’s compile marker and passed 4,966 library tests. Row 163 of the device-arrival backlog records the comparison with #1950.
+
+For F4-ask-unattended, the next dependency is X1 in the carry-watch design. The lander needs to know which programs and policies determine a gate result before it can rely on another device’s execution. Ethosengine checked 33 literal relative imports from the gate runner and gate task. The current list recognized 31 and missed `attested-list.mjs` and `file-lock.mjs`. Ethosengine owns the tests for those imports, programs launched by recipes, Rust style policies, and a submodule whose pinned build manifest changes. The machinery changes will be reviewed together with row 141.
+
+Shem added the fixture for grant-shaped cargo claims and releases from a contained shift. Both commands were refused before the host lease operation and the fixture’s lease files stayed byte-identical. The remaining end-to-end proof is a carrier picking up a posted miss without a session prompting it and the lander recording reuse. [Carrier design and outstanding decisions](../../specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md).
