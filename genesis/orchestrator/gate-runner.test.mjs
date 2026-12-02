@@ -44,10 +44,12 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   const scope = '.claude/walk/child.json';
   const run = { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'rust' } };
   const rust = { dir: 'rust', steps: ['check'], run };
+  const bridge = { ...rust, dir: 'bridge', run: { kind: 'just', recipe: 'gate', cargo: { workspace: 'bridge' } } };
+  put('bridge/justfile', 'gate:\n    cargo test --locked\n');
   const visible = { dir: 'app', inputs: { sources: ['app/**'] }, run: { kind: 'root-just', recipe: 'gate' } };
   put('build-manifest.json', JSON.stringify({
     pipeline: 'fixture', steps: { check: { depends: [], inputs: { sources: ['rust/**'] } } },
-    gate: { projects: { eprfs: rust, 'eprfs-live-corpus': rust, visible,
+    gate: { projects: { eprfs: rust, 'eprfs-live-corpus': rust, bridge, visible,
       orchestrator: { ...visible, inputs: { sources: ['orchestrator/**'] } } } },
   }));
   const list = 'genesis/orchestrator/suite-reads.json';
@@ -87,9 +89,10 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   const ignored = compare(normal, policies);
   assert.equal(ignored.stdout, '');
   assert.match(ignored.stderr, /selected 0, .*eprfs \(\.claude\/epr-meta\/policies.yaml\)/);
+  assert.match(ignored.stderr, /candidate gates from declared inputs \(recipe execution unverified\): .*bridge \(\.claude\/epr-meta\/policies.yaml\)/);
   const early = compare(['--read-select-only'], scope);
   assert.equal(early.stdout, '');
-  assert.match(early.stderr, /would add: eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
+  assert.match(early.stderr, /recipe execution unverified\): eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
   assert.doesNotMatch(early.stderr, /eprfs \(/);
 
   const unfiltered = resolve(root, 'raw');
@@ -101,7 +104,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   assert.match(absent.stderr, /read-select \(shadow\): incomplete: .*ENOENT/);
 
   for (const path of ['.claude/marker', 'shared/folder/child']) {
-    assert.match(compare(normal, path).stderr, /would add: orchestrator \(/);
+    assert.match(compare(normal, path).stderr, /recipe execution unverified\): orchestrator \(/);
   }
   put(list, 'invalid');
   const incomplete = compare(normal, policies);
@@ -110,7 +113,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
 
   for (const path of ['.claude/orphan', '.claude/string', '.claude/walk-adjacent', 'rust/src/lib.rs']) {
     const result = compare(normal, path);
-    assert.match(result.stderr, /would add: no named match/);
+    assert.match(result.stderr, /recipe execution unverified\): no named match/);
   }
 });
 

@@ -2349,13 +2349,13 @@ function reportDeclaredReadSelection(root, changed, selected, registry, rawFile)
   if (process.env.GATE_READ_SELECT !== 'shadow') return;
   try {
     const paths = rawFile === undefined ? changed : readFileSync(rawFile, 'utf8').split('\n').filter(Boolean);
-    const { added, unavailable, unexamined } = declaredReadSelection({
+    const { candidates, unavailable, unexamined } = declaredReadSelection({
       root, changed: paths, selected, registry: registry || loadGateRegistry(root), manifests: loadManifests(root),
     });
-    const matches = [...added].map(([name, path]) => `${name} (${path})`).join(', ');
+    const matches = [...candidates].map(([name, path]) => `${name} (${path})`).join(', ');
     const missing = unavailable.length ? `; incomplete: ${unavailable[0]} (${unavailable.length} unavailable)` : '';
     const other = unexamined.length ? `; projects outside this scan: ${unexamined.join(', ')}` : '';
-    console.error(`[gate] read-select (shadow): selected ${selected.length}, explicit Rust and named suite reads would add: ${matches || 'no named match'}${missing}` +
+    console.error(`[gate] read-select (shadow): selected ${selected.length}, candidate gates from declared inputs (recipe execution unverified): ${matches || 'no named match'}${missing}` +
       `${other}; inferred reads, undeclared reads and submodule contents unexamined`);
   } catch (error) {
     console.error(`[gate] read-select (shadow): incomplete: ${error.message}`);

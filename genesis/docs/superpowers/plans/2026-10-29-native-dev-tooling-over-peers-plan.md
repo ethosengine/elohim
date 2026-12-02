@@ -868,7 +868,7 @@ Verify: the report has been read for ten dev landings on shem and on ethosengine
 
 - [ ] **CD-read-selects — a file a gate declares it reads selects that gate** (serves push-gate-pays-once)
 
-State: not built; integrity-class. Landing `cecab9d08` changed `.claude/epr-meta/policies.yaml`; the eprfs gate's canon parity test declares that read and the read audit recognizes it, but the registry is in no selector and `.claude/` is filtered from selection, so eprfs was not selected and dev was red on that test until `e14abce95`.
+State, 2026-12-02. The opt-in `GATE_READ_SELECT=shadow` replay on the historical `b8f60c283b..cecab9d08` landing returned the same six effective gates and exit 0. It named eprfs among 13 candidates for the change to `.claude/epr-meta/policies.yaml`. The historical eprfs workspace recipe includes the canon parity integration test that reads the registry. All five bridge manifests cover test code in `crates/seam-contracts/src/canon.rs`, while their recipes run tests in their own Cargo workspaces. The remaining candidates need a recipe check. The original missed eprfs test left dev red until `e14abce95`. Enforcing selection by declared reads still requires adversarial review and a steward ruling.
 
 Verify: in shadow, replayed against the diff of `cecab9d08`, the line names eprfs among the gates the read-set would add.
 

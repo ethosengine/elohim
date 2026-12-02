@@ -143,20 +143,21 @@ function declarationFiles(root) {
   return result.stdout.split('\0').filter(Boolean);
 }
 
-/** Positive matches from explicit Rust declarations and named suites, beside the actual selection. */
+// Step sources can include dependencies whose tests the gate never runs. These are
+// candidates for recipe review, including when a declaration is bound to a real Rust read.
 export function declaredReadSelection({ root, manifests, registry, changed, selected, listFiles = declarationFiles, read = readFileSync }) {
   const chosen = new Set(selected.map(project => project.name));
   const byManifest = new Map(manifests.map(({ path, content }) => [path, content]));
-  const owners = [];
-  const added = new Map();
+  const projectsWithSources = [];
+  const candidates = new Map();
   const unavailable = [];
   const unexamined = [];
   const match = (name, declarations) => {
-    if (added.has(name)) return;
+    if (candidates.has(name)) return;
     for (const path of declarations) {
       const file = changed.find(file => readCovers(path, file));
       if (file) {
-        added.set(name, file);
+        candidates.set(name, file);
         return;
       }
     }
@@ -173,30 +174,30 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
     } else if (project.run.cargo && !UNAUDITED_RECIPE_PROJECTS.includes(project.name)) {
       const manifest = byManifest.get(project.manifestPath);
       const sources = project.steps.flatMap(step => manifest.steps[step].inputs?.sources || []);
-      if (sources.length) owners.push({ name: project.name, sources });
+      if (sources.length) projectsWithSources.push({ name: project.name, sources });
       else unexamined.push(project.name);
     } else {
       unexamined.push(project.name);
     }
   }
-  if (owners.length) {
+  if (projectsWithSources.length) {
     try {
       for (const file of listFiles(root)) {
-        const interested = owners.filter(owner => !added.has(owner.name) && owner.sources.some(glob => globCovers(glob, file)));
+        const interested = projectsWithSources.filter(project => !candidates.has(project.name) && project.sources.some(glob => globCovers(glob, file)));
         if (!interested.length) continue;
         try {
           const declarations = [];
           const text = read(resolve(root, file), 'utf8');
           const crate = nearestCrate(resolve(root), file, read);
           auditFile(resolve(root), file, text, crate, null, { onDeclaration: d => declarations.push(d) });
-          for (const owner of interested) {
-            match(owner.name, declarations.filter(d => !d.project || d.project === owner.name).map(d => d.path));
+          for (const project of interested) {
+            match(project.name, declarations.filter(d => !d.project || d.project === project.name).map(d => d.path));
           }
         } catch (e) { unavailable.push(`${file}: ${e.message}`); }
       }
     } catch (e) { unavailable.push(e.message); }
   }
-  return { added, unavailable, unexamined };
+  return { candidates, unavailable, unexamined };
 }
 
 /** Every `gate-reads(<project>)` scope a Rust source names, in order of appearance. */
