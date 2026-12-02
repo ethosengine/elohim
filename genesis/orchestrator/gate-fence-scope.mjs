@@ -90,22 +90,28 @@ export function readDestinationFenceScope({
     return absent;
   }
   const table = parseFenceScopeTable(text);
+  const imports = literalImportClosure(table.judge.importRoots, path => gitShow(root, ref, path, spawn));
+  const read = { state: 'read', ref, table, imports };
+  destinationCache.set(cacheKey, read);
+  return read;
+}
+
+/** Resolve literal relative imports through the caller's read of one revision. */
+export function literalImportClosure(roots, read) {
   const imports = new Set();
-  const pending = [...table.judge.importRoots];
+  const pending = [...roots];
   while (pending.length) {
     const path = pending.shift();
     if (imports.has(path)) continue;
     imports.add(path);
-    const source = gitShow(root, ref, path, spawn);
+    const source = read(path);
     if (source === null) throw new Error(`destination import ${path} is unreadable`);
     for (const specifier of relativeImports(source)) {
       const imported = importPath(path, specifier);
       if (imported && !imports.has(imported)) pending.push(imported);
     }
   }
-  const read = { state: 'read', ref, table, imports };
-  destinationCache.set(cacheKey, read);
-  return read;
+  return imports;
 }
 
 /** Tests only: destination objects are immutable, while fixtures reuse process state. */

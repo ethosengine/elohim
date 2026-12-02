@@ -60,11 +60,10 @@ test('a refusal is quoted only when it is a well-formed refusal', () => {
 });
 
 test('an admitting answer with exit 0 admits, asked with the sibling device, project, closure and commit', () => {
-  const f = spawnWith({ status: 0, stdout: answer(true, 'granted', { grant: 'bafygrant', asOf: '2026-11-29T00:00:00Z' }) });
+  const f = spawnWith({ status: 0, stdout: answer(true, 'steward-device', { asOf: '2026-11-28T10:00:00Z' }) });
   const result = grantAdmission({ ...ask, spawn: f.spawn });
   assert.equal(result.admit, true);
-  assert.equal(result.reason, 'granted');
-  assert.equal(result.answer.grant, 'bafygrant');
+  assert.equal(result.reason, 'steward-device');
   const [call] = f.admits();
   assert.deepEqual(call.args, [
     'flow', 'carry', 'admit-verdict', '--project', ask.project, '--closure', ask.closure, '--commit', ask.commit,
@@ -73,13 +72,13 @@ test('an admitting answer with exit 0 admits, asked with the sibling device, pro
   assert.equal(call.opts.timeout, CARRY_ADMIT_TIMEOUT_MS);
   assert.equal(CARRY_ADMIT_TIMEOUT_MS, 10_000);
   assert.equal(call.opts.cwd, '/device');
-  for (const reason of ADMIT_REASONS) {
+  for (const reason of ['own-device', 'steward-device']) {
     assert.equal(grantAdmission({ ...ask, spawn: spawnWith({ status: 0, stdout: answer(true, reason) }).spawn }).admit, true, reason);
   }
 });
 
 test('own asks with --own and never --device', () => {
-  const f = spawnWith({ status: 0, stdout: answer(true, 'own-device') });
+  const f = spawnWith({ status: 0, stdout: answer(true, 'own-device', { asOf: '2026-11-28T10:00:00Z' }) });
   const result = grantAdmission({ ...ask, device: null, own: true, spawn: f.spawn });
   assert.equal(result.admit, true);
   const [call] = f.admits();
@@ -103,6 +102,10 @@ test('each decided refusal (exit 1) refuses with the reason the command gave', (
 test('every unreadable answer fails closed as admission-unreadable, and nothing throws', () => {
   const cases = {
     'exit 2 (usage error or unreadable flow log)': { status: 2, stdout: '', stderr: 'epr flow: invalid arguments\n' },
+    'legacy grant with no lander check': { status: 0, stdout: answer(true, 'granted') },
+    'ordinary reason conceals a grant': { status: 0, stdout: answer(true, 'own-device', { grant: 'grant' }) },
+    'ordinary reason conceals a clause': { status: 0, stdout: answer(true, 'steward-device', { clause: 'clause' }) },
+    'ordinary reason conceals a carrier record': { status: 0, stdout: answer(true, 'steward-device', { execRoot: {} }) },
     'another exit status': { status: 101, stdout: answer(true, 'granted') },
     'a spawn error': { status: null, error: Object.assign(new Error('spawn epr ENOENT'), { code: 'ENOENT' }) },
     'the 10 s timeout': { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync epr ETIMEDOUT'), { code: 'ETIMEDOUT' }) },

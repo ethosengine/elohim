@@ -12,8 +12,9 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { clearAdmitShadowBudget } from './gate-grant.mjs';
-import { siblingGovernanceChange } from './gate-evidence.mjs';
+import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
+import { SIBLING_REUSE_GOVERNANCE_PATHS, siblingGovernanceChange } from './gate-evidence.mjs';
+import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
   clearRecipeKeyCache, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
@@ -294,6 +295,89 @@ function fixtureRepo(t, next, { extra = {}, branch = 'dev' } = {}) {
   const head = next === BASE ? base : commitFiles(repo, { justfile: next }, 'edit');
   return { repo, base, head };
 }
+
+test('the lander verifies the recorded E against its own dev history and the exact candidate machinery', { skip }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'carry-exec-root-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const runGit = (...args) => git(root, args);
+  const commit = (path, text) => {
+    writeFileSync(join(root, path), text);
+    runGit('add', path);
+    runGit('commit', '-qm', path);
+    return runGit('rev-parse', 'HEAD');
+  };
+  runGit('init', '--quiet', '-b', 'dev');
+  const project = { dir: '.', run: { kind: 'root-just', recipe: 'gate' }, steps: ['run'] };
+  commit('build-manifest.json', JSON.stringify({ pipeline: 'example', steps: { run: {} }, gate: { projects: { example: project } } }));
+  const inputs = SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*'));
+  for (const path of [...inputs, 'genesis/orchestrator/gate-task.mjs', 'genesis/orchestrator/fixture-import.mjs']) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), '');
+    runGit('add', path);
+  }
+  writeFileSync(join(root, 'genesis/orchestrator/gate-runner.mjs'), "import './fixture-import.mjs';\n");
+  writeFileSync(join(root, '.epr-meta/rust-style-policy.json'), JSON.stringify({ discipline: { style: { path: 'genesis/docs/rust-style-guide.md' } } }));
+  writeFileSync(join(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\nexec just gate\n');
+  runGit('add', 'genesis/orchestrator/gate-runner.mjs', '.epr-meta/rust-style-policy.json', 'genesis/orchestrator/run-local-gate.sh');
+  const base = commit('justfile', 'gate:\n    true\n');
+  const dev = commit('docs', 'later dev');
+  runGit('update-ref', 'refs/remotes/origin/dev', dev);
+  runGit('switch', '-q', '-c', 'candidate', base);
+  runGit('commit', '-q', '--allow-empty', '-m', 'feature with identical committed machinery');
+  const head = runGit('rev-parse', 'HEAD');
+  const inquire = (execRootCommit, commit, own, overrides = {}, fields = {}) => {
+    const q = { root, project: 'example', closure: 'abc123', epr: 'fixture-epr', device: own ? null : 'did:key:fixture', own, commit };
+    const execRoot = { execRootCommit, commit, project: q.project, closure: q.closure, device: q.device, ...overrides };
+    const spawn = (bin, args, opts) => bin === q.epr ? {
+      status: 1, stdout: JSON.stringify({ admit: false, reason: 'exec-root-unverified', checks: [], execRoot,
+        grant: rawCid('grant'), clause: rawCid('clause'), asOf: '2026-12-02T10:00:00Z', ...fields }),
+    } : spawnSync(bin, args, opts);
+    return grantAdmission({ ...q, spawn });
+  };
+  for (const own of [false, true]) {
+    const matched = inquire(base, head, own);
+    assert.equal(matched.admit, false);
+    assert.match(matched.detail, /execution root verified in dev history; covered machinery matches, but X1/);
+    assert.match(inquire(head, head, own).detail, /history/, 'the candidate branch does not confer dev membership');
+    assert.equal(inquire(base, head, own, { commit: dev }).admit, false);
+    assert.equal(inquire(base, head, own, { device: own ? 'did:key:fixture' : null }).admit, false);
+    assert.equal(inquire('e'.repeat(40), head, own).admit, false);
+    for (const fields of [{ grant: {} }, { clause: [] }, { asOf: 'n/a' }]) {
+      assert.equal(inquire(base, head, own, {}, fields).admit, false);
+    }
+  }
+  const ordinary = commit('docs', 'ordinary candidate edit');
+  assert.match(inquire(base, ordinary, true).detail, /covered machinery matches, but X1/, 'ordinary edits do not change the observed machinery');
+  const changed = commit('.ci-ignore', 'new governance');
+  assert.match(inquire(base, changed, true).detail, /governance-class/);
+  runGit('switch', '-q', 'dev');
+  const partial = commit('justfile', 'gate:\n    node "$SCRIPT"\n');
+  runGit('update-ref', 'refs/remotes/origin/dev', partial);
+  assert.match(inquire(partial, partial, true).detail, /coverage incomplete/);
+  runGit('switch', '-q', '-c', 'unresolved-shared', base);
+  const dynamic = commit('genesis/orchestrator/fixture-import.mjs', "await import('./renderers/' + process.env.FORMAT + '.mjs');\n");
+  runGit('update-ref', 'refs/remotes/origin/dev', dynamic);
+  assert.match(inquire(dynamic, dynamic, true).detail, /X1 has no complete shared runner/, 'a computed import at E=C cannot supply shared coverage');
+  const dispatcher = commit('genesis/orchestrator/run-local-gate.sh', '#!/bin/sh\nexec "$HELPER"\n');
+  runGit('update-ref', 'refs/remotes/origin/dev', dispatcher);
+  const restored = commit('genesis/orchestrator/fixture-import.mjs', 'export const version = 1;\n');
+  runGit('update-ref', 'refs/remotes/origin/dev', restored);
+  assert.match(inquire(restored, restored, true).detail, /X1 has no complete shared runner/, 'a dynamic shared dispatcher cannot supply coverage');
+  runGit('switch', '-q', '-c', 'independent-candidate', base);
+  const newerE = commit('.ci-ignore', 'eligible only from the execution root');
+  runGit('update-ref', 'refs/remotes/origin/dev', newerE);
+  runGit('switch', '-q', '-c', 'replayed-candidate', base);
+  commit('candidate-only', 'sibling history');
+  const mimicsE = commit('.ci-ignore', 'eligible only from the execution root');
+  for (const own of [true, false]) assert.match(inquire(newerE, mimicsE, own).detail, /governance-class change: .ci-ignore/);
+  runGit('switch', '-q', '-c', 'missing-shell', base);
+  runGit('rm', '-q', 'genesis/orchestrator/run-local-gate.sh');
+  const absent = commit('justfile', 'gate:\n    true\n');
+  runGit('update-ref', 'refs/remotes/origin/dev', absent);
+  assert.match(inquire(absent, absent, true).detail, /missing or non-regular.*run-local-gate/);
+  runGit('update-ref', '-d', 'refs/remotes/origin/dev');
+  assert.match(inquire(base, head, true).detail, /history/);
+});
 
 test('X1 an unchanged recipe pulls a changed helper into sibling governance, while a different project stays eligible', { skip }, t => {
   const justfile = 'a: helper\n    true\n\nhelper:\n    node tools/check.mjs\n\nb:\n    true\n';

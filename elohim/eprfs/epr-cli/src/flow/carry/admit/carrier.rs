@@ -547,7 +547,7 @@ pub(crate) fn scan(
 /// How the verdict stands against the carrier records for its grant.
 pub(crate) enum Judgement {
     /// One record agrees with the verdict; the grant is judged as of its `exitedAt`.
-    Agrees(DateTime<Utc>),
+    Agrees(DateTime<Utc>, String),
     None,
     Mismatch(Vec<String>),
     CandidateMachinery,
@@ -663,7 +663,16 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
             "the verdict's success agrees with the carrier's zero exit".into(),
         ]);
     }
-    Judgement::Agrees(first.exited_at)
+    let Machinery::ExecRoot(exec_root) = &first.machinery else {
+        return Judgement::CandidateMachinery;
+    };
+    if agreeing
+        .iter()
+        .any(|record| record.machinery != first.machinery)
+    {
+        return Judgement::Mismatch(vec!["carrier records agree on execRootCommit".into()]);
+    }
+    Judgement::Agrees(first.exited_at, exec_root.clone())
 }
 
 /// The one grant the carrier records name, when a verdict names none: `Ok(None)` when no record
@@ -923,7 +932,7 @@ mod tests {
         };
         assert!(matches!(
             judge(&scan, &grant, &verdict(&exec, grant)),
-            Judgement::Agrees(at) if at == exec.exited_at
+            Judgement::Agrees(at, root) if at == exec.exited_at && root == EXEC_ROOT
         ));
 
         let candidate = record(Machinery::Candidate, Some(grant));

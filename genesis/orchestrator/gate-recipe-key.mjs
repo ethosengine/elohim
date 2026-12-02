@@ -752,16 +752,17 @@ function memoRead(root, args, run) {
 const blobAt = (root, commit, run, file = 'justfile') => memoRead(root, ['rev-parse', '--verify', '--quiet', `${commit}:${file}`], run)?.trim() || null;
 
 /** The closure digest of `recipe` in the root justfile at `commit`, from the commit's bytes. */
-export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn = spawnSync, justBin = null, run = null, file = 'justfile' } = {}) {
+export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn = spawnSync, justBin = null, run = null, file = 'justfile', fresh = false } = {}) {
   const runner = run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
-  const blob = blobAt(root, commit, runner, file);
+  const read = fresh ? gitRead : memoRead;
+  const blob = read(root, ['rev-parse', '--verify', '--quiet', `${commit}:${file}`], runner)?.trim();
   if (!blob) return { why: `no justfile at ${String(commit).slice(0, 9)}` };
   const key = `${resolve(root)}\0${blob}\0${recipe}\0${file}`;
-  if (closures.has(key)) return closures.get(key);
-  const text = memoRead(root, ['cat-file', 'blob', blob], runner);
+  if (!fresh && closures.has(key)) return closures.get(key);
+  const text = read(root, ['cat-file', 'blob', blob], runner);
   if (text === null) return { why: `justfile ${blob.slice(0, 9)} unreadable` };
   const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner, file });
-  if (!budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
+  if (!fresh && !budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
   return result;
 }
 
@@ -779,7 +780,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const inputs = [];
   let unavailable = null;
   if (paths.length) {
-    const listing = memoRead(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...paths], run);
+    const read = options.fresh ? gitRead : memoRead;
+    const listing = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...paths], run);
     const objects = new Map();
     for (const row of (listing || '').split('\0').filter(Boolean)) {
       const match = /^(100(?:644|755)) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(row);

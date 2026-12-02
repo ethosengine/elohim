@@ -1,7 +1,8 @@
 //! `epr flow carry admit-verdict`: may a lander reuse a gate verdict some device recorded for
 //! (project, closure, commit)? One closed answer, and nothing written under any outcome. It exits 0
 //! only when it admits, 1 on a decided refusal (the JSON answer still prints), and 2 on a usage
-//! error or an unreadable flow log, so a caller that reads only the exit status admits nothing it
+//! error or an unreadable flow log. A grant-checked carrier record still exits 1 until the JS lander
+//! independently verifies its execution root, so a caller that reads only the exit status admits nothing it
 //! should not.
 //!
 //! A verdict that is not carried is admitted as today's reuse admits it: this device's own, or a
@@ -25,9 +26,9 @@
 //! The carrier record is a statement by the runner device's trusted carrier, written to the same
 //! log the recipe's user can append to. It binds a verdict to an observed exit and a recomputed
 //! closure; it is NOT a boundary against code that runs with the device user's rights. That
-//! boundary is the recipe's envelope, not this command. Nothing writes the record yet (the producer
-//! slice does), so today every carried verdict refuses `no-carrier-record` (or
-//! `carried-without-grant`), by design.
+//! boundary is the recipe's envelope. `flow carry record` supplies the record. When its grant
+//! checks pass, this command returns the bound execution root for independent verification by
+//! the lander. A missing record or grant still refuses the verdict.
 //!
 //! Carried-ness is per (project, closure, commit). A verdict for anything other than the carried
 //! closure (another gate at the same commit, or another commit) carries no claim and no record,
@@ -65,7 +66,7 @@ const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
 const SHARED_BRANCHES: [&str; 2] = ["dev", "main"];
 const HEADS_PREFIX: &str = "refs/heads/";
 
-/// The closed set of answers. Three admit; every other one refuses.
+/// The closed set of answers. Two admit; every other one refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum AdmitReason {
@@ -73,8 +74,8 @@ pub(crate) enum AdmitReason {
     OwnDevice,
     /// A device the roster admits as the steward's, its verdict naming no grant.
     StewardDevice,
-    /// A carried verdict whose grant covers it and held when its carrier saw the run exit.
-    Granted,
+    /// The record and grant agree. Only the lander can establish machinery equality against its dev.
+    ExecRootUnverified,
     /// No verdict from that device matches the project, closure and commit.
     NoVerdict,
     /// `--device`, but this workspace stands on no roster, so it can admit no device.
@@ -125,11 +126,19 @@ pub(crate) enum AdmitReason {
 
 impl AdmitReason {
     fn admits(self) -> bool {
-        matches!(
-            self,
-            AdmitReason::OwnDevice | AdmitReason::StewardDevice | AdmitReason::Granted
-        )
+        matches!(self, AdmitReason::OwnDevice | AdmitReason::StewardDevice)
     }
+}
+
+/// One grant-checked carrier record awaiting comparison against the lander's committed machinery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecRootCheck {
+    project: String,
+    closure: String,
+    commit: String,
+    exec_root_commit: String,
+    device: Option<String>,
 }
 
 /// The answer, as `--json` prints it.
@@ -141,6 +150,8 @@ pub(crate) struct AdmitDecision {
     pub grant: Option<String>,
     pub clause: Option<String>,
     pub as_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exec_root: Option<ExecRootCheck>,
     /// The failed check names when refused; empty when admitted.
     pub checks: Vec<String>,
 }
@@ -153,6 +164,7 @@ impl AdmitDecision {
             grant: None,
             clause: None,
             as_of: None,
+            exec_root: None,
             checks: Vec::new(),
         }
     }
@@ -244,10 +256,25 @@ pub(crate) fn admit_verdict(root: &Path, request: &AdmitRequest<'_>) -> FlowResu
         .collect::<FlowResult<_>>()?;
     // Every matching verdict from that device must stand: a second record of the same closure and
     // commit under a void or outside its window is not outvoted by an earlier clean one.
-    let refused = decisions.iter().position(|decision| !decision.admit);
+    if let Some(refused) = decisions
+        .iter()
+        .find(|answer| !answer.admit && answer.exec_root.is_none())
+    {
+        return Ok(refused.clone());
+    }
+    let mut pending = decisions.iter().filter(|answer| answer.exec_root.is_some());
+    if let Some(first) = pending.next() {
+        if pending.any(|other| other.exec_root != first.exec_root) {
+            return Ok(AdmitDecision::refused(
+                AdmitReason::CarrierRecordMismatch,
+                "matching verdicts agree on execRootCommit",
+            ));
+        }
+        return Ok(first.clone());
+    }
     Ok(decisions
         .into_iter()
-        .nth(refused.unwrap_or(0))
+        .next()
         .unwrap_or_else(|| AdmitDecision::new(AdmitReason::NoVerdict)))
 }
 
@@ -381,8 +408,8 @@ fn decide(
     if let Some(why) = scan.malformed.first() {
         return Ok(named(refuse(AdmitReason::CarrierRecordMalformed, &[why])));
     }
-    let exited_at = match carrier::judge(&scan, &grant, verdict) {
-        carrier::Judgement::Agrees(exited_at) => exited_at,
+    let (exited_at, exec_root_commit) = match carrier::judge(&scan, &grant, verdict) {
+        carrier::Judgement::Agrees(at, root) => (at, root),
         carrier::Judgement::None => {
             return Ok(named(refuse(
                 AdmitReason::NoCarrierRecord,
@@ -450,6 +477,18 @@ fn decide(
     let mut failures = reading.failures;
     coverage(records, request, &reading.covered, &mut failures);
     let mut decision = AdmitDecision::new(failures.reason());
+    if decision.reason == AdmitReason::ExecRootUnverified {
+        decision.exec_root = Some(ExecRootCheck {
+            project: request.project.into(),
+            closure: request.closure.into(),
+            commit: request.commit.into(),
+            exec_root_commit,
+            device: match request.source {
+                VerdictSource::Own => None,
+                VerdictSource::Device(device) => Some(device.into()),
+            },
+        });
+    }
     decision.clause = reading.clause;
     decision.checks = failures.names();
     Ok(dated(decision))
@@ -512,7 +551,7 @@ impl Failures {
         } else if has(Class::Window) {
             AdmitReason::OutsideWindow
         } else {
-            AdmitReason::Granted
+            AdmitReason::ExecRootUnverified
         }
     }
 

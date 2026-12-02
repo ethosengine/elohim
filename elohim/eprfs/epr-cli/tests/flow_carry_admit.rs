@@ -249,6 +249,7 @@ struct Carried {
     inputs_hash: String,
     built_at: Option<String>,
     machinery: String,
+    exec_root: String,
     exit: String,
     exited_at: String,
     via: Option<String>,
@@ -266,6 +267,7 @@ impl Carried {
             inputs_hash: CLOSURE.into(),
             built_at: None,
             machinery: "exec-root".into(),
+            exec_root: "1123456789abcdef0123456789abcdef01234567".into(),
             exit: "0".into(),
             exited_at: rfc3339(exited_at),
             via: via.map(str::to_string),
@@ -319,7 +321,7 @@ impl Carried {
         }
         slots.extend([
             format!("env:machinery={}", self.machinery),
-            "env:execRootCommit=1123456789abcdef0123456789abcdef01234567".into(),
+            format!("env:execRootCommit={}", self.exec_root),
             format!("env:exitStatus={}", self.exit),
             format!("env:exitedAt={}", self.exited_at),
         ]);
@@ -540,6 +542,17 @@ fn answer(mut command: Command, watched: &[&Path]) -> Value {
 fn assert_reason(answer: &Value, admit: bool, reason: &str) {
     assert_eq!(answer["admit"], admit, "{answer:#}");
     assert_eq!(answer["reason"], reason, "{answer:#}");
+    if reason == "exec-root-unverified" {
+        assert_eq!(answer["execRoot"]["project"], PROJECT);
+        assert_eq!(answer["execRoot"]["closure"], CLOSURE);
+        assert_eq!(answer["execRoot"]["commit"], COMMIT);
+        assert_eq!(
+            answer["execRoot"]["execRootCommit"],
+            "1123456789abcdef0123456789abcdef01234567"
+        );
+    } else {
+        assert!(answer.get("execRoot").is_none(), "{answer:#}");
+    }
     if admit {
         assert_eq!(answer["checks"], json!([]), "{answer:#}");
     }
@@ -1222,7 +1235,7 @@ fn carrier_record_verb_pairs_stopped_and_clean_runs_before_admission() {
         write_carrier_record(&f, &clean_claim, &grant, Some(&at), 0, None, &at);
 
         let answer = f.admit(&["--own"]);
-        assert_reason(&answer, true, "granted");
+        assert_reason(&answer, false, "exec-root-unverified");
     }
 
     {
@@ -1262,7 +1275,7 @@ fn own_device_admits_this_devices_own_verdict_and_writes_nothing() {
 }
 
 #[test]
-fn own_verdict_under_a_local_grant_is_granted_as_of_the_carriers_exit() {
+fn a_local_grant_checked_at_exit_supplies_the_execution_root_for_the_lander() {
     let f = Local::new();
     let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
     let now = Utc::now();
@@ -1277,7 +1290,7 @@ fn own_verdict_under_a_local_grant_is_granted_as_of_the_carriers_exit() {
         ],
     );
     let answer = f.admit(&["--own"]);
-    assert_reason(&answer, true, "granted");
+    assert_reason(&answer, false, "exec-root-unverified");
     assert_eq!(answer["grant"], commitment.as_str());
     assert!(answer["clause"].is_string(), "{answer:#}");
     assert_eq!(
@@ -1324,7 +1337,7 @@ fn a_run_that_exited_inside_the_window_is_admitted_after_the_local_grant_expires
         "the grant has ended now: {}",
         String::from_utf8_lossy(&now.stdout)
     );
-    assert_reason(&f.admit(&["--own"]), true, "granted");
+    assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
 
 #[test]
@@ -1493,12 +1506,12 @@ fn steward_device_admits_an_admitted_siblings_uncarried_verdict() {
 }
 
 #[test]
-fn granted_admits_a_folded_verdict_its_grant_and_carrier_vouch_for() {
+fn a_folded_grant_and_record_supply_the_execution_root_for_the_lander() {
     let (_keys, a, b) = household();
     let now = Utc::now();
     scene(&a, &b, around_now(), now, &[agreeing(&a, now)]);
     let answer = b.admit(&a.did());
-    assert_reason(&answer, true, "granted");
+    assert_reason(&answer, false, "exec-root-unverified");
     assert_eq!(answer["grant"], grant_text());
     assert_eq!(answer["clause"], words());
 }
@@ -1639,7 +1652,7 @@ fn a_run_that_exited_inside_an_expired_folded_grant_is_still_admitted() {
         exited - TimeDelta::seconds(5),
         &[agreeing(&a, exited)],
     );
-    assert_reason(&b.admit(&a.did()), true, "granted");
+    assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
 }
 
 #[test]
@@ -1659,7 +1672,7 @@ fn a_verdict_may_not_be_recorded_after_the_carrier_saw_the_run_exit() {
     let (_keys, a, b) = household();
     let exited = DateTime::from_timestamp(exited.timestamp(), 0).unwrap();
     scene(&a, &b, around_now(), exited, &[agreeing(&a, exited)]);
-    assert_reason(&b.admit(&a.did()), true, "granted");
+    assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
 }
 
 #[test]
@@ -1718,7 +1731,7 @@ fn grant_revoked_on_a_sibling_when_the_run_exited_at_or_after_the_crossed_revoca
         &[agreeing(&a, now - TimeDelta::minutes(45))],
     );
     append(b.root(), [grant_revocation(grant_cid(), revoked, &a.did())]);
-    assert_reason(&b.admit(&a.did()), true, "granted");
+    assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
 }
 
 #[test]
@@ -1957,7 +1970,7 @@ fn a_verdict_omitting_its_grant_is_judged_under_its_carrier_records_grant() {
         ],
     );
     let answer = b.admit(&a.did());
-    assert_reason(&answer, true, "granted");
+    assert_reason(&answer, false, "exec-root-unverified");
     assert_eq!(answer["grant"], grant_text());
 
     // Under a grant that does not cover it, the same omission is refused, not waved through.
@@ -2054,9 +2067,14 @@ fn the_local_reading_creates_only_the_session_store_lock_when_a_device_has_none(
         .unwrap();
     assert_eq!(
         out.status.code(),
-        Some(0),
+        Some(1),
         "{}",
         String::from_utf8_lossy(&out.stdout)
+    );
+    assert_reason(
+        &serde_json::from_slice(&out.stdout).unwrap(),
+        false,
+        "exec-root-unverified",
     );
     let after = snapshot(&dirs);
     let created: Vec<&PathBuf> = after
@@ -2071,6 +2089,18 @@ fn the_local_reading_creates_only_the_session_store_lock_when_a_device_has_none(
             .all(|(path, bytes)| after.get(path) == Some(bytes)),
         "nothing that existed changed"
     );
+}
+
+#[test]
+fn matching_records_cannot_choose_between_different_execution_roots() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let mut second = agreeing(&a, now);
+    second.exec_root = "f".repeat(40);
+    scene(&a, &b, around_now(), now, &[agreeing(&a, now), second]);
+    let answer = b.admit(&a.did());
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(checks(&answer), ["carrier records agree on execRootCommit"]);
 }
 
 #[test]
@@ -2150,7 +2180,7 @@ fn a_local_revocation_is_judged_as_of_the_carriers_exit() {
         ],
     );
     f.bind_envelope();
-    assert_reason(&f.admit(&["--own"]), true, "granted");
+    assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
 
 #[test]
@@ -2223,7 +2253,7 @@ fn built_at_and_observed_at_are_compared_as_instants_at_the_verdicts_precision()
     ];
     events.push(record.event());
     append(b.root(), events);
-    assert_reason(&b.admit(&a.did()), true, "granted");
+    assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
 }
 
 #[test]
@@ -2255,7 +2285,7 @@ fn a_verdict_with_no_agent_id_is_not_compared_on_its_signer() {
             record.event(),
         ],
     );
-    assert_reason(&b.admit(&a.did()), true, "granted");
+    assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
 }
 
 #[test]
@@ -2326,7 +2356,7 @@ fn a_stopped_run_does_not_refuse_a_later_runs_verdict_and_the_order_does_not_mat
         // run's exitedAt (T1) differs from the clean run's (T2): a stopped record is not an
         // agreeing record, so that is no exitedAt mismatch.
         scene(&a, &b, around_now(), now, &records);
-        assert_reason(&b.admit(&a.did()), true, "granted");
+        assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
     }
 }
 
@@ -2417,7 +2447,7 @@ fn a_stopped_record_that_read_the_clean_runs_attestation_does_not_steal_its_verd
             [clean, stopped]
         };
         scene(&a, &b, around_now(), now, &records);
-        assert_reason(&b.admit(&a.did()), true, "granted");
+        assert_reason(&b.admit(&a.did()), false, "exec-root-unverified");
     }
 
     // The same stopped record alone still refuses.

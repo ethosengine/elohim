@@ -2574,7 +2574,8 @@ test('decideReuse under on with no asker asks the command itself and fails close
     const decision = decideReuse(project, siblingEvidence, siblingContext, { root: '/r', env: { GATE_CARRY_ADMIT: 'on' }, spawn: f.spawn });
     return { decision, f };
   };
-  const granted = decide(admitReply(true, 'granted'));
+  assert.equal(decide(admitReply(true, 'granted')).decision.reuse, false, 'an older native grant lacks X2b');
+  const granted = decide(admitReply(true, 'steward-device'));
   assert.equal(granted.decision.reuse, true);
   assert.equal(granted.decision.independence, 'sibling');
   const [call] = granted.f.admits();
@@ -2676,7 +2677,7 @@ test('through runProject: on with a refusing command runs the gate; on with an a
   assert.equal(unreadable.status(runProject), 0);
   assert.match(unreadable.lines.join(''), /not reused: sibling green not admitted \(admission-unreadable\)/);
   assert.equal(unreadable.taskRuns(), 1);
-  const granted = taskSiblingFixture(t, { admit: admitReply(true, 'granted'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
+  const granted = taskSiblingFixture(t, { admit: admitReply(true, 'steward-device'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
   assert.equal(granted.status(runProject), 0);
   assert.match(granted.lines.join(''), /reused: green in 12 s on the sibling/);
   assert.equal(granted.taskRuns(), 0);

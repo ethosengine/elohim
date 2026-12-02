@@ -1,8 +1,7 @@
 // The lander's grant check (carrier slice 2b, JavaScript half): before a sibling device's green
 // verdict stands in for a gate, ask `epr flow carry admit-verdict` whether that verdict may be
-// reused. The Rust decides everything (whether the verdict was carried, its grant, its carrier
-// record, the window and coverage, with the one `glob_matches`); this module only asks and reads
-// the answer. Design: genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md
+// reused. Rust verifies the grant, carrier record, window and coverage. For carried
+// verdicts the lander also compares the recorded execution root against its own Git history. Design: genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md
 // ("The record a carry act leaves", "The carrier record", slice 2b).
 //
 // GATE_CARRY_ADMIT=on-own|on|shadow|off, default `shadow` (carryAdmitMode), read once per gate run
@@ -29,17 +28,15 @@
 // every changed project), so every later reuse in it still prints one `admit (shadow): not asked
 // (<why>)` line and asks nothing: no reuse is silent. Each asked line carries the ask's wall time
 // in milliseconds. An enforced ask has its own 10 s bound and no budget, and fails
-// closed on every ask. `on-own` is not the default and must wait for the carrier's record writer
-// (`epr flow carry record`) on every lander and for a second-device run: until then the Rust
-// refuses every carried verdict `no-carrier-record`, so an own green from a carried run would
-// never be reused.
+// closed on every ask. A carried record that passes the native grant checks still requires the
+// lander's independently verified execution root and a complete X1 machinery inventory.
 //
 // Fail closed: anything this module cannot read as a decided answer is `admission-unreadable`,
 // which refuses. It never throws.
 
 import { spawnSync } from 'child_process';
 import { deviceEpr } from './device-epr.mjs';
-import { deviceRoot } from './gate-evidence.mjs';
+import { deviceRoot, execRootRefusal } from './gate-evidence.mjs';
 
 /** The bound on one admission read, as for the other bounded reads beside a gate. */
 export const CARRY_ADMIT_TIMEOUT_MS = 10_000;
@@ -64,7 +61,7 @@ export function refusalReason(answer) {
     && !ADMIT_REASONS.includes(answer.reason) ? answer.reason : UNREADABLE;
 }
 
-/** The three answers the Rust's closed `AdmitReason` enum admits on; every other one refuses. */
+/** Historical admission reasons. A legacy native `granted` reply lacks execution-root evidence. */
 export const ADMIT_REASONS = Object.freeze(['own-device', 'steward-device', 'granted']);
 
 /** The reason this module gives for any answer it cannot read. Not one of the Rust's reasons. */
@@ -123,6 +120,7 @@ export function grantAdmission({
     }
     const hasDevice = typeof device === 'string' && device.trim() !== '';
     if (hasDevice === Boolean(own)) return unreadable('exactly one of a device or own');
+    const deadline = performance.now() + timeout;
     const command = epr || deviceEpr({ env });
     const store = deviceRoot(root, spawn);
     const args = [
@@ -152,6 +150,23 @@ export function grantAdmission({
     if (answer.admit && r.status !== 0) return unreadable(`admit true beside exit ${r.status}`);
     if (!answer.admit && r.status === 0) return unreadable('admit false beside exit 0');
     if (answer.admit && !ADMIT_REASONS.includes(answer.reason)) return unreadable(`admit true with the refusing reason ${oneLine(answer.reason)}`);
+    if (answer.reason === 'granted') return unreadable('legacy granted answer lacks an independent execution-root check');
+    // Ordinary verdicts may also carry the observation timestamp as asOf.
+    if (answer.admit && [answer.grant, answer.clause, answer.execRoot].some(value => value != null)) {
+      return unreadable('ordinary device admission carries unexpected grant evidence');
+    }
+    if (answer.reason === 'exec-root-unverified') {
+      const pending = answer.execRoot;
+      const evidenceCid = value => typeof value === 'string' && /^baf[ky]rei[a-z2-7]{51}[aeimquy4]$/.test(value);
+      const exitTime = typeof answer.asOf === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(answer.asOf) &&
+        Number.isFinite(Date.parse(answer.asOf));
+      if (answer.admit || !pending || pending.project !== project || pending.closure !== closure ||
+          pending.commit !== commit || pending.device !== (own ? null : device) ||
+          typeof pending.execRootCommit !== 'string' || !evidenceCid(answer.grant) || !evidenceCid(answer.clause) || !exitTime ||
+          !Array.isArray(answer.checks) || answer.checks.length !== 0) return unreadable('incomplete or mismatched execution-root record');
+      const detail = execRootRefusal({ root, base: pending.execRootCommit, head: commit, project, spawn, deadline });
+      return { admit: false, reason: 'exec-root-unverified', detail, answer };
+    }
     const checks = Array.isArray(answer.checks) ? answer.checks.map(check => oneLine(check)).filter(Boolean) : [];
     return { admit: answer.admit, reason: answer.reason, detail: checks.join('; '), answer };
   } catch (error) {

@@ -26,6 +26,7 @@
 // concurrent update`, `refusing to write`) are expected outcomes, never a gate failure.
 
 import { rawModes } from './gate-grade.mjs';
+import { literalImportClosure } from './gate-fence-scope.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
@@ -853,6 +854,88 @@ function governanceChangeAt({ root, base, head, env, spawn, project }) {
     if (change) return change;
   }
   return { changed: false, paths: [] };
+}
+
+// The X1 walk names committed machinery inputs but does not yet establish coverage of
+// computed shared-runner imports and spawns. Known inputs can prove a mismatch.
+function execRootInventory(root, commit, project, env, run) {
+  const entries = new Map(treeEntries(root, commit, env, run).map(entry => [entry.path, entry]));
+  const covered = new Map();
+  const regular = path => {
+    const entry = entries.get(path);
+    if (!entry || !['100644', '100755'].includes(entry.mode)) throw new Error(`missing or non-regular machinery: ${path}`);
+    covered.set(path, [entry.mode, entry.oid]);
+    return entry.oid;
+  };
+  for (const path of SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*'))) regular(path);
+  for (const [path, entry] of entries) {
+    if (entry.type === 'commit') covered.set(path, [entry.mode, entry.oid]);
+    else if (isSiblingGovernancePath(path) || isManifestPath(path)) regular(path);
+  }
+  const read = path => git(['cat-file', 'blob', regular(path)], { cwd: root, env, spawn: run });
+  literalImportClosure(['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs'], read);
+  const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
+  const policy = JSON.parse(read('.epr-meta/rust-style-policy.json'));
+  for (const discipline of Object.values(policy.discipline)) regular(discipline.path);
+  regular(file);
+  const inventory = recipeProgramInventoryAt(root, commit, project.run.recipe, { file, env, run, fresh: true });
+  if (!inventory.digest) throw new Error(`execution-root recipe coverage incomplete: ${inventory.unresolved[0] || file}`);
+  for (const path of inventory.paths) regular(path);
+  const blobs = [...new Set([...covered.values()].filter(([mode]) => mode !== '160000').map(([, oid]) => oid))];
+  const types = git(['cat-file', '--batch-check=%(objecttype)'], { cwd: root, env, spawn: run, input: blobs.join('\n') + '\n' });
+  const rows = types.trimEnd().split('\n');
+  if (rows.length !== blobs.length || rows.some(type => type !== 'blob')) throw new Error('covered blob unavailable');
+  return JSON.stringify([inventory.digest, [...covered].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
+}
+
+/** Independently compare the record's E with its verdict commit, using only local Git
+ * objects and the lander's machinery readers. The ordinary sibling fence may decide
+ * no known file changed from a partial inventory; execution-root equality cannot.
+ */
+export function execRootRefusal({ root, base, head, project: name, spawn = spawnSync, deadline }) {
+  const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  if (!fullId.test(base) || !fullId.test(head)) return 'execution root and verdict must name full commit IDs';
+  const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
+    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const run = (bin, args, opts) => {
+    const left = Math.floor(deadline - performance.now());
+    if (left <= 0) throw new Error('execution-root check timed out');
+    return spawn(bin, args, { ...opts, env, timeout: Math.min(left, opts?.timeout || left), killSignal: 'SIGKILL' });
+  };
+  try {
+    for (const commit of new Set([base, head])) {
+      if (gitRead(root, ['cat-file', '-t', commit], run)?.trim() !== 'commit') return 'execution root or verdict commit unavailable';
+    }
+    const dev = gitRead(root, ['rev-parse', '--verify', 'refs/remotes/origin/dev^{commit}'], run)?.trim();
+    if (!dev || !fullId.test(dev) || gitRead(root, ['merge-base', '--is-ancestor', base, dev], run) === null) {
+      return 'execution root is outside or unreadable in the lander’s origin/dev history';
+    }
+    const mergeBase = gitRead(root, ['merge-base', dev, head], run)?.trim();
+    if (!mergeBase || !fullId.test(mergeBase)) return 'verdict has no readable merge base with origin/dev';
+
+    const projects = manifestsAt(root, base, run, new Map()).flatMap(({ content }) =>
+      Object.hasOwn(content?.gate?.projects || {}, name) ? [content.gate.projects[name]] : []);
+    const [project] = projects;
+    if (projects.length !== 1 || !project?.run?.recipe || !['root-just', 'just'].includes(project.run.kind) ||
+        !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(project.run.recipe) || typeof project.dir !== 'string' ||
+        !/^[\w.][\w./-]*$/.test(project.dir) || project.dir.split('/').includes('..')) {
+      return 'no unique supported gate recipe at the execution root';
+    }
+    // Matching a later E cannot excuse machinery changes on the verdict's own branch.
+    // Own carried evidence arrives here without the ordinary sibling merge-base fence.
+    for (const against of new Set([mergeBase, base])) {
+      const change = governanceChangeAt({ root, base: against, head, project, spawn: run, env });
+      if (change.changed) return change.why;
+    }
+    const tree = gitRead(root, ['rev-parse', '--verify', `${base}^{tree}`], run)?.trim();
+    const other = gitRead(root, ['rev-parse', '--verify', `${head}^{tree}`], run)?.trim();
+    if (!tree || !other) return 'execution-root or verdict tree unavailable';
+    const inventory = execRootInventory(root, base, project, env, run);
+    if (tree !== other && inventory !== execRootInventory(root, head, project, env, run)) return 'covered machinery differs from the execution root';
+    return 'execution root verified in dev history; covered machinery matches, but X1 has no complete shared runner lookup inventory';
+  } catch (error) {
+    return `execution-root check unavailable: ${String(error.message).split('\n')[0]}`;
+  }
 }
 
 /**
