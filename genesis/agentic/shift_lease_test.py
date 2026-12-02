@@ -356,6 +356,31 @@ class ShiftLease(unittest.TestCase):
         thread.start()
         return address, thread, errors
 
+    def test_proxy_refuses_grant_holder_claim_and_release(self):
+        ok, _, reason = self.berth.claim('cargo', self.session, ttl_s=1800)
+        self.assertTrue(ok, reason)
+        before = self.files()
+        grant = 'b' + 'a' * 58
+        grant_options = ['--grant', grant, '--pid', str(os.getpid())]
+        # Keep the CLI subprocess real while spying on guardian-side berth invocations.
+        run_cli = subprocess.run
+        for command, options in [('claim', ['--ttl', '60']), ('release', [])]:
+            with self.subTest(command=command):
+                address, thread, errors = self.proxy_server(held='cargo')
+                env = dict(os.environ, BERTH_SESSION=self.session)
+                env.update({lease.PROXY_ENV[0]: address, lease.PROXY_ENV[1]: 'fixture-token'})
+                with patch.object(lease.subprocess, 'run') as host_run:
+                    result = run_cli([sys.executable, str(BERTH), command, 'cargo', *grant_options, *options],
+                                     env=env, text=True, capture_output=True, timeout=10)
+                    thread.join(timeout=10)
+                    host_run.assert_not_called()
+                self.assertFalse(thread.is_alive())
+                self.assertFalse(errors, errors)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('unsupported or repeated option: --grant', result.stderr)
+                self.assertEqual(self.files(), before)
+
     def test_proxy_rejects_unleased_or_malformed_host_response(self):
         for reply in [{'exit': 4, 'stdout': '', 'stderr': ''}, {'exit': 0}]:
             address, thread, errors = self.proxy_server(reply=reply)
