@@ -19,6 +19,8 @@ import {
   BUILD_EPOCH_ENV, BUILD_NOTE_EPOCHS, SIGNED_COMMIT_FIELD, WRITER_BUILD_EPOCH, britWriterEnv, newerNoteThan, noteEpoch,
   noteSignature, readBuildNote,
 } from './scripts/brit-attest.mjs';
+import { FENCE_SCOPE_TABLE, readDestinationFenceScope } from './gate-fence-scope.mjs';
+import { closureOfDump } from './gate-recipe-key.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 import { COST_FIELDS, recordCycle } from './gate-cycle.mjs';
 import { architectureLedgerPath } from './gate-runner.mjs';
@@ -40,6 +42,7 @@ import {
   noKeyLine,
   isHabitAtom,
   isSiblingGovernancePath,
+  manifestBlob,
   patternDigest,
   projectTree,
   readDirectories,
@@ -1674,6 +1677,71 @@ test('the sibling governance class covers every added carrier machinery path', (
   assert.equal(isSiblingGovernancePath('justfile'), false, 'the recipe-aware rule is not a path rule');
 });
 
+// X1 compares declared coverage with inputs observed at the machinery batch's source.
+const inventoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const readInventory = path => readFileSync(join(inventoryRoot, path), 'utf8');
+
+test('X1 covers literal relative module imports of the runner and task', t => {
+  const roots = ['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs'];
+  const otherModules = new Set();
+  // Use the existing fence's literal-import walker. Limit this inventory to repository mjs
+  // programs; generated client modules and installed packages are separate inputs.
+  const snapshot = (_bin, [, refPath]) => {
+    const path = refPath.slice(refPath.indexOf(':') + 1);
+    if (path === FENCE_SCOPE_TABLE) {
+      const table = JSON.parse(readInventory(path));
+      table.judge.importRoots = roots;
+      return { status: 0, stdout: JSON.stringify(table) };
+    }
+    if (!path.endsWith('.mjs')) {
+      otherModules.add(path);
+      return { status: 0, stdout: '' };
+    }
+    return { status: 0, stdout: readInventory(path) };
+  };
+  const { imports } = readDestinationFenceScope({ root: inventoryRoot, ref: 'X1-inputs', spawn: snapshot });
+  assert.ok(imports.has('genesis/orchestrator/gate-preflight.mjs'));
+  assert.ok(imports.has('genesis/orchestrator/attested-list.mjs'));
+  t.diagnostic('Outside this literal .mjs inventory: computed import specifiers, PATH tools, and ' +
+    [...otherModules].sort().join(', '));
+  assert.deepEqual([...imports].filter(path => !otherModules.has(path) && !isSiblingGovernancePath(path)).sort(), []);
+});
+
+test('X1 covers program files named in the eprfs recipe and the runner', t => {
+  const text = readInventory('justfile');
+  const result = spawnSync('just', ['--dump', '--dump-format', 'json'], { cwd: inventoryRoot, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const dump = JSON.parse(result.stdout);
+  const closure = closureOfDump(dump, text, '_gate-eprfs');
+  assert.ok(closure.digest, closure.why);
+  const programs = new Set();
+  for (const name of Object.keys(closure.members)) {
+    for (const line of dump.recipes[name].body) {
+      for (const [i, part] of line.entries()) {
+        if (JSON.stringify(part) !== '[["call","justfile_directory"]]') continue;
+        const path = /^\/([^" ]+\.(?:mjs|py|sh))"/.exec(line[i + 1])?.[1];
+        if (path) programs.add(path);
+      }
+    }
+  }
+  assert.ok(programs.has('genesis/orchestrator/gate-steps.sh'));
+  assert.ok(programs.has('scripts/ci/publish_eprfs.py'));
+  assert.ok(programs.has('genesis/orchestrator/eprfs-produce.sh'));
+  assert.ok(readInventory('genesis/orchestrator/gate-runner.mjs').includes("'genesis/orchestrator/enrich-sample.mjs'"));
+  programs.add('genesis/orchestrator/enrich-sample.mjs');
+  t.diagnostic('Unresolved here: manifest-selected recipes, EPR_BIN and cargo target binaries. ' +
+    'The .claude and .codex held-tool-ensure.py launchers await an inventory ruling.');
+  assert.deepEqual([...programs].filter(path => !isSiblingGovernancePath(path)).sort(), []);
+});
+
+test('X1 covers the style policy and the documents it declares', () => {
+  const policy = '.epr-meta/rust-style-policy.json';
+  const documents = Object.values(JSON.parse(readInventory(policy)).discipline).map(entry => entry.path);
+  assert.ok(documents.some(path => path.startsWith('.epr-meta/rust-style/objects/')));
+  assert.equal(isSiblingGovernancePath('genesis/agentic/pool-policy.json'), true);
+  assert.deepEqual([policy, ...documents].filter(path => !isSiblingGovernancePath(path)).sort(), []);
+});
+
 function justfileGovernanceRepo(t, before, after) {
   const root = mkdtempSync(join(tmpdir(), 'gate-governance-justfile-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1781,6 +1849,36 @@ const MANIFEST = {
 };
 const manifestText = value => `${JSON.stringify(value, null, 2)}\n`;
 const withChange = mutate => { const copy = JSON.parse(JSON.stringify(MANIFEST)); mutate(copy); return manifestText(copy); };
+
+test('X1 reads a changed manifest from the two pinned module commits', t => {
+  // A held module object store. Only the second commit adds the new fixture gate.
+  const manifest = 'build-manifest.json';
+  const root = manifestGovernanceRepo(t, { [manifest]: manifestText(MANIFEST) }, {
+    [manifest]: withChange(m => { m.gate.projects.additional = { ...m.gate.projects.proj }; }),
+  });
+  const parent = mkdtempSync(join(tmpdir(), 'gate-inventory-parent-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  function git(cwd, ...args) {
+    const found = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(found.status, 0, found.stderr);
+    return found.stdout.trim();
+  }
+  git(parent, 'init', '-q');
+  git(parent, 'config', 'user.email', 'gate-test@example.test');
+  git(parent, 'config', 'user.name', 'Gate Test');
+  for (const ref of ['dev', 'HEAD']) {
+    const oid = git(root, 'rev-parse', ref);
+    git(parent, 'update-index', '--add', '--cacheinfo', '160000', oid, 'module');
+    git(parent, 'commit', '-qm', 'record module ' + ref);
+  }
+  const before = manifestBlob(root, git(parent, 'rev-parse', 'HEAD^:module'), manifest);
+  const after = manifestBlob(root, git(parent, 'rev-parse', 'HEAD:module'), manifest);
+  assert.ok(before && after);
+  assert.notEqual(before, after);
+  assert.equal(siblingGovernanceChange({ root }).changed, true);
+  // Positive control for reading inside the held module. Parent-to-pin discovery
+  // is a separate coverage requirement (row 139).
+});
 
 test('a gate project entry edited to run nothing, or a step it names, is sibling governance', t => {
   const projectNamed = 'build-manifest gate.projects proj/build-manifest.json';
