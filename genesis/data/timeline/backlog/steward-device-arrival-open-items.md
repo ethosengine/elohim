@@ -3983,3 +3983,9 @@ Cured with this row's landing: `ark` sets SIGCHLD to its default as the first st
 ## Row 162, delta 3 (2026-12-01)
 
 Landed with this row: an append reads the flow log only when a record is eligible on every other ground, and the reference walk asks only arrays whether they are an address, from a borrowed value. On synthetic stores with a 24 MB flow log, above the trigger: nothing eligible, 3.33 s to 0.89 s; something eligible that the flow log protects, median 3.17 s to 1.79 s (1.69 to 2.09, one of eight over two seconds); reference extraction alone 1.7 s to 0.2 s. Not cured: a store whose otherwise eligible records the flow log protects sits at the deadline and grows with the log. Next: a kept set of the log's references beside the flow log, exact for its prefix or not used; and brit 0.3.20 leaving a working recorder alive at two seconds. Three behaviours of an append changed and are pinned by tests: nothing eligible and the log unreadable, it records; nothing eligible and no room, it refuses for room; something eligible and the log unreadable, it refuses and writes nothing. An append with nothing eligible no longer notices a deleted flow log; reclaim, migrate and capacity still do.
+
+## Row 177 — A plan is born with an EPR valueflow (OPEN)
+
+On 2026-12-02 the steward asked that a new plan have an EPR valueflow from the start. At dev `79db975fca`, the native developer tooling plan listed 33 stations. EPR projected 32, and the carrier design’s seven table rows had no projected intents. Reconstructing station ownership and completion took a separate reconciliation pass.
+
+Verify on a newly authored plan that its parent station, child intents, claims, verification and fulfilment can be followed through `epr flow context` and `epr flow ledger`. A subsequent edit should leave each existing station identifiable. The carrier implementation stays on the active CI/CD plan.
