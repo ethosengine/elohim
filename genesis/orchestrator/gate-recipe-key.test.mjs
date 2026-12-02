@@ -425,6 +425,50 @@ test('X1 binds pnpm directories only at a launcher and keeps known programs of o
   assert.deepEqual(siblingGovernanceChange({ root: repo, project }).paths, [helper]);
 });
 
+test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = `${dir}/justfile`;
+  const script = `${dir}/baseline-recovery-test.groovy`;
+  const classpath = "'node_modules/npm-groovy-lint/lib/java/groovy/lib/*'";
+  const launch = `java -cp ${classpath} groovy.ui.GroovyMain`;
+  const operand = '{{justfile_directory()}}/baseline-recovery-test.groovy';
+  const decoy = '{{justfile_directory()}}/argument.groovy';
+  const controls = {
+    display: `echo ${launch} ${operand}`,
+    heredoc: `#!/bin/sh\n    cat <<'END'\n    ${launch} baseline-recovery-test.groovy\n    END`,
+    lookalike: `other-java -cp ${classpath} groovy.ui.GroovyMain ${operand}`,
+    'other-class': `java -cp ${classpath} example.Main ${operand}`,
+    'dynamic-launcher': `"$JAVA" -cp ${classpath} groovy.ui.GroovyMain ${operand}`,
+    'dynamic-classpath': `java -cp "$GROOVY_CP" groovy.ui.GroovyMain ${operand}`,
+    'expanded-classpath': `java -cp libs/* groovy.ui.GroovyMain ${operand}`,
+    'dynamic-script': `${launch} "$SCRIPT" ${operand}`,
+  };
+  const justfile = [
+    'gate-tree: test-baseline-recovery',
+    `test-baseline-recovery:\n    ${launch} baseline-recovery-test.groovy ${decoy} pnpm files/report.mjs {{justfile_directory()}}/expected.json`,
+    ...Object.entries(controls).map(([name, cmd]) => `${name}:\n    ${cmd}`),
+  ].join('\n\n') + '\n';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: justfile, [script]: 'println 1\n', [`${dir}/argument.groovy`]: 'println 2\n',
+  } });
+  const opts = { env, file };
+  const before = recipeProgramInventoryAt(repo, base, 'gate-tree', opts);
+  assert.deepEqual(before.paths, [script]);
+  assert.deepEqual(before.inputs, [[script, '100644', git(repo, ['rev-parse', `${base}:${script}`])]]);
+  assert.equal(before.digest, null, 'classpath and script internals are unexamined');
+  assert.ok(before.unresolved.includes('test-baseline-recovery'));
+  const changed = commitFiles(repo, { [script]: 'println 3\n' }, 'change only the Groovy script');
+  assert.notDeepEqual(recipeProgramInventoryAt(repo, changed, 'gate-tree', opts).inputs, before.inputs);
+  const governance = recipe => siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe } } });
+  assert.deepEqual(governance('gate-tree').paths, [script]);
+  for (const name of Object.keys(controls)) {
+    const inventory = recipeProgramInventoryAt(repo, changed, name, opts);
+    assert.deepEqual(inventory.paths, [], name);
+    assert.equal(governance(name).changed, false, name);
+    if (name !== 'display') assert.equal(inventory.digest, null, name);
+  }
+});
+
 test('X1 withholds equality when just evaluates an untracked expression outside the recipe body', { skip }, t => {
   const { repo } = fixtureRepo(t, BASE);
   const recipes = [

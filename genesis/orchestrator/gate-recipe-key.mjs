@@ -453,6 +453,14 @@ const startsScript = argv => interpretsScript(argv[0]) && argv[1]?.dynamic === f
 // Locate the program, not a word in its arguments. Literal shell forwarding has the same
 // command position; a launcher with unsupported options does not have a known directory.
 function programScope(words) {
+  const [launcher, option, classpath, main, script] = words;
+  if (launcher.value === 'java' && option?.value === '-cp' && main?.value === 'groovy.ui.GroovyMain') {
+    // A quoted lib/* is one word for the JVM to expand. Its contents and the script's
+    // internals remain unresolved. Everything after the script is data supplied to it.
+    const literal = !classpath.dynamic && /^[\w./][\w./-]*(?:\/\*)?$/.test(classpath.value) &&
+      script && !script.dynamic && script.value.endsWith('.groovy');
+    return { argv: literal ? [script] : [], dir: '.', groovyScript: literal };
+  }
   let index = 0;
   const at = () => index === 0 ? words[0].value.replace(/^[@-]+/, '') : words[index]?.value;
   if (at() !== 'pnpm' && !words.slice(1).some(w => w.value === 'pnpm')) return { argv: words, dir: '.' };
@@ -531,6 +539,8 @@ function memberPrograms(dump, reached, justDir) {
     }).join(''));
     const text = lines.join('\n');
     if (member.shebang || member.attributes?.length) unresolved.add(name);
+    // In a script body or heredoc a command-shaped line can be data for another program.
+    const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
     const changesDirectory = /\b(?:cd|pushd|popd)\s/.test(text) || Boolean(dump.settings?.working_directory);
     for (const words of simpleCommands(text)) {
       const [head] = words;
@@ -543,16 +553,22 @@ function memberPrograms(dump, reached, justDir) {
             words.slice(1).every(w => !w.dynamic && /^[A-Za-z0-9_-]+$/.test(w.value)))) unresolved.add(name);
       for (const commandWords of programCommands(words, justDir)) {
         const scope = programScope(commandWords);
-        if (!scope) continue;
+        if (!scope || (scope.groovyScript && !plainShell)) continue;
         const [program] = scope.argv;
         for (const [index, { value, dynamic }] of scope.argv.entries()) {
           if (dynamic || !value || value.startsWith('-')) continue;
-          if (!value.includes('/') && !(index === 1 && interpretsScript(program))) continue;
           const anchored = value.startsWith(JUSTFILE_MARKER + '/');
           const lexical = relativeToJustfile(value).replace(/^\.\//, '');
           if (!/^[\w.][\w./-]*$/.test(lexical)) continue;
-          if (!/\.(?:[cm]?[jt]s|mts|cts|sh|bash|py|rb|pl)$/.test(lexical) &&
-              !(value.includes('/') && (anchored || program.value === value))) continue;
+          if (scope.groovyScript) {
+            if (traversesParentAfterDirectory(lexical)) continue;
+          } else {
+            const interpreterOperand = index === 1 && interpretsScript(program);
+            if (!value.includes('/') && !interpreterOperand) continue;
+            if (lexical.endsWith('.groovy') && index > 0 && !interpreterOperand) continue;
+            if (!/\.(?:[cm]?[jt]s|mts|cts|sh|bash|py|rb|pl)$/.test(lexical) &&
+                !(value.includes('/') && (anchored || program.value === value))) continue;
+          }
           const path = posix.join(anchored ? '.' : scope.dir, lexical);
           if (leavesTree(posix.join(justDir, path)) || (scope.dir === '.' && leavesTree(path)) ||
               (scope.dir !== '.' && !anchored && lexical.split('/').includes('..')) ||
