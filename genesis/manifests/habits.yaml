@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-02 (unwired, X1): five gate-evidence checks pass on Ethosengine for sibling reuse inventory, including separate eprfs helper edits changing the closure key and an unchanged pinned gate consuming a changed parent step. The pin fixture also verifies refusal when the module store is missing.
-    evidence-fingerprint: sha256:cb35d65ff2ff3883
-    evidence-bytes: 2866
-    evidence-entries: 4
+      DELTA 2026-12-02 (X1, shem): On the port of Ethosengine’s inventory to dev `79db975fca`, 13 focused checks passed for gate inputs, selected recipe changes, launchers and unresolved lookups. All 42 root gate recipes still depend on a program or lookup whose transitive inputs the inventory cannot establish. X1 remains open for execution-root equality.
+    evidence-fingerprint: sha256:dfbf5ee1e43fa90c
+    evidence-bytes: 3221
+    evidence-entries: 5
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

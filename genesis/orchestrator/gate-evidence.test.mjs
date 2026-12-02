@@ -1685,9 +1685,7 @@ const readInventory = path => readFileSync(join(inventoryRoot, path), 'utf8');
 
 test('X1 covers literal relative module imports of the runner and task', t => {
   const roots = ['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs'];
-  const otherModules = new Set();
-  // Use the existing fence's literal-import walker. Limit this inventory to repository mjs
-  // programs; generated client modules and installed packages are separate inputs.
+  // Each literal repository import must resolve, regardless of its filename extension.
   const snapshot = (_bin, [, refPath]) => {
     const path = refPath.slice(refPath.indexOf(':') + 1);
     if (path === FENCE_SCOPE_TABLE) {
@@ -1695,45 +1693,43 @@ test('X1 covers literal relative module imports of the runner and task', t => {
       table.judge.importRoots = roots;
       return { status: 0, stdout: JSON.stringify(table) };
     }
-    if (!path.endsWith('.mjs')) {
-      otherModules.add(path);
-      return { status: 0, stdout: '' };
-    }
     return { status: 0, stdout: readInventory(path) };
   };
   const { imports } = readDestinationFenceScope({ root: inventoryRoot, ref: 'X1-inputs', spawn: snapshot });
   assert.ok(imports.has('genesis/orchestrator/gate-preflight.mjs'));
   assert.ok(imports.has('genesis/orchestrator/attested-list.mjs'));
-  t.diagnostic('Outside this literal .mjs inventory: computed import specifiers, PATH tools, and ' +
-    [...otherModules].sort().join(', '));
-  assert.deepEqual([...imports].filter(path => !otherModules.has(path) && !isSiblingGovernancePath(path)).sort(), []);
+  t.diagnostic('This walk establishes literal relative imports; computed imports and PATH tools remain unresolved.');
+  assert.deepEqual([...imports].filter(path => !isSiblingGovernancePath(path)).sort(), []);
 });
 
-test('X1 covers program files named in the eprfs recipe and the runner', t => {
+test('X1 inventories gate recipes through the row-141 walk and classifies the watcher launchers', () => {
   const text = readInventory('justfile');
   const result = spawnSync('just', ['--dump', '--dump-format', 'json'], { cwd: inventoryRoot, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   const dump = JSON.parse(result.stdout);
-  const closure = closureOfDump(dump, text, '_gate-eprfs');
-  assert.ok(closure.digest, closure.why);
-  const programs = new Set();
-  for (const name of Object.keys(closure.members)) {
-    for (const line of dump.recipes[name].body) {
-      for (const [i, part] of line.entries()) {
-        if (JSON.stringify(part) !== '[["call","justfile_directory"]]') continue;
-        const path = /^\/([^" ]+\.(?:mjs|py|sh))"/.exec(line[i + 1])?.[1];
-        if (path) programs.add(path);
-      }
-    }
+  for (const [recipe, expected] of Object.entries({
+    '_gate-eprfs': ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'],
+    '_gate-address-profile-lint': ['scripts/ci/address-profile-lint.sh', 'scripts/ci/address-profile-lint.test.sh'],
+    '_gate-pipeline-list-fresh': ['genesis/orchestrator/scripts/generate-pipeline-list.mjs'],
+    '_gate-reach-drift': ['genesis/seeder/scripts/check-reach-drift.mjs'],
+  })) {
+    const closure = closureOfDump(dump, text, recipe);
+    assert.ok(closure.digest, closure.why);
+    for (const path of expected) assert.ok(closure.programs.paths.includes(path), `${recipe}: ${path}`);
   }
-  assert.ok(programs.has('genesis/orchestrator/gate-steps.sh'));
-  assert.ok(programs.has('scripts/ci/publish_eprfs.py'));
-  assert.ok(programs.has('genesis/orchestrator/eprfs-produce.sh'));
-  assert.ok(readInventory('genesis/orchestrator/gate-runner.mjs').includes("'genesis/orchestrator/enrich-sample.mjs'"));
-  programs.add('genesis/orchestrator/enrich-sample.mjs');
-  t.diagnostic('Unresolved here: manifest-selected recipes, EPR_BIN and cargo target binaries. ' +
-    'The .claude and .codex held-tool-ensure.py launchers await an inventory ruling.');
-  assert.deepEqual([...programs].filter(path => !isSiblingGovernancePath(path)).sort(), []);
+  const authority = '.epr-meta/elohim/packages/hooks/held-tool-ensure.json';
+  const pkg = JSON.parse(readInventory(authority));
+  assert.equal(pkg.metadata.master, 'package');
+  const watcher = 'genesis/agentic/bin/held-tool-watch';
+  for (const path of [authority, watcher, 'genesis/orchestrator/enrich-sample.mjs']) {
+    assert.equal(isSiblingGovernancePath(path), true, path);
+  }
+  for (const runtime of ['claude', 'codex']) {
+    const path = pkg.projections[runtime].path;
+    assert.ok(pkg.registrations[runtime].some(entry => entry.command.includes(path)));
+    assert.ok(readInventory(path).includes(watcher));
+    assert.equal(isSiblingGovernancePath(path), true, path);
+  }
 });
 
 test('X1 covers the style policy and the documents it declares', () => {
@@ -1744,7 +1740,7 @@ test('X1 covers the style policy and the documents it declares', () => {
   assert.deepEqual([policy, ...documents].filter(path => !isSiblingGovernancePath(path)).sort(), []);
 });
 
-function justfileGovernanceRepo(t, before, after) {
+function justfileGovernanceRepo(t, before, after, file = 'justfile', unchanged = {}) {
   const root = mkdtempSync(join(tmpdir(), 'gate-governance-justfile-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args) => {
@@ -1754,12 +1750,18 @@ function justfileGovernanceRepo(t, before, after) {
   git('init', '-q');
   git('config', 'user.email', 'gate-test@example.test');
   git('config', 'user.name', 'Gate Test');
-  writeFileSync(join(root, 'justfile'), before);
-  git('add', 'justfile');
+  for (const [path, content] of Object.entries(unchanged)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+    git('add', path);
+  }
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), before);
+  git('add', file);
   git('commit', '-q', '-m', 'base');
   git('branch', 'dev');
-  writeFileSync(join(root, 'justfile'), after);
-  git('add', 'justfile');
+  writeFileSync(join(root, file), after);
+  git('add', file);
   git('commit', '-q', '-m', 'candidate');
   return root;
 }
@@ -1786,6 +1788,40 @@ test('a changed gate recipe is named as sibling governance', t => {
     why: 'governance-class change: justfile recipe _gate-eprfs',
     paths: ['justfile recipe _gate-eprfs'],
   });
+});
+
+test('X1 compares only the selected project recipe and its reachable helpers when the project justfile changes', t => {
+  const file = 'p/justfile';
+  const before = 'gate: helper\n    true\n\nhelper:\n    echo before\n\nother:\n    true\n';
+  const root = justfileGovernanceRepo(t, before, before.replace('echo before', 'echo after'), file);
+  const project = recipe => ({ dir: 'p', run: { kind: 'just', recipe } });
+  for (const recipe of ['gate', 'helper']) {
+    const named = `${file} recipe ${recipe}`;
+    assert.deepEqual(siblingGovernanceChange({ root, project: project(recipe) }), {
+      changed: true, why: `governance-class change: ${named}`, paths: [named],
+    });
+  }
+  assert.deepEqual(siblingGovernanceChange({ root, project: project('other') }), { changed: false, paths: [] });
+});
+
+test('X1 declines an unreadable selected recipe when its own file changes', t => {
+  const root = justfileGovernanceRepo(t, JUST_GATE, 'gate:\n    just "$UNKNOWN_RECIPE"\n', 'p/justfile');
+  const project = { dir: 'p', run: { kind: 'just', recipe: 'gate' } };
+  const result = siblingGovernanceChange({ root, project });
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.paths, []);
+  assert.match(result.why, /^p\/justfile recipe gate closure unavailable at HEAD:/);
+});
+
+test('X1 preserves ordinary sibling selection for an unrelated edit when a recipe cannot be resolved', t => {
+  const root = justfileGovernanceRepo(t, 'before\n', 'after\n', 'README.md', {
+    'p/justfile': 'gate:\n    just "$UNKNOWN_RECIPE"\n',
+    'q/justfile': 'gate:\n    node tools/generated.mjs\n',
+  });
+  for (const dir of ['p', 'q']) {
+    const result = siblingGovernanceChange({ root, project: { dir, run: { kind: 'just', recipe: 'gate' } } });
+    assert.deepEqual(result, { changed: false, paths: [] });
+  }
 });
 
 test('added and removed gate recipes each change sibling governance', async t => {

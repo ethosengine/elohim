@@ -51,11 +51,14 @@ export function parseFenceScopeTable(text) {
 }
 
 function relativeImports(source) {
+  // A standalone JSDoc type annotation has no runtime dependency. Remove only
+  // the complete comment line; an actual import on the same line stays visible.
+  const moduleText = String(source).replace(/^[ \t]*\/\*\* @type \{[^*\n]*\} \*\/[ \t]*$/gm, '');
   const found = new Set();
   const staticImport = /\b(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?['"](\.[^'"]+)['"]/g;
   const dynamicImport = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g;
   for (const pattern of [staticImport, dynamicImport]) {
-    for (const match of String(source).matchAll(pattern)) found.add(match[1]);
+    for (const match of moduleText.matchAll(pattern)) found.add(match[1]);
   }
   return [...found];
 }

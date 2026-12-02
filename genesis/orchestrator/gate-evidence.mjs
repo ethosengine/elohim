@@ -39,7 +39,7 @@ import {
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr } from './device-epr.mjs';
-import { recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
+import { recipeClosureAt, recipeNamesAt, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
 import { gateTriggerSteps } from './pipeline-registry.mjs';
 import { resolveStep } from './manifest-utils.mjs';
 
@@ -638,6 +638,9 @@ export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   'genesis/orchestrator/suite-inventory.mjs',
   'genesis/orchestrator/suite-skips.mjs',
   'genesis/agentic/bin/held-tool-watch',
+  '.epr-meta/elohim/packages/hooks/held-tool-ensure.json',
+  '.claude/hooks/held-tool-ensure.py',
+  '.codex/hooks/held-tool-ensure.py',
   'genesis/agentic/pool-policy.json',
   'elohim/eprfs/eprfs-peer/**',
   'elohim/eprfs/epr-cli/src/peer.rs',
@@ -766,7 +769,7 @@ export function clearSiblingGovernanceCache() {
 }
 
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
-export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync }) {
+export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync, project = null }) {
   // HEAD is named once, as a commit, and that commit is what every read below uses. The symbolic
   // name would let a per-process cache (gate-recipe-key's memoRead keys its reads on the literal
   // revision) answer for a HEAD that has since moved.
@@ -775,14 +778,27 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
   let base = gitRead(root, ['merge-base', head, 'origin/dev'], spawn)?.trim();
   if (!base) base = gitRead(root, ['merge-base', head, 'dev'], spawn)?.trim();
   if (!base) return { changed: true, why: 'integration merge base unavailable' };
-  const key = `${resolve(root)}\0${head}\0${base}`;
+  const key = JSON.stringify([resolve(root), head, base, project?.dir, project?.run?.kind, project?.run?.recipe]);
   if (governanceAnswers.has(key)) return governanceAnswers.get(key);
-  const answer = governanceChangeAt({ root, base, head, env, spawn });
+  const answer = governanceChangeAt({ root, base, head, env, spawn, project });
   if (!answer.changed || answer.paths?.length) governanceAnswers.set(key, answer);
   return answer;
 }
 
-function governanceChangeAt({ root, base, head, env, spawn }) {
+function recipeGovernanceChange(root, base, head, recipe, options) {
+  const named = `${options.file} recipe ${recipe}`;
+  const before = recipeClosureAt(root, base, recipe, options);
+  if (!before.digest) {
+    return { changed: true, why: `${named} closure unavailable at ${base.slice(0, 9)}: ${before.why}`, paths: [] };
+  }
+  const after = recipeClosureAt(root, head, recipe, options);
+  if (!after.digest) {
+    return { changed: true, why: `${named} closure unavailable at HEAD: ${after.why}`, paths: [] };
+  }
+  return before.digest === after.digest ? null : { changed: true, why: `governance-class change: ${named}`, paths: [named] };
+}
+
+function governanceChangeAt({ root, base, head, env, spawn, project }) {
   const diff = gitRead(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, head], spawn);
   const modes = diff === null ? null : rawModes(diff);
   if (!modes) return { changed: true, why: 'governance diff unavailable' };
@@ -795,6 +811,23 @@ function governanceChangeAt({ root, base, head, env, spawn }) {
   if (pinMoved || changedNames.some(isManifestPath)) {
     const manifests = manifestsGovernanceChange(root, base, head, spawn);
     if (manifests.changed) return manifests;
+  }
+  // Preserve the ordinary sibling decision for the existing gate. This check can
+  // establish a change from a partial inventory; it never attests an execution root.
+  if (project?.run?.recipe && changedNames.length && ['root-just', 'just'].includes(project.run.kind)) {
+    const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
+    const options = { env, spawn, file };
+    if (modes[file]) {
+      if (!modes[file].every(mode => mode === '100644' || mode === '100755')) {
+        return { changed: true, why: `project justfile missing or not a regular file: ${file}`, paths: [] };
+      }
+      const change = recipeGovernanceChange(root, base, head, project.run.recipe, options);
+      if (change) return change;
+    }
+    const snapshots = [base, head].map(commit => recipeProgramInventoryAt(root, commit, project.run.recipe, options));
+    const named = new Set(snapshots.flatMap(read => read.paths));
+    const reached = changedNames.filter(path => named.has(path));
+    if (reached.length) return { changed: true, why: `gate recipe program changed: ${reached[0]}`, paths: reached };
   }
   if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
 
@@ -816,17 +849,8 @@ function governanceChangeAt({ root, base, head, env, spawn }) {
     if (!before.has(recipe) || !after.has(recipe)) {
       return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
     }
-    const oldClosure = recipeClosureAt(root, base, recipe, { env, spawn });
-    if (oldClosure.why) {
-      return { changed: true, why: `${named} closure unavailable at ${base.slice(0, 9)}: ${oldClosure.why}`, paths: [] };
-    }
-    const newClosure = recipeClosureAt(root, head, recipe, { env, spawn });
-    if (newClosure.why) {
-      return { changed: true, why: `${named} closure unavailable at HEAD: ${newClosure.why}`, paths: [] };
-    }
-    if (oldClosure.digest !== newClosure.digest) {
-      return { changed: true, why: `governance-class change: ${named}`, paths: [named] };
-    }
+    const change = recipeGovernanceChange(root, base, head, recipe, { env, spawn, file: 'justfile' });
+    if (change) return change;
   }
   return { changed: false, paths: [] };
 }

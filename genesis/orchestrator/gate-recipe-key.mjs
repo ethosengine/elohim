@@ -91,7 +91,7 @@ import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { dirname, join, posix, resolve } from 'path';
 import picomatch from 'picomatch';
 import { resolveBin } from './gate-evidence.mjs';
 import { globCovers, readCovers } from './gate-input-audit.mjs';
@@ -407,6 +407,72 @@ function mentionPattern(names) {
   return sorted.length ? new RegExp(`(?<![A-Za-z0-9_-])(?:${sorted.join('|')})(?![A-Za-z0-9_-])`, 'g') : null;
 }
 
+// Record the files named by the recipe members the row-141 walk reached. Shell
+// syntax and program internals outside the supported vocabulary retain an explicit
+// unknown. A partial set can establish a change, never equality of execution roots.
+function memberPrograms(dump, reached) {
+  const paths = new Set();
+  const unresolved = new Set();
+  const rootMarker = '@JUSTFILE@';
+  const isDirectory = expr => Array.isArray(expr) && expr.length === 2 &&
+    expr[0] === 'call' && expr[1] === 'justfile_directory';
+  // Just evaluates defaults and dependency arguments before running the shell.
+  // A call such as read() can depend on a file even when every body is literal.
+  const externalExpression = value => value != null && typeof value !== 'string' && !isDirectory(value);
+  if (Object.values(dump.assignments || {}).some(assignment => externalExpression(assignment.value))) {
+    unresolved.add('justfile assignment has unresolved inputs');
+  }
+  // A configured interpreter, working directory or dotenv source can resolve
+  // files outside this walk, even for a literal body. Treat new settings the
+  // same way until the inventory can account for them.
+  const customSetting = Object.entries(dump.settings || {}).find(([, value]) =>
+    Array.isArray(value) ? value.length > 0 : Boolean(value));
+  if (customSetting) unresolved.add(`justfile setting ${customSetting[0]}`);
+  for (const name of reached) {
+    const member = dump.recipes[name];
+    if ((member.parameters || []).some(param => externalExpression(param.default) || externalExpression(param.value)) ||
+        (member.dependencies || []).some(dep => externalExpression(dep.star) || (dep.arguments || []).some(externalExpression))) {
+      unresolved.add(name);
+    }
+    const lines = member.body.map(line => line.map(part => {
+      if (typeof part === 'string') return part;
+      const [expr] = part;
+      if (isDirectory(expr) || (expr?.[0] === 'variable' && isDirectory(dump.assignments?.[expr[1]]?.value))) return rootMarker;
+      return SENTINEL;
+    }).join(''));
+    const text = lines.join('\n');
+    if (member.shebang || member.attributes?.length) unresolved.add(name);
+    const changesDirectory = /\b(?:cd|pushd|popd)\s/.test(text) || Boolean(dump.settings?.working_directory);
+    for (const words of simpleCommands(text)) {
+      const [head] = words;
+      const command = head.value.replace(/^[@-]+/, '');
+      // Only simple builtin statements and a literal call to another reached
+      // recipe have no unknown executable, substitution or sourced file.
+      if (!([':', 'echo', 'printf', 'true', 'false'].includes(command) &&
+            words.every(w => !w.dynamic && !/[<>`]/.test(w.value))) &&
+          !(command === 'just' && words.length >= 2 && reached.has(words[1].value) &&
+            words.slice(1).every(w => !w.dynamic && /^[A-Za-z0-9_-]+$/.test(w.value)))) unresolved.add(name);
+      for (const [index, { value, dynamic }] of words.entries()) {
+        if (dynamic || !value || value.startsWith('-')) continue;
+        if (!value.includes('/') && !(index === 1 && /^(node|python3?|sh|bash)$/.test(command))) continue;
+        const anchored = value.startsWith(rootMarker + '/');
+        const lexical = anchored ? value.slice(rootMarker.length + 1) : value.replace(/^\.\//, '');
+        if (!/^[\w.][\w./-]*$/.test(lexical)) continue;
+        if (!/\.(?:[cm]?[jt]s|mts|cts|sh|bash|py|rb|pl)$/.test(lexical) &&
+            !(value.includes('/') && (anchored || head.value === value))) continue;
+        const path = posix.normalize(lexical);
+        if (path.startsWith('../') || path === '..' || (!anchored && changesDirectory)) {
+          unresolved.add(name);
+        } else {
+          paths.add(path);
+        }
+      }
+    }
+    if (/`|\$\(|[<>]|\u0001/.test(text)) unresolved.add(name);
+  }
+  return { paths: [...paths].sort(), unresolved: [...unresolved].sort() };
+}
+
 /**
  * The closure of `recipe` over a parsed dump: `{ digest, members, global }` (each a sha256 per
  * part, for naming what changed) or `{ why }`. `mentions: true` is for analysis only (the shadow
@@ -457,7 +523,7 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
     return [name, sha(json(record))];
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
-  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts };
+  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, programs: memberPrograms(dump, reached) };
 }
 
 const sanitizedEnv = env => Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('JUST_')));
@@ -571,12 +637,12 @@ function memoRead(root, args, run) {
   return value;
 }
 
-const blobAt = (root, commit, run) => memoRead(root, ['rev-parse', '--verify', '--quiet', `${commit}:justfile`], run)?.trim() || null;
+const blobAt = (root, commit, run, file = 'justfile') => memoRead(root, ['rev-parse', '--verify', '--quiet', `${commit}:${file}`], run)?.trim() || null;
 
 /** The closure digest of `recipe` in the root justfile at `commit`, from the commit's bytes. */
-export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn = spawnSync, justBin = null, run = null } = {}) {
+export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn = spawnSync, justBin = null, run = null, file = 'justfile' } = {}) {
   const runner = run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
-  const blob = blobAt(root, commit, runner);
+  const blob = blobAt(root, commit, runner, file);
   if (!blob) return { why: `no justfile at ${String(commit).slice(0, 9)}` };
   const key = `${resolve(root)}\0${blob}\0${recipe}`;
   if (closures.has(key)) return closures.get(key);
@@ -585,6 +651,37 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner });
   if (!budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
   return result;
+}
+
+/** Repository programs named by a manifest-selected recipe at a commit. A partial
+ * inventory can prove a named file changed. Only a complete one has a digest.
+ * Unknown executables (including internals of scripts we can name) stay visible.
+ */
+export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
+  const { file = 'justfile', spawn = spawnSync } = options;
+  const run = options.run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
+  const closure = recipeClosureAt(root, commit, recipe, { ...options, run });
+  if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null };
+  const paths = closure.programs.paths.map(path => posix.join(dirname(file), path));
+  const unresolved = [...closure.programs.unresolved];
+  const inputs = [];
+  let unavailable = null;
+  if (paths.length) {
+    const listing = memoRead(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...paths], run);
+    const objects = new Map();
+    for (const row of (listing || '').split('\0').filter(Boolean)) {
+      const match = /^(100(?:644|755)) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+      if (match) objects.set(match[3], [match[1], match[2]]);
+    }
+    for (const path of paths) {
+      if (objects.has(path)) inputs.push([path, ...objects.get(path)]);
+      else {
+        unavailable = `unreadable or non-regular program ${path}`;
+        unresolved.push(unavailable);
+      }
+    }
+  }
+  return { paths, inputs, unresolved, unavailable, digest: unresolved.length ? null : sha(json({ recipe: closure.digest, inputs })) };
 }
 
 /** Recipe names in the root justfile at `commit`, from the same bounded `just --dump` reader. */
@@ -713,6 +810,16 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     const missing = after.why || before.why;
     if (missing) return `${head}; no recipe closure (${missing}) — the whole-file key stands`;
     if (after.digest !== before.digest) return `${head}, recipe closure changed (${changedMembers(before, after)})`;
+    if ([before, after].some(side => side.programs.paths.length || side.programs.unresolved.length)) {
+      const options = { env, justBin, run };
+      const oldPrograms = recipeProgramInventoryAt(root, since, project.run.recipe, options);
+      const newPrograms = recipeProgramInventoryAt(root, commit, project.run.recipe, options);
+      if (budget.exhausted) return stopped();
+      if (json(oldPrograms.inputs) !== json(newPrograms.inputs)) return `${head}, repository program inputs changed`;
+      if (!oldPrograms.digest || !newPrograms.digest) {
+        return `${head}, recipe text unchanged; program inventory incomplete (${newPrograms.unresolved[0] || oldPrograms.unresolved[0]})`;
+      }
+    }
     if (dirty !== false) return `${head}, recipe closure unchanged; the working tree is dirty or unknown, so no claim about the key is made`;
     const parsed = typeof material === 'string' ? JSON.parse(material) : material;
     const other = recipeOtherHolder(project, parsed, {

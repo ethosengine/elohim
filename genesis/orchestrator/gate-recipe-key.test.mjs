@@ -13,9 +13,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync }
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget } from './gate-grant.mjs';
+import { siblingGovernanceChange } from './gate-evidence.mjs';
 import { dirname, join } from 'node:path';
 import {
-  clearRecipeKeyCache, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow,
+  clearRecipeKeyCache, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -43,7 +44,7 @@ dep:
     echo dep
 
 _helper mode:
-    echo helper {{ mode }}
+    echo helper
 
 _unrelated:
     echo unrelated
@@ -200,7 +201,7 @@ _unrelated:
 _gate-b:
     echo b
 _helper mode:
-    echo helper {{ mode }}
+    echo helper
 
 root := justfile_directory()
 dep:
@@ -293,6 +294,76 @@ function fixtureRepo(t, next, { extra = {}, branch = 'dev' } = {}) {
   const head = next === BASE ? base : commitFiles(repo, { justfile: next }, 'edit');
   return { repo, base, head };
 }
+
+test('X1 an unchanged recipe pulls a changed helper into sibling governance, while a different project stays eligible', { skip }, t => {
+  const justfile = 'a: helper\n    true\n\nhelper:\n    node tools/check.mjs\n\nb:\n    true\n';
+  const { repo, head } = fixtureRepo(t, justfile, { extra: { 'tools/check.mjs': 'process.exit(0)\n' } });
+  git(repo, ['branch', '-f', 'dev', head]);
+  const edited = commitFiles(repo, { 'tools/check.mjs': 'process.exit(1)\n' }, 'change helper');
+  const project = recipe => ({ dir: '.', run: { kind: 'root-just', recipe } });
+  const before = recipeProgramInventoryAt(repo, head, 'a', { env });
+  const after = recipeProgramInventoryAt(repo, edited, 'a', { env });
+  assert.deepEqual(after.paths, ['tools/check.mjs']);
+  assert.notDeepEqual(before.inputs, after.inputs);
+  assert.equal(after.digest, null, 'an interpreter can start other programs');
+  assert.deepEqual(siblingGovernanceChange({ root: repo, project: project('a') }).paths, ['tools/check.mjs']);
+  assert.equal(siblingGovernanceChange({ root: repo, project: project('b') }).changed, false);
+  chmodSync(join(repo, 'tools/check.mjs'), 0o755);
+  git(repo, ['add', 'tools/check.mjs']);
+  git(repo, ['commit', '-qm', 'change program mode']);
+  const modeChanged = git(repo, ['rev-parse', 'HEAD']);
+  const executable = recipeProgramInventoryAt(repo, modeChanged, 'a', { env });
+  assert.equal(executable.inputs[0][2], after.inputs[0][2], 'same program blob');
+  assert.notEqual(executable.inputs[0][1], after.inputs[0][1], 'different executable mode');
+  const unrelated = commitFiles(repo, { 'p/x.txt': 'an unrelated change' }, 'docs');
+  assert.deepEqual(recipeProgramInventoryAt(repo, unrelated, 'b', { env }), recipeProgramInventoryAt(repo, head, 'b', { env }));
+  assert.match(recipeProgramInventoryAt(repo, unrelated, 'b', { env }).digest, /^[0-9a-f]{64}$/);
+});
+
+test('X1 an absent helper or dynamic command cannot supply machinery equality and a project justfile scopes paths to its own directory', { skip }, t => {
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    'p/justfile': 'a:\n    node tools/gone.mjs\n\nb:\n    "$CHECKER"\n',
+  } });
+  const options = { env, file: 'p/justfile' };
+  const missing = recipeProgramInventoryAt(repo, base, 'a', options);
+  assert.deepEqual(missing.paths, ['p/tools/gone.mjs']);
+  assert.match(missing.unresolved.join(' '), /unreadable or non-regular program p\/tools\/gone.mjs/);
+  assert.equal(missing.digest, null);
+  const dynamic = recipeProgramInventoryAt(repo, base, 'b', options);
+  assert.equal(dynamic.digest, null);
+  assert.ok(dynamic.unresolved.length);
+});
+
+test('X1 withholds equality when just evaluates an untracked expression outside the recipe body', { skip }, t => {
+  const { repo } = fixtureRepo(t, BASE);
+  const recipes = [
+    "data := read('data.txt')\ncheck:\n    true\n",
+    "check arg=(read('data.txt')):\n    true\n",
+    'check arg=`cat data.txt`:\n    true\n',
+    "check: (child read('data.txt'))\n    true\nchild arg:\n    true\n",
+    'set shell := ["./tools/sh"]\ncheck:\n    true\n',
+    'check:\n    #!./tools/sh\n    true\n',
+    "set working-directory := 'other'\ncheck:\n    just child\nchild:\n    true\n",
+  ];
+  for (const justfile of recipes) {
+    const commit = commitFiles(repo, { justfile, 'data.txt': 'input' }, 'recipe expression');
+    const inventory = recipeProgramInventoryAt(repo, commit, 'check', { env });
+    assert.equal(inventory.digest, null, justfile);
+    assert.ok(inventory.unresolved.length, justfile);
+  }
+});
+
+test('X1 shadow withholds a narrower key when an empty path set came from a dynamic program or redirection', { skip }, t => {
+  for (const command of ['node "$PROGRAM"', 'echo result > "$FILE"']) {
+    const { repo } = fixtureRepo(t, BASE);
+    const active = BASE.replace('echo helper', command);
+    const base = commitFiles(repo, { justfile: active }, 'dynamic helper');
+    const head = commitFiles(repo, { justfile: active.replace('echo unrelated', 'echo revised') }, 'other recipe');
+    const result = recipeKeyShadow(fixtureProject, { root: repo, base, commit: head, env, material: pathsMaterial });
+    assert.match(result, /program inventory incomplete/);
+    assert.doesNotMatch(result, /would not have moved/);
+  }
+});
 
 /** A spawn that runs real git (and just), counting every call. */
 function counting() {
