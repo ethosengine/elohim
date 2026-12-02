@@ -1640,22 +1640,31 @@ async fn a_running_daemon_folds_a_neighbours_head_after_that_neighbour_restarts(
     restarted_b.shutdown().await;
 }
 
-/// A device whose tier accepts a connection and never answers: an admitted peer that stalls.
-#[derive(Debug, Clone, Default)]
+/// Withhold the tier answers. Hand the test the live reply stream for A's exact fold request.
+#[derive(Debug, Clone)]
 struct StallingTier {
-    accepted: Arc<std::sync::atomic::AtomicUsize>,
+    reader: iroh::NodeId,
+    request: eprfs_peer::TierRequest,
+    pending: tokio::sync::mpsc::Sender<iroh::endpoint::SendStream>,
 }
 
-impl iroh::protocol::ProtocolHandler for StallingTier {
-    async fn accept(
-        &self,
-        connection: iroh::endpoint::Connection,
-    ) -> Result<(), iroh::protocol::AcceptError> {
-        self.accepted
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        // Hold the connection open and answer nothing.
-        let _held = connection;
-        std::future::pending::<()>().await;
+impl ProtocolHandler for StallingTier {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let Ok((send, mut recv)) = connection.accept_bi().await else {
+            return Ok(());
+        };
+        if connection.remote_node_id()? == self.reader {
+            let cap = eprfs_peer::MAX_REQUEST_FRAME_BYTES as usize + 4;
+            if let Ok(frame) = recv.read_to_end(cap).await {
+                let request: Option<eprfs_peer::TierRequest> = frame
+                    .get(4..)
+                    .and_then(|body| serde_ipld_dagcbor::from_slice(body).ok());
+                if request.as_ref() == Some(&self.request) {
+                    let _ = self.pending.try_send(send);
+                }
+            }
+        }
+        connection.closed().await;
         Ok(())
     }
 }
@@ -1688,7 +1697,16 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     };
 
     // C: an admitted device that gossips heads but whose tier never answers.
-    let stall = StallingTier::default();
+    let root_c = eprfs_core::BlobCid::compute(b"c's root");
+    let (pending, mut listing) = tokio::sync::mpsc::channel(1);
+    let stall = StallingTier {
+        reader: id_a,
+        request: eprfs_peer::TierRequest::List {
+            root: root_c.clone(),
+            path: eprfs_core::TreePath::root(),
+        },
+        pending,
+    };
     let endpoint_c = eprfs_peer::bind(
         &key_c,
         None,
@@ -1699,7 +1717,7 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     let addr_c = support::loopback(&endpoint_c);
     let gossip_c = iroh_gossip::net::Gossip::builder().spawn(endpoint_c.clone());
     let router_c = iroh::protocol::Router::builder(endpoint_c.clone())
-        .accept(eprfs_peer::TIER_ALPN, stall.clone())
+        .accept(eprfs_peer::TIER_ALPN, stall)
         .accept(iroh_gossip::ALPN, gossip_c.clone())
         .spawn();
 
@@ -1741,7 +1759,7 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
         for seq in 1..200u64 {
             let head = eprfs_peer::ChannelHead::sign(
                 c.did.clone(),
-                eprfs_core::BlobCid::compute(b"c's root"),
+                root_c.clone(),
                 seq,
                 seq,
                 Default::default(),
@@ -1754,54 +1772,54 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     });
-    let accepted = stall.accepted.clone();
-    eventually("A dials C's stalled tier", || {
-        accepted.load(std::sync::atomic::Ordering::SeqCst) > 0
-    })
-    .await;
+    let stalled = tokio::time::timeout(WITHIN, listing.recv())
+        .await
+        .expect("A asks for C's root")
+        .expect("C holds A's unanswered list request");
+    c_heads.abort();
 
-    // With C's fold stalled, B's claim still crosses to A promptly and A still announces.
-    let started = std::time::Instant::now();
-    side_b
+    let claim = side_b
         .checkout
         .append(berth_event("claim", "dev-integration", "sb", "1.0"));
-    let fast = Duration::from_secs(8);
-    // The device table is projected from the folded events, so wait for both: under a loaded
-    // full-workspace run the event can land a beat before its table row.
-    tokio::time::timeout(fast, async {
-        while !side_a
-            .checkout
-            .events()
+    let claim_cid = claim.to_string();
+    // B's own log identifies the first signed head carrying its claim. A's folded event can
+    // precede its persisted head; B must see A acknowledge at least that specific sequence.
+    let acknowledged = eventually("A folds B's claim and B sees A's acknowledgement", || {
+        let at_b = side_b.table();
+        let Some(sent) = at_b
+            .own_log
             .iter()
-            .any(|(_, e)| via_device(e) == Some(b.did.as_str()))
-            || !side_a.table().devices.contains_key(&b.did)
-        {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("A folds B's claim while C's fold is stalled");
-    let b_seq = side_a.table().devices[&b.did].seq;
-    tokio::time::timeout(fast, async {
-        while side_b
+            .find(|head| head.last.as_deref() == Some(claim_cid.as_str()))
+        else {
+            return false;
+        };
+        side_a
             .table()
             .devices
-            .get(&a.did)
-            .and_then(|head| head.folded.get(&b.did).copied())
-            .is_none_or(|acked| acked < b_seq)
-        {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("A acknowledges B while C's fold is stalled");
-    assert!(started.elapsed() < fast);
+            .get(&b.did)
+            .is_some_and(|head| head.root == sent.root && head.seq >= sent.seq)
+            && at_b
+                .devices
+                .get(&a.did)
+                .and_then(|head| head.folded.get(&b.did))
+                .is_some_and(|acked| *acked >= sent.seq)
+            && eprfs_peer::folded_from(&side_a.checkout.store(), &b.did)
+                .expect("A's folded event CIDs")
+                .contains(&claim)
+    });
+    // A closes the client connection when its fold finishes, even at its deadline. The same
+    // unanswered stream must outlive the acknowledgement; a later attempt cannot stand in.
+    tokio::select! {
+        biased;
+        _ = stalled.stopped() => panic!("A stopped waiting for C before acknowledging B's claim"),
+        () = acknowledged => {}
+    }
     assert!(
         !side_a.table().devices.contains_key(&c_did),
         "C's stalled fold was never recorded as folded"
     );
 
-    c_heads.abort();
+    drop(stalled);
     router_c.shutdown().await.expect("shutdown C");
     daemon_a.shutdown().await;
     daemon_b.shutdown().await;
