@@ -41,3 +41,5 @@ the dated claims, fulfilments and notes. A later edit gives the plan a new conte
 X3’s carried-run write checks landed in `9ff4c28af`. C2’s two native headline tests passed in the eprfs gate on integration candidate `83695ffc34`.
 
 X2b is open. Its EPR commitment is `bafyreifrpnz4vtwfxncalprbzj35e6yvh4azgwmua2jpm2lrbyztmxy33y`. In a two-device trial, the lander found the signed grant and checked the carrier’s execution root against local dev history. It refused reuse because the shared runner can load programs that X1 does not yet identify.
+
+To retry X2b, finish X1’s coverage of the shared runner’s imports, spawned programs and lookup paths. Replay a signed carrier verdict against a historical execution root in the lander’s own dev history. The lander must admit a matching candidate and refuse changed or unreadable machinery. That replay can use a controlled carrier record. Producing one during a real carried run also needs X2’s before-and-after checks. The parent Verify then needs C1 and C3 to start the carrier from a posted miss and the landing to reuse its verdict without a session cue.
