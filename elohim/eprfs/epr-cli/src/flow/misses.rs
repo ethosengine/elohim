@@ -74,7 +74,7 @@ pub(crate) fn git_landing_status(root: &Path, commit: &str, remote_ref: &str) ->
         "git",
         &["merge-base", "--is-ancestor", commit, remote_ref],
         root,
-        &[],
+        &[("GIT_NO_LAZY_FETCH", "1")],
     )
     .output();
     match output.ok().and_then(|output| output.status.code()) {
@@ -89,7 +89,7 @@ pub(crate) fn git_ref_is_absent(root: &Path, reference: &str) -> bool {
         "git",
         &["show-ref", "--verify", "--quiet", reference],
         root,
-        &[],
+        &[("GIT_NO_LAZY_FETCH", "1")],
     )
     .status()
     .ok()
@@ -135,6 +135,23 @@ pub fn open_misses(
     records: &[(Cid, FlowRecord)],
     admits: &dyn Fn(&str) -> bool,
     me: Option<&str>,
+) -> Vec<OpenMiss> {
+    open_misses_with(records, admits, me, Reposts::UpdateEstimates)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reposts {
+    UpdateEstimates,
+    LatestPosting,
+}
+
+/// A pre-claim proposal names one immutable posting. If a later event reposts the same project
+/// and closure on the same intent, that inspection must take all fields from the latest event.
+pub(super) fn open_misses_with(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    reposts: Reposts,
 ) -> Vec<OpenMiss> {
     let mut misses = BTreeMap::<MissKey, OpenMiss>::new();
     let mut seen_events = BTreeSet::new();
@@ -186,7 +203,7 @@ pub fn open_misses(
                                 }
                             }
                         }
-                        collect_misses(&mut misses, cid, event, announcer, &intent);
+                        collect_misses(&mut misses, cid, event, announcer, &intent, reposts);
                     }
                     Some("landed") => {
                         let env = event_env(event);
@@ -330,6 +347,7 @@ fn collect_misses(
     event: &FlowEvent,
     announcer: Option<String>,
     intent: &str,
+    reposts: Reposts,
 ) {
     let env = event_env(event);
     let (Some(change), Some(commit), Some(git_ref), Some(raw_misses)) = (
@@ -351,7 +369,10 @@ fn collect_misses(
             closure.clone(),
         );
         let p90_s = p90.get(&project).and_then(|value| value.parse().ok());
-        if let Some(existing) = misses.get_mut(&key) {
+        if let Some(existing) = misses
+            .get_mut(&key)
+            .filter(|_| reposts == Reposts::UpdateEstimates)
+        {
             if p90_s.is_some() {
                 existing.p90_s = p90_s;
             }

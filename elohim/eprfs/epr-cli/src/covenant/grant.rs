@@ -287,6 +287,15 @@ pub(crate) fn grant_clause_status_as_of(
     cid: &str,
     as_of: DateTime<Utc>,
 ) -> GrantClauseStatus {
+    grant_clause_status_with(root, cid, as_of, super::steward_standing)
+}
+
+pub(crate) fn grant_clause_status_with(
+    root: &Path,
+    cid: &str,
+    as_of: DateTime<Utc>,
+    standing: fn(&Path, &str) -> CovResult<Option<String>>,
+) -> GrantClauseStatus {
     if let Err(error) = parse_clause_cid(cid) {
         return GrantClauseStatus::Unverifiable(error);
     }
@@ -296,7 +305,7 @@ pub(crate) fn grant_clause_status_as_of(
     };
     match brit.show(cid) {
         Ok(clause) if clause.kind == GRANTS => match GrantClause::try_from(clause) {
-            Ok(clause) => match validate_grant_clause(root, &brit, &clause, as_of) {
+            Ok(clause) => match validate_grant_clause_with(root, &brit, &clause, as_of, standing) {
                 Ok(validation) if validation.admitted() => {
                     GrantClauseStatus::Verified { clause, validation }
                 }
@@ -331,6 +340,16 @@ fn validate_grant_clause(
     clause: &GrantClause,
     now: DateTime<Utc>,
 ) -> CovResult<GrantValidation> {
+    validate_grant_clause_with(root, brit, clause, now, super::steward_standing)
+}
+
+fn validate_grant_clause_with(
+    root: &Path,
+    brit: &Brit,
+    clause: &GrantClause,
+    now: DateTime<Utc>,
+    read_standing: fn(&Path, &str) -> CovResult<Option<String>>,
+) -> CovResult<GrantValidation> {
     let repository_signer = brit.repository_signer()?;
     let signer = GrantRule::from_result(match (repository_signer, clause.agent_id.as_deref()) {
         (_, None) => Err("clause signer: the clause carries no agentId".into()),
@@ -357,7 +376,7 @@ fn validate_grant_clause(
             Ok("no ref glob matches dev or main".into())
         },
     );
-    let standing = match super::steward_standing(root, &clause.session) {
+    let standing = match read_standing(root, &clause.session) {
         Ok(standing) => GrantRule::from_result(match standing {
             Some(standing) if standing == clause.party => {
                 Ok(format!("standing={standing} party={}", clause.party))

@@ -2425,3 +2425,279 @@ fn a_stopped_record_that_read_the_clean_runs_attestation_does_not_steal_its_verd
     scene(&a, &b, around_now(), now, &[stopped]);
     assert_reason(&b.admit(&a.did()), false, "carrier-stopped");
 }
+
+/// This device holds the signed grant locally. The sibling's posting appears with the via
+/// stamped by the receiver, as the normal peer-intents reader presents it to an answering agent.
+#[test]
+fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposals() {
+    const CLOSURE: &str = "abc123";
+    let f = Local::new();
+    let runner = DeviceKey::load(&f.key_file).unwrap();
+    let sibling = Device::new(&f.tools, "sibling");
+    witness(
+        f.root(),
+        MATTHEW,
+        "agent:orchestrator@claude-opus-5-5",
+        "s1",
+        "operator of this stewarded device; present in this session",
+        false,
+        &runner,
+    )
+    .unwrap();
+    let enrollment = device_enroll(f.root(), HANDLE, &sibling.key).unwrap();
+    let authorization = device_authorize(
+        f.root(),
+        &serde_json::to_string(&enrollment).unwrap(),
+        &runner,
+    )
+    .unwrap();
+    device_bind(
+        f.root(),
+        &serde_json::to_string(&authorization).unwrap(),
+        &sibling.key,
+    )
+    .unwrap();
+    let own_id = f.command(&["peer", "id"]).output().unwrap();
+    assert!(
+        own_id.status.success(),
+        "{}",
+        String::from_utf8_lossy(&own_id.stderr)
+    );
+    device_endpoint(
+        f.root(),
+        None,
+        String::from_utf8_lossy(&own_id.stdout).trim(),
+        &runner,
+    )
+    .unwrap();
+    device_endpoint(f.root(), None, &sibling.node_id(), &sibling.key).unwrap();
+    let root = f.root().to_str().unwrap();
+    f.ok(&["actor", "current", "--device", "--root", root, "--json"]);
+    let (clause, grant) = f.grant_with_clause(Utc::now() + TimeDelta::hours(1));
+    let lock = f.tools.path().join("config/elohim/device/sessions/.lock");
+    std::fs::remove_file(&lock).unwrap();
+
+    let post = |branch: &str, signer: Option<&str>, wait_until: i64, extra: Option<&str>| {
+        let mut row = miss(branch);
+        let list = row
+            .classified_as
+            .iter_mut()
+            .find(|slot| slot.starts_with("env:miss="))
+            .unwrap();
+        *list = format!("env:miss=other=def456,{PROJECT}={CLOSURE}");
+        row.classified_as
+            .push(format!("env:wait_until={wait_until}"));
+        if let Some(did) = signer {
+            row.classified_as.push(format!("via:{did}"));
+        }
+        if let Some(slot) = extra {
+            row.classified_as.push(slot.into());
+        }
+        append_one(f.root(), row).to_string()
+    };
+    let show = |id: &str,
+                project: &str,
+                closure: &str,
+                commit: &str,
+                grant_id: &str,
+                expected_status: i32| {
+        let dirs = [f.root(), f.tools.path()];
+        let before = snapshot(&dirs);
+        let out = f
+            .command(&[
+                "flow",
+                "carry",
+                "show",
+                "--miss",
+                id,
+                "--project",
+                project,
+                "--closure",
+                closure,
+                "--commit",
+                commit,
+                "--grant",
+                grant_id,
+                "--root",
+                root,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(snapshot(&dirs), before, "inspection changed fixture files");
+        assert_eq!(
+            out.status.code(),
+            Some(expected_status),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let deadline = Utc::now().timestamp() + 3600;
+    let did = sibling.did();
+    let id = post(MISS_REF, Some(&did), deadline, None);
+    assert!(show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("no recorded served flow store"));
+    let table = eprfs_peer::HeadTable {
+        store: Some(eprfs_peer::StorePlace {
+            root: f.root().canonicalize().unwrap(),
+            log: f.root().join(".eprfs/status/flows.jsonl"),
+        }),
+        ..eprfs_peer::HeadTable::default()
+    };
+    table.save(&f.tools.path().join("config/epr/peer")).unwrap();
+    for (project, key, extra) in [
+        (PROJECT, "closure-a", vec![]),
+        ("bad/name", CLOSURE, vec![]),
+        (PROJECT, CLOSURE, vec!["--project", PROJECT]),
+    ] {
+        let mut args = vec![
+            "flow",
+            "carry",
+            "show",
+            "--miss",
+            &id,
+            "--grant",
+            &grant,
+            "--commit",
+            COMMIT,
+            "--project",
+            project,
+            "--closure",
+            key,
+            "--root",
+            root,
+            "--json",
+        ];
+        args.extend(extra);
+        let out = f.command(&args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "invalid or ambiguous selectors must refuse"
+        );
+    }
+    let view = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 0);
+    assert_eq!(view["status"], "proposed");
+    assert_eq!(view["proposal"]["event"], id);
+    assert_eq!(view["proposal"]["project"], PROJECT);
+    assert_eq!(view["proposal"]["announcer"], did);
+    assert_eq!(view["proposal"]["waitUntil"], deadline);
+    assert_eq!(view["grant"]["commitment"], grant);
+    assert_eq!(view["grant"]["clause"], clause);
+    assert_eq!(view["grant"]["verifiedBound"]["projects"], json!([PROJECT]));
+    assert_eq!(view["grant"]["verifiedBound"]["refs"], json!(["self/*"]));
+    assert_eq!(view["localIntegrationLanding"], "unknown");
+    assert_eq!(view["refReachability"], "unchecked-before-fetch");
+    assert!(!lock.exists());
+
+    for (project, closure, commit, grant_id, reason) in [
+        (
+            "other",
+            "def456",
+            COMMIT,
+            grant.as_str(),
+            "does not cover this project",
+        ),
+        (PROJECT, "def456", COMMIT, &grant, "no open folded miss"),
+        (
+            PROJECT,
+            CLOSURE,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            &grant,
+            "no open folded miss",
+        ),
+        (
+            PROJECT,
+            CLOSURE,
+            COMMIT,
+            clause.as_str(),
+            "no current verified bound",
+        ),
+    ] {
+        let refusal = show(&id, project, closure, commit, grant_id, 1);
+        assert!(
+            refusal["reason"].as_str().unwrap().contains(reason),
+            "{refusal}"
+        );
+    }
+    // The same lander can repost a project/closure on its original intent, with a new ref,
+    // commit and deadline. The display coalesces that row. The exact inspector never mixes it.
+    let new_commit = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut repost = miss(MISS_REF);
+    for slot in &mut repost.classified_as {
+        if slot.starts_with("env:commit=") {
+            *slot = format!("env:commit={new_commit}");
+        } else if slot.starts_with("env:ref=") {
+            *slot = "env:ref=refs/heads/self/repost".into();
+        } else if slot.starts_with("env:miss=") {
+            *slot = format!("env:miss=other=def456,{PROJECT}={CLOSURE}");
+        }
+    }
+    repost.classified_as.push(format!("via:{did}"));
+    repost
+        .classified_as
+        .push(format!("env:wait_until={}", deadline + 1));
+    let current = append_one(f.root(), repost).to_string();
+    let stale = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1);
+    assert!(stale["reason"].as_str().unwrap().contains(&current));
+    let latest = show(&current, PROJECT, CLOSURE, new_commit, &grant, 0);
+    assert_eq!(latest["proposal"]["event"], current);
+    assert_eq!(latest["proposal"]["gitRef"], "refs/heads/self/repost");
+    assert_eq!(latest["proposal"]["waitUntil"], deadline + 1);
+
+    for (branch, signer, wait, extra, reason) in [
+        (
+            "refs/heads/main",
+            Some(did.as_str()),
+            deadline,
+            None,
+            "outside the verified grant",
+        ),
+        ("refs/heads/self/past", Some(&did), 1, None, "has passed"),
+        (
+            "refs/heads/self/ambiguous",
+            Some(&did),
+            deadline,
+            Some("env:ref=refs/heads/self/splice"),
+            "ambiguous",
+        ),
+        (
+            "refs/heads/self/local",
+            None,
+            deadline,
+            None,
+            "did not cross",
+        ),
+        (
+            "refs/heads/self/stranger",
+            Some("did:key:unknown"),
+            deadline,
+            None,
+            "no open folded miss",
+        ),
+    ] {
+        let id = post(branch, signer, wait, extra);
+        let refusal = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1);
+        assert!(
+            refusal["reason"].as_str().unwrap().contains(reason),
+            "{refusal}"
+        );
+    }
+    let id = post("refs/heads/self/before-verdict", Some(&did), deadline, None);
+    let mut done = verdict(None, None, None);
+    let closure = done
+        .classified_as
+        .iter_mut()
+        .find(|slot| slot.starts_with("env:closure="))
+        .unwrap();
+    *closure = format!("env:closure={CLOSURE}");
+    append(f.root(), [done]);
+    assert!(show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("no open folded miss"));
+}

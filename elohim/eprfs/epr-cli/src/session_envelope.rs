@@ -430,6 +430,18 @@ pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>
         .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
 }
 
+/// Read the single durable session binding as published, without acquiring a lifecycle guard.
+pub(crate) fn inspect_envelope_runtime(id: &str, device: &str) -> Result<Option<String>> {
+    let Some(id) = covenant_envelope_id(id) else {
+        return Ok(None);
+    };
+    let key = home()?;
+    let parent = key.parent().ok_or("device key has no parent")?;
+    Ok(Store::read_snapshot(&parent.join("sessions"), id)
+        .map_err(err)?
+        .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
+}
+
 /// Require an explicit live envelope on this device without creating or taking over any state.
 /// Returns the device DID so a machine-authored effect can name its runner without claiming the
 /// session's actor identity.

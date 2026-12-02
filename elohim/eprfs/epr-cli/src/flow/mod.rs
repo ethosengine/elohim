@@ -686,6 +686,9 @@ const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment>
 /// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
 /// lander may reuse one recorded gate verdict; it writes nothing.
 fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
+    if args.first().map(String::as_str) == Some("show") {
+        return carry::proposal::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("admit-verdict") {
         return run_carry_admit(&args[1..]);
     }
@@ -694,7 +697,7 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     }
     if args.first().map(String::as_str) != Some("verify-grant") {
         return Err(FlowError::InvalidArguments(format!(
-            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}"
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}", carry::proposal::USAGE
         )));
     }
     let (opts, rest) = parse_global(&args[1..])?;
@@ -2852,6 +2855,7 @@ fn usage() -> String {
      | ledger <path|cid> [--json] [--root DIR] \
      (the FORWARD read — claims, fulfilments and notes oldest first, rendered as markdown a \
      status section is pasted from rather than retyped)\n  \
+     | carry show --miss <folded-event-cid> --project P --closure K --commit C --grant <commitment-cid> [--json] [--root DIR] (inspect one pre-claim proposal on the carrying device)\n  \
      | carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n  \
      | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
      (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \

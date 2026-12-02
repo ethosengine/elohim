@@ -1185,6 +1185,15 @@ fn joined_closures(closures: &BTreeMap<String, String>) -> String {
         .join(",")
 }
 
+/// Read the joined on-wire form with the same duplicate and value checks as a miss posting.
+pub(super) fn posted_closures(raw: &str) -> FlowResult<BTreeMap<String, String>> {
+    parse_pairs(
+        &raw.split(',').map(str::to_owned).collect::<Vec<_>>(),
+        "--miss",
+        PairRule::HexValue,
+    )
+}
+
 pub(crate) fn parse_joined_closures(raw: &str) -> BTreeMap<String, String> {
     raw.split(',')
         .filter_map(|pair| pair.split_once('='))
@@ -1294,7 +1303,7 @@ fn validate_change(raw: &str) -> FlowResult<()> {
     }
 }
 
-fn validate_oid(raw: &str, flag: &str) -> FlowResult<()> {
+pub(super) fn validate_oid(raw: &str, flag: &str) -> FlowResult<()> {
     if matches!(raw.len(), 40 | 64) && is_hex(raw) {
         Ok(())
     } else {

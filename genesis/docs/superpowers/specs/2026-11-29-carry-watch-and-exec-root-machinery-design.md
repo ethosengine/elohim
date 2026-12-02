@@ -213,8 +213,7 @@ held-tool-watch's carry pass in a new sessionless mode, `held-tool-watch carry-w
   through trusted orchestrator code, declines machinery changes, yields, maps stops and writes a
   carrier record. Reachability from a grant-covered ref is new.
 - epr owns the existing grant verification, claim, record and admission verbs. The claim writer
-  still needs grant, runner, execution-root and declined-claim attribution. `carry show` remains
-  unbuilt.
+  still needs grant, runner, execution-root and declined-claim attribution. Slice 4’s inspection of an existing claim remains open.
 
 What carry-watch adds to the pass:
 
@@ -254,9 +253,13 @@ What carry-watch adds to the pass:
    The watcher declines as `unanswered` when no eligible reply arrives within the window.
    The carrier page already settles which reply wins when several sessions are open. `berth acked` is the
    cheap pre-check per addressee. Before replying, the answering agent needs to see the proposed carry
-   and grant. The carrier page assumes `carry show`, which is in slice 4 and reads existing claims,
-   while this acknowledgement precedes the claim. The local inspection path must be settled before
-   C1 can accept replies. This routing proposal would let the separate device address wait for slice 5.
+   and grant. On the carrying device, run
+   `epr flow carry show --miss <folded-event-cid> --project P --closure K --commit C --grant <commitment-cid> --json`.
+   Use the event CID shown by that device’s `epr peer intents --misses --json`; folding adds the
+   announcer and changes the issuer’s original event CID. When a listing still displays a superseded
+   posting, inspection names the current posting and refuses the original tuple. The inspection matches one open project
+   row, reads the current signed grant and shows its full bound. Its ref match checks the posted
+   branch name. Commit ancestry on a grant-covered ref remains unchecked until after fetch. This routing proposal would let the separate device address wait for slice 5.
    Recheck validity after the acknowledgement and before claiming the carry. Recheck again at the
    gate launch boundary, after preparation and before any candidate recipe runs. Expiry declines as
    `expired`; a revoked grant declines as `grant`. Release any claim and seat already taken for a

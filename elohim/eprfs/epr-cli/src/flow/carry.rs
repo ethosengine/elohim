@@ -38,6 +38,7 @@
 
 pub(crate) mod admit;
 pub(crate) mod grant;
+pub(super) mod proposal;
 
 use std::collections::BTreeMap;
 use std::path::Path;

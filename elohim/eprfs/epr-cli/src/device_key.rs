@@ -303,6 +303,23 @@ impl DeviceKey {
         Ok(Self::new(keypair, path, KeyOrigin::Loaded))
     }
 
+    /// Observe an existing device without repairing its key permissions during an inspection.
+    pub(crate) fn inspect(path: &Path) -> io::Result<Self> {
+        check_key_dir(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "device key needs private permissions before inspection",
+                ));
+            }
+        }
+        let keypair = parse_seed(path, &fs::read(path)?)?;
+        Ok(Self::new(keypair, path, KeyOrigin::Loaded))
+    }
+
     /// Load the seed at `path`, or generate one and publish it there if the file does not exist.
     ///
     /// A present file of the wrong length (including empty) is a hard `InvalidData` error and is

@@ -1015,13 +1015,60 @@ pub(crate) fn device_state_snapshot(root: &Path, key_file: &Path) -> Result<Devi
     }
     let key = DeviceKey::load(key_file)
         .map_err(|error| format!("the device key could not be read: {error}"))?;
+    let records = actor_records_snapshot(root)?;
+    Ok(device_standing_from_snapshot(
+        root,
+        key_file,
+        &key.did_key(),
+        &handles,
+        &records,
+    ))
+}
+
+fn actor_records_snapshot(root: &Path) -> Result<Vec<(Cid, ActorRecord)>, String> {
     let log = root.join(ACTOR_LOG_REL);
-    let records = match std::fs::read_to_string(&log) {
+    Ok(match std::fs::read_to_string(&log) {
         Ok(text) => elohim_epr_rea::decode_actor_records(&text)
             .map_err(|error| format!("{ACTOR_LOG_REL} could not be decoded: {error}"))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(format!("{ACTOR_LOG_REL} could not be read: {error}")),
-    };
+    })
+}
+
+/// The same session human then device-standing rule as a grant audit, using existing records only.
+pub(crate) fn inspect_steward(root: &Path, session: &str) -> Result<Option<String>, String> {
+    let records = actor_records_snapshot(root)?;
+    if let Some(ActorRecord::Claim(claim)) = records
+        .iter()
+        .rev()
+        .map(|(_, record)| record)
+        .find(|record| matches!(record, ActorRecord::Claim(claim) if claim.session == session))
+    {
+        if claim.claimed.0.starts_with("human:") {
+            return Ok(Some(claim.claimed.0.clone()));
+        }
+    }
+    let key_file = device_key::resolve_path().map_err(|error| error.to_string())?;
+    let device = DeviceKey::inspect(&key_file).map_err(|error| error.to_string())?;
+    Ok(device_standing_from_snapshot(
+        root,
+        &key_file,
+        &device.did_key(),
+        &roster_handles(root),
+        &records,
+    )
+    .split()
+    .0
+    .map(|standing| standing.subject))
+}
+
+fn device_standing_from_snapshot(
+    root: &Path,
+    key_file: &Path,
+    did: &str,
+    handles: &[String],
+    records: &[(Cid, ActorRecord)],
+) -> DeviceState {
     let snapshot_roster = |root: &Path, handle: &str| -> ActorResult<Roster> {
         match std::fs::read_to_string(roster_file(root, handle)) {
             Ok(text) => Ok(warn_set_aside(root, Roster::from_jsonl(handle, &text)?)),
@@ -1031,15 +1078,15 @@ pub(crate) fn device_state_snapshot(root: &Path, key_file: &Path) -> Result<Devi
             ))),
         }
     };
-    Ok(device_state_with(
+    device_state_with(
         root,
-        &handles,
-        &records,
-        &key.did_key(),
+        handles,
+        records,
+        did,
         Some(key_file),
         false,
         &snapshot_roster,
-    ))
+    )
 }
 
 /// [`device_state`] over already-read records. `key_file` locates the device's root pins; `None`

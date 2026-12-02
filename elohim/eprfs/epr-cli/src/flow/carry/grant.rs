@@ -308,17 +308,17 @@ pub(crate) struct GrantVerification {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commitments: Vec<GrantCommitmentVerification>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    verified_bound: Option<VerifiedGrantBound>,
+    pub(super) verified_bound: Option<VerifiedGrantBound>,
 }
 
 /// The carrying device's local view of the signed fields for a specific Commitment.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct VerifiedGrantBound {
-    steward: String,
-    runner: String,
-    projects: Vec<String>,
-    refs: Vec<String>,
+pub(super) struct VerifiedGrantBound {
+    pub(super) steward: String,
+    pub(super) runner: String,
+    pub(super) projects: Vec<String>,
+    pub(super) refs: Vec<String>,
     valid_from: String,
     valid_until: String,
 }
@@ -390,19 +390,7 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
                     "verify-grant `{raw}` is not a content identifier"
                 ))
             })?;
-            let commitment = records.iter().find_map(|(candidate, record)| {
-                (*candidate == cid).then(|| match record {
-                    FlowRecord::Commitment(commitment) => Some(commitment.clone()),
-                    _ => None,
-                })?
-            });
-            verify_one(
-                root,
-                &records,
-                raw,
-                commitment.as_ref(),
-                GrantRead::CurrentCommitment,
-            )
+            verify_exact(root, &records, &cid, raw, GrantRead::CurrentCommitment)
         }
         VerifyTarget::Clause(clause) => {
             let _: Cid = clause.parse().map_err(|_| {
@@ -595,20 +583,47 @@ pub(crate) fn verify_commitment_as_of(
     commitment_cid: &Cid,
     as_of: DateTime<Utc>,
 ) -> FlowResult<GrantVerification> {
-    let commitment = records.iter().find_map(|(candidate, record)| match record {
-        FlowRecord::Commitment(commitment) if candidate == commitment_cid => Some(commitment),
-        _ => None,
-    });
-    verify_one(
+    verify_exact(
         root,
         records,
+        commitment_cid,
         &commitment_cid.to_string(),
-        commitment,
         GrantRead::AsOf(as_of),
     )
 }
 
-enum GrantRead {
+/// Inspect the exact grant with the same audit over the proposal's fold snapshot.
+pub(super) fn inspect_grant(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    id: &Cid,
+    device: &str,
+) -> FlowResult<GrantVerification> {
+    verify_exact(
+        root,
+        records,
+        id,
+        &id.to_string(),
+        GrantRead::Proposal { device },
+    )
+}
+
+fn verify_exact(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    commitment_cid: &Cid,
+    display_id: &str,
+    read: GrantRead<'_>,
+) -> FlowResult<GrantVerification> {
+    let commitment = records.iter().find_map(|(candidate, record)| match record {
+        FlowRecord::Commitment(commitment) if candidate == commitment_cid => Some(commitment),
+        _ => None,
+    });
+    verify_one(root, records, display_id, commitment, read)
+}
+
+enum GrantRead<'a> {
+    Proposal { device: &'a str },
     CurrentCommitment,
     ClauseCandidate,
     AsOf(DateTime<Utc>),
@@ -619,11 +634,13 @@ fn verify_one(
     records: &[(Cid, FlowRecord)],
     commitment_cid: &str,
     commitment: Option<&Commitment>,
-    read: GrantRead,
+    read: GrantRead<'_>,
 ) -> FlowResult<GrantVerification> {
     let as_of = match read {
         GrantRead::AsOf(time) => Some(time),
-        GrantRead::CurrentCommitment | GrantRead::ClauseCandidate => None,
+        GrantRead::CurrentCommitment | GrantRead::ClauseCandidate | GrantRead::Proposal { .. } => {
+            None
+        }
     };
     let at = as_of.unwrap_or_else(Utc::now);
     let words = commitment
@@ -635,6 +652,13 @@ fn verify_one(
                 GrantClauseStatus::Unverifiable(format!(
                     "words clause `{cid}` is not a content identifier"
                 ))
+            } else if matches!(read, GrantRead::Proposal { .. }) {
+                crate::covenant::grant::grant_clause_status_with(
+                    root,
+                    cid,
+                    at,
+                    actor::inspect_steward,
+                )
             } else {
                 grant_clause_status_as_of(root, cid, at)
             }
@@ -647,7 +671,10 @@ fn verify_one(
                 GrantClauseStatus::Unverifiable(_) | GrantClauseStatus::Unavailable(_)
             )
     });
-    let current_device = current_device();
+    let current_device = match read {
+        GrantRead::Proposal { device } => Ok(device.to_owned()),
+        _ => current_device(),
+    };
     let (envelope, runtime, revoked) = clause_identity(&clause_status).map_or_else(
         || {
             (
@@ -657,8 +684,12 @@ fn verify_one(
             )
         },
         |clause| {
-            let envelope_runtime =
-                session_envelope::envelope_runtime_on_this_device(&clause.session);
+            let envelope_runtime = match read {
+                GrantRead::Proposal { device } => {
+                    session_envelope::inspect_envelope_runtime(&clause.session, device)
+                }
+                _ => session_envelope::envelope_runtime_on_this_device(&clause.session),
+            };
             (
                 envelope_runtime
                     .as_ref()
@@ -686,7 +717,11 @@ fn verify_one(
     });
     result.commitment = Some(commitment_cid.to_string());
     result.clause = words;
-    if matches!(read, GrantRead::CurrentCommitment) && result.verified() {
+    if matches!(
+        read,
+        GrantRead::CurrentCommitment | GrantRead::Proposal { .. }
+    ) && result.verified()
+    {
         if let (Some(commitment), GrantClauseStatus::Verified { clause, .. }) =
             (commitment, clause_status)
         {
