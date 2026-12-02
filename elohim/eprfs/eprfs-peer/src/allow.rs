@@ -125,9 +125,7 @@ impl CrossingAllowList {
         };
         // A main checkout can be the served store. Its berth audit includes process-bound
         // grants even when cargo is device-local. Keep those records on their authoring device.
-        if measure == crate::BERTH_EVENTS_MEASURE
-            && slots(event).any(|slot| slot == "env:holder_kind=grant")
-        {
+        if measure == crate::BERTH_EVENTS_MEASURE && carries_grant_holder(event) {
             return false;
         }
         self.crosses
@@ -175,6 +173,21 @@ impl CrossingAllowList {
     pub(crate) fn crosses(&self) -> &BTreeMap<String, BTreeSet<String>> {
         &self.crosses
     }
+}
+
+/// Older berth writers kept the previous grant identity on a session takeover or override.
+fn carries_grant_holder(event: &FlowEvent) -> bool {
+    if slots(event).any(|slot| slot == "env:holder_kind=grant") {
+        return true;
+    }
+    slots(event).any(|slot| slot == "env:resource=cargo")
+        && slots(event)
+            .filter_map(|slot| {
+                slot.strip_prefix("env:holder=")
+                    .or_else(|| slot.strip_prefix("env:took_over_from="))
+            })
+            .flat_map(|holders| holders.split(','))
+            .any(|holder| holder.starts_with("grant:"))
 }
 
 /// The event's single crossing measure and kind, when both are well formed.

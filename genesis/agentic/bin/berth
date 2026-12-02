@@ -833,9 +833,9 @@ class Berth:
         """The same record as one `dev-berth-events@1` fold on this host's flow store (habit
         ledgers-fold-once). Subject is always `.`: `epr flow note` resolves a subject as an atom address,
         gap id or readable path and refuses a bare resource name like `cargo`, so the resource rides in
-        env (as in dev-berth-held-by-measure@1). reason = the kind; env = every field of the record as a
-        string (absent fields omitted; lists/dicts as compact JSON; a row's own `reason` rides as env:reason,
-        distinct from the emit's --reason = the kind). Called only from _flush_folds, i.e. with no berth
+        env (as in dev-berth-held-by-measure@1). Ordinary records use their ledger kind as the reason and
+        carry each field as a string (absent fields omitted, lists/dicts as compact JSON). A row's
+        own `reason` rides as env:reason, distinct from the emit's --reason. Called only from _flush_folds, i.e. with no berth
         lock held. Fail-open for this checkout's own records: a missing emitter costs the fold, never the
         lease. A steward-scoped record of a device that does not reach its channel store is not silent:
         it is kept in `fold_failures` for the claim, renew or release that wrote it to report."""
@@ -856,7 +856,21 @@ class Berth:
                         continue
                     env[k] = v if isinstance(v, str) else (
                         json.dumps(v, sort_keys=True, separators=(",", ":")) if isinstance(v, (list, dict)) else str(v))
-                landed = bool(obs.emit(EVENTS_MEASURE, ".", 1, reason=kind, env=env, root=root))
+                # Old peers select by measure and reason alone, even when their served store is
+                # this checkout. Keep a grant fold auditable under its original env:kind.
+                reason = kind
+                if ev.get("holder_kind") == "grant":
+                    reason = "grant-local"
+                elif resource == "cargo":
+                    # Mixed session claims and overrides retain their public verb and other
+                    # holders. The full takeover/override record stays in the device ledger.
+                    for field in ("holder", "took_over_from"):
+                        if field in env:
+                            env[field] = ",".join(
+                                "device-local grant" if holder.startswith("grant:") else holder
+                                for holder in env[field].split(",")
+                            )
+                landed = bool(obs.emit(EVENTS_MEASURE, ".", 1, reason=reason, env=env, root=root))
         except Exception:
             landed = False
         # A note bound for the channel store is a crossing record too: one the emitter could not write

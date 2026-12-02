@@ -36,6 +36,21 @@ async fn served_berth_store_keeps_process_grants_local() {
         expected.insert(shared.to_string());
     }
 
+    for (kind, field) in [
+        ("claim", "took_over_from=grant:fixture"),
+        ("override", "holder=s2,grant:fixture"),
+    ] {
+        let mut mixed = berth_event(kind, "cargo", "s1", "3.0");
+        let mut redacted = mixed.clone();
+        redacted.classified_as.push(format!(
+            "env:{}",
+            field.replace("grant:fixture", "device-local grant")
+        ));
+        expected.insert(checkout.append(redacted).to_string());
+        mixed.classified_as.push(format!("env:{field}"));
+        checkout.append(mixed);
+    }
+
     let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
     let tree = project_channel(&checkout.store(), &allow).expect("projects");
     let store = ChannelStore::default();
@@ -52,7 +67,7 @@ async fn served_berth_store_keeps_process_grants_local() {
     assert_eq!(names(&listing), expected);
     assert_eq!(
         checkout.events().len(),
-        6,
+        10,
         "the local audit keeps every record"
     );
 }
