@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-11-28b (RED preserved, inactive; correction to the 2026-11-28 delta above, which stays as written): its "40 environment-fixture failures" were not sorted and were not this device's. They came from a Codex run whose sandbox TMPDIR held a root-owned empty `.git` bind mount, which trips the repository-containment tests; on this device's own TMPDIR none of them occur. That run also hid a real red: slice 1a-2 made every covenant clause require `agentId`, so a brit stand-in without it failed every covenant read (`runtime_child_resumes_without_inheriting_authority`, which reds the eprfs gate); cured by making the field optional at parse with the grant signer check failing on its absence. Re-run the gate's way (bins built; `cargo test --no-fail-fast -p elohim-epr-cli --features elohim-epr-cli/blob-store -- --skip live_corpus_`; toolchain 1.100.0): 2057 passed, 1 failed, 1 ignored; zero failures from slices 1a or 1b; the one red is `lsp::tests::a_refused_berth_call_names_what_berth_said`, a second site of row 135's ETXTBSY race (the test execs a stub script it has just written while other test threads fork), which passed 5 of 5 reruns. Lesson: a full-crate failure count is evidence only when each failure is named and sorted.
-    evidence-fingerprint: sha256:3c06ae3eecb1c4e7
-    evidence-bytes: 65372
-    evidence-entries: 51
+      DELTA 2026-12-02 (F4-ask-unattended, local proxy coverage): `ShiftLease.test_proxy_refuses_grant_holder_claim_and_release` sends both grant-shaped cargo commands through the contained `berth` CLI and fixture guardian. Both exit 3 for unsupported `--grant` before any host berth invocation, and the private lease store remains byte-identical. The ordinary nested lease controls passed in the same focused run.
+    evidence-fingerprint: sha256:edd4e4e745e79277
+    evidence-bytes: 65782
+    evidence-entries: 52
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
