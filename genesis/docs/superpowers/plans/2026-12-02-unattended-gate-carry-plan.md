@@ -9,7 +9,7 @@ serves: [sprint-lands-each-closure-once, acts-attributed-to-participants]
 refines:
   - genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
 cites:
-  - "native-dev-tooling-over-peers-plan | Parent station F4-ask-unattended sets the end-to-end proof for these seven implementation steps. | sha256:51feb8cffebc1da2 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-tooling-over-peers-plan | Parent station F4-ask-unattended sets the end-to-end proof for these seven implementation steps. | sha256:b8bb15ecb06537a3 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "carry-watch-and-exec-root-machinery-design | Defines the carrier machinery, grant checks, gate evidence and rollout conditions for X1 through C3. | sha256:358c1779441266ff | path: genesis/docs/superpowers/specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md"
 ---
 

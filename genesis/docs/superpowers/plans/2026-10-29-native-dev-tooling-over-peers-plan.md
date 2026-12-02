@@ -876,12 +876,6 @@ State, 2026-12-02. The opt-in `GATE_READ_SELECT=shadow` replay on the historical
 
 Verify: in shadow, replayed against the diff of `cecab9d08`, the line names eprfs among the gates the read-set would add.
 
-- [ ] **CD-rust-style-once — within one gate run the Rust style comparison for one baseline and one tree is computed once and read by every cargo gate** (serves push-gate-pays-once)
-
-State: not built; changes no key. The scoped style call runs for every cargo gate other than rust-style at `genesis/orchestrator/gate-runner.mjs:615-626`, before the reuse decision at about `:734` (read on dev `2081b2532`), so a gate whose verdict is reused still pays the scan. Keyed reuse of the gate itself is a separate, integrity-class shadow plan in the design.
-
-Verify: one landing's log shows one comparison per baseline and tree, and the same verdicts as a run with the dedupe off.
-
 - [ ] **CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when, and a test fails for a leg with neither a key nor a reason** (serves push-gate-pays-once)
 
 State: not built. The census lists the pre-push legs with no changed-path selector and the CI stages with no condition; the pattern exists for gates as `gate_reuse.withheld` in `genesis/agentic/pool-policy.json`.
@@ -913,6 +907,12 @@ Verify: the mutation test fails for a gate whose key ignores a declared read; a 
 State: not built; adds no durable record. The Jenkins bridge emits unattested observations and its offer claims and settles nothing. Before anything decides, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
 
 Verify: on one landing the line prints for a closure Jenkins built in gate-only mode, and the landing's decisions are byte-identical with the shadow on and off.
+
+- [ ] **CD-rust-style-once — every cargo gate in a landing reads the same Rust style comparison, computed once for each baseline and tree** (serves push-gate-pays-once)
+
+State: not built; changes no key. The scoped style call runs for every cargo gate other than rust-style at `genesis/orchestrator/gate-runner.mjs:615-626`, before the reuse decision at about `:734` (read on dev `2081b2532`), so a gate whose verdict is reused still pays the scan. Keyed reuse of the gate itself is a separate, integrity-class shadow plan in the design.
+
+Verify: one landing's log shows one comparison per baseline and tree, and the same verdicts as a run with the dedupe off.
 
 ## 9. Reconciliation 2026-11-21: the market reading
 
