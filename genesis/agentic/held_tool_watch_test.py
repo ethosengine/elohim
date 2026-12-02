@@ -1070,12 +1070,13 @@ class CarryTest(CarryFixture):
                 self.assertIn("refused", lines[-1])
                 self.assertEqual(len([c for c in self.calls if "say" in c["argv"]]), 1)
 
-    def test_gate_gets_head_epr_and_no_gate_evidence(self):
-        with mock.patch.dict(os.environ, {"GATE_EVIDENCE": "reuse"}):
+    def test_gate_gets_head_epr_and_carried_run_kind_without_reuse(self):
+        with mock.patch.dict(os.environ, {"GATE_EVIDENCE": "reuse", "GATE_RUN_KIND": "pre-push"}):
             code, _ = self.run_carry()
         self.assertEqual(code, 0)
         [gate] = self.gates()
         self.assertEqual(gate["argv"], ["just", "gate", "eprfs"])
+        self.assertEqual(gate["env"]["GATE_RUN_KIND"], "carried")
         self.assertEqual(gate["env"]["EPR_BIN"], str(self.head))
         self.assertNotIn("GATE_EVIDENCE", gate["env"])
 

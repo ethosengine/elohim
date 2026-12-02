@@ -2587,6 +2587,7 @@ function gradeFixture(t) {
   const run = ({
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
+    env = {}, acceptEvidence = false, detachedSpawn,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -2611,7 +2612,11 @@ function gradeFixture(t) {
         const step = args[args.indexOf('--step') + 1];
         return ok(step.startsWith('ci:') && ci ? JSON.stringify(ci) : '');
       }
-      if (command === buildRef && args[3] === 'put') return { status: 1, stdout: '', stderr: 'fixture refuses writes' };
+      if (command === buildRef && args[3] === 'put') {
+        return acceptEvidence ? ok('fixture-attestation') : { status: 1, stdout: '', stderr: 'fixture refuses writes' };
+      }
+      if (acceptEvidence && args[0] === 'peer' && args[1] === 'leases') return ok(JSON.stringify({ standing: 'device' }));
+      if (acceptEvidence && args.includes('--help') && args[1] === 'note') return ok('--dated-by');
       if (command === 'epr' && args[0] === 'peer' && args[1] === 'verdicts') {
         const key = args[args.indexOf('--closure') + 1];
         return ok(JSON.stringify(siblings.map(row => ({
@@ -2659,10 +2664,11 @@ function gradeFixture(t) {
         PATH: '', BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, GATE_TASK: 'off',
         GATE_EVIDENCE: evidence, GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', GATE_READ_SHADOW: 'off',
         GATE_GRADE: grade, GATE_FENCE_SCOPE: fence, GATE_READING_RUN_ID: 'grade-fixture',
+        ...env,
         ...(budget === null ? {} : { GATE_READ_SHADOW_BUDGET_MS: budget }),
       },
       inputsPolicy: { cls: { britArgs: [] } },
-      spawn, tap: false, clock: () => clockNs,
+      spawn, detachedSpawn, tap: false, clock: () => clockNs,
       write: text => { output += text; }, warn: text => { output += text; },
       readingCollector: rows,
       gradeDeps: {
@@ -2701,6 +2707,52 @@ function gradeFixture(t) {
   };
   return { run, self, sibling, root };
 }
+
+test('a carried gate keeps the live verdict and build attestation and leaves measurements alone', t => {
+  const { root, run } = gradeFixture(t);
+  const ledger = resolve(root, '.claude/data/architecture-findings.jsonl');
+  const measures = resolve(root, '.claude/epr-meta/measures.yaml');
+  mkdirSync(dirname(measures), { recursive: true });
+  const kinds = ['full-gate', 'carried'];
+  writeFileSync(measures, JSON.stringify({ lenses: kinds.map(kind => ({
+    id: `cycle-${kind}`, version: 1, consumes: ['gate-cycle-seconds@1'], env: { 'run-kind': kind }, hard: 1,
+  })) }));
+  for (const kind of kinds) {
+    const live = openRun({ root, target: 'fixture' });
+    const rows = resolve(root, `readings-${kind}.jsonl`);
+    const env = { GATE_RUN_KIND: kind, GATE_LIVE_RUN: live.path, GATE_READING_ROWS: rows };
+    const before = existsSync(ledger) ? readFileSync(ledger) : null;
+    const result = run({ env, grade: 'off', acceptEvidence: true });
+    assert.equal(result.status, 0);
+    assert.equal(result.gateRuns, 1);
+    assert.ok(result.evidenceArgs.some(args => args.includes('put')));
+    assert.ok(result.calls.some(({ args }) => args.includes('gate-verdict@1') && args.includes('attestationId=fixture-attestation')));
+    assert.ok(readRun(live.path).events.some(event => event.kind === 'gate-verdict' && event.verdict.exit === 0));
+    if (kind === 'full-gate') {
+      assert.ok(result.cycleSeconds);
+      assert.ok(existsSync(rows));
+      assert.ok(readFileSync(ledger, 'utf8').includes('cycle-full-gate'));
+    } else {
+      assert.equal(result.cycleSeconds, null);
+      assert.equal(existsSync(rows), false);
+      assert.deepEqual(readFileSync(ledger), before);
+    }
+  }
+});
+
+test('a carried reuse suppresses enrichment even when the caller requests it', t => {
+  const { run } = gradeFixture(t);
+  const sampled = [];
+  for (const kind of ['full-gate', 'carried']) {
+    const result = run({
+      grade: 'off', evidence: 'reuse', local: [{ success: true }],
+      env: { GATE_RUN_KIND: kind, GATE_ENRICH_SAMPLE: 'on', GATE_READING_RUN_ID: `enrich-${kind}` },
+      detachedSpawn: () => { sampled.push(kind); return { pid: 123, unref() {} }; },
+    });
+    assert.equal(result.reused, true);
+  }
+  assert.deepEqual(sampled, ['full-gate']);
+});
 
 test('fence-scope shadow and off preserve runProject exit, reuse and recorded seconds', t => {
   const { run } = gradeFixture(t);

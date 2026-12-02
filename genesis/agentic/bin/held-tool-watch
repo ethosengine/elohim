@@ -1620,7 +1620,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 return 0
             gate_env = dict(os.environ)
             gate_env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
-                             "GATE_CARRY_WAIT": "off"})
+                             "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried"})
             gate_env.pop("GATE_EVIDENCE", None)
             deadline = started + pass_s
             holder_check = [0.0]

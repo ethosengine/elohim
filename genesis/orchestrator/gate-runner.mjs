@@ -1307,6 +1307,11 @@ export function runProject(project, printOnly, namesOnly, {
   readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {},
 } = {}) {
   const recording = gateRecordingEnabled(env);
+  const carried = env.GATE_RUN_KIND === 'carried';
+  const recordCycleTime = recording && !carried;
+  // A peer needs the verdict and its live log. Telemetry in the temporary carry
+  // checkout disappears, and the cycle recorder would update the main checkout's findings.
+  if (carried) env = { ...env, GATE_READING: 'off', GATE_ENRICH_SAMPLE: 'off' };
   if (!recording) {
     env = { ...env };
     delete env.GATE_LIVE_RUN;
@@ -1579,7 +1584,7 @@ export function runProject(project, printOnly, namesOnly, {
     const seconds = Number(clock() - started) / 1e9;
     writeSampleResult(env, { project: project.name, commit: null, closure: null,
       executed: false, status: 0, reason: `deferred: ${oneLine(costDecision.why)}` });
-    if (recording) recordCycle(project, seconds, 0, { ...cycleEnv, GATE_RUN_KIND: 'deferred' }, cycleDeps);
+    if (recordCycleTime) recordCycle(project, seconds, 0, { ...cycleEnv, GATE_RUN_KIND: 'deferred' }, cycleDeps);
     liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: { exit: 0, seconds: 0, deferred: true } });
     return complete(0, 'skipped');
   }
@@ -2059,7 +2064,7 @@ export function runProject(project, printOnly, namesOnly, {
       : ageOf(row.attestation.builtAt);
     write(`[gate] ${project.name} reused: green ${when} at ${String(row.commit).slice(0, 9)} (${signer})\n`);
     const seconds = Number(clock() - started) / 1e9;
-    if (recording) recordCycle(project, seconds, 0, {
+    if (recordCycleTime) recordCycle(project, seconds, 0, {
       ...cycleEnv, GATE_RUN_KIND: sibling ? 'sibling-reused' : 'reused',
     }, cycleDeps);
     liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: { exit: 0, seconds: 0, reused: true } });
@@ -2197,7 +2202,7 @@ export function runProject(project, printOnly, namesOnly, {
     const executionSeconds = Math.max(0, seconds
       - finiteSeconds(reading.leaseWaitedSeconds)
       - finiteSeconds(reading.waitedSeconds));
-    if (recording) recordCycle(project, executionSeconds, 0, { ...cycleEnv, GATE_RUN_KIND: 'reused' }, cycleDeps);
+    if (recordCycleTime) recordCycle(project, executionSeconds, 0, { ...cycleEnv, GATE_RUN_KIND: 'reused' }, cycleDeps);
     liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: { exit: 0, seconds: 0, reused: true }, derivation, status: 'Answered' });
     const completed = complete(0, 'reused', executionSeconds);
     runReadShadow('reused', 'green');
@@ -2291,7 +2296,7 @@ export function runProject(project, printOnly, namesOnly, {
   // The ceiling, the reviewer and its charter are declared in measures.yaml.
   // Untapped output is unavailable, not evidence that no tests ran.
   const signals = { ...(tapped?.signals || {}), signal: result.signal, firstRedSeconds: tapped?.firstRedSeconds ?? undefined, cost };
-  if (recording) recordCycle(project, executionSeconds, status, cycleEnv, cycleDeps, signals);
+  if (recordCycleTime) recordCycle(project, executionSeconds, status, cycleEnv, cycleDeps, signals);
   liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: {
     exit: status, seconds: Math.round(executionSeconds), failure_class: classifyFailure(status, signals) ?? null,
     failures: tapped?.failures ?? null, overflow: tapped?.overflow || undefined, evidence: evidenceCid || undefined,
@@ -2348,6 +2353,7 @@ function usage() {
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
+  console.error('  env: GATE_RUN_KIND=carried: retain the live log, build note and verdict crossing; omit cycle findings, readings and enrichment');
   console.error('  env: GATE_RECORD=off (default on): execute without build notes, verdict/cycle/readings, carry/handover, live-run or ark derivation records');
   console.error('  env: GATE_CARRY=off|shadow|on (default shadow, read by gate-carry.mjs under pre-push): carry one long one-build-job cargo gate on this device\'s second cargo seat beside the loop when `berth room cargo` admits it; shadow prints what would be carried and why and changes nothing');
 }
