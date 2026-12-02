@@ -900,6 +900,9 @@ Each slice is its own commit. What each needs first, and what it costs to land:
    void, measure and feedback. Status: 1a read and cleared, landing after the Edge roll of 2026-11-28; 1b built and
 handed over for its read. Selects the eprfs and orchestrator gates (epr-cli, the policy's crossing list); rolls
 nothing.
+
+   In the 2026-12-02 crossing trial, two separately enrolled fixture devices exchanged a genuine signed grant over loopback. Before `49bcbaeef5`, the lander folded the carrier’s claim, exit record and signed verdict, then returned `no-grant`. With the corrected writer, it folded the matching grant Cite and read the same clause and execution time as the carrier. The grant Commitment and private covenant stayed on the issuing device. The verifier then voided a separate Commitment whose project list disagreed with its signed clause. The lander received the void once across a retry and refused that Commitment as `voided`. The valid grant stayed verified. These checks complete the cross-device delivery in slice **1b**. The receiver held neither the issuer’s raw covenant words nor its cargo-lease record.
+
 2. **The lander.** **2a**, the lander's intent and the carrier's yields: LANDED in 59725bf2c. **2b**, the lander's
    grant check: the lander calls `epr flow carry admit-verdict` (as of the verdict's time) before reusing a
    carried verdict, in `decideReuse` and `reusableHit`, the reuse code the integrator owns (corrected while

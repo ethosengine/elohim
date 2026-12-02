@@ -2372,10 +2372,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-02 (one stalled peer while two others exchange). In Jenkins eprfs #292 both exchanges finished before their individual waits expired, then the combined eight-second assertion failed. At `e7f2ea7f2c`, the three-device test holds A's authenticated request for C's advertised root open while A folds B's new claim CID and B receives A's acknowledgement for the sequence carrying that claim. On Shem it passed five consecutive focused runs and all 22 daemon tests passed together.
-    evidence-fingerprint: sha256:4a6759f4db25d87e
-    evidence-bytes: 33672
-    evidence-entries: 37
+      DELTA 2026-12-02 (daemon policy drift). On Shem at `da7af436e6`, two seats ran `just status device` against a live loopback daemon holding the rules from `416e19b919`. Both reads identified the stale daemon (`4c917dfa`), the current checkout (`321674cd`) and the restart command. The native check reported the same two full digests.
+    evidence-fingerprint: sha256:f51fc0ef2f57459a
+    evidence-bytes: 34006
+    evidence-entries: 38
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-02 (modeled developer-tool release). Shem recomputed the raw CID of Ethosengine's 1,109-byte Berth receipt as `bafkreigwfxzfwxp2v3ltu576q4sjavyuakn2nlsxy2ktcjyjyssuggaije` and matched the reported offered output to the held binary and the selected release to the served release. In a separate temporary Brit store, Shem used two retained releases with witnessed checks. A stale expected head refused. Shem resolved and hashed the executable after electing 0.3.5, and again after reverting to the original 0.3.4 bytes. Two retained builds of its 0.3.4 commit had distinct executable CIDs.
-    evidence-fingerprint: sha256:32eeca042e725303
-    evidence-bytes: 69804
-    evidence-entries: 59
+      DELTA 2026-12-02 (carrier grant and void crossing). With `49bcbaeef5`, separately enrolled loopback devices folded the carrier’s public grant Cite and the verifier’s void for a distinct inconsistent Commitment. The lander changed its result for the latter from `no-grant` to `voided`. A retry produced one void. With `cfe8121164`, ordinary signed local and sibling greens still admitted, and the carried green waited for complete shared-runner coverage.
+    evidence-fingerprint: sha256:728500a08474843c
+    evidence-bytes: 70263
+    evidence-entries: 60
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

@@ -824,6 +824,8 @@ Station F4-portal-consent (not started; the steward's ruling of 2026-11-27 ~22:2
 
 Verify: a miss posted by a hand-over is taken, gated and answered by the second device with no note sent to it and no session cued, and the lander's log shows the reuse line.
 
+The [unattended carry plan](2026-12-02-unattended-gate-carry-plan.md) tracks the seven implementation steps for this Verify.
+
 - [ ] **Crossing-drop-seen — an event a receiver's allow-list refuses is counted and shown on both ends, and is not lost** (serves devices-share-one-berth)
 
 Seven misses crossed while ethosengine's allow-list dropped both new kinds with no line on either device, and its fold had acked past them (`epr peer intents --misses` read "no open miss").
@@ -832,13 +834,15 @@ State, 2026-11-25: partly landed. The receiver counts each refused event once an
 
 Verify: with a receiver whose allow-list lacks a kind, a sender's event of that kind shows as dropped in `epr peer status` on both devices, and is folded when the allow-list is refreshed, with no re-post.
 
-- [ ] **Daemon-policy-current — a peer daemon's loaded rules are the checkout's policy, or status says they differ** (serves devices-share-one-berth)
+- [x] **Daemon-policy-current — a peer daemon's loaded rules are the checkout's policy, or status says they differ** (serves devices-share-one-berth)
 
 Ethosengine's daemon ran rules `4c917dfa` from a private copy dated 13 Nov, while dev's `pool-policy.json` crosses had gained `misses` and `carry`.
 
 State, 2026-11-25: landed in `b92c4aff` (a `peer rules` line comparing the daemon's loaded rules with the checkout's policy, degraded naming both digests). Its Verify on a device whose daemon holds an older copy is not recorded on dev; ethosengine reported the line right, though on a checkout that was itself behind.
 
 Verify: `just status device` on a device whose daemon holds an older copy of the policy than its checkout prints the difference and its cure.
+
+Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the normal status command against a live loopback daemon serving the earlier committed rules (`416e19b919`). It showed the daemon’s `4c917dfa` and checkout’s `321674cd`, identified the daemon as stale and named `epr device supervise` as the cure. The native rules check reported skew. Whole-device status also reported an unrelated hook failure. EPR fulfilment `bafyreianuslwhaqlfyivrv4rdvxbfcpbkwdzjzdpage6msz5nt5nuj2mqi` and technical review `bafyreibi6icbjqvigrjq5qfwkpmkyogv2n5i62r2u2tqvfae6hlqkjutbu` record the evidence.
 
 - [ ] **Fence-scope — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built** (serves push-gate-pays-once)
 

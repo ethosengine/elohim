@@ -17,7 +17,7 @@ graduation-trigger: >-
   answer from a local moored session, and writes a `machinery=exec-root` record whose granted verdict
   the lander admits. The scenario genesis/a2o/features/devflow/carry-under-steward-grant.feature passes.
 cites:
-  - "carrier-acts-under-a-steward-grant-design | Defines the grant, acknowledgement and steward rules that the watcher must enforce. | sha256:81a99558a3b73524 | path: genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md"
+  - "carrier-acts-under-a-steward-grant-design | Defines the grant, acknowledgement and steward rules that the watcher must enforce. | sha256:b584a49beb33f03d | path: genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md"
   - "2026-11-28-gate-root-coverage-findings | Maps where gate machinery reads and writes so the execution-root comparison can cover the right paths. | sha256:0ba172dab258b8a6 | path: genesis/docs/superpowers/sprints/2026-11-28-gate-root-coverage-findings.md"
 ---
 
@@ -298,6 +298,8 @@ governance paths, so the slice batches them into as few landings as it can.
 | C3 | the `processes[]` entry under `epr device supervise` | `workspace-device.manifest.json` | Edge watch glob | an authorised Edge roll |
 
 On 2026-12-02, **2 of 7 stations have passed their implementation checks**. X3's carried-run write checks landed in `9ff4c28af`. C2's three readings passed both native headline tests in the eprfs gate on integration candidate `83695ffc34`. X1 now resolves the SDK test that the app-lifecycle gate runs with a literal `pnpm --dir`. That recipe still has unresolved commands and produces no execution-root digest. C1 can inspect an exact, still-open proposal against its signed grant in the serving device’s local records. Grant-covered branch ancestry, agent acknowledgement, claim and settlement, and the watcher remain open. X2, X2b and C3 remain open.
+
+In the X2b two-device check, the lander found the carrier’s signed grant and verified that the claimed execution root belonged to its own dev history. It refused to reuse the result because X1 cannot yet enumerate all the programs the shared runner may load. X2b needs a positive result through that same admission path with complete coverage. The grant and void crossing completed in `49bcbaeef5` is slice 1b of the [carrier design](2026-11-27-carrier-acts-under-a-steward-grant-design.md).
 
 For C1 implementation the integrator chose row 141's first milestone, local gate selection matching CI for governance files. That milestone is met. The fix in `086be212e` reduced selection for the habit-only edit from 17 gates to zero, matching CI. Ethosengine independently passed orchestrator, orchestrator-tree, eprfs-live-corpus and eprfs on dev landing `9e5e002a4`. Work on C1 starts with reading the bounds after the device verifies its local grant. Activating the recipe-closure key still needs the steward's ruling.
 Before C3, an authorised trial could exercise the foreground pass with the session variables removed.
