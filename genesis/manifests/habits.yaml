@@ -2718,10 +2718,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-02 (CD-read-selects, resolved copy source). On the combined tree at `83695ffc34`, the ignored-path replay for `.claude/epr-meta/measures.yaml` reported only orchestrator before the fix. Observing the annotated source of the copy in `epr-cli/tests/flow_report.rs` adds eprfs to the candidate list. Both runs emitted empty stdout and exited 0. The closure audit returned the same one row for that file with and without the observer. The focused fixture covers a scoped source, a copy destination, a mismatched annotation and an unannotated read.
-    evidence-fingerprint: sha256:a226058651f4e051
-    evidence-bytes: 51395
-    evidence-entries: 53
+      DELTA 2026-12-02 (CD-read-selects, annotations awaiting verification). The Ark vector fixture path now reports its literal declaration at `elohim/ark/cli/src/declared_trust.rs:421` for elohim-ark as unverified. The audit keys the path from the manifest-directory construction, and the shadow cannot trace the `VECTORS` const to the later read. A mismatched annotation and a detached comment also appear only as unverified in the CLI regression. A string containing the same annotation syntax contributes no evidence. Selection and closure keys retain their existing behavior.
+    evidence-fingerprint: sha256:3fa7f0106a6b8705
+    evidence-bytes: 51972
+    evidence-entries: 54
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

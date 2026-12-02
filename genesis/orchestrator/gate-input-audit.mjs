@@ -150,6 +150,7 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
   const byManifest = new Map(manifests.map(({ path, content }) => [path, content]));
   const projectsWithSources = [];
   const candidates = new Map();
+  const unverified = [];
   const unavailable = [];
   const unexamined = [];
   const match = (name, declarations) => {
@@ -183,21 +184,31 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
   if (projectsWithSources.length) {
     try {
       for (const file of listFiles(root)) {
-        const interested = projectsWithSources.filter(project => !candidates.has(project.name) && project.sources.some(glob => globCovers(glob, file)));
+        const interested = projectsWithSources.filter(project => project.sources.some(glob => globCovers(glob, file)));
         if (!interested.length) continue;
         try {
-          const declarations = [];
           const text = read(resolve(root, file), 'utf8');
+          const parsed = tokens(text);
+          const bound = [];
           const crate = nearestCrate(resolve(root), file, read);
-          auditFile(resolve(root), file, text, crate, null, { onDeclaration: d => declarations.push(d) });
+          auditFile(resolve(root), file, text, crate, null, { onDeclaration: d => bound.push(d) }, parsed);
           for (const project of interested) {
-            match(project.name, declarations.filter(d => !d.project || d.project === project.name).map(d => d.path));
+            match(project.name, bound.filter(d => !d.project || d.project === project.name).map(d => d.path));
+          }
+          // Lexing proves a declaration exists. The audit may still be unable to
+          // connect it to a read (e.g. a const used elsewhere), or it may be stale.
+          for (const d of parsed.declarations) {
+            const path = changed.find(p => readCovers(d.path, p) &&
+              !bound.some(b => b.offset === d.offset && readCovers(b.path, p)));
+            if (!path) continue;
+            const projects = interested.filter(p => !d.project || d.project === p.name).map(p => p.name);
+            if (projects.length) unverified.push({ file, line: d.line, path, projects });
           }
         } catch (e) { unavailable.push(`${file}: ${e.message}`); }
       }
     } catch (e) { unavailable.push(e.message); }
   }
-  return { candidates, unavailable, unexamined };
+  return { candidates, unverified, unavailable, unexamined };
 }
 
 /** Every `gate-reads(<project>)` scope a Rust source names, in order of appearance. */
@@ -423,8 +434,8 @@ function pathIncludedModules(text) {
   return paths;
 }
 
-function auditFile(root, file, text, crate, projectName = null, variant = {}) {
-  const { ts, declarations } = tokens(text);
+function auditFile(root, file, text, crate, projectName = null, variant = {}, parsed = tokens(text)) {
+  const { ts, declarations } = parsed;
   const functions = functionsIn(ts);
   const constants = new Map();
   for (let i = 0; i < ts.length; i++) {

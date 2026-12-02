@@ -81,6 +81,10 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
     // gate-reads: .claude/named
     std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/named")).unwrap();
   }
+  // gate-reads(eprfs): .claude/vectors.json
+  const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../.claude/vectors.json");
+  fn vectors() -> String { std::fs::read_to_string(VECTORS).unwrap() }
+
   fn unused() {
     // gate-reads: .claude/orphan
     let n = 42;
@@ -117,9 +121,21 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   assert.match(measures.stderr, /recipe execution unverified\): eprfs \(\.claude\/epr-meta\/measures.yaml\)/);
   assert.doesNotMatch(measures.stderr, /(?:bridge|eprfs-live-corpus) \(/);
   assert.match(compare(normal, '.claude/named').stderr, /eprfs \(\.claude\/named\)/);
-  for (const path of ['.claude/wrong', '.claude/different', '.claude/output', '.claude/ordinary']) {
-    assert.match(compare(normal, path).stderr, /no named match/);
+  // The same const indirection as elohim/ark/cli/src/declared_trust.rs. Its declaration
+  // can be located and scoped without claiming to have traced the const to a read.
+  const vectors = compare(normal, '.claude/vectors.json');
+  assert.match(vectors.stderr, /no bound match; unverified annotations: rust\/src\/lib.rs:\d+ \(\.claude\/vectors.json; eprfs\)/);
+  for (const path of ['.claude/wrong', '.claude/output', '.claude/orphan']) {
+    const result = compare(normal, path);
+    assert.match(result.stderr, /no bound match; unverified annotations: rust\/src\/lib.rs:\d+/);
+    assert.ok(result.stderr.includes(path));
   }
+  for (const path of ['.claude/different', '.claude/ordinary', '.claude/string']) {
+    const result = compare(normal, path);
+    assert.match(result.stderr, /no named match/);
+    assert.doesNotMatch(result.stderr, /unverified annotations/);
+  }
+
 
   const unfiltered = resolve(root, 'raw');
   put('raw', `${policies}\napp/visible.js\n`);
@@ -137,7 +153,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   assert.match(incomplete.stderr, /eprfs \(/);
   assert.match(incomplete.stderr, /incomplete: .*invalid suite list/);
 
-  for (const path of ['.claude/orphan', '.claude/string', '.claude/walk-adjacent', 'rust/src/lib.rs']) {
+  for (const path of ['.claude/walk-adjacent', 'rust/src/lib.rs']) {
     const result = compare(normal, path);
     assert.match(result.stderr, /recipe execution unverified\): no named match/);
   }
