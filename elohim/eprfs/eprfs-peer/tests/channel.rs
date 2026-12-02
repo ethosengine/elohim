@@ -51,6 +51,28 @@ async fn served_berth_store_keeps_process_grants_local() {
         checkout.append(mixed);
     }
 
+    // Before berth knew grants, forced_from named the displaced holder, also the key
+    // in forced_claimed_at. Earlier releases combined several holders in forced_from.
+    for (holders, generation, shared) in [
+        ("grant:fixture", Some(r#"{"grant:fixture":1.0}"#), false),
+        ("s2,grant:fixture", None, false),
+        ("s2", Some(r#"{"s2":1.0}"#), true),
+    ] {
+        let mut release = berth_event("release", "cargo", "s1", "4.0");
+        release
+            .classified_as
+            .push(format!("env:forced_from={holders}"));
+        if let Some(generation) = generation {
+            release
+                .classified_as
+                .push(format!("env:forced_claimed_at={generation}"));
+        }
+        let cid = checkout.append(release);
+        if shared {
+            expected.insert(cid.to_string());
+        }
+    }
+
     let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
     let tree = project_channel(&checkout.store(), &allow).expect("projects");
     let store = ChannelStore::default();
@@ -67,7 +89,7 @@ async fn served_berth_store_keeps_process_grants_local() {
     assert_eq!(names(&listing), expected);
     assert_eq!(
         checkout.events().len(),
-        10,
+        13,
         "the local audit keeps every record"
     );
 }

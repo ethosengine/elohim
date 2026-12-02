@@ -175,7 +175,7 @@ impl CrossingAllowList {
     }
 }
 
-/// Older berth writers kept the previous grant identity on a session takeover or override.
+/// Older berth writers named displaced holders on takeovers, overrides and forced releases.
 fn carries_grant_holder(event: &FlowEvent) -> bool {
     if slots(event).any(|slot| slot == "env:holder_kind=grant") {
         return true;
@@ -185,6 +185,7 @@ fn carries_grant_holder(event: &FlowEvent) -> bool {
             .filter_map(|slot| {
                 slot.strip_prefix("env:holder=")
                     .or_else(|| slot.strip_prefix("env:took_over_from="))
+                    .or_else(|| slot.strip_prefix("env:forced_from="))
             })
             .flat_map(|holders| holders.split(','))
             .any(|holder| holder.starts_with("grant:"))
