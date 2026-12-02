@@ -235,6 +235,24 @@ test('a fixed-read declaration cannot mask a data-derived walk in the same funct
   assert.equal(result.unresolved[0].line, 5);
 });
 
+test('observing an annotated copy source preserves the audit and reports only its concrete path and scope', () => {
+  const inputs = fixture(`fn copy(root: &Path) {
+    // gate-reads(owner): shared
+    let registry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared/measures.yaml");
+    std::fs::copy(registry, destination(root)).unwrap();
+  }`);
+  for (const name of ['owner', 'other']) {
+    const options = { ...inputs, project: { ...inputs.project, name } };
+    const expected = { paths: ['shared/measures.yaml'], unresolved: [] };
+    assert.deepEqual(readSet(options), expected);
+    const observations = [];
+    assert.deepEqual(readSet({ ...options, variant: {
+      onDeclaration: ({ project, path }) => observations.push([project, path]),
+    } }), expected);
+    assert.deepEqual(observations, name === 'owner' ? [['owner', 'shared/measures.yaml']] : []);
+  }
+});
+
 test('a declaration covers the reads derived from its construction through bindings', () => {
   const result = readSet(fixture(`fn copy() {
     // gate-reads: shared/data.json

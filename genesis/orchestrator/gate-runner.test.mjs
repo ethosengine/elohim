@@ -63,6 +63,24 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
     let mut dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     dir = dir.parent().unwrap();
   }
+  fn copy_registry(root: &Path) {
+    // gate-reads(eprfs): .claude/epr-meta/measures.yaml
+    let registry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/epr-meta/measures.yaml");
+    std::fs::copy(registry, measures_path(root)).unwrap();
+
+    // gate-reads: .claude/wrong
+    let different = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/different");
+    std::fs::copy(different, measures_path(root)).unwrap();
+
+    // gate-reads: .claude/output
+    let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/output");
+    std::fs::copy(measures_path(root), output).unwrap();
+    let ordinary = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/ordinary");
+    std::fs::read(ordinary).unwrap();
+
+    // gate-reads: .claude/named
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/named")).unwrap();
+  }
   fn unused() {
     // gate-reads: .claude/orphan
     let n = 42;
@@ -94,6 +112,14 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   assert.equal(early.stdout, '');
   assert.match(early.stderr, /recipe execution unverified\): eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
   assert.doesNotMatch(early.stderr, /eprfs \(/);
+
+  const measures = compare(['--read-select-only'], '.claude/epr-meta/measures.yaml');
+  assert.match(measures.stderr, /recipe execution unverified\): eprfs \(\.claude\/epr-meta\/measures.yaml\)/);
+  assert.doesNotMatch(measures.stderr, /(?:bridge|eprfs-live-corpus) \(/);
+  assert.match(compare(normal, '.claude/named').stderr, /eprfs \(\.claude\/named\)/);
+  for (const path of ['.claude/wrong', '.claude/different', '.claude/output', '.claude/ordinary']) {
+    assert.match(compare(normal, path).stderr, /no named match/);
+  }
 
   const unfiltered = resolve(root, 'raw');
   put('raw', `${policies}\napp/visible.js\n`);

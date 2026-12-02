@@ -454,14 +454,18 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}) {
   }
   const usedHelpers = new Set();
   const candidates = [];
+  // Only the selection shadow observes resolved reads. Path construction alone (a
+  // copy destination, for example) remains part of the existing audit, never a witness.
+  const observedReads = variant.onDeclaration ? [] : null;
   const scopes = [new Map()];
   const mutableSeeds = new Set();
   const add = (start, path, how, kind, origin = start) => {
     candidates.push({ file, line: ts[start].line, path, how, kind, origin });
   };
+  const repoPath = path => path ? relative(root, path).split('\\').join('/') || '.' : '.';
   const addPath = (start, path, kind = 'construction') => {
     if (path.helper) usedHelpers.add(path.helper);
-    const rel = path.path ? relative(root, path.path).split('\\').join('/') || '.' : '.';
+    const rel = repoPath(path.path);
     const unresolved = path.dynamic || rel === '.' || rel === '..' || rel.startsWith('../');
     add(start, unresolved ? text.slice(ts[start].offset, ts[path.end - 1].offset + ts[path.end - 1].text.length).replace(/\s+/g, ' ') : rel,
       unresolved ? 'unresolved' : 'CARGO_MANIFEST_DIR', kind, path.origin);
@@ -481,6 +485,7 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}) {
           value.dynamic = true;
           mutableSeeds.add(eq + 1);
         }
+        if (observedReads && ts[value.end]?.text !== ';') value.incompleteBinding = true;
         bindings.set(ts[name].text, value);
       }
     }
@@ -494,13 +499,21 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}) {
       const unresolved = !str || path === '.' || path === '..' || path.startsWith('../');
       add(i, unresolved ? text.slice(ts[i].offset, ts[call.end - 1].offset + 1).replace(/\s+/g, ' ') : path,
         unresolved ? 'unresolved' : call.name.slice(0, -1), 'read');
+      if (!unresolved && !str.prefix) observedReads?.push({ path, origin: i, use: i });
       i = call.end - 1;
       continue;
     }
-    if (/(?:^|::)(?:fs::read\w*|File::open|read_to_string|read_dir)$/.test(call.name)) {
+    const readCall = /(?:^|::)(?:fs::read\w*|File::open|read_to_string|read_dir)$/.test(call.name);
+    if (readCall || (observedReads && call.name === 'std::fs::copy')) {
       const args = argumentsOf(ts, call);
       const value = args.length && pathExpression(ts, args[0][0], crate, constants, bindings, helpers, variant);
-      if (value) { addPath(i, { ...value, end: call.end }, 'read'); i = call.end - 1; continue; }
+      if (observedReads && value && value.end === args[0][1] && !value.dynamic && !value.prefix && !value.incompleteBinding) {
+        const path = repoPath(value.path);
+        if (path !== '.' && path !== '..' && !path.startsWith('../')) {
+          observedReads.push({ path, origin: value.origin, use: i });
+        }
+      }
+      if (readCall && value) { addPath(i, { ...value, end: call.end }, 'read'); i = call.end - 1; continue; }
     }
     const path = pathExpression(ts, i, crate, constants, new Map(), bindings.has(call.name) ? new Map() : helpers, variant);
     if (path) {
@@ -536,22 +549,38 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}) {
     return { from, to };
   };
   const spans = declarations.map(declaration => ({ ...declaration, span: statementAfter(declaration.offset) }));
-  return candidates.filter(row => !helperOrigins.has(row.origin)).filter(row => row.how === 'unresolved' || row.kind === 'read' ||
-    candidates.some(other => other.kind === 'read' && other.path === row.path) ||
-    !candidates.some(other => other.origin === row.origin && other.kind === 'read' && other.how !== 'unresolved' && other.path.startsWith(`${row.path}/`)),
-  ).flatMap(({ kind, origin, ...row }) => {
-    if (row.how !== 'unresolved') return [row];
+  const declarationsAt = (origin, line) => {
     const fn = owner(ts[origin].offset);
-    const declared = spans.filter(declaration => {
+    return spans.filter(declaration => {
       if (!declaration.span || origin < declaration.span.from || origin > declaration.span.to) return false;
       const declarationFn = owner(declaration.offset);
       return (fn && declarationFn === fn) ||
-        (!declarationFn && declaration.line <= row.line && row.line - declaration.line <= 15);
+        (!declarationFn && declaration.line <= line && line - declaration.line <= 15);
     }).filter(({ path }) => {
       if (isReadPattern(path)) return true;
       const rel = relative(root, resolve(root, path));
       return !path.startsWith('/') && !path.includes('\\') && !path.includes('*') && rel !== '..' && !rel.startsWith('../');
     });
+  };
+  for (const read of observedReads || []) {
+    // A declaration can sit at the consuming call or at the bound construction it reads.
+    // Publish the concrete path only: a basename or directory annotation must not turn
+    // one literal read into a claim about its siblings.
+    const origins = read.origin === read.use ? [read.use] : [read.origin, read.use];
+    for (const origin of origins) {
+      for (const d of declarationsAt(origin, ts[origin].line)) {
+        if ((!d.project || !projectName || d.project === projectName) && readCovers(d.path, read.path)) {
+          variant.onDeclaration({ ...d, path: read.path });
+        }
+      }
+    }
+  }
+  return candidates.filter(row => !helperOrigins.has(row.origin)).filter(row => row.how === 'unresolved' || row.kind === 'read' ||
+    candidates.some(other => other.kind === 'read' && other.path === row.path) ||
+    !candidates.some(other => other.origin === row.origin && other.kind === 'read' && other.how !== 'unresolved' && other.path.startsWith(`${row.path}/`)),
+  ).flatMap(({ kind, origin, ...row }) => {
+    if (row.how !== 'unresolved') return [row];
+    const declared = declarationsAt(origin, row.line);
     const mine = declared.filter(({ project }) => !project || !projectName || project === projectName);
     for (const declaration of mine) variant.onDeclaration?.(declaration);
     if (mine.length) return mine.map(({ path }) => ({ ...row, path, how: 'gate-reads' }));
