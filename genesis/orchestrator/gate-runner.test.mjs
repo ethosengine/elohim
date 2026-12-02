@@ -1564,6 +1564,33 @@ describe('manifest-driven local gate registry', () => {
     assert.equal(registry.get('elohim-compute').run.cargo.workspace, 'elohim');
   });
 
+  test('reach-drift selects the account package files that change its verdict', t => {
+    const fixture = mkdtempSync(resolve(tmpdir(), 'gate-reach-inputs-'));
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    const schema = resolve(fixture, 'elohim/sdk/schemas/v1/enums/reach.schema.json');
+    mkdirSync(dirname(schema), { recursive: true });
+    writeFileSync(schema, JSON.stringify({ enum: ['commons'] }));
+    const check = () => spawnSync(process.execPath, [resolve(ROOT, 'genesis/seeder/scripts/check-reach-drift.mjs')], {
+      cwd: fixture, encoding: 'utf8',
+    });
+    assert.equal(check().status, 0);
+    for (const [changed, consumed] of [
+      ['genesis/data/account-packages/adam-firstman.json', true],
+      ['genesis/data/account-packages/notes.txt', false],
+      ['genesis/data/account-packages/archive/adam-firstman.json', false],
+    ]) {
+      const path = resolve(fixture, changed);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify({ content: [{ reach: 'outside-schema' }] }));
+      const result = check();
+      assert.equal(result.status, consumed ? 1 : 0, result.stderr);
+      if (consumed) assert.match(result.stderr, /non-canonical content\[\]\.reach "outside-schema"/);
+      const selected = projectsForChanges(ROOT, [changed], noBrit).some(project => project.name === 'reach-drift');
+      assert.equal(selected, consumed, changed);
+      rmSync(path);
+    }
+  });
+
   test('former shell-only checks are all selected by manifest inputs', () => {
     const cases = [
       ['epr-storage', 'elohim/elohim-storage/src/api/epr.rs'],

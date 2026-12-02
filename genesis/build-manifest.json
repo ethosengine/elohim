@@ -343,6 +343,7 @@
         "dir": ".",
         "inputs": {
           "sources": [
+            "genesis/data/account-packages/*.json",
             "genesis/data/lamad/content/**",
             "genesis/data/lamad/paths/**",
             "elohim/sdk/schemas/v1/enums/reach.schema.json"
