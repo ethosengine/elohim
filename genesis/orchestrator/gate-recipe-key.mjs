@@ -407,13 +407,75 @@ function mentionPattern(names) {
   return sorted.length ? new RegExp(`(?<![A-Za-z0-9_-])(?:${sorted.join('|')})(?![A-Za-z0-9_-])`, 'g') : null;
 }
 
+const JUSTFILE_MARKER = '@JUSTFILE@';
+const relativeToJustfile = value => value.startsWith(JUSTFILE_MARKER + '/') ? value.slice(JUSTFILE_MARKER.length + 1) : value;
+const leavesTree = path => path === '..' || path.startsWith('../');
+
+// gate-steps.sh runs each literal `name -- argv` separately from the same working directory.
+// Preserve argv boundaries so an option on one step cannot redirect another step's inputs.
+function programCommands(words, justDir) {
+  const [head, script] = words;
+  if (!words.some(w => w.value === 'pnpm')) return [words];
+  if (head.value.replace(/^[@-]+/, '') !== 'bash' || !script || script.dynamic ||
+      posix.join(justDir, relativeToJustfile(script.value)) !== 'genesis/orchestrator/gate-steps.sh') return [words];
+  const wrapper = words.slice(0, 2);
+  const commands = [wrapper];
+  let start = 2;
+  while (start < words.length) {
+    const [name, separator] = words.slice(start, start + 2);
+    if (name.dynamic || !/^[\w-]+$/.test(name.value) || separator?.value !== '--') return [wrapper];
+    let end = start + 2;
+    while (end < words.length && words[end].value !== ':::') end++;
+    const argv = words.slice(start + 2, end);
+    if (!argv.length || argv.some(w => w.splits) || end === words.length - 1) return [wrapper];
+    commands.push(argv);
+    start = end + 1;
+  }
+  return commands;
+}
+
+function traversesParentAfterDirectory(path) {
+  const parts = path.split('/').filter(part => part && part !== '.');
+  const firstDirectory = parts.findIndex(part => part !== '..');
+  return firstDirectory >= 0 && parts.slice(firstDirectory + 1).includes('..');
+}
+
+const pnpmScopeOption = value => /^(?:--(?:dir|cwd|root|filter|workspace-root|recursive)(?:=|$)|-C|-w$|-r$)/.test(value);
+
+// Only the literal leading directory option of pnpm exec gives its child a known directory.
+// A selector, recursive run, repeated option or expansion can change where relative inputs live.
+function programScope(words) {
+  const head = words[0].value.replace(/^[@-]+/, '');
+  const pnpm = words.findIndex((word, index) => (index === 0 ? head : word.value) === 'pnpm');
+  if (pnpm < 0) return { argv: words, dir: '.' };
+  const tail = words.slice(pnpm + 1);
+  if (tail.some(word => word.dynamic)) return null;
+  if (!tail.some(word => pnpmScopeOption(word.value))) return { argv: words, dir: '.' };
+  if (pnpm !== 0 && !(pnpm === 1 && ['exec', 'command'].includes(head))) return null;
+  const option = words[pnpm + 1]?.value;
+  let dir, exec;
+  if (option === '--dir' || option === '-C') {
+    dir = words[pnpm + 2]?.value;
+    exec = pnpm + 3;
+  } else if (option?.startsWith('--dir=')) {
+    dir = option.slice('--dir='.length);
+    exec = pnpm + 2;
+  } else return null;
+  if (!dir || words[exec]?.value !== 'exec' || !words[exec + 1]) return null;
+  dir = relativeToJustfile(dir);
+  // Permit leading ../ in a project justfile. A later ../ can traverse a symlink physically.
+  if (posix.isAbsolute(dir) || !/^[\w./-]+$/.test(dir) || traversesParentAfterDirectory(dir)) return null;
+  const argv = words.slice(exec + 1);
+  if (argv.some(w => pnpmScopeOption(w.value))) return null;
+  return { argv, dir };
+}
+
 // Record the files named by the recipe members the row-141 walk reached. Shell
 // syntax and program internals outside the supported vocabulary retain an explicit
 // unknown. A partial set can establish a change, never equality of execution roots.
-function memberPrograms(dump, reached) {
+function memberPrograms(dump, reached, justDir) {
   const paths = new Set();
   const unresolved = new Set();
-  const rootMarker = '@JUSTFILE@';
   const isDirectory = expr => Array.isArray(expr) && expr.length === 2 &&
     expr[0] === 'call' && expr[1] === 'justfile_directory';
   // Just evaluates defaults and dependency arguments before running the shell.
@@ -437,7 +499,7 @@ function memberPrograms(dump, reached) {
     const lines = member.body.map(line => line.map(part => {
       if (typeof part === 'string') return part;
       const [expr] = part;
-      if (isDirectory(expr) || (expr?.[0] === 'variable' && isDirectory(dump.assignments?.[expr[1]]?.value))) return rootMarker;
+      if (isDirectory(expr) || (expr?.[0] === 'variable' && isDirectory(dump.assignments?.[expr[1]]?.value))) return JUSTFILE_MARKER;
       return SENTINEL;
     }).join(''));
     const text = lines.join('\n');
@@ -452,19 +514,26 @@ function memberPrograms(dump, reached) {
             words.every(w => !w.dynamic && !/[<>`]/.test(w.value))) &&
           !(command === 'just' && words.length >= 2 && reached.has(words[1].value) &&
             words.slice(1).every(w => !w.dynamic && /^[A-Za-z0-9_-]+$/.test(w.value)))) unresolved.add(name);
-      for (const [index, { value, dynamic }] of words.entries()) {
-        if (dynamic || !value || value.startsWith('-')) continue;
-        if (!value.includes('/') && !(index === 1 && /^(node|python3?|sh|bash)$/.test(command))) continue;
-        const anchored = value.startsWith(rootMarker + '/');
-        const lexical = anchored ? value.slice(rootMarker.length + 1) : value.replace(/^\.\//, '');
-        if (!/^[\w.][\w./-]*$/.test(lexical)) continue;
-        if (!/\.(?:[cm]?[jt]s|mts|cts|sh|bash|py|rb|pl)$/.test(lexical) &&
-            !(value.includes('/') && (anchored || head.value === value))) continue;
-        const path = posix.normalize(lexical);
-        if (path.startsWith('../') || path === '..' || (!anchored && changesDirectory)) {
-          unresolved.add(name);
-        } else {
-          paths.add(path);
+      for (const commandWords of programCommands(words, justDir)) {
+        const scope = programScope(commandWords);
+        if (!scope) continue;
+        const [program] = scope.argv;
+        for (const [index, { value, dynamic }] of scope.argv.entries()) {
+          if (dynamic || !value || value.startsWith('-')) continue;
+          if (!value.includes('/') && !(index === 1 && /^(node|python3?|sh|bash)$/.test(program.value.replace(/^[@-]+/, '')))) continue;
+          const anchored = value.startsWith(JUSTFILE_MARKER + '/');
+          const lexical = relativeToJustfile(value).replace(/^\.\//, '');
+          if (!/^[\w.][\w./-]*$/.test(lexical)) continue;
+          if (!/\.(?:[cm]?[jt]s|mts|cts|sh|bash|py|rb|pl)$/.test(lexical) &&
+              !(value.includes('/') && (anchored || program.value === value))) continue;
+          const path = posix.join(anchored ? '.' : scope.dir, lexical);
+          if (leavesTree(posix.join(justDir, path)) || (scope.dir === '.' && leavesTree(path)) ||
+              (scope.dir !== '.' && !anchored && lexical.split('/').includes('..')) ||
+              (!anchored && changesDirectory)) {
+            unresolved.add(name);
+          } else {
+            paths.add(path);
+          }
         }
       }
     }
@@ -479,7 +548,7 @@ function memberPrograms(dump, reached) {
  * line never passes it): it adds the earlier, broader rule, every whole-word mention of a recipe
  * name in any string a member holds.
  */
-export function closureOfDump(dump, text, recipe, { justVersion = null, mentions = false } = {}) {
+export function closureOfDump(dump, text, recipe, { justVersion = null, mentions = false, file = 'justfile' } = {}) {
   if (IMPORT_OR_MOD.test(text) || Object.keys(dump.modules || {}).length > 0) return { why: 'the justfile has an import or module' };
   const recipes = dump.recipes || {};
   const aliases = dump.aliases || {};
@@ -523,7 +592,7 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
     return [name, sha(json(record))];
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
-  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, programs: memberPrograms(dump, reached) };
+  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, programs: memberPrograms(dump, reached, dirname(file)) };
 }
 
 const sanitizedEnv = env => Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('JUST_')));
@@ -601,12 +670,12 @@ function modelOf(text, { env, run, justBin }) {
 }
 
 /** The closure digest of `recipe` in justfile `text`. Never throws; its subprocesses are bounded. */
-export function recipeClosureFromText(text, recipe, { env = process.env, spawn = spawnSync, mentions = false, justBin = null, run = null } = {}) {
+export function recipeClosureFromText(text, recipe, { env = process.env, spawn = spawnSync, mentions = false, justBin = null, run = null, file = 'justfile' } = {}) {
   try {
     if (IMPORT_OR_MOD.test(text)) return { why: 'the justfile has an import or module' };
     const model = modelOf(text, { env, justBin, run: run || bounded(spawn, () => DEFAULT_BUDGET.callMs) });
     if (model.why) return { why: model.why };
-    return closureOfDump(model.dump, text, recipe, { justVersion: model.version, mentions });
+    return closureOfDump(model.dump, text, recipe, { justVersion: model.version, mentions, file });
   } catch (error) {
     return { why: String(error?.message || error).split('\n')[0] };
   }
@@ -644,11 +713,11 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   const runner = run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
   const blob = blobAt(root, commit, runner, file);
   if (!blob) return { why: `no justfile at ${String(commit).slice(0, 9)}` };
-  const key = `${resolve(root)}\0${blob}\0${recipe}`;
+  const key = `${resolve(root)}\0${blob}\0${recipe}\0${file}`;
   if (closures.has(key)) return closures.get(key);
   const text = memoRead(root, ['cat-file', 'blob', blob], runner);
   if (text === null) return { why: `justfile ${blob.slice(0, 9)} unreadable` };
-  const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner });
+  const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner, file });
   if (!budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
   return result;
 }

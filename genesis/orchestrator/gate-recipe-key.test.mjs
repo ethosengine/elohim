@@ -334,6 +334,54 @@ test('X1 an absent helper or dynamic command cannot supply machinery equality an
   assert.ok(dynamic.unresolved.length);
 });
 
+test('X1 resolves literal pnpm exec directories per gate step and refuses ambiguous directories', { skip }, t => {
+  const file = 'crates/views/justfile';
+  const script = 'sdk/client/tests/contract.test.ts';
+  const decoy = 'crates/views/tests/contract.test.ts';
+  const opts = { env, file };
+  const pnpm = 'pnpm --dir ../../sdk/client exec vitest run tests/contract.test.ts';
+  const wrapper = 'bash ../../genesis/orchestrator/gate-steps.sh';
+  const recipe = words => `gate:\n    ${words}\n`;
+  const { repo, head } = fixtureRepo(t, BASE, { extra: {
+    [file]: recipe(`${wrapper} ts -- ${pnpm} ::: local -- node tools/check.mjs`),
+    [script]: 'export default 1;\n',
+    [decoy]: 'export default 0;\n',
+    'crates/views/tools/check.mjs': 'process.exit(0);\n',
+  } });
+  const project = { dir: 'crates/views', run: { kind: 'just', recipe: 'gate' } };
+  git(repo, ['branch', '-f', 'dev', head]);
+  const first = recipeProgramInventoryAt(repo, head, 'gate', opts);
+  assert.ok(first.inputs.some(([path]) => path === script), JSON.stringify(first));
+  assert.ok(first.inputs.some(([path]) => path === 'crates/views/tools/check.mjs'));
+  assert.ok(!first.paths.includes(decoy));
+  assert.equal(first.digest, null);
+  const changed = commitFiles(repo, { [script]: 'export default 2;\n' }, 'edit actual pnpm input');
+  const second = recipeProgramInventoryAt(repo, changed, 'gate', opts);
+  assert.notDeepEqual(first.inputs, second.inputs);
+  assert.deepEqual(siblingGovernanceChange({ root: repo, project }).paths, [script]);
+  git(repo, ['branch', '-f', 'dev', changed]);
+  const unrelated = commitFiles(repo, { [decoy]: 'export default 3;\n' }, 'edit same name outside the package');
+  assert.deepEqual(second.inputs, recipeProgramInventoryAt(repo, unrelated, 'gate', opts).inputs);
+  assert.equal(siblingGovernanceChange({ root: repo, project }).changed, false);
+  for (const prefix of ['-C ../../sdk/client', '--dir=../../sdk/client']) {
+    const commit = commitFiles(repo, { [file]: recipe(`exec pnpm ${prefix} exec vitest run tests/contract.test.ts`) }, prefix);
+    assert.deepEqual(recipeProgramInventoryAt(repo, commit, 'gate', opts).paths, [script]);
+  }
+  for (const prefix of ['--dir "$PACKAGE"', '"$PNPM_FLAGS"', '--dir ../../sdk/client -C elsewhere',
+    '--dir /outside', '--dir ../../../outside', '--dir ../../link/../sdk/client',
+    '--filter client', '--workspace-root']) {
+    const commit = commitFiles(repo, { [file]: recipe(`pnpm ${prefix} exec vitest run tests/contract.test.ts`) }, prefix);
+    const result = recipeProgramInventoryAt(repo, commit, 'gate', opts);
+    assert.deepEqual(result.paths, [], prefix);
+    assert.equal(result.digest, null);
+    assert.ok(result.unresolved.length);
+  }
+  const missing = commitFiles(repo, { [file]: recipe(pnpm.replace('contract.test.ts', 'gone.test.ts')) }, 'missing selected program');
+  const partial = recipeProgramInventoryAt(repo, missing, 'gate', opts);
+  assert.match(partial.unavailable, /sdk\/client\/tests\/gone.test.ts/);
+  assert.equal(partial.digest, null);
+});
+
 test('X1 withholds equality when just evaluates an untracked expression outside the recipe body', { skip }, t => {
   const { repo } = fixtureRepo(t, BASE);
   const recipes = [
