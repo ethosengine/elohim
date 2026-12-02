@@ -3970,6 +3970,12 @@ A correction: this row asked for `CARGO_BUILD_JOBS=1` on the storage test step, 
 - Cured with this row's landing, in `scripts/ci` only: the doorway script marks the end of its test compile and its own exit in a directory keyed by build; the storage script waits for either (sixty seconds for the doorway script to announce itself, 1500 s at most), then builds. A failure line names storage; a failed test is read first, a compiler killed with signal 9 is said to be an out-of-memory kill, and a test binary killed while running has its own words.
 - Cost: an estimated nine to fifteen minutes on the stage. Known thin margin: a doorway compile as late as #1942's leaves the storage step about thirty seconds inside its 45-minute timeout; a slow run ends unstable with no storage tests, as before. No real build has run it; the first is this landing's Edge build.
 
+## Row 163, delta 4 (2026-12-02) — the first Edge roll ran the storage tests
+
+On roll 5 (`501af520fe9a`), storage waited 455 seconds for doorway’s compile marker. Its library tests then ran for 553.85 seconds. Of those tests, 4,966 passed, three were ignored, and none failed. Ethosengine read the two branches’ logs. The doorway shell step took 475.375 seconds and the storage shell step, including the wait, took 1,500.908 seconds. Jenkins marked the parallel quality stage successful. [Edge #1952 stage](https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1952/execution/node/96/wfapi/describe) and [storage log](https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1952/execution/node/127/wfapi/log).
+
+The stage took 1,546.522 seconds. In #1950 it took 1,393.826 seconds and the storage test compiler was killed at 559 seconds. The observed difference was 152.696 seconds (11.0%). These two builds establish the outcome of the first roll with the wait. The margin on a slow compile remains unmeasured. [Edge #1950 stage](https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1950/execution/node/96/wfapi/describe).
+
 ## Row 173, delta (2026-12-01)
 
 Cured with this row's landing: `ark` sets SIGCHLD to its default as the first statement of `main`; the launcher does so immediately before it execs its tool; a recorded requirement whose exit could not be observed is refused without a signal. Tests start each under an ignoring parent. Residual, by reading: a long-lived tool started by a caller that deliberately ignored SIGCHLD no longer has unwaited children reaped for it; `start_ark`'s callers are short-lived commands.

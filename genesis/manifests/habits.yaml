@@ -1779,10 +1779,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-02 (the real timing is taken and the recorder is still too slow for the person; two changes are handed and one state of a store is not cured; status unchanged): with the first cure installed as the device's head epr, real brit commands from the main checkout took 2.03 to 2.50 seconds over 44 runs on 2026-12-01, the head recorder killed at two seconds each time and computing throughout. No store was read. The cause, from the code and from synthetic stores: above the reclaim trigger every append read the root's whole flow log, about 24 MB on that checkout, and every synthetic store measured before had an empty one. Handed, and not on dev as this is written: `d0e8f09dc46f`, an append reads the flow log only when a record is eligible on every other ground (a synthetic store at 87.5 percent of the bound with a flow log of that size: 3.33 to 0.89 seconds a capture); and `64daa3fa1da1`, references are collected by asking only arrays, from a borrowed value (1.7 to 0.2 seconds over that log, the same set asserted). What this is evidence of: on synthetic stores, a store in which nothing is eligible is cured. What it is not: a store whose otherwise-eligible records the flow log protects goes from a median of 3.17 to 1.79 seconds a capture, one of eight over two, at the deadline and not safely under it; nothing is in a recorder the device runs; and which state a real store is in only its own dry run tells, which is for the person whose store it is. Named next: a kept set of the flow log's references, exact or not used, beside the log; and a producer that does not kill a working recorder. Station FB-1's second node carries the figures in the documents commit handed with this line.
-    evidence-fingerprint: sha256:333430e5e9adfaea
-    evidence-bytes: 31106
-    evidence-entries: 24
+      DELTA 2026-12-02b (roll 5 landed at 03:28 UTC, status unchanged). The two changes measured below reached `dev` as `535569d53d` and `7e1b2fac11` in `501af520fe9a`. A timing of a real brit command using a recorder built from this roll is still owed.
+    evidence-fingerprint: sha256:498fd65ff54b9d40
+    evidence-bytes: 31355
+    evidence-entries: 25
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
