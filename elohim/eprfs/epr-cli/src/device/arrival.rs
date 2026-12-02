@@ -1266,15 +1266,13 @@ fn toolchain_missing(pin: &str, toolchains: &Path) -> Check {
     )
 }
 
-/// Hooks `.husky/hooks-path.mjs` requires in `core.hooksPath` (its `GOVERNED_HOOKS` plus the
-/// husky runner `h`). Keep the two lists equal.
-const GOVERNED_HOOKS: [&str; 6] = [
+/// Entrypoints executed by Git, matching GOVERNED_HOOKS in .husky/hooks-path.mjs.
+const GOVERNED_HOOKS: [&str; 5] = [
     "pre-push",
     "pre-commit",
     "pre-merge-commit",
     "prepare-commit-msg",
     "commit-msg",
-    "h",
 ];
 
 /// Whether this checkout's governed hooks run: `core.hooksPath` is absolute (a relative one is
@@ -1330,20 +1328,17 @@ fn hooks_check(root: &Path) -> Check {
             cure,
         );
     }
+    use rustix::fs::{access, Access};
     let missing: Vec<_> = GOVERNED_HOOKS
         .iter()
-        .filter(|hook| !crate::doctor::is_executable(&dir.join(hook)))
+        .filter(|hook| {
+            let path = dir.join(hook);
+            !path.is_file() || access(&path, Access::READ_OK | Access::EXEC_OK).is_err()
+        })
         .copied()
         .collect();
-    if missing.is_empty() {
-        Check::new(
-            "git hooks",
-            State::Ok,
-            format!("core.hooksPath {value}"),
-            None,
-        )
-    } else {
-        Check::new(
+    if !missing.is_empty() {
+        return Check::new(
             "git hooks",
             State::Refused,
             format!(
@@ -1351,8 +1346,42 @@ fn hooks_check(root: &Path) -> Check {
                 missing.join(", ")
             ),
             cure,
-        )
+        );
     }
+
+    // The installer falls back to the main checkout's tracked hooks before Husky
+    // creates its shims. Its pre-push invokes bash directly. Shims source h.
+    let direct = common_git_dir(root)
+        .and_then(|common| common.canonicalize().ok())
+        .and_then(|common| common.parent().map(|parent| parent.join(".husky")));
+    let helper = if dir
+        .canonicalize()
+        .is_ok_and(|resolved| Some(resolved) == direct)
+    {
+        "pre-push.bash"
+    } else {
+        "h"
+    };
+    let path = dir.join(helper);
+    use std::os::unix::fs::PermissionsExt;
+    if !path
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 0 && m.permissions().mode() & 0o444 != 0)
+        || access(&path, Access::READ_OK).is_err()
+    {
+        return Check::new(
+            "git hooks",
+            State::Refused,
+            format!("core.hooksPath {value} lacks readable {helper}"),
+            Some(format!("restore {helper} as a nonempty readable file in {value}, then run pnpm run prepare")),
+        );
+    }
+    Check::new(
+        "git hooks",
+        State::Ok,
+        format!("core.hooksPath {value}"),
+        None,
+    )
 }
 
 /// This checkout's own git directory: `.git` itself, or the `gitdir:` its `.git` file names.
@@ -2713,6 +2742,28 @@ mod tests {
             fs::write(shims.join(hook), "#!/bin/sh\n").unwrap();
             fs::set_permissions(shims.join(hook), fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let runner = shims.join("h");
+        assert!(hooks_check(&root).detail.contains("readable h"));
+        fs::write(&runner, "# husky runner").unwrap();
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(hooks_check(&root).state, State::Ok);
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(hooks_check(&root).state, State::Refused);
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&runner, "").unwrap();
+        assert_eq!(hooks_check(&root).state, State::Refused);
+        fs::write(&runner, "# husky runner").unwrap();
+        fs::set_permissions(shims.join("pre-push"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(hooks_check(&root).detail.contains("executable pre-push"));
+
+        let direct = root.join(".husky");
+        git(&["config", "core.hooksPath", direct.to_str().unwrap()]);
+        for hook in GOVERNED_HOOKS {
+            fs::write(direct.join(hook), "#!/bin/sh\n").unwrap();
+            fs::set_permissions(direct.join(hook), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(hooks_check(&root).detail.contains("readable pre-push.bash"));
+        fs::write(direct.join("pre-push.bash"), "# tracked script").unwrap();
         assert_eq!(hooks_check(&root).state, State::Ok);
     }
     #[test]
