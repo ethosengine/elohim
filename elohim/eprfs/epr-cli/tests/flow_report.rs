@@ -796,6 +796,74 @@ fn a_clean_pass_renders_without_a_warning_marker() {
     assert!(!line.contains('⚠'), "{line}");
 }
 
+#[test]
+fn carrier_headlines_read_the_declared_bounds_and_only_witnessed_observations() {
+    let dir = fixture();
+    let root = dir.path();
+    let slots = [
+        "carry-unanswered",
+        "carry-grant-expired",
+        "carry-grant-unverified",
+    ];
+    let headline = || {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_epr"))
+            .args(["flow", "report", "--headline", "--root"])
+            .arg(root)
+            .output()
+            .expect("epr runs");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let old = headline();
+    for slot in slots {
+        assert!(
+            old.contains(&format!("{slot}: skipped (no bound declared)")),
+            "{old}"
+        );
+    }
+
+    // gate-reads: .claude/epr-meta/measures.yaml
+    let registry =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.claude/epr-meta/measures.yaml");
+    std::fs::copy(registry, measures_path(root)).unwrap();
+    // A quiet expiry emits nothing. Other observations in the device store cannot stand in.
+    fold(root, "cleanup-pressure@1", SUBJECT, 1.0);
+    let quiet = headline();
+    for slot in slots {
+        assert!(
+            quiet.contains(&format!("{slot}: skipped (no fold for {slot}@1)")),
+            "{quiet}"
+        );
+    }
+
+    // Each event must reach its own slot on the first observation, even on a non-root subject.
+    for (index, slot) in slots.iter().enumerate() {
+        fold(root, &format!("{slot}@1"), GOSPEL, 1.0);
+        let seen = headline();
+        for (position, name) in slots.iter().enumerate() {
+            let expected = if position <= index {
+                "⚠ failed — last recorded observation"
+            } else {
+                "skipped"
+            };
+            assert!(seen.contains(&format!("{name}: {expected}")), "{seen}");
+        }
+    }
+
+    // Only an explicit zero produces a measured zero; a quiet watcher emits no such reading.
+    fold(root, "carry-grant-expired@1", GOSPEL, 0.0);
+    let witnessed_zero = headline();
+    assert!(
+        witnessed_zero.contains("carry-grant-expired: last recorded observation — 0 grants"),
+        "{witnessed_zero}"
+    );
+}
+
 // ── (6) method CIDs ─────────────────────────────────────────────────────────────────────────
 
 #[test]

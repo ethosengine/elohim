@@ -82,14 +82,28 @@ const OBSERVATION_TAG: &str = "run:observation";
 /// declared measure plane is OBSERVED at all. Every other slot reads one bound; this one reads the
 /// plane's numbness — a bound skipped for want of a fold is a sensor nobody wired, and a session
 /// that cannot see how many there are cannot tell "fine" from "unmeasured".
-const HEADLINE_ORDER: [&str; 7] = [
-    "recall", "index", "cleanup", "scope", "budget", "cost", "sense",
+///
+/// The steward reads the three carrier exception measures on the carrying device.
+const HEADLINE_ORDER: [&str; 10] = [
+    "recall",
+    "index",
+    "cleanup",
+    "scope",
+    "budget",
+    "cost",
+    "sense",
+    "carry-unanswered",
+    "carry-grant-expired",
+    "carry-grant-unverified",
 ];
+
+fn ordered_slot(name: &str) -> Option<&'static str> {
+    HEADLINE_ORDER.iter().copied().find(|&slot| slot == name)
+}
 
 /// The line prefix each slot prints under.
 fn slot_prefix(slot: &str) -> &'static str {
     match slot {
-        "recall" => "recall",
         // `memkit` left HEADLINE_ORDER on 2026-09-11 but stays in the VOCABULARY: its retired bound
         // still declares that slot, and a reader asking for it by name must get its own word back
         // rather than the fallback's.
@@ -97,12 +111,8 @@ fn slot_prefix(slot: &str) -> &'static str {
         // `mempalace` left HEADLINE_ORDER on 2026-09-24 the same way: its bound stays declared (the
         // visitor's maintenance), so a reader asking by name still gets its own word back.
         "mempalace" => "mempalace",
-        "index" => "index",
-        "cleanup" => "cleanup",
-        "scope" => "scope",
-        "cost" => "cost",
-        "sense" => "sense",
-        _ => "memory-budget",
+        "budget" => "memory-budget",
+        _ => ordered_slot(slot).unwrap_or("memory-budget"),
     }
 }
 
@@ -120,17 +130,16 @@ const RECALL_WINDOW_BOUND: &str = "recall-journey-window-ceiling@";
 fn headline_slot(bound: &Bound) -> Option<&'static str> {
     if let Some(declared) = &bound.headline {
         let declared = declared.trim().to_ascii_lowercase();
+        // The sense line summarizes the whole report. Every other ordered slot can own a bound.
+        if let Some(slot) = ordered_slot(&declared).filter(|&slot| slot != "sense") {
+            return Some(slot);
+        }
         return match declared.as_str() {
-            "recall" => Some("recall"),
             // The retired kit rows still declare their old slot; naming it here keeps them out of
             // the stderr "unknown slot" path without putting them back in the headline.
             "memkit" => Some("memkit"),
             "mempalace" => Some("mempalace"),
-            "index" => Some("index"),
-            "cleanup" => Some("cleanup"),
-            "scope" => Some("scope"),
-            "budget" | "memory-budget" => Some("budget"),
-            "cost" => Some("cost"),
+            "memory-budget" => Some("budget"),
             other => {
                 // A typo in a file this crate does not own must not kill the headline: say so on
                 // stderr and fall through to derivation.
@@ -147,29 +156,7 @@ fn headline_slot(bound: &Bound) -> Option<&'static str> {
 }
 
 fn derived_slot(measure: &MeasureRef) -> Option<&'static str> {
-    let id = measure.id.as_str();
-    // ONE of the four recall-journey middot owns the slot. The other three are measured against
-    // their own ceilings and reported by `--bound`; folding them all into the headline would make
-    // the line mean "whichever recall row the registry happens to list first".
-    if id.starts_with("recall-unmetered-bytes") {
-        Some("recall")
-    } else if id.starts_with("memkit") {
-        Some("memkit")
-    } else if id.starts_with("mempalace") {
-        Some("mempalace")
-    } else if id.starts_with("index-fold-lag") {
-        Some("index")
-    } else if id.starts_with("cleanup") {
-        Some("cleanup")
-    } else if id.starts_with("scope") {
-        Some("scope")
-    } else if id.starts_with("memory-index") {
-        Some("budget")
-    } else if is_cost_measure(id) {
-        Some("cost")
-    } else {
-        None
-    }
+    slot_of_measure(&measure.id)
 }
 
 /// Whether a measure id prices the delivery path: the `cost:` slot's members.
@@ -2182,6 +2169,12 @@ impl ReportPayload {
             }
             return format!("{prefix}: skipped (no bound declared)");
         };
+        // A past carry exception does not tell the steward the state of a grant or worker now.
+        let basis = if slot.starts_with("carry-") {
+            "last recorded observation — "
+        } else {
+            ""
+        };
         match outcome.outcome {
             // The recall slot's absence has one meaning and deserves its own words: no journey has
             // been folded yet. "no fold for recall-unmetered-bytes@1" names the row; a session
@@ -2214,14 +2207,14 @@ impl ReportPayload {
                 format!("{prefix}: {}", outcome.summary.trim_start_matches("warn: "))
             }
             OutcomeStatus::Skipped => format!("{prefix}: skipped ({})", outcome.summary),
-            OutcomeStatus::Failed => format!("{prefix}: ⚠ failed — {}", outcome.summary),
+            OutcomeStatus::Failed => format!("{prefix}: ⚠ failed — {basis}{}", outcome.summary),
             OutcomeStatus::Passed if outcome.summary.starts_with("warn: ") => {
                 format!(
                     "{prefix}: ⚠ {}",
                     outcome.summary.trim_start_matches("warn: ")
                 )
             }
-            OutcomeStatus::Passed => format!("{prefix}: {} ✅", outcome.summary),
+            OutcomeStatus::Passed => format!("{prefix}: {basis}{} ✅", outcome.summary),
         }
     }
 
@@ -2389,6 +2382,8 @@ fn slot_of_measure(id: &str) -> Option<&'static str> {
         Some("budget")
     } else if is_cost_measure(id) {
         Some("cost")
+    } else if id.starts_with("carry-") {
+        ordered_slot(id)
     } else {
         None
     }
@@ -2467,8 +2462,19 @@ mod tests {
     fn the_headline_order_is_the_gospel_declared_order() {
         assert_eq!(
             HEADLINE_ORDER,
-            ["recall", "index", "cleanup", "scope", "budget", "cost", "sense"],
-            "cost and sense are APPENDED: the five earlier slots keep their positions"
+            [
+                "recall",
+                "index",
+                "cleanup",
+                "scope",
+                "budget",
+                "cost",
+                "sense",
+                "carry-unanswered",
+                "carry-grant-expired",
+                "carry-grant-unverified"
+            ],
+            "the carrier readings follow the existing session headlines"
         );
         assert_eq!(slot_prefix("cost"), "cost");
         assert_eq!(slot_prefix("sense"), "sense");

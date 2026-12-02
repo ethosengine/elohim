@@ -1511,6 +1511,30 @@ measures:
     default-authority: observation
     established_by: closure-keyed-landing-plane-2026-10-29
     why: "the queue's order, its predicted base and whether predicting paid are read from each device's own flow store, not a queue server"
+  - id: carry-unanswered
+    version: 1
+    family: carry
+    unit: carries
+    procedure: >
+      Value 1 per carry declined as unanswered because no eligible session acknowledged its
+      proposal within 120 seconds, or per carry whose answering session went away while it ran.
+    provenance: carrier-acts-under-a-steward-grant-design slice 3
+    status: active
+    default-authority: observation
+    established_by: carry-watch-and-exec-root-machinery-design C2
+    why: "the carrying device's steward can see when a carry lacked an answering session"
+  - id: carry-grant-expired
+    version: 1
+    family: carry
+    unit: grants
+    procedure: >
+      Value 1 per grant that reached validUntil while a miss it covered was still waiting.
+      Expiry with no covered miss waiting emits nothing.
+    provenance: carrier-acts-under-a-steward-grant-design slice 3
+    status: active
+    default-authority: observation
+    established_by: carry-watch-and-exec-root-machinery-design C2
+    why: "the carrying device's steward sees when an expiry left covered work waiting"
   - id: carry-grant-unverified
     version: 1
     family: carry
@@ -1519,7 +1543,7 @@ measures:
       Emitted once per failed `epr flow carry verify-grant --void-on-failure` audit, with value 1
       and subject = the grant Commitment CID. The environment names the ordered audit's first
       failing check and the covenant session that recorded the clause. Read-only verification
-      emits nothing, and the carry-watch headline remains a later slice.
+      emits nothing.
     provenance: carrier-acts-under-a-steward-grant-design slice 1b
     status: active
     env-sensitivity: [check, clause_session]
@@ -1938,6 +1962,44 @@ measures:
       because the cursor jumps to the newest one seen.
 
 lenses:
+  # The carrying device's steward reads the latest recorded exception at session start.
+  # These are event readings: silence after an exception does not clear it.
+  - id: carry-unanswered-trigger
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [carry-unanswered@1]
+    context: session-headline
+    headline: carry-unanswered
+    compare: at-or-above
+    hard: 1
+    status: active
+    established_by: carry-watch-and-exec-root-machinery-design C2
+
+  - id: carry-grant-expired-trigger
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [carry-grant-expired@1]
+    context: session-headline
+    headline: carry-grant-expired
+    compare: at-or-above
+    hard: 1
+    status: active
+    established_by: carry-watch-and-exec-root-machinery-design C2
+
+  - id: carry-grant-unverified-trigger
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [carry-grant-unverified@1]
+    context: session-headline
+    headline: carry-grant-unverified
+    compare: at-or-above
+    hard: 1
+    status: active
+    established_by: carry-watch-and-exec-root-machinery-design C2
+
   - id: dialogue-blocked-ceiling
     version: 1
     binding: binding-local
