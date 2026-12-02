@@ -346,13 +346,24 @@ checks up to ten completed builds of that branch, newest first. If a checkpoint
 is missing, incomplete or contains an unverified global from a failed run, it
 retains newer pipeline commits and looks for an earlier verified dispatch base.
 Build #1 can bootstrap. An established job with no usable checkpoint in that
-window stops and asks for `FORCE_COMMIT` at the last verified base. This can
-happen when every retained archive predates the empty-set marker and has only
-a global. An interrupted plan or execution keeps the global it started from.
-Selection reads only the global baseline: each run diffs the commit being built
-against it. When the orchestrator run ends `SUCCESS` or `UNSTABLE`, the global
-baseline moves to the commit it built, so the next push does not re-select what
-that run covered, including a pipeline it skipped. When the run ends `FAILURE`,
+window stops. To recover, open the last build before the gap whose console
+shows the dispatch range and a completed `[baseline:post] archived` checkpoint.
+Read the full `__global__` SHA from that build's `pipeline-baselines.json` and
+match its prefix to the post log. For a red build, confirm the log says the
+input global was preserved. A checkpoint with zero pipeline entries can
+certify its range when `__emptyPipelineBaseline__` equals its `__global__`, or
+when it came from a successful first build. On the same branch, choose
+**Build with Parameters**, leave `MODE=auto` and enter that SHA as
+`FORCE_COMMIT`. Verify the recovery run's `Comparing HEAD against` line names
+the SHA and its final `[baseline:post] archived` line matches the new artifact.
+Resume automatic dispatch after the recovery run covers the range and
+publishes that checkpoint. If the retained history cannot establish a cut or
+the recovery run produces no usable checkpoint, keep dispatch stopped.
+
+Each run diffs the commit being built against the global baseline. Plan and
+execute checkpoints retain the input global. A completed post checkpoint for
+`SUCCESS` or `UNSTABLE` advances it to the commit the orchestrator built, so
+the next push does not re-select that range. When the run ends `FAILURE`,
 `ABORTED`, or `NOT_BUILT`, the global baseline goes back to the one the run
 loaded, so the next run diffs the same range again, plus any new commits, and
 re-selects what failed. A per-pipeline baseline moves to the commit only when
@@ -534,8 +545,10 @@ commit to see whether the pipeline was selected and what it returned.
 The log names the cause: a dispatched pipeline returned `UNSTABLE`, a job is
 not provisioned, Genesis failed, reconciliation found a disconnect, the
 Post-flight Health Check found an endpoint unhealthy, or a later stage such as
-Verify Deployment or the iroh parity soak hit an error. An `UNSTABLE` run still
-moves the global baseline, so the next push does not re-select the same work.
+Verify Deployment or the iroh parity soak hit an error. Check the archived
+baseline and the `[baseline:post] archived` log line. An `UNSTABLE` run that
+published its post checkpoint advances the global. If the agent died after
+plan or execute and post never archived, the next run resumes at the input global.
 To run a pipeline again at the same commit, push an empty commit with its
 `[build:*]` tag.
 
