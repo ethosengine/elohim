@@ -579,6 +579,7 @@ fn assert_lawful_end_is_effect_free(
 ) {
     assert!(!out.status.success(), "an ended grant does not verify");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report.get("verifiedBound").is_none());
     let failed = report["checks"]
         .as_array()
         .unwrap()
@@ -1294,6 +1295,7 @@ fn grants_carry_orphan_is_reported_and_repaired_once() {
     let orphan: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(orphan["status"], "orphan");
     assert_eq!(orphan["clause"], clause);
+    assert!(orphan.get("verifiedBound").is_none());
     assert!(
         !f.root().join(".eprfs/status/flows.jsonl").exists(),
         "verify-grant must not recreate or cache the flow store"
@@ -1525,6 +1527,8 @@ fn verify_grant_voids_once_and_records_observation_and_steward_feedback() {
         "--json",
     ]);
     assert!(!read_only.status.success());
+    let report: Value = serde_json::from_slice(&read_only.stdout).unwrap();
+    assert!(report.get("verifiedBound").is_none());
     assert_eq!(std::fs::read(&flow_path).unwrap(), before);
     assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
 
@@ -2139,6 +2143,31 @@ fn verify_grant_clause_checks_every_naming_commitment() {
     };
     assert!(!provider(&candidates[0]));
     assert!(provider(&candidates[1]));
+
+    // A clause audit still finds its verified candidate, but inspection requires its exact CID.
+    f.bind_envelope(SESSION, MATTHEW);
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        "--clause",
+        clause,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["status"], "verified");
+    assert!(report.get("verifiedBound").is_none());
+    assert!(report["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|candidate| candidate.get("verifiedBound").is_none()));
 }
 
 #[test]
@@ -2438,6 +2467,39 @@ fn a_grant_recorded_under_one_signer_fails_verification_under_another() {
         "the recording signer verifies: {}",
         String::from_utf8_lossy(&same.stdout)
     );
+    let log = f.root().join(".eprfs/status/flows.jsonl");
+    let before = std::fs::read(&log).unwrap();
+    let json = f.flow(&[
+        "carry",
+        "verify-grant",
+        &commitment,
+        "--root",
+        &root,
+        "--json",
+    ]);
+    assert!(
+        json.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json.stdout)
+    );
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["commitment"], commitment);
+    let start =
+        chrono::DateTime::parse_from_rfc3339(recorded["clause"]["validFrom"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(
+        report["verifiedBound"],
+        json!({
+            "steward": MATTHEW,
+            "runner": f.did,
+            "projects": ["eprfs"],
+            "refs": ["self/*"],
+            "validFrom": start.to_rfc3339(),
+            "validUntil": until
+        })
+    );
+    assert_eq!(std::fs::read(&log).unwrap(), before);
+    assert!(!f.root().join(".eprfs/status/feedback.jsonl").exists());
     let other = f
         .flow_cmd(&[
             "carry",
@@ -2456,6 +2518,7 @@ fn a_grant_recorded_under_one_signer_fails_verification_under_another() {
         "a different repository signer fails verification"
     );
     let report: Value = serde_json::from_slice(&other.stdout).unwrap();
+    assert!(report.get("verifiedBound").is_none());
     let signer = report["checks"]
         .as_array()
         .unwrap()

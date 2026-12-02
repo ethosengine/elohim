@@ -307,6 +307,39 @@ pub(crate) struct GrantVerification {
     pub checks: Vec<GrantCheck>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commitments: Vec<GrantCommitmentVerification>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_bound: Option<VerifiedGrantBound>,
+}
+
+/// The carrying device's local view of the signed fields for a specific Commitment.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifiedGrantBound {
+    steward: String,
+    runner: String,
+    projects: Vec<String>,
+    refs: Vec<String>,
+    valid_from: String,
+    valid_until: String,
+}
+
+impl VerifiedGrantBound {
+    fn current(clause: GrantClause, commitment: &Commitment, now: DateTime<Utc>) -> Option<Self> {
+        // The legacy audit checks that validUntil agrees and the signed interval is bounded.
+        // A reader acting now also needs the same effective start on both records.
+        let from = DateTime::parse_from_rfc3339(commitment.valid_from.as_deref()?).ok()?;
+        if from != clause.valid_from || now < from {
+            return None;
+        }
+        Some(Self {
+            steward: clause.party,
+            runner: clause.runner,
+            projects: clause.projects,
+            refs: clause.refs,
+            valid_from: clause.valid_from.to_rfc3339(),
+            valid_until: clause.valid_until.to_rfc3339(),
+        })
+    }
 }
 
 /// Every candidate considered for `verify-grant --clause`; a planted first record cannot hide a
@@ -363,7 +396,13 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
                     _ => None,
                 })?
             });
-            verify_one(root, &records, raw, commitment.as_ref(), None)
+            verify_one(
+                root,
+                &records,
+                raw,
+                commitment.as_ref(),
+                GrantRead::CurrentCommitment,
+            )
         }
         VerifyTarget::Clause(clause) => {
             let _: Cid = clause.parse().map_err(|_| {
@@ -383,13 +422,22 @@ pub(crate) fn verify_grant(root: &Path, target: VerifyTarget<'_>) -> FlowResult<
                         clause: Some(clause.to_string()),
                         checks: Vec::new(),
                         commitments: Vec::new(),
+                        verified_bound: None,
                     });
                 }
                 return verify_missing_clause_commitment(root, clause);
             }
             let results = candidates
                 .iter()
-                .map(|(cid, commitment)| verify_one(root, &records, cid, Some(commitment), None))
+                .map(|(cid, commitment)| {
+                    verify_one(
+                        root,
+                        &records,
+                        cid,
+                        Some(commitment),
+                        GrantRead::ClauseCandidate,
+                    )
+                })
                 .collect::<FlowResult<Vec<_>>>()?;
             Ok(select_clause_result(clause, results))
         }
@@ -556,19 +604,28 @@ pub(crate) fn verify_commitment_as_of(
         records,
         &commitment_cid.to_string(),
         commitment,
-        Some(as_of),
+        GrantRead::AsOf(as_of),
     )
 }
 
-/// `as_of` is `None` for "now" (the plain verifier) and the act's recorded time for a reader asking
-/// whether the grant held when that act was recorded.
+enum GrantRead {
+    CurrentCommitment,
+    ClauseCandidate,
+    AsOf(DateTime<Utc>),
+}
+
 fn verify_one(
     root: &Path,
     records: &[(Cid, FlowRecord)],
     commitment_cid: &str,
     commitment: Option<&Commitment>,
-    as_of: Option<DateTime<Utc>>,
+    read: GrantRead,
 ) -> FlowResult<GrantVerification> {
+    let as_of = match read {
+        GrantRead::AsOf(time) => Some(time),
+        GrantRead::CurrentCommitment | GrantRead::ClauseCandidate => None,
+    };
+    let at = as_of.unwrap_or_else(Utc::now);
     let words = commitment
         .and_then(|commitment| one_slot(&commitment.resource_spec.classified_as, WORDS_PREFIX));
     let clause_status = words.as_deref().map_or_else(
@@ -579,7 +636,7 @@ fn verify_one(
                     "words clause `{cid}` is not a content identifier"
                 ))
             } else {
-                grant_clause_status_as_of(root, cid, as_of.unwrap_or_else(Utc::now))
+                grant_clause_status_as_of(root, cid, at)
             }
         },
     );
@@ -629,6 +686,13 @@ fn verify_one(
     });
     result.commitment = Some(commitment_cid.to_string());
     result.clause = words;
+    if matches!(read, GrantRead::CurrentCommitment) && result.verified() {
+        if let (Some(commitment), GrantClauseStatus::Verified { clause, .. }) =
+            (commitment, clause_status)
+        {
+            result.verified_bound = VerifiedGrantBound::current(clause, commitment, at);
+        }
+    }
     Ok(result)
 }
 

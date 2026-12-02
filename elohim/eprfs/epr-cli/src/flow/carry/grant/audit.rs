@@ -378,6 +378,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         clause: None,
         checks,
         commitments: Vec::new(),
+        verified_bound: None,
     }
 }
 

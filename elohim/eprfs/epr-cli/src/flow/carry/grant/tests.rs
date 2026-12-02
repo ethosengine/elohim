@@ -192,6 +192,29 @@ fn assert_void_fails_grant_check(record: (Cid, FlowRecord)) {
 }
 
 #[test]
+fn current_bound_requires_the_same_effective_start_in_both_records() {
+    let mut case = Case::verified();
+    let clause = case.clause_mut().clone();
+    let at_start = clause.valid_from.with_timezone(&Utc);
+    let commitment = case.commitment_mut();
+    assert!(VerifiedGrantBound::current(clause.clone(), commitment, at_start).is_some());
+    assert!(VerifiedGrantBound::current(
+        clause.clone(),
+        commitment,
+        at_start - TimeDelta::seconds(1)
+    )
+    .is_none());
+    for start in [
+        None,
+        Some("unknown".into()),
+        Some((at_start + TimeDelta::seconds(1)).to_rfc3339()),
+    ] {
+        commitment.valid_from = start;
+        assert!(VerifiedGrantBound::current(clause.clone(), commitment, at_start).is_none());
+    }
+}
+
+#[test]
 fn verify_grant_accepts_a_fully_consistent_grant() {
     let case = Case::verified();
     assert_verified(&case);
