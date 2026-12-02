@@ -215,6 +215,7 @@ test('a gitlink is governance and a symlink is undetermined, whatever the filena
   assert.deepEqual(rawModes(`:100644 100644 ${'1'.repeat(40)} ${'2'.repeat(40)} M\0a.md\0:000000 160000 ${'0'.repeat(40)} ${'3'.repeat(40)} A\0elohim/brit\0`),
     { 'a.md': ['100644', '100644'], 'elohim/brit': ['000000', '160000'] });
   assert.equal(rawModes('a.md\0'), null, 'a name list is not a mode reading');
+  assert.equal(rawModes('truncated'), null);
   assert.deepEqual(rawModes(''), {});
 });
 

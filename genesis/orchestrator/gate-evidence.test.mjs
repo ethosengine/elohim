@@ -1090,7 +1090,7 @@ include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/schemas/", $na
     const { spawn, calls } = fakeSpawn([
       [isFingerprint, fingerprintReply('bafy-a')],
       [(bin, args) => isRevParse(bin, args) && args[1].endsWith('^{tree}'), { status: tree ? 0 : 128, stdout: tree || '' }],
-      [(bin, args) => isRevParse(bin, args) && args[1].includes(':fixtures/'), (_bin, args) => {
+      [(bin, args) => isRevParse(bin, args) && (args[1].includes(':fixtures/') || Object.hasOwn(oids, args[1].split(':')[1])), (_bin, args) => {
         const path = args[1].slice(args[1].indexOf(':') + 1);
         const oid = Object.hasOwn(oids, path) ? oids[path] : path === 'fixtures/absent.json' ? null : `oid:${path}`;
         return { status: oid ? 0 : 128, stdout: oid || '' };
@@ -1584,6 +1584,8 @@ test('a selector-changing sibling commit forces a run', () => {
   ), { reuse: false, why: 'changed since sibling verdict' });
 });
 
+const modifiedFileDiff = path => `:100644 100644 ${'1'.repeat(40)} ${'2'.repeat(40)} M\0${path}\0`;
+
 test('the sibling governance class is data-driven and fails closed', function sibling_governance_class_fails_closed() {
   for (const path of [
     'genesis/orchestrator/gate-evidence.mjs',
@@ -1597,7 +1599,7 @@ test('the sibling governance class is data-driven and fails closed', function si
     const { spawn } = fakeSpawn([
       [(bin, args) => bin === 'git' && args[0] === 'rev-parse', { status: 0, stdout: 'head\n' }],
       [(bin, args) => bin === 'git' && args[0] === 'merge-base', { status: 0, stdout: 'base\n' }],
-      [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: `${path}\n` }],
+      [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: modifiedFileDiff(path) }],
     ]);
     assert.deepEqual(siblingGovernanceChange({ root: '/repo', spawn }), {
       changed: true, why: `governance-class change: ${path}`, paths: [path],
@@ -1638,7 +1640,7 @@ test('a repeated governance question for the same HEAD and base reads git twice,
     calls.push(args[0]);
     if (args[0] === 'merge-base') return { status: 0, stdout: 'base\n' };
     if (args[0] === 'rev-parse') return { status: 0, stdout: 'head\n' };
-    if (args[0] === 'diff') return { status: 0, stdout: 'genesis/orchestrator/gate-runner.mjs\n' };
+    if (args[0] === 'diff') return { status: 0, stdout: modifiedFileDiff('genesis/orchestrator/gate-runner.mjs') };
     return { status: 1, stdout: '' };
   };
   const first = siblingGovernanceChange({ root: '/memo-repo', spawn });
@@ -1853,9 +1855,12 @@ const withChange = mutate => { const copy = JSON.parse(JSON.stringify(MANIFEST))
 test('X1 reads a changed manifest from the two pinned module commits', t => {
   // A held module object store. Only the second commit adds the new fixture gate.
   const manifest = 'build-manifest.json';
-  const root = manifestGovernanceRepo(t, { [manifest]: manifestText(MANIFEST) }, {
-    [manifest]: withChange(m => { m.gate.projects.additional = { ...m.gate.projects.proj }; }),
-  });
+  const consumer = structuredClone(MANIFEST);
+  consumer.steps['rust-build-test'].depends = ['provider:build'];
+  const augmented = structuredClone(consumer);
+  augmented.gate.projects.additional = { ...consumer.gate.projects.proj };
+  const root = manifestGovernanceRepo(t, { [manifest]: manifestText(consumer) },
+    { [manifest]: manifestText(augmented) });
   const parent = mkdtempSync(join(tmpdir(), 'gate-inventory-parent-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   function git(cwd, ...args) {
@@ -1876,8 +1881,24 @@ test('X1 reads a changed manifest from the two pinned module commits', t => {
   assert.ok(before && after);
   assert.notEqual(before, after);
   assert.equal(siblingGovernanceChange({ root }).changed, true);
-  // Positive control for reading inside the held module. Parent-to-pin discovery
-  // is a separate coverage requirement (row 139).
+  git(parent, 'branch', 'dev', 'HEAD^');
+  git(parent, 'clone', '-q', '--no-local', root, 'module');
+  const answer = siblingGovernanceChange({ root: parent });
+  assert.deepEqual(answer.paths, ['build-manifest gate.projects module/build-manifest.json'], answer.why);
+  // The pin now stays fixed. Its gate is the only consumer of a step added by the parent.
+  git(parent, 'branch', '-f', 'dev', 'HEAD');
+  writeFileSync(join(parent, manifest), manifestText({ pipeline: 'provider', steps: {
+    build: { inputs: { sources: ['assets/**'] } },
+  } }));
+  git(parent, 'add', manifest);
+  git(parent, 'commit', '-qm', 'define provider build');
+  const dependency = siblingGovernanceChange({ root: parent });
+  assert.deepEqual(dependency.paths, ['build-manifest step provider:build'], dependency.why);
+  clearSiblingGovernanceCache();
+  rmSync(join(parent, 'module'), { recursive: true });
+  const unreadable = siblingGovernanceChange({ root: parent });
+  assert.equal(unreadable.changed, true);
+  assert.match(unreadable.why, /pinned manifests unreadable: module/);
 });
 
 test('a gate project entry edited to run nothing, or a step it names, is sibling governance', t => {
@@ -2288,7 +2309,7 @@ test('a governance-class change refuses a sibling verdict and runs the gate', as
       ...siblingGreen, closure: args[args.indexOf('--closure') + 1],
     }]) })],
     [isMergeBase, { status: 0, stdout: 'base\n' }],
-    [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: 'genesis/orchestrator/gate-runner.mjs\n' }],
+    [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: modifiedFileDiff('genesis/orchestrator/gate-runner.mjs') }],
     [(bin) => bin === 'bash', { status: 0, stdout: '', stderr: '' }],
     [isPut, { status: 0, stdout: 'bafyrecorded\n', stderr: '' }],
     [(bin) => bin === 'epr', { status: 0, stdout: '' }],
@@ -2426,7 +2447,7 @@ test('a Task gate runs its Task when the sibling verdict is red', async t => {
 
 test('a Task gate runs its Task when the change touches sibling-reuse governance', async t => {
   const { runProject } = await import('./gate-runner.mjs');
-  const f = taskSiblingFixture(t, { diff: 'genesis/orchestrator/gate-task.mjs\n' });
+  const f = taskSiblingFixture(t, { diff: modifiedFileDiff('genesis/orchestrator/gate-task.mjs') });
   assert.equal(f.status(runProject), 0);
   assert.match(f.lines.join(''), /not reused: governance-class change: genesis\/orchestrator\/gate-task\.mjs/);
   assert.equal(f.taskRuns(), 1);
@@ -2949,6 +2970,20 @@ test('a project with no habit atom keys on its plain tree OID; an unreadable lis
   assert.equal(projectTree('/r', 'c1', 'elohim/elohim-storage', unreadable), 'tree-1');
   const absent = fakeSpawn([[isRevParse, { status: 128, stdout: '', stderr: '' }]]).spawn;
   assert.equal(projectTree('/r', 'c1', 'elohim/elohim-storage', absent), null);
+});
+
+test('X1 each eprfs program edit changes its gate key and participates in the dirty check', t => {
+  const gateProject = { ...project, run: { ...project.run, kind: 'root-just', recipe: '_gate-eprfs' } };
+  const inspect = readEvidenceFixture(t, { gateProject });
+  const initial = inspect().result;
+  assert.match(initial.key, /^[a-f0-9]{64}$/, initial.line);
+  for (const path of ['genesis/orchestrator/eprfs-produce.sh', 'scripts/ci/publish_eprfs.py']) {
+    const { result, calls } = inspect({ oids: { [path]: 'new-program-oid' } });
+    assert.match(result.key, /^[a-f0-9]{64}$/, result.line);
+    assert.notEqual(result.key, initial.key, path);
+    assert.match(inspect({ oids: { [path]: null } }).result.line, /unavailable \(program/);
+    assert.ok(calls.some(call => isStatus(call.bin, call.args) && call.args.includes(path)));
+  }
 });
 
 test('compiler helpers move the closure key and are dirt even outside a narrow project', t => {

@@ -95,7 +95,7 @@ export function viewMatcher(text, listPath = SUITE_LIST) {
 }
 
 /** `[{ mode, type, oid, path }]` for every entry of `commit` in the repository at `cwd`. */
-function treeEntries(cwd, commit, env, spawn = spawnSync) {
+export function treeEntries(cwd, commit, env, spawn = spawnSync) {
   return git(['ls-tree', '-r', '-z', '--full-tree', commit], { cwd, env, spawn }).split('\0').filter(Boolean).map(entry => {
     const tab = entry.indexOf('\t');
     const [mode, type, oid] = entry.slice(0, tab).split(' ');
@@ -123,7 +123,7 @@ export function updateNoneSubmodules({ root, commit, file, env = gitEnv(), spawn
 }
 
 /** A git dir that holds `oid`: the submodule's checkout, then this checkout's module store, then the common dir's. */
-function moduleStore(root, path, oid, env, spawn = spawnSync) {
+export function moduleStore(root, path, oid, env, spawn = spawnSync) {
   const candidates = [];
   if (existsSync(join(root, path, '.git'))) candidates.push(join(root, path));
   candidates.push(git(['rev-parse', '--path-format=absolute', '--git-path', `modules/${path}`], { cwd: root, env, spawn }).trim());
