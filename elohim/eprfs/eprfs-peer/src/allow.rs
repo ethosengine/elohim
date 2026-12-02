@@ -123,6 +123,13 @@ impl CrossingAllowList {
         let Some((measure, kind)) = crossing_kind(event) else {
             return false;
         };
+        // A main checkout can be the served store. Its berth audit includes process-bound
+        // grants even when cargo is device-local. Keep those records on their authoring device.
+        if measure == crate::BERTH_EVENTS_MEASURE
+            && slots(event).any(|slot| slot == "env:holder_kind=grant")
+        {
+            return false;
+        }
         self.crosses
             .get(measure)
             .is_some_and(|kinds| kinds.contains(kind))
