@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-02 (F4-ask-unattended, X3 local fixtures). The carrier marks its gate run as carried. The runner fixture observed the build-note write, verdict crossing and live verdict, preserved the findings file byte for byte, and skipped cycle observations, readings and enrichment. The same two controls failed on the predecessor `79db975fca`, which recorded the five-second fixture cycle and started enrichment. The real gate-runner CLI also selected only the claimed project for a carry of either orchestrator half. An interactive request for either half selected both. On shem all 129 gate-runner tests and all 94 watcher tests passed, including the device EPR intent check. The household pickup and lander reuse remain open.
-    evidence-fingerprint: sha256:f10f2378235cce01
-    evidence-bytes: 66515
-    evidence-entries: 53
+      DELTA 2026-12-02 (F4-probe, attended). Ethosengine claimed the posted `eprfs` miss for `e3090ec3ed` and ran it in 1,067 s. Shem folded its green receipt `bafyreihop2xyh3jq2gewvawn7sgi7mr32rzflvp5i66xzuhl63ar64wnmy` for key `35bcaa722493d2a0e9d8ec753c6cf4d6ef906bc66f98933f6c0ea976e14e1120`. The dev hook printed `independence: sibling` and passed that leg in 47 s. Eight gates cleared in 275 s. The separate release binary compiled in 82 s. The fast-forward settled at 15:04:35 UTC and the lease was released. Shem cued Ethosengine through Berth, so F4-ask-unattended stays open.
+    evidence-fingerprint: sha256:e744e2a8b204fa18
+    evidence-bytes: 67096
+    evidence-entries: 54
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

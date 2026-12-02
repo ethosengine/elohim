@@ -3927,11 +3927,13 @@ Found by ethosengine, by reading, after the same assumption was cured in the ide
 - The launcher's exec (`launch.rs:479-514`) passes an ignored disposition to `epr`, brit and `ark`.
 - Wanted: ark and the launcher set the default disposition at start; `recorded_requirement.rs` never kills after a wait it could not observe.
 
-## Row 174 — `just status device` refuses the git hooks on shem's main checkout, and its named cure does not change the answer (OPEN; small; owner: the integrator)
+## Row 174 — `just status device` refuses the git hooks on shem's main checkout, and its named cure does not change the answer (CURED on dev 2026-12-02)
 
 Seen 2026-12-01 after the main checkout was fast-forwarded to dev and `pnpm install` was run there: `REFUSED git hooks: core.hooksPath /projects/elohim/.husky/_ lacks executable h — node .husky/hooks-path.mjs (after pnpm install)`. The husky runner `.husky/_/h` is written without the executable bit by the install (mode 644, before and after), the shims that source it are executable, and `hooks-path.mjs` answers that the setting is already right. The check requires `h` to be executable (`device/arrival.rs`, `GOVERNED_HOOKS` plus `h`). Pushes from worktrees ran their hooks all day, by their `[pre-push]` lines. Whether the refusal predates the move was not read.
 
 - Wanted: one of the two lists changes: the check asks of `h` what Git needs of it (readable, since the shims source it), or the install step marks it executable; and a test on a fresh install.
+
+On a fresh Husky install, the baseline refused a readable `h` (0644) beside an executable `pre-push` (0755). Shem fetched Ethosengine’s built binary in 111 chunks and verified that it accepted the same fixture. The source fix landed at `e3090ec3ed` with Ethosengine’s exact-commit gate receipt.
 
 ## Row 175 — a contested device keeps the power to authorize bindings (OPEN; security; owner: unassigned)
 
@@ -3989,3 +3991,7 @@ Landed with this row: an append reads the flow log only when a record is eligibl
 On 2026-12-02 the steward asked that a new plan have an EPR valueflow from the start. At dev `79db975fca`, the native developer tooling plan listed 33 stations. EPR projected 32, and the carrier design’s seven table rows had no projected intents. Reconstructing station ownership and completion took a separate reconciliation pass.
 
 Verify on a newly authored plan that its parent station, child intents, claims, verification and fulfilment can be followed through `epr flow context` and `epr flow ledger`. A subsequent edit should leave each existing station identifiable. The carrier implementation stays on the active CI/CD plan.
+
+## Row 42, delta 10 (2026-12-02) — A habit-only edit changed two parts of the eprfs key
+
+The eprfs keys for `cc330b29cf` and `e3090ec3ed` differed in the native source CID and the `rust-build-test` step fingerprint. The only changed file within either input was `elohim/epr/.epr-meta/private-feedback-loop.habit.md`. All 241 audited eprfs reads matched, and the live-corpus read set also excluded this habit. The native release source includes the whole dependency tree, and the build step declares `elohim/epr/**`. Consequently the earlier 1,023-second green could cover only its original key.
