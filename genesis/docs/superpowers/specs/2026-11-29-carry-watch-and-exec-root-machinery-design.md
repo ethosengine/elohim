@@ -220,8 +220,11 @@ What carry-watch adds to the pass:
 
 1. *Grant admission (bounds 1 to 3).* The proposed `--grant` takes the grant Commitment’s CID. At start
    and at the top of each pass, `epr flow carry verify-grant <commitment> --json` must pass on the
-   carrying device. The watcher also needs a structured read of the verified grant’s bound. The
-   current audit prints its checks but offers no structured runner, project, ref and validity fields.
+   carrying device. The exact Commitment lookup now exposes `verifiedBound` in its local JSON
+   when the full audit passes and the signed clause and Commitment agree on a start time that has
+   arrived. The watcher must require that object. A legacy audit can still say `verified` for a
+   future or inconsistent start. The object gives the steward, runner, covered projects and refs,
+   and both ends of the validity interval. Clause lookups and historical audits omit it.
    Before any fetch, the miss's signer must stand for the grant's steward and its project must be
    one the grant covers. After fetching the exact commit, bound 4 of the carrier page requires it
    to be reachable from a branch covered by the grant before the carrier creates the candidate
