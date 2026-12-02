@@ -427,7 +427,14 @@ function programCommands(words, justDir) {
     let end = start + 2;
     while (end < words.length && words[end].value !== ':::') end++;
     const argv = words.slice(start + 2, end);
-    if (!argv.length || argv.some(w => w.splits) || end === words.length - 1) return [wrapper];
+    if (!argv.length || end === words.length - 1) return [wrapper];
+    // A splitting expansion can introduce another :::. Earlier literal steps still name
+    // their programs; stop before treating anything beyond this step as a known argv.
+    const split = argv.findIndex(w => w.splits);
+    if (split !== -1) {
+      commands.push(argv.slice(0, split + 1));
+      return commands;
+    }
     commands.push(argv);
     start = end + 1;
   }
@@ -440,33 +447,42 @@ function traversesParentAfterDirectory(path) {
   return firstDirectory >= 0 && parts.slice(firstDirectory + 1).includes('..');
 }
 
-const pnpmScopeOption = value => /^(?:--(?:dir|cwd|root|filter|workspace-root|recursive)(?:=|$)|-C|-w$|-r$)/.test(value);
-
-// Only the literal leading directory option of pnpm exec gives its child a known directory.
-// A selector, recursive run, repeated option or expansion can change where relative inputs live.
+// Locate the program, not a word in its arguments. Literal shell forwarding has the same
+// command position; a launcher with unsupported options does not have a known directory.
 function programScope(words) {
-  const head = words[0].value.replace(/^[@-]+/, '');
-  const pnpm = words.findIndex((word, index) => (index === 0 ? head : word.value) === 'pnpm');
-  if (pnpm < 0) return { argv: words, dir: '.' };
-  const tail = words.slice(pnpm + 1);
-  if (tail.some(word => word.dynamic)) return null;
-  if (!tail.some(word => pnpmScopeOption(word.value))) return { argv: words, dir: '.' };
-  if (pnpm !== 0 && !(pnpm === 1 && ['exec', 'command'].includes(head))) return null;
-  const option = words[pnpm + 1]?.value;
-  let dir, exec;
-  if (option === '--dir' || option === '-C') {
-    dir = words[pnpm + 2]?.value;
-    exec = pnpm + 3;
-  } else if (option?.startsWith('--dir=')) {
-    dir = option.slice('--dir='.length);
-    exec = pnpm + 2;
-  } else return null;
-  if (!dir || words[exec]?.value !== 'exec' || !words[exec + 1]) return null;
+  if (!words.some(w => w.value.replace(/^[@-]+/, '') === 'pnpm')) return { argv: words, dir: '.' };
+  let index = 0;
+  const at = () => index === 0 ? words[0].value.replace(/^[@-]+/, '') : words[index]?.value;
+  while (/^[A-Za-z_]\w*=/.test(at()) || ['command', 'exec', 'env'].includes(at())) {
+    index++;
+    if (at() === '--') index++;
+    if (at()?.startsWith('-')) return null;
+  }
+  if (at() !== 'pnpm') return { argv: words, dir: '.' };
+  // Only these literal pnpm prefixes establish its child's cwd. Filters (including -F and
+  // --filter-prod), recursive commands, unknown options and expansions can select workspaces.
+  const tail = words.slice(index + 1);
+  let dir = '.', exec = 0;
+  if (tail[0]?.value === '--dir' || tail[0]?.value === '-C') {
+    if (tail[1]?.dynamic) return null;
+    dir = tail[1]?.value;
+    exec = 2;
+  } else if (tail[0]?.value.startsWith('--dir=')) {
+    if (tail[0].dynamic) return null;
+    dir = tail[0].value.slice('--dir='.length);
+    exec = 1;
+  }
+  if (!dir || dir.startsWith('-') || tail[exec]?.value !== 'exec') return null;
   dir = relativeToJustfile(dir);
-  // Permit leading ../ in a project justfile. A later ../ can traverse a symlink physically.
   if (posix.isAbsolute(dir) || !/^[\w./-]+$/.test(dir) || traversesParentAfterDirectory(dir)) return null;
-  const argv = words.slice(exec + 1);
-  if (argv.some(w => pnpmScopeOption(w.value))) return null;
+  const argv = tail.slice(exec + 1);
+  if (!argv.length || argv[0].dynamic || argv[0].value.startsWith('-')) return null;
+
+  // Once an interpreter has its script, following options belong to that script. The
+  // interpreter's explicit first operand is still an input regardless of those arguments.
+  if (/^(?:node|python3?|sh|bash|tsx)$/.test(argv[0].value) && argv[1] &&
+      !argv[1].dynamic && !argv[1].value.startsWith('-')) return { argv: argv.slice(0, 2), dir };
+  if (argv[0].value === 'pnpm' || argv.some(w => w.dynamic || w.value.startsWith('-'))) return null;
   return { argv, dir };
 }
 

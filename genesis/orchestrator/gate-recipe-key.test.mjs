@@ -382,6 +382,42 @@ test('X1 resolves literal pnpm exec directories per gate step and refuses ambigu
   assert.equal(partial.digest, null);
 });
 
+test('X1 binds pnpm directories only at a launcher and keeps known programs of other commands', { skip }, t => {
+  const testPath = 'tests/contract.test.ts';
+  const helper = 'tools/dispatch.mjs';
+  const scoped = 'sdk/client/entry.js';
+  const wrapper = 'bash genesis/orchestrator/gate-steps.sh';
+  const cases = [
+    ['node-argument', `node ${helper} pnpm --dir "$OUT"`, [helper]],
+    ['dynamic-step', `${wrapper} lint -- node ${helper} ::: scoped -- pnpm --dir $PKG exec vitest run ${testPath}`, ['genesis/orchestrator/gate-steps.sh', helper]],
+    ['filter-prod', `pnpm --filter-prod component exec vitest run ${testPath}`, []],
+    ['filter-short', `pnpm -F component exec vitest run ${testPath}`, []],
+    ['recursive', `pnpm recursive exec vitest run ${testPath}`, []],
+    ['option-as-dir', `pnpm --dir --dir exec node ${helper}`, []],
+    ['alias-as-dir', `pnpm --dir -C exec node ${helper}`, []],
+    ['child-argument', 'pnpm --dir sdk/client exec node entry.js --dir elsewhere', [scoped]],
+    ['child-root', `pnpm --dir sdk/client exec vitest run --root elsewhere ${testPath}`, []],
+    ['unscoped-exec', `pnpm exec vitest run ${testPath}`, [testPath]],
+    ['forwarded-exec', `command pnpm -C sdk/client exec vitest run ${testPath}`, [`sdk/client/${testPath}`]],
+  ];
+  const justfile = cases.map(([name, command]) => `${name}:\n    ${command}\n`).join('\n');
+  const { repo, head } = fixtureRepo(t, justfile, { extra: {
+    [testPath]: 'export default 0;\n', [helper]: 'process.exit(0);\n', [scoped]: 'process.exit(0);\n',
+    [`sdk/client/${testPath}`]: 'export default 1;\n',
+    'genesis/orchestrator/gate-steps.sh': '#!/bin/bash\n',
+  } });
+  for (const [name, , expected] of cases) {
+    const inventory = recipeProgramInventoryAt(repo, head, name, { env });
+    assert.deepEqual(inventory.paths, expected, name);
+    assert.deepEqual(inventory.inputs.map(([path]) => path), expected, name);
+    assert.equal(inventory.digest, null, name);
+  }
+  git(repo, ['branch', '-f', 'dev', head]);
+  commitFiles(repo, { [helper]: 'process.exit(1);\n' }, 'edit known outer program');
+  const project = { dir: '.', run: { kind: 'root-just', recipe: 'node-argument' } };
+  assert.deepEqual(siblingGovernanceChange({ root: repo, project }).paths, [helper]);
+});
+
 test('X1 withholds equality when just evaluates an untracked expression outside the recipe body', { skip }, t => {
   const { repo } = fixtureRepo(t, BASE);
   const recipes = [
