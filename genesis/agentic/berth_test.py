@@ -927,10 +927,28 @@ class GrantHolderTest(unittest.TestCase):
         self.assertTrue(self.claim()[0])
         self.assertTrue(self.berth.release_grant("cargo", self.CID, 10))
         events = self.berth.observation().events
-        self.assertEqual([e["reason"] for e in events], ["claim", "renew", "release"])
+        self.assertEqual([e["env"]["kind"] for e in events], ["claim", "renew", "release"])
+        with (REPO / "genesis/agentic/pool-policy.json").open() as policy:
+            crossing = json.load(policy)["berth"]["channel"]["crosses"]["dev-berth-events@1"]
         for event in events:
+            self.assertNotIn(event["reason"], crossing)
             self.assertEqual(event["env"]["holder_kind"], "grant")
             self.assertEqual(event["env"]["resource"], "cargo")
+
+    def test_session_override_and_takeover_keep_the_grant_identity_in_the_ledger(self):
+        self.assertTrue(self.claim()[0])
+        self.berth.moor("dev")
+        self.assertTrue(self.berth.owner_check("cargo", "dev", "stop", force=True)[0])
+        self.alive[10] = False
+        self.assertTrue(self.berth.claim("cargo", "dev", ttl_s=60)[0])
+        for kind, field in [("override", "holder"), ("claim", "took_over_from")]:
+            record = next(row for row in self.berth.ledger(10)
+                          if row["kind"] == kind and row.get("session") == "dev")
+            self.assertEqual(record[field], f"grant:{self.CID}")
+            fold = next(row for row in self.berth.observation().events if row["reason"] == kind)
+            self.assertEqual(fold["env"][field], "device-local grant")
+            self.assertEqual(fold["env"]["session"], "dev")
+            self.assertNotIn(self.CID, json.dumps(fold))
 
     def test_claim_renew_and_live_holder_refusals(self):
         ok, first, reason = self.claim(note="carrier")
