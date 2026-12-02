@@ -287,21 +287,39 @@ pub(crate) fn grant_clause_status_as_of(
     cid: &str,
     as_of: DateTime<Utc>,
 ) -> GrantClauseStatus {
-    grant_clause_status_with(root, cid, as_of, super::steward_standing)
+    grant_clause_status_with(root, cid, as_of, GrantSources::Default)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrantSources {
+    Default,
+    LocalProposal,
+}
+
+impl GrantSources {
+    fn brit(self, root: &Path) -> CovResult<Brit> {
+        let mut brit = Brit::resolve(root, "")?;
+        brit.local_objects_only = self == Self::LocalProposal;
+        Ok(brit)
+    }
 }
 
 pub(crate) fn grant_clause_status_with(
     root: &Path,
     cid: &str,
     as_of: DateTime<Utc>,
-    standing: fn(&Path, &str) -> CovResult<Option<String>>,
+    sources: GrantSources,
 ) -> GrantClauseStatus {
     if let Err(error) = parse_clause_cid(cid) {
         return GrantClauseStatus::Unverifiable(error);
     }
-    let brit = match Brit::resolve(root, "") {
+    let brit = match sources.brit(root) {
         Ok(brit) => brit,
         Err(error) => return GrantClauseStatus::Unavailable(error),
+    };
+    let standing = match sources {
+        GrantSources::Default => super::steward_standing,
+        GrantSources::LocalProposal => crate::actor::inspect_steward,
     };
     match brit.show(cid) {
         Ok(clause) if clause.kind == GRANTS => match GrantClause::try_from(clause) {
@@ -482,7 +500,16 @@ pub(crate) fn grant_is_revoked_as_of(
     cid: &str,
     as_of: Option<DateTime<Utc>>,
 ) -> CovResult<bool> {
-    let brit = Brit::resolve(root, "")?;
+    grant_is_revoked_with(root, cid, as_of, GrantSources::Default)
+}
+
+pub(crate) fn grant_is_revoked_with(
+    root: &Path,
+    cid: &str,
+    as_of: Option<DateTime<Utc>>,
+    sources: GrantSources,
+) -> CovResult<bool> {
+    let brit = sources.brit(root)?;
     Ok(brit.list_kind(REVOKES)?.iter().any(|clause| {
         clause.field("revokes") == Some(cid)
             && as_of.is_none_or(|as_of| clause.valid_from.with_timezone(&Utc) <= as_of)

@@ -55,6 +55,8 @@ if args == ["--version"]:
     sys.exit(0)
 if args and args[0] == "--repo":
     args = args[2:]
+if os.environ.get("CARRY_TEST_REQUIRE_LOCAL_BRIT"):
+    assert os.environ.get("GIT_NO_LAZY_FETCH") == "1", args
 agent_id = os.environ.get("COVENANT_STUB_AGENT_ID", "11" * 32)
 if args == ["signer", "--json"]:
     print(json.dumps({"agentId": agent_id}))
@@ -2522,6 +2524,8 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
                 root,
                 "--json",
             ])
+            .env("CARRY_TEST_REQUIRE_LOCAL_BRIT", "1")
+            .env_remove("GIT_NO_LAZY_FETCH")
             .output()
             .unwrap();
         assert_eq!(snapshot(&dirs), before, "inspection changed fixture files");

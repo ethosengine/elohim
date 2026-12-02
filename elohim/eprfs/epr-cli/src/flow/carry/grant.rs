@@ -17,10 +17,8 @@ use elohim_epr_rea::{
 };
 use serde::Serialize;
 
-use crate::covenant::{
-    grant_clause_status, grant_clause_status_as_of, grant_is_revoked, grant_is_revoked_as_of,
-    GrantClause, GrantClauseStatus,
-};
+use crate::covenant::grant::{grant_clause_status_with, grant_is_revoked_with, GrantSources};
+use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
 use crate::{actor, device_key, session_envelope};
 
 use crate::flow::intend::EventCommon;
@@ -643,6 +641,11 @@ fn verify_one(
         }
     };
     let at = as_of.unwrap_or_else(Utc::now);
+    let sources = if matches!(read, GrantRead::Proposal { .. }) {
+        GrantSources::LocalProposal
+    } else {
+        GrantSources::Default
+    };
     let words = commitment
         .and_then(|commitment| one_slot(&commitment.resource_spec.classified_as, WORDS_PREFIX));
     let clause_status = words.as_deref().map_or_else(
@@ -652,15 +655,8 @@ fn verify_one(
                 GrantClauseStatus::Unverifiable(format!(
                     "words clause `{cid}` is not a content identifier"
                 ))
-            } else if matches!(read, GrantRead::Proposal { .. }) {
-                crate::covenant::grant::grant_clause_status_with(
-                    root,
-                    cid,
-                    at,
-                    actor::inspect_steward,
-                )
             } else {
-                grant_clause_status_as_of(root, cid, at)
+                grant_clause_status_with(root, cid, at, sources)
             }
         },
     );
@@ -696,7 +692,7 @@ fn verify_one(
                     .map(|runtime| runtime.is_some())
                     .map_err(Clone::clone),
                 envelope_runtime,
-                grant_is_revoked_as_of(root, &clause.cid, as_of),
+                grant_is_revoked_with(root, &clause.cid, as_of, sources),
             )
         },
     );

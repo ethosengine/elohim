@@ -20,8 +20,7 @@ use crate::{actor, device_key, flow::memory, git};
 pub(crate) mod grant;
 
 pub(crate) use grant::{
-    glob_matches, grant_clause_status, grant_clause_status_as_of, grant_is_revoked,
-    grant_is_revoked_as_of, GrantClause, GrantClauseStatus,
+    glob_matches, grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus,
 };
 
 /// Environment override naming the `brit-build-ref` binary.
@@ -155,6 +154,7 @@ pub fn run(args: &[String]) -> CovResult<ExitCode> {
 
 struct Brit {
     bin: PathBuf,
+    local_objects_only: bool,
     repo: PathBuf,
     session: String,
 }
@@ -185,6 +185,7 @@ impl Brit {
         };
         Ok(Self {
             bin,
+            local_objects_only: false,
             repo: repo.to_path_buf(),
             session: session.to_owned(),
         })
@@ -194,6 +195,9 @@ impl Brit {
         // brit runs git itself, so it gets the device's declared trust as config variables, and
         // never a hook's GIT_DIR pointing it at another repository than `--repo`.
         let mut command = Command::new(&self.bin);
+        if self.local_objects_only {
+            command.env("GIT_NO_LAZY_FETCH", "1");
+        }
         command
             .arg("--repo")
             .arg(&self.repo)
