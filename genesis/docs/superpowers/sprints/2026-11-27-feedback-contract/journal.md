@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), designing; shem session cacccb55 integrating
 serves: [private-feedback-loop, dev-system-equilibrium]
 cites:
-  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose FC stations are this sprint | sha256:d8ee19c794d48a4e | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-as-a-lifecycle-item-design | the spec the sprint takes into a contract | sha256:5f797ee467872a33 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
   - "one-loop-for-every-producer-design | the companion that sketches the contract and the producers it must serve | sha256:e7361b750b95dce3 | path: genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md"
 ---
@@ -1635,3 +1635,59 @@ lean: nothing is recorded from a worktree for now, and the device is to say so.
 
 What this cost was a day. What it did not cost is anything of his: no variable was set, nothing
 was sent, nothing was written into his store.
+
+The first hand-over of this batch, the one that took these positions into the models, was wrong in a way worth keeping. The designing session called
+a batch green that changed fixtures two other test files read, without running those files; the
+port plan inside the same batch listed the six tests that would fail. It was caught by reading
+that plan again before anything was queued, and the tests were then run red before the cure was
+written, so that the cure had something to answer.
+
+### 2026-12-01, what an interrupted write leaves, and a record a tool was told had failed
+
+The form a store is left in when a write is stopped half-way is committed now too, for each of
+six points after its journal exists, and a test recovers every one of them. It could not live
+beside the first fixtures: stopping a write on purpose needs a seam that exists only inside the
+crate. The integrating session bounded it before it was written. The same recorder writes and
+recovers these fixtures, and the test says nothing about a copy the recovering recorder cannot
+read, because that is a question about what may disappear and it was not the test's to settle.
+
+Running it settled something the plan had not said. A read does not recover. It answers from
+whatever checkpoint the interruption left, and when a write is stopped at the moment its new
+checkpoint has become the active one, or after, a read returns the record whose write had told
+its caller it failed. A person can read a record their tool was told had failed. Nothing was
+changed to make that so or to stop it. It is written into the plan as a fact, and it goes into
+the register beside the recovery question when that entry next lands, since it holds whichever
+way that question is answered.
+
+### 2026-12-01, the cure that was measured on the wrong stores
+
+The first real timing after the cure was installed showed that nothing had changed for the
+person: two seconds on every brit command from the main checkout, the new recorder killed each
+time, computing throughout. The designing session's first explanation was a cycle of kills and
+recoveries, and it proposed a recovery by hand as the relief. Both were wrong. Waiting for a
+quieter device and measuring again would have told nothing: the recorder already had a whole
+core to itself, so load was not what kept it over. What told was the code read again with one question, what else does an append
+read, and a synthetic store given a flow log of real size. Every store the cure had been
+measured on had an empty flow log, so its figures were true of the store alone.
+
+The cure for that is small, and its claim is narrower than its figures. A second reader, told to
+find faults, found the state it does not help: records that would be reclaimable except that the
+flow log refers to them. The session then built that state on a synthetic store to have a
+figure, and learned how it arises: not from a note that mentions a record, but from a proposed
+response to it. It had also told the integrating session that a wrong set of references could
+only over-protect, and a design draft showed that false: a record that refers to something the
+store does not hold is protected for as long as that reference is unknown, and it stops being
+unknown once the flow log holds it, so an extra reference can take a protection away. A kept set
+of references must be exact or not used.
+
+Then it guessed where the remaining time went, in the copying of each value, wrote the change,
+proved it the same, and measured it: a small part of what was hoped. The time was in asking two
+million nodes a question whose answer is no. The second reader had already named the change that
+answers that, asking only the nodes that could say yes, and with it the collecting went from 1.7
+seconds to 0.2. The state the first change does not help came down to the deadline and not under
+it, which is where the session stopped and said so. Two of its own checks failed it on the way:
+a test that read fixtures from the wrong place re-keyed five other gates, and a script ran its
+checks on the commit before the one it was given. The first was caught by the audit that exists
+for it; the second by reading the first line of the log. The measuring kit now varies the flow
+log's size beside the store's fullness, a guess about cost is measured before it is written as a
+cause, and a script that checks a commit first checks that it is standing on it.

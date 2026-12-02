@@ -8,7 +8,7 @@ author: shem session 3d494616 (Claude Fable 5.2), the designing session; the cas
 serves: [private-feedback-loop]
 cites:
   - "feedback-as-a-lifecycle-item-design | the design whose section 16, item 17, lists these six questions and whose sections 5.5, 6 and 7 say what each provisional choice does | sha256:5f797ee467872a33 | path: genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md"
-  - "feedback-loop-contract-plan | the plan whose station FC-13 cannot be marked, and whose Rust port is held, until these six are answered | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-13 cannot be marked, and whose Rust port is held, until these six are answered | sha256:d8ee19c794d48a4e | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
 ---
 
 # FC-13: six questions for the steward

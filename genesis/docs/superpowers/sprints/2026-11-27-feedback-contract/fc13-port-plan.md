@@ -7,7 +7,7 @@ steward: human:matthew
 author: shem session 3d494616 (Claude Fable 5.2), orchestrating; the plan read from the source by Codex (astra), read-only, with nothing compiled or run
 serves: [private-feedback-loop]
 cites:
-  - "feedback-loop-contract-plan | the plan whose station FC-13 this port completes; its hold was lifted on 2026-12-01 after the designer took positions on the six questions | sha256:9a30685da4806dd2 | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
+  - "feedback-loop-contract-plan | the plan whose station FC-13 this port completes; its hold was lifted on 2026-12-01 after the designer took positions on the six questions | sha256:d8ee19c794d48a4e | path: genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md"
   - "feedback-contract-fc13-five-questions | the six questions this port waited on; the designer took positions on them on 2026-12-01, none of them the steward's answer | sha256:981d602d57ea3dbb | path: genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc13-five-questions.md"
 ---
 
