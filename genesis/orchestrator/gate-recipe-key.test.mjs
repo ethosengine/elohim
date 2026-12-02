@@ -389,6 +389,9 @@ test('X1 binds pnpm directories only at a launcher and keeps known programs of o
   const wrapper = 'bash genesis/orchestrator/gate-steps.sh';
   const cases = [
     ['node-argument', `node ${helper} pnpm --dir "$OUT"`, [helper]],
+    ['outer-script', `node ${helper} pnpm --dir sdk/client exec vitest run ${testPath}`, [helper]],
+    ['dynamic-env', `env "$EXTRA" pnpm --dir sdk/client exec vitest run ${testPath}`, []],
+    ['dynamic-command', `command "$EXTRA" pnpm --dir sdk/client exec vitest run ${testPath}`, []],
     ['dynamic-step', `${wrapper} lint -- node ${helper} ::: scoped -- pnpm --dir $PKG exec vitest run ${testPath}`, ['genesis/orchestrator/gate-steps.sh', helper]],
     ['filter-prod', `pnpm --filter-prod component exec vitest run ${testPath}`, []],
     ['filter-short', `pnpm -F component exec vitest run ${testPath}`, []],
@@ -396,13 +399,17 @@ test('X1 binds pnpm directories only at a launcher and keeps known programs of o
     ['option-as-dir', `pnpm --dir --dir exec node ${helper}`, []],
     ['alias-as-dir', `pnpm --dir -C exec node ${helper}`, []],
     ['child-argument', 'pnpm --dir sdk/client exec node entry.js --dir elsewhere', [scoped]],
+    ['bare-tsx', 'pnpm --dir sdk/client exec tsx entry.ts', ['sdk/client/entry.ts']],
     ['child-root', `pnpm --dir sdk/client exec vitest run --root elsewhere ${testPath}`, []],
+    ['echo-operand', `pnpm --dir sdk/client exec echo ${testPath}`, []],
+    ['opaque-script-operand', `pnpm --dir sdk/client exec ./entry.js ${testPath}`, [scoped]],
     ['unscoped-exec', `pnpm exec vitest run ${testPath}`, [testPath]],
     ['forwarded-exec', `command pnpm -C sdk/client exec vitest run ${testPath}`, [`sdk/client/${testPath}`]],
   ];
   const justfile = cases.map(([name, command]) => `${name}:\n    ${command}\n`).join('\n');
   const { repo, head } = fixtureRepo(t, justfile, { extra: {
     [testPath]: 'export default 0;\n', [helper]: 'process.exit(0);\n', [scoped]: 'process.exit(0);\n',
+    'sdk/client/entry.ts': 'export default 1;\n',
     [`sdk/client/${testPath}`]: 'export default 1;\n',
     'genesis/orchestrator/gate-steps.sh': '#!/bin/bash\n',
   } });

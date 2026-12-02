@@ -447,18 +447,27 @@ function traversesParentAfterDirectory(path) {
   return firstDirectory >= 0 && parts.slice(firstDirectory + 1).includes('..');
 }
 
+const interpretsScript = word => /^(?:node|python3?|sh|bash|tsx)$/.test(word.value.replace(/^[@-]+/, ''));
+const startsScript = argv => interpretsScript(argv[0]) && argv[1]?.dynamic === false && !argv[1].value.startsWith('-');
+
 // Locate the program, not a word in its arguments. Literal shell forwarding has the same
 // command position; a launcher with unsupported options does not have a known directory.
 function programScope(words) {
-  if (!words.some(w => w.value.replace(/^[@-]+/, '') === 'pnpm')) return { argv: words, dir: '.' };
   let index = 0;
   const at = () => index === 0 ? words[0].value.replace(/^[@-]+/, '') : words[index]?.value;
+  if (at() !== 'pnpm' && !words.slice(1).some(w => w.value === 'pnpm')) return { argv: words, dir: '.' };
   while (/^[A-Za-z_]\w*=/.test(at()) || ['command', 'exec', 'env'].includes(at())) {
     index++;
     if (at() === '--') index++;
     if (at()?.startsWith('-')) return null;
   }
-  if (at() !== 'pnpm') return { argv: words, dir: '.' };
+  if (!words[index] || words[index].dynamic) return null;
+  if (at() !== 'pnpm') {
+    // An executable can receive "pnpm ..." as data; the trailing words cannot describe a
+    // pnpm working directory. Keep its own program and explicitly named interpreter script.
+    const outer = words.slice(index);
+    return { argv: outer.slice(0, startsScript(outer) ? 2 : 1), dir: '.' };
+  }
   // Only these literal pnpm prefixes establish its child's cwd. Filters (including -F and
   // --filter-prod), recursive commands, unknown options and expansions can select workspaces.
   const tail = words.slice(index + 1);
@@ -480,10 +489,12 @@ function programScope(words) {
 
   // Once an interpreter has its script, following options belong to that script. The
   // interpreter's explicit first operand is still an input regardless of those arguments.
-  if (/^(?:node|python3?|sh|bash|tsx)$/.test(argv[0].value) && argv[1] &&
-      !argv[1].dynamic && !argv[1].value.startsWith('-')) return { argv: argv.slice(0, 2), dir };
-  if (argv[0].value === 'pnpm' || argv.some(w => w.dynamic || w.value.startsWith('-'))) return null;
-  return { argv, dir };
+  if (startsScript(argv)) return { argv: argv.slice(0, 2), dir };
+  if (argv[0].value === 'vitest' && argv[1]?.value === 'run' &&
+      argv.slice(2).every(w => !w.dynamic && !w.value.startsWith('-'))) return { argv, dir };
+  // For another executable only the program word has a known role. echo, for example,
+  // prints a path-looking argument without reading its contents.
+  return { argv: argv.slice(0, 1), dir };
 }
 
 // Record the files named by the recipe members the row-141 walk reached. Shell
@@ -536,7 +547,7 @@ function memberPrograms(dump, reached, justDir) {
         const [program] = scope.argv;
         for (const [index, { value, dynamic }] of scope.argv.entries()) {
           if (dynamic || !value || value.startsWith('-')) continue;
-          if (!value.includes('/') && !(index === 1 && /^(node|python3?|sh|bash)$/.test(program.value.replace(/^[@-]+/, '')))) continue;
+          if (!value.includes('/') && !(index === 1 && interpretsScript(program))) continue;
           const anchored = value.startsWith(JUSTFILE_MARKER + '/');
           const lexical = relativeToJustfile(value).replace(/^\.\//, '');
           if (!/^[\w.][\w./-]*$/.test(lexical)) continue;
