@@ -648,13 +648,18 @@ independent reader). It is cited here, not fixed here.
   `--session`) resolves to from that inherited environment, so whose act a carry claim records today is open.
   carry-watch is an ark child with no session, takes
   its seat as a grant holder, and names no session on any record it writes.
-- **Two facts checked at the berth half's review** (af390054e, read from the code). A grant claim from inside a
+- **Where a grant claim can run** (af390054e, read from the code). A grant claim from inside a
   contained shift is refused, never forwarded: the shift-lease proxy admits only `--session --class --ttl --note
   --offline-ok` on a claim (shift_lease.py:26) and requires the guardian's own session, and berth routes every
   call there while `ELOHIM_SHIFT_BERTH_*` is set; carry-watch runs under the host's device supervisor, not as a
-  shift guest. Grant lease events never cross: a claim, renew or release folds to the device's channel store
-  only for a note or a steward-scoped resource (berth `_fold_root`), `cargo` is neither, and a grant claim on a
-  steward-scoped resource is refused. A device seat stays on its device.
+  shift guest.
+- **What another device can see** (b747846a3). A main checkout can also be the store its peer serves.
+  Berth keeps the grant's claim, renew and release in the local audit. It emits each observation with
+  `reason:grant-local`, which the existing channel policy excludes, and retains the original verb in
+  `env:kind`. An ordinary cargo takeover or override can still cross with the prior grant identifier removed.
+  The updated peer also filters older records carrying those identifiers when serving or receiving them.
+  A device that already received a record retains its copy. A device running the older serving-peer
+  binary needs the peer update to protect its historical records.
 - **An older berth does not know that holder, and reads it as free.** `holder_is_live` (berth:1610-1618) ends
   in `is_live(mooring(holder))`; a grant holder has no mooring, so an older berth reads it as NOT live, takes the
   seat, and `berth reap` (berth:1351-1389) deletes the lease. The berth on PATH is the main checkout's copy, one
