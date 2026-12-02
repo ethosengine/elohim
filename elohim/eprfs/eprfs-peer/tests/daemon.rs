@@ -1772,7 +1772,7 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     });
-    let stalled = tokio::time::timeout(WITHIN, listing.recv())
+    let mut stalled = tokio::time::timeout(WITHIN, listing.recv())
         .await
         .expect("A asks for C's root")
         .expect("C holds A's unanswered list request");
