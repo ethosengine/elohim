@@ -173,6 +173,27 @@ function push(fx, lines, env = {}) {
   return { ...r, out: r.stdout + r.stderr, log, records };
 }
 
+test("the hook sends the raw all-ignored range only to an opted-in read shadow", t => {
+  const fx = fixture(t);
+  const path = ".github/read-select.txt";
+  exe(join(fx.dir, path), "observed policy\n");
+  fx.git("add", path);
+  fx.git("commit", "-qm", "change an ignored path");
+  const refs = [line("refs/heads/topic", fx.git("rev-parse", "HEAD"), "refs/heads/topic", fx.two)];
+  exe(join(fx.dir, "genesis/orchestrator/ci-ignore.mjs"),
+    'import {readFileSync} from "node:fs"; process.stdout.write(readFileSync(0,"utf8").split("\\n").filter(p => !p.startsWith(".github/")).join("\\n"));');
+  exe(join(fx.dir, "genesis/orchestrator/gate-runner.mjs"),
+    'import {readFileSync} from "node:fs"; console.error("selection invocation " + process.argv.slice(2).join(" ") + " input=" + readFileSync(0,"utf8").trim());');
+  const off = push(fx, refs, { GATE_READ_SELECT: "off" });
+  const shadow = push(fx, refs, { GATE_READ_SELECT: "shadow" });
+  assert.equal(off.status, 0, off.out);
+  assert.equal(shadow.status, off.status, shadow.out);
+  assert.match(shadow.out, /All changes are .ci-ignore'd/);
+  assert.doesNotMatch(off.out, /selection invocation/);
+  assert.match(shadow.stderr, /selection invocation --read-select-only input=\.github\/read-select\.txt/);
+  assert.doesNotMatch(shadow.out, /selection invocation --changed-file-list/);
+});
+
 const gatesRun = log => (log.match(/^GATE --target (\S+)/gm) || []).map(l => l.split(" ").at(-1));
 
 function assertHandOver(r) {

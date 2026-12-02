@@ -132,6 +132,73 @@ export function declarationsIn(text) {
   return tokens(text).declarations.map(({ project, path, line }) => ({ project, path, line }));
 }
 
+// Search the same working tree as manifest selection. The literal search only shortlists
+// files; the closure audit binds a declaration to a real read and preserves its project scope.
+function declarationFiles(root) {
+  const result = spawnSync('git', ['grep', '-l', '-z', '--untracked', '--no-recurse-submodules', '-F', 'gate-reads', '--', '*.rs'], {
+    cwd: root, encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL',
+  });
+  if (result.status === 1 && !result.stderr) return [];
+  if (result.status !== 0 || result.stderr) throw new Error(result.error?.message || result.stderr || 'cannot list Rust declarations');
+  return result.stdout.split('\0').filter(Boolean);
+}
+
+/** Positive matches from explicit Rust declarations and named suites, beside the actual selection. */
+export function declaredReadSelection({ root, manifests, registry, changed, selected, listFiles = declarationFiles, read = readFileSync }) {
+  const chosen = new Set(selected.map(project => project.name));
+  const byManifest = new Map(manifests.map(({ path, content }) => [path, content]));
+  const owners = [];
+  const added = new Map();
+  const unavailable = [];
+  const unexamined = [];
+  const match = (name, declarations) => {
+    if (added.has(name)) return;
+    for (const path of declarations) {
+      const file = changed.find(file => readCovers(path, file));
+      if (file) {
+        added.set(name, file);
+        return;
+      }
+    }
+  };
+  for (const project of registry.values()) {
+    if (chosen.has(project.name)) continue;
+    const list = SUITE_READ_LISTS[project.name];
+    if (list) {
+      try {
+        const reads = suiteReadSet(read(resolve(root, list), 'utf8'), list);
+        if (!reads) throw new Error('invalid suite list');
+        match(project.name, reads.paths);
+      } catch (e) { unavailable.push(`${list}: ${e.message}`); }
+    } else if (project.run.cargo && !UNAUDITED_RECIPE_PROJECTS.includes(project.name)) {
+      const manifest = byManifest.get(project.manifestPath);
+      const sources = project.steps.flatMap(step => manifest.steps[step].inputs?.sources || []);
+      if (sources.length) owners.push({ name: project.name, sources });
+      else unexamined.push(project.name);
+    } else {
+      unexamined.push(project.name);
+    }
+  }
+  if (owners.length) {
+    try {
+      for (const file of listFiles(root)) {
+        const interested = owners.filter(owner => !added.has(owner.name) && owner.sources.some(glob => globCovers(glob, file)));
+        if (!interested.length) continue;
+        try {
+          const declarations = [];
+          const text = read(resolve(root, file), 'utf8');
+          const crate = nearestCrate(resolve(root), file, read);
+          auditFile(resolve(root), file, text, crate, null, { onDeclaration: d => declarations.push(d) });
+          for (const owner of interested) {
+            match(owner.name, declarations.filter(d => !d.project || d.project === owner.name).map(d => d.path));
+          }
+        } catch (e) { unavailable.push(`${file}: ${e.message}`); }
+      }
+    } catch (e) { unavailable.push(e.message); }
+  }
+  return { added, unavailable, unexamined };
+}
+
 /** Every `gate-reads(<project>)` scope a Rust source names, in order of appearance. */
 export function declarationScopes(text) {
   return declarationsIn(text).filter(d => d.project);
@@ -485,6 +552,7 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}) {
       return !path.startsWith('/') && !path.includes('\\') && !path.includes('*') && rel !== '..' && !rel.startsWith('../');
     });
     const mine = declared.filter(({ project }) => !project || !projectName || project === projectName);
+    for (const declaration of mine) variant.onDeclaration?.(declaration);
     if (mine.length) return mine.map(({ path }) => ({ ...row, path, how: 'gate-reads' }));
     // Every declaration on this statement names another gate project: that project's recipe runs
     // the read and keys on it; this project's recipe never executes the statement.

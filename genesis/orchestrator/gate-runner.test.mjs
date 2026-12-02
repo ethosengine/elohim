@@ -32,6 +32,88 @@ import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { suiteInventory } from './suite-inventory.mjs';
 
+test('read-select shadow keeps the gate CLI result for mixed and all-ignored changes', t => {
+  const root = mkdtempSync(resolve(tmpdir(), 'read-select-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => {
+    mkdirSync(dirname(resolve(root, path)), { recursive: true });
+    writeFileSync(resolve(root, path), text);
+  };
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  const policies = '.claude/epr-meta/policies.yaml';
+  const scope = '.claude/walk/child.json';
+  const run = { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'rust' } };
+  const rust = { dir: 'rust', steps: ['check'], run };
+  const visible = { dir: 'app', inputs: { sources: ['app/**'] }, run: { kind: 'root-just', recipe: 'gate' } };
+  put('build-manifest.json', JSON.stringify({
+    pipeline: 'fixture', steps: { check: { depends: [], inputs: { sources: ['rust/**'] } } },
+    gate: { projects: { eprfs: rust, 'eprfs-live-corpus': rust, visible,
+      orchestrator: { ...visible, inputs: { sources: ['orchestrator/**'] } } } },
+  }));
+  const list = 'genesis/orchestrator/suite-reads.json';
+  put(list, JSON.stringify({ groups: [{ files: [{ file: 'named.mjs', reads: ['**/marker', 'shared/folder'] }] }] }));
+  put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n');
+  // Same walk as the canon parity test at the cecab9d08 landing, with both a
+  // common and a scoped declaration. An unrelated statement does not bind one.
+  put('rust/src/lib.rs', `fn root() {
+    // gate-reads: ${policies}
+    // gate-reads(eprfs-live-corpus): .claude/walk
+    let mut dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    dir = dir.parent().unwrap();
+  }
+  fn unused() {
+    // gate-reads: .claude/orphan
+    let n = 42;
+  }
+  const SAMPLE: &str = r#"
+    // gate-reads: .claude/string
+    "#;`);
+  const invoke = (mode, args, input, env = {}) => spawnSync(process.execPath, [
+    resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), ...args,
+  ], {
+    encoding: 'utf8', input, env: { ...process.env, GATE_ROOT: root,
+      GATE_READ_SELECT: mode, GATE_ORACLE: 'path', GATE_INPUTS: 'off', ...env },
+  });
+  const compare = (args, input, env) => {
+    const off = invoke('off', args, input, env);
+    const shadow = invoke('shadow', args, input, env);
+    assert.equal(off.status, 0, off.stderr);
+    assert.equal(shadow.status, off.status, shadow.stderr);
+    assert.equal(shadow.stdout, off.stdout);
+    assert.doesNotMatch(off.stderr, /read-select/);
+    return shadow;
+  };
+  const normal = ['--changed-file-list', '--names'];
+  const ignored = compare(normal, policies);
+  assert.equal(ignored.stdout, '');
+  assert.match(ignored.stderr, /selected 0, .*eprfs \(\.claude\/epr-meta\/policies.yaml\)/);
+  const early = compare(['--read-select-only'], scope);
+  assert.equal(early.stdout, '');
+  assert.match(early.stderr, /would add: eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
+  assert.doesNotMatch(early.stderr, /eprfs \(/);
+
+  const unfiltered = resolve(root, 'raw');
+  put('raw', `${policies}\napp/visible.js\n`);
+  const mixed = compare([...normal, '--read-select-unfiltered'], 'app/visible.js', { GATE_CHANGED_FILES: unfiltered });
+  assert.equal(mixed.stdout.trim(), 'visible');
+  assert.match(mixed.stderr, /selected 1, .*eprfs \(/);
+  const absent = compare([...normal, '--read-select-unfiltered'], 'app/visible.js', { GATE_CHANGED_FILES: resolve(root, 'absent') });
+  assert.match(absent.stderr, /read-select \(shadow\): incomplete: .*ENOENT/);
+
+  for (const path of ['.claude/marker', 'shared/folder/child']) {
+    assert.match(compare(normal, path).stderr, /would add: orchestrator \(/);
+  }
+  put(list, 'invalid');
+  const incomplete = compare(normal, policies);
+  assert.match(incomplete.stderr, /eprfs \(/);
+  assert.match(incomplete.stderr, /incomplete: .*invalid suite list/);
+
+  for (const path of ['.claude/orphan', '.claude/string', '.claude/walk-adjacent', 'rust/src/lib.rs']) {
+    const result = compare(normal, path);
+    assert.match(result.stderr, /would add: no named match/);
+  }
+});
+
 function readShadowKeyFixture(t, changed) {
   const root = mkdtempSync(resolve(tmpdir(), 'read-shadow-key-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

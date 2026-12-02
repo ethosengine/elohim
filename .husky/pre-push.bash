@@ -2251,6 +2251,15 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
   fi
 fi
 
+# The general gate selection is empty at the two early returns below. The optional
+# read shadow still gets the original path union and prints only to stderr.
+read_select_empty() {
+  if [ "${GATE_READ_SELECT:-off}" = shadow ]; then
+    printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only ||
+      echo '[gate] read-select (shadow): incomplete: could not read the empty selection' >&2
+  fi
+}
+
 # ── .ci-ignore filter ─────────────────────────────────────────────
 #
 # Drop files that are listed in repo-root .ci-ignore (CLAUDE.md, .claude/,
@@ -2273,6 +2282,7 @@ if command -v node >/dev/null 2>&1 && [ -f genesis/orchestrator/ci-ignore.mjs ];
     CHANGED="$FILTERED"
   fi
   if [ -z "$CHANGED" ]; then
+    read_select_empty
     echo "[pre-push] All changes are .ci-ignore'd (docs/agents/CI-only) — skipping gates."
     pass_or_refuse
   fi
@@ -2296,6 +2306,7 @@ AGENT_MANIFEST_SCOPE_REMAINDER=$(
 )
 if [ -z "$AGENT_MANIFEST_SCOPE_REMAINDER" ] &&
    printf '%s\n' "$CHANGED" | grep -qE '^elohim/sdk/domains/elohim-agent/|^elohim/sdk/schemas/scripts/test-elohim-agent-manifest\.mjs$'; then
+  read_select_empty
   echo "[pre-push] elohim-agent manifest/schema-only changes — running focused gate."
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
@@ -2327,7 +2338,7 @@ if command -v node >/dev/null 2>&1; then
   # Cheapest first (recorded p90): a red that takes seconds to find never waits behind an hour.
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-  PROJECTS=$(echo "$CHANGED" | node genesis/orchestrator/gate-runner.mjs --changed-file-list --names --order cost | tr '\n' ' ')
+  PROJECTS=$(echo "$CHANGED" | node genesis/orchestrator/gate-runner.mjs --changed-file-list --names --order cost --read-select-unfiltered | tr '\n' ' ')
   READING_STATUS=$?
   READING_ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   gate_step_reading "$READING_STATUS" project-selection ran \
