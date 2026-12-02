@@ -921,6 +921,17 @@ class GrantHolderTest(unittest.TestCase):
             self.claim(pid=30)
         self.assertIsNone(self.berth.who("cargo"))
 
+    def test_grant_folds_mark_each_lease_record_for_device_local_admission(self):
+        self.assertTrue(self.claim()[0])
+        self.clock[0] += 5
+        self.assertTrue(self.claim()[0])
+        self.assertTrue(self.berth.release_grant("cargo", self.CID, 10))
+        events = self.berth.observation().events
+        self.assertEqual([e["reason"] for e in events], ["claim", "renew", "release"])
+        for event in events:
+            self.assertEqual(event["env"]["holder_kind"], "grant")
+            self.assertEqual(event["env"]["resource"], "cargo")
+
     def test_claim_renew_and_live_holder_refusals(self):
         ok, first, reason = self.claim(note="carrier")
         self.assertTrue(ok, reason)

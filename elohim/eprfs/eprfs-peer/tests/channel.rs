@@ -25,6 +25,39 @@ fn names(listing: &eprfs_core::DirListing) -> BTreeSet<String> {
 }
 
 #[tokio::test]
+async fn served_berth_store_keeps_process_grants_local() {
+    let checkout = Checkout::new();
+    let mut expected = BTreeSet::new();
+    for kind in ["claim", "renew", "release"] {
+        let mut grant = berth_event(kind, "cargo", "grant:fixture", "1.0");
+        grant.classified_as.push("env:holder_kind=grant".into());
+        checkout.append(grant);
+        let shared = checkout.append(berth_event(kind, "dev-integration", "s1", "2.0"));
+        expected.insert(shared.to_string());
+    }
+
+    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let tree = project_channel(&checkout.store(), &allow).expect("projects");
+    let store = ChannelStore::default();
+    store.install(&tree);
+    let listing = list_dir(
+        &store,
+        tree.root(),
+        &tp(CHANNEL_EVENTS),
+        &BatchOptions::default(),
+        &TreeLimits::default(),
+    )
+    .await
+    .expect("lists channel/events");
+    assert_eq!(names(&listing), expected);
+    assert_eq!(
+        checkout.events().len(),
+        6,
+        "the local audit keeps every record"
+    );
+}
+
+#[tokio::test]
 async fn channel_tree_holds_only_allowed_kinds() {
     let checkout = Checkout::new();
     let moor = checkout.append(berth_event("moor", "cargo", "s1", "1.0"));
