@@ -2657,10 +2657,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-11-24b (RED preserved; the receipt review closed): shem review of the receipt change. Untrusted target lists fail closed (every line a full refs/ name that git check-ref-format accepts), the hook passes every remote ref of the raw push so a delete of dev or main is integration, and the owed line names the serving paths. Review item 3, pre-existing: the receipt source was the checkout HEAD (sut.ts resolveComponent), so a receipt for the checkout could admit an explicit-sha push of an unwitnessed commit to dev. The hook now hands t2-receipt.sh --revs, the sha of each dev or main update, and serving-receipt.mjs requires a receipt for each commit own tree (resolveComponent rev, no dirty digest for a named commit); without revs the checkout as before. Each new test is red on the prior commit; orchestrator node 123/125 (2 skipped), a2o sut specs 67/67.
-    evidence-fingerprint: sha256:1a5df760ca3b1f14
-    evidence-bytes: 46728
-    evidence-entries: 43
+      DELTA 2026-12-02. On dev, #2541 held the dispatch base at `60b3e15703` after eprfs failed. #2542 lost its agent before it could archive a checkpoint. #2543 compared three documentation files and reported success with zero builds. Replaying those three archived build records through the repaired loader recovered all nine pipeline baselines. The 33-file range selects `elohim-eprfs` alone and leaves Edge idle. The ten-run delivery reading before the repair was 9/10, with a 94.1-minute p90.
+    evidence-fingerprint: sha256:63e558cfcc9b5d1d
+    evidence-bytes: 47221
+    evidence-entries: 44
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"

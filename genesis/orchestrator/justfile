@@ -43,7 +43,11 @@ test-jenkinsfile-lints:
 gate:
     node suite-run.mjs named
 
-gate-tree: lint test-suite-tree test-harvest test-berth
+gate-tree: lint test-suite-tree test-harvest test-berth test-baseline-recovery
+
+# Run the production baseline methods against recorded Jenkins build history.
+test-baseline-recovery:
+    java -cp 'node_modules/npm-groovy-lint/lib/java/groovy/lib/*' groovy.ui.GroovyMain baseline-recovery-test.groovy
 
 # berth holds pre-push's dev-integration lease and every device's notes; its suite ran under no gate
 # until a pool-policy class (3899eb7f9) left one of its tests red unnoticed.

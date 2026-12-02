@@ -333,7 +333,7 @@ test('package.json, the justfile and the manifest run the suite through the list
   assert.equal(pkg.scripts['test:tree'], 'node suite-run.mjs tree');
   const justfile = readFileSync(join(HERE, 'justfile'), 'utf8');
   assert.match(justfile, /^gate:\n    node suite-run\.mjs named$/m, 'the runner is in the recipe body, so JUST_NO_DEPS cannot skip it');
-  assert.match(justfile, /^gate-tree: lint test-suite-tree test-harvest test-berth$/m);
+  assert.match(justfile, /^gate-tree: lint test-suite-tree test-harvest test-berth test-baseline-recovery$/m);
   const projects = JSON.parse(readFileSync(join(HERE, 'build-manifest.json'), 'utf8')).gate.projects;
   const { orchestrator, 'orchestrator-tree': tree } = projects;
   assert.equal(orchestrator.run.recipe, 'gate');

@@ -174,13 +174,9 @@ def calculateTriagePriority(int f, int u) { f > 0 && u > 0 ? 'CRITICAL' : f > 0 
  *     Execute Builds as recordPipelineResult advances them on success).
  *     Without this, every checkpoint wiped the per-pipeline tracking and
  *     forced re-dispatch of all pipelines on every push.
- *  2. Only advance __global__ when the orchestrator's overall state warrants
- *     it. At 'plan' and 'execute' checkpoints (build still in flight),
- *     advance optimistically. At 'post' checkpoint, gate the advance on
- *     currentBuild.result NOT being FAILURE/ABORTED — those mean downstream
- *     never finished its work, so __global__ shouldn't claim "all of HEAD
- *     was successfully built" (which would cause the next orchestrator to
- *     skip the rebuilds the failure actually requires).
+ *  2. Only a completed, non-red post advances __global__. A pod can die
+ *     between checkpoints. Preserve its input global at plan/execute beside
+ *     each newly recorded child result so the next run can finish the range.
  *
  * Pure pipeline steps only (readJSON/writeJSON/archiveArtifacts) — safe to call
  * from inside a container() block or from bare post.always.
@@ -193,22 +189,25 @@ def archivePipelineBaselines(String checkpoint) {
     // Rule 1: start from prior per-pipeline baselines (preserved across calls).
     def baselines = [:]
     if (env.PIPELINE_BASELINES) {
-        try {
-            def prior = readJSON(text: env.PIPELINE_BASELINES)
-            if (prior instanceof Map) baselines = prior
-        } catch (Exception e) {
-            echo "[baseline:${checkpoint}] WARNING: env.PIPELINE_BASELINES unparseable (${e.message}); starting fresh"
-        }
+        baselines = readJSON(text: env.PIPELINE_BASELINES)
+        if (!(baselines instanceof Map)) error "[baseline:${checkpoint}] refusing to overwrite invalid active checkpoint"
     } else {
         // The run stopped before Determine Build Plan loaded the prior baselines
-        // ([skip ci], or a red Rust Style Gate). Carry them forward: archiving {}
-        // cold-starts the next run on HEAD~1 and drops every undispatched commit
-        // (orchestrator/dev #2133 → #2134).
+        // ([skip ci], or a red Rust Style Gate). Preserve the last verified cut.
+        if (env.BASELINE_RECOVERY_UNAVAILABLE == 'true') {
+            echo "[baseline:${checkpoint}] no verified checkpoint to publish"
+            return
+        }
         baselines = loadPipelineBaselines()
+        env.LOADED_GLOBAL_BASELINE = baselines['__global__'] ?: ''
+        if (!env.LOADED_GLOBAL_BASELINE && currentBuild.number != 1) {
+            echo "[baseline:${checkpoint}] FORCE_COMMIT has not established a dispatch range; checkpoint withheld"
+            return
+        }
     }
 
     // Rule 2: gate __global__ advance on build state at post-checkpoint.
-    boolean shouldAdvanceGlobal = true
+    boolean shouldAdvanceGlobal = checkpoint == 'post'
     if (checkpoint == 'post') {
         // currentBuild.result is null while in-flight, set to FAILURE/UNSTABLE/etc
         // by stage failures or explicit unstable()/error() calls. Stage successes
@@ -216,11 +215,12 @@ def archivePipelineBaselines(String checkpoint) {
         def cbResult = currentBuild.result ?: 'SUCCESS'
         if (cbResult in ['FAILURE', 'ABORTED', 'NOT_BUILT']) {
             shouldAdvanceGlobal = false
-            // The 'plan' checkpoint already advanced __global__ to this run's own
-            // commit; restore the baseline the run LOADED so the failed diff
-            // re-dispatches on the next push (orchestrator/dev #1875).
+            // Keep the baseline the run loaded so the failed diff is eligible
+            // on the next push (orchestrator/dev #1875).
             if (env.LOADED_GLOBAL_BASELINE) {
                 baselines['__global__'] = env.LOADED_GLOBAL_BASELINE
+            } else {
+                baselines.remove('__global__') // a failed bootstrap has no previously verified cut
             }
             def prior = baselines['__global__']
             echo "[baseline:${checkpoint}] currentBuild.result=${cbResult} — NOT advancing __global__ (preserving prior ${prior?.toString()?.take(8) ?: '(null)'})"
@@ -228,6 +228,15 @@ def archivePipelineBaselines(String checkpoint) {
     }
     if (shouldAdvanceGlobal && env.GIT_COMMIT_FULL) {
         baselines['__global__'] = env.GIT_COMMIT_FULL
+    }
+
+    // A completed all-docs run can continue even across a long series of
+    // empty pipeline sets. An optimistic plan or a legacy sparse archive
+    // such as dev #2543 cannot establish that range on its own.
+    baselines.remove('__emptyPipelineBaseline__')
+    if (checkpoint == 'post' && baselines['__global__'] &&
+            baselines.keySet().every { it.toString().startsWith('__') }) {
+        baselines['__emptyPipelineBaseline__'] = baselines['__global__']
     }
 
     env.PIPELINE_BASELINES = writeJSON(returnText: true, json: baselines)
@@ -281,47 +290,9 @@ boolean commitPresent(String sha) {
     sh(script: "git cat-file -t ${sha} 2>/dev/null || echo missing", returnStdout: true).trim() == 'commit'
 }
 
-/**
- * Analyze the changeset to determine which files changed.
- *
- * Priority order:
- *   1. FORCE_COMMIT parameter (manual override)
- *   2. Stored global baseline (from pipeline-baselines.json of lastCompleted)
- *   3. GIT_PREVIOUS_COMMIT (Jenkins Git plugin - any result, always set after first build)
- *   4. GIT_PREVIOUS_SUCCESSFUL_COMMIT (Jenkins Git plugin - only advances on SUCCESS)
- *   5. HEAD~1 fallback (only diffs the latest push)
- *
- * Priority 3 (GIT_PREVIOUS_COMMIT) prevents the "stuck baseline" cascade where
- * a string of FAILUREs makes GIT_PREVIOUS_SUCCESSFUL_COMMIT lag arbitrarily far
- * behind HEAD. Using the immediately-previous build's HEAD (any result) instead
- * means the diff window is bounded to "since the last orchestrator dispatched",
- * which is what change-detection actually needs.
- */
+/** Compare against the operator's explicit base or the recovered dispatch checkpoint. */
 def analyzeChangeset(storedGlobalBaseline = null) {
-    // 1. Manual override via FORCE_COMMIT parameter
-    def baseCommit = params.FORCE_COMMIT?.trim() ?: null
-
-    // 2. Stored global baseline from previous completed build
-    if (!baseCommit && storedGlobalBaseline) {
-        baseCommit = storedGlobalBaseline
-        echo "Using stored global baseline: ${baseCommit.take(8)}"
-    }
-
-    // 3. Jenkins Git plugin: previous build's commit (any result). Available
-    //    after the first build on this branch. Preferred over the
-    //    success-gated variant because a streak of FAILUREs must not stretch
-    //    the baseline back arbitrarily far.
-    if (!baseCommit && env.GIT_PREVIOUS_COMMIT) {
-        baseCommit = env.GIT_PREVIOUS_COMMIT
-        echo "Using GIT_PREVIOUS_COMMIT (previous build, any result): ${baseCommit.take(8)}"
-    }
-
-    // 4. Jenkins Git plugin: last successful build's commit (only advances on
-    //    SUCCESS). Last-resort fallback before HEAD~1.
-    if (!baseCommit) {
-        baseCommit = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT
-    }
-
+    def baseCommit = params.FORCE_COMMIT?.trim() ?: storedGlobalBaseline
     if (baseCommit) {
         echo "Comparing HEAD against: ${baseCommit}"
 
@@ -343,17 +314,13 @@ def analyzeChangeset(storedGlobalBaseline = null) {
             ).trim().split('\n').findAll { it }
         }
 
-        echo "WARNING: Commit ${baseCommit} not found in repo or on origin"
-        unstable("Baseline ${baseCommit.take(8)} unreachable — dispatch covers HEAD~1 only")
+        error "[baseline] ${baseCommit} unreachable after fetching; cannot calculate the dispatch range"
     }
 
-    // 4. Fallback: diff against previous commit only
-    // This is conservative - only looks at what changed in the latest push.
-    // Once this build succeeds, GIT_PREVIOUS_SUCCESSFUL_COMMIT will be set
-    // and future builds will diff correctly.
-    echo 'No baseline commit available - diffing HEAD~1 (latest push only)'
+    if (currentBuild.number != 1) error '[baseline] existing job has no verified dispatch range'
+    echo '[baseline] bootstrapping job #1 with the last commit'
     return sh(
-        script: 'git diff --name-only HEAD~1 2>/dev/null || git diff --name-only HEAD',
+        script: 'git diff --name-only HEAD~1 HEAD || git diff-tree --root --no-commit-id --name-only -r HEAD',
         returnStdout: true
     ).trim().split('\n').findAll { it }
 }
@@ -478,81 +445,70 @@ def groupByDependencyLevel(pipelineList) {
 }
 
 /**
- * Load per-pipeline baseline commits from the previous orchestrator build.
- * Each baseline records the commit at which that pipeline last built successfully.
- * This prevents re-triggering pipelines for changes they already built.
+ * Only inspect completed builds of this job, newest first. A lost agent can
+ * leave no archive (#2542), then a legacy run can advance only __global__
+ * (#2543). Neither proves the lost interval was dispatched.
  */
 def loadPipelineBaselines() {
-    def baselines = [:]
-    try {
-        // Selector: lastCompleted() — every completed orchestrator run advances
-        // the baseline, not only SUCCESS/UNSTABLE ones. Required because a
-        // string of FAILUREs (genesis flake, downstream brokenness) would
-        // otherwise freeze the baseline at the last UNSTABLE run, causing
-        // every later build's changeset to balloon to "everything since then"
-        // and dispatch the full cascade including hour-long DNA recompiles
-        // that re-do uncovered work three runs in a row.
-        //
-        // Safe to use lastCompleted() because archivePipelineBaselines() always
-        // writes at minimum __global__ = current HEAD on every checkpoint
-        // (plan / execute / post), so a run that reached even the 'plan'
-        // checkpoint produces a valid baseline regardless of subsequent
-        // pipeline outcomes. A run hard-killed before 'plan' archives nothing
-        // — copyArtifacts(optional: true) handles that silently and the
-        // GIT_PREVIOUS_COMMIT fallback in analyzeChangeset takes over.
-        copyArtifacts(
-            projectName: env.JOB_NAME,
-            filter: 'pipeline-baselines.json',
-            selector: lastCompleted(),
-            optional: true,
-            flatten: true
-        )
-        if (fileExists('pipeline-baselines.json')) {
-            baselines = readJSON(file: 'pipeline-baselines.json')
-            // Defensive: an empty archive can still slip through (e.g. early
-            // post-action archive before Execute Builds populated the file).
-            // Treat empty baselines as missing so callers cold-start cleanly
-            // rather than silently cascading into rebuild-everything.
-            if (baselines.isEmpty()) {
-                echo "Loaded pipeline-baselines.json but it is empty — treating as cold start"
-                baselines = [:]
-            } else {
-                echo "Loaded per-pipeline baselines from previous successful build"
-                baselines.each { name, commit ->
-                    echo "   ${name}: ${commit instanceof CharSequence ? commit.toString().take(8) : commit}"
+    def file = 'pipeline-baselines.json'
+    def newer = [:]
+    def metadata = [:]
+    def previous = currentBuild.previousCompletedBuild
+    for (int tried = 0; previous && tried < 10; tried++) {
+        int number = previous.number
+        def snapshot = dir(".baseline-recovery/${currentBuild.number}/${number}") {
+            deleteDir() // an optional copy must never see a stale workspace file
+            copyArtifacts(projectName: env.JOB_NAME, selector: specific(number.toString()),
+                          filter: file, optional: true, fingerprintArtifacts: false)
+            if (!fileExists(file)) return null
+            try {
+                return readJSON(file: file, returnPojo: true)
+            } catch (Exception e) {
+                if (!e.toString().contains('JSONException')) throw e
+                echo "[baseline] #${number}: unreadable JSON (${e.message})"
+                return null
+            }
+        }
+        if (snapshot instanceof Map && !snapshot.isEmpty()) {
+            if (tried == 0) {
+                // Backfill commit evidence only. An older deploy intent could
+                // have been serviced or cleared in an intervening run.
+                metadata = snapshot.findAll { name, value ->
+                    name.startsWith('__') && !(name in ['__global__', '__emptyPipelineBaseline__'])
                 }
             }
-        } else if (env.GIT_PREVIOUS_SUCCESSFUL_COMMIT) {
-            // Contradictory state: Jenkins remembers a prior successful build but
-            // we can't find its pipeline-baselines.json. This means the previous
-            // build's post.always either skipped the archive (container step
-            // failed, pod evicted) or copyArtifacts can't resolve JOB_NAME. Both
-            // are bugs — loud warning so we see them instead of silently
-            // cold-starting into a rebuild-everything cascade.
-            echo """
-╔══════════════════════════════════════════════════════════════════════════════╗
-║  ⚠️  BASELINE CASCADE WARNING                                                ║
-╠══════════════════════════════════════════════════════════════════════════════╣
-║  copyArtifacts(lastSuccessful) found NO pipeline-baselines.json              ║
-║  but GIT_PREVIOUS_SUCCESSFUL_COMMIT = ${env.GIT_PREVIOUS_SUCCESSFUL_COMMIT.take(8)}
-║  JOB_NAME = ${env.JOB_NAME}
-║                                                                              ║
-║  The previous orchestrator build either:                                     ║
-║    (a) failed to archive pipeline-baselines.json                             ║
-║    (b) archived it but copyArtifacts can't resolve the selector              ║
-║                                                                              ║
-║  Falling back to GIT_PREVIOUS_SUCCESSFUL_COMMIT. Investigate the previous    ║
-║  build's post block for archive failures.                                    ║
-╚══════════════════════════════════════════════════════════════════════════════╝
-            """
+            def named = snapshot.findAll { name, value -> !name.startsWith('__') }
+            def valid = named.findAll { name, value -> value instanceof String && value ==~ /[0-9a-f]{40}/ }
+            valid.each { name, value -> if (!newer.containsKey(name)) newer[name] = value }
+            def global = snapshot['__global__']
+            // Before this recovery, plan/execute optimistically wrote the run's
+            // own HEAD. A red run may have lost its agent before post restored
+            // the input cut. Only accept the cut the run itself recorded loading.
+            boolean red = previous.result in ['FAILURE', 'ABORTED', 'NOT_BUILT']
+            boolean held = !red || global == previous.buildVariables?.get('LOADED_GLOBAL_BASELINE')
+            boolean verifiedEmpty = named.isEmpty() && (snapshot['__emptyPipelineBaseline__'] == global ||
+                (number == 1 && previous.result == 'SUCCESS'))
+            if (held && global instanceof String && global ==~ /[0-9a-f]{40}/ &&
+                    ((!valid.isEmpty() && valid.size() == named.size()) || verifiedEmpty)) {
+                echo "[baseline] using #${number} global ${global.take(8)} and ${newer.size()} per-pipeline baselines"
+                return metadata + newer + ['__global__': global]
+            }
+            echo "[baseline] #${number}: incomplete checkpoint (valid named commits ${valid.size()}/${named.size()}, global ${global ?: 'absent'}${held ? '' : ', red run did not verify this cut'}); looking earlier"
         } else {
-            echo "No previous pipeline baselines found (cold start — genuinely first run)"
+            echo "[baseline] #${number}: missing or empty checkpoint; looking earlier"
         }
-    } catch (Exception e) {
-        echo "WARNING: Could not load pipeline baselines: ${e.message}"
-        echo "   Using global baseline (GIT_PREVIOUS_SUCCESSFUL_COMMIT)"
+        previous = previous.previousCompletedBuild
     }
-    return baselines
+
+    if (currentBuild.number == 1) {
+        echo '[baseline] first build (#1); no prior checkpoint'
+    } else if (params.FORCE_COMMIT?.trim()) {
+        echo "[baseline] #${currentBuild.number}: no usable checkpoint in up to 10 prior completed builds; using explicit FORCE_COMMIT"
+    } else {
+        env.BASELINE_RECOVERY_UNAVAILABLE = 'true'
+        error "[baseline] #${currentBuild.number}: no usable checkpoint in up to 10 prior completed builds; supply FORCE_COMMIT with the last verified dispatch base"
+    }
+    return metadata + newer
 }
 
 /**
@@ -838,6 +794,7 @@ def runWithStorageAdminKey(String cmd) {
  */
 def applyDeployPendingPass(String mode, graphPipelines, Map runClasses) {
     String suppressed = ''
+    if (params.FORCE_COMMIT?.trim()) suppressed = 'explicit FORCE_COMMIT selects its own range'
     if (mode != 'auto') suppressed = "mode ${mode} dispatches no deploy"
     if (env.RUN_CLASS_FROM_TAG) suppressed = "[run:${env.RUN_CLASS_FROM_TAG}] caps this run below deploy"
     if (env.EDGE_VALIDATE_ONLY_FROM_TAG == 'true') suppressed = '[edge:validate-only] isolates this run'
@@ -1441,11 +1398,7 @@ def triggerPipeline(String name, String branch, Object wait = null, List changed
  * @return Map [pipelines, analysis, changedFiles]
  */
 def autoModeAnalyze() {
-    def pipelineBaselines = [:]
-    if (!(params.FORCE_COMMIT?.trim())) {
-        pipelineBaselines = loadPipelineBaselines()
-    }
-
+    def pipelineBaselines = loadPipelineBaselines()
     echo "🔍 Analyzing changesets since last build..."
     def changedFiles = analyzeChangeset(pipelineBaselines['__global__'])
 
@@ -1767,6 +1720,8 @@ def decodeAlreadyBuiltDecision(String decideFile, graphPipelines) {
  * — the hazard this file already documents at Post Predicted Build Graph).
  */
 def applyAlreadyBuiltFilter(graphPipelines) {
+    // FORCE_COMMIT analyzes the requested range without per-pipeline filtering.
+    if (params.FORCE_COMMIT?.trim()) return graphPipelines
     def forcedTokens = (env.FORCE_BUILD_PIPELINES ?: '').split(',')
     def forced = []
     for (int i = 0; i < forcedTokens.size(); i++) {
@@ -2864,9 +2819,7 @@ spec:
                             currentBuild.description = "${mode}: ${graphPipelines.join(', ')}"
                         }
 
-                        // Checkpoint 1: archive baseline so an interruption
-                        // (pod eviction, abort-on-milestone, OOM) still leaves
-                        // the next run with a __global__ = HEAD resume point.
+                        // Preserve the input global if the pod dies before dispatch.
                         archivePipelineBaselines('plan')
                     }
                 }

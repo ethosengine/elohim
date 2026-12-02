@@ -341,8 +341,14 @@ terminal `SUCCESS` result. Advisory classifications do not establish readiness.
 
 A baseline is the last commit the orchestrator treats as built. Each run
 archives `pipeline-baselines.json` as a build artifact. It holds a global
-baseline (the `__global__` key) and one baseline per pipeline, and the next run
-on the same branch loads it from the last completed orchestrator build.
+baseline (the `__global__` key) and one baseline per pipeline. The next run
+checks up to ten completed builds of that branch, newest first. If a checkpoint
+is missing, incomplete or contains an unverified global from a failed run, it
+retains newer pipeline commits and looks for an earlier verified dispatch base.
+Build #1 can bootstrap. An established job with no usable checkpoint in that
+window stops and asks for `FORCE_COMMIT` at the last verified base. This can
+happen when every retained archive predates the empty-set marker and has only
+a global. An interrupted plan or execution keeps the global it started from.
 Selection reads only the global baseline: each run diffs the commit being built
 against it. When the orchestrator run ends `SUCCESS` or `UNSTABLE`, the global
 baseline moves to the commit it built, so the next push does not re-select what

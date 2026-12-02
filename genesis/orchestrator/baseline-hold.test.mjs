@@ -46,3 +46,18 @@ test('a failed post checkpoint restores the loaded global baseline', () => {
     'failed post must restore env.LOADED_GLOBAL_BASELINE, not keep the plan checkpoint value',
   );
 });
+
+test('a lost agent cannot leave the dispatch base advanced at plan or execute', () => {
+  const body = functionBody('archivePipelineBaselines');
+  assert.match(body, /boolean shouldAdvanceGlobal = checkpoint == 'post'/);
+  assert.match(body, /if \(shouldAdvanceGlobal && env\.GIT_COMMIT_FULL\)/);
+});
+
+test('recovery reads bounded, exact completed builds in clean directories', () => {
+  const body = functionBody('loadPipelineBaselines');
+  assert.match(body, /currentBuild\.previousCompletedBuild/);
+  assert.match(body, /previous = previous\.previousCompletedBuild/);
+  assert.match(body, /tried < 10/);
+  assert.match(body, /deleteDir\(\)[\s\S]+selector: specific\(number\.toString\(\)\)/);
+  assert.doesNotMatch(body, /lastCompleted\(\)/);
+});
