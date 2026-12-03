@@ -39,7 +39,7 @@ impl Deferred {
         {
             return None;
         }
-        let outcome = serde_json::to_value(&self.outcome).ok()?;
+        let outcome = serde_json::to_value(self.outcome).ok()?;
         let emitter = claim::valid_emitter(Some(&self.emitter));
         let item = match emitter {
             Some(e) => format!("{} {} {e}", self.claim, outcome.as_str()?),
