@@ -1854,3 +1854,211 @@ fn carry_watch_refuses_a_relative_root_or_a_script_that_leaves_the_checkout() {
     std::os::unix::fs::symlink(outside.path(), &bin).unwrap();
     refused(watch(), "outside the served checkout");
 }
+
+/// This device's crossing claim event `claim` (a receipt), restated on `intent`/`miss` with each
+/// `(env key, value)` in `changes` replacing that key's slot: a claim a pre-fix writer, or another
+/// device's runner, could have left in this fold.
+fn forged_claim(f: &Local, claim: &Value, intent: Cid, miss: Cid, changes: &[(&str, String)]) {
+    let mut forged = event_of(f, &claim["event"]);
+    forged.resource = intent;
+    let mut changes = changes.to_vec();
+    changes.push(("miss", miss.to_string()));
+    for slot in &mut forged.classified_as {
+        for (key, value) in &changes {
+            if slot.starts_with(&format!("env:{key}=")) {
+                *slot = format!("env:{key}={value}");
+            }
+        }
+    }
+    f.append(forged);
+}
+
+#[test]
+fn a_replay_that_would_outlive_its_grant_is_refused_and_keeps_its_deadline_otherwise() {
+    let f = Local::new();
+    let grant_until = Utc::now() + TimeDelta::seconds(300);
+    let (_, grant) = f.grant(grant_until);
+    let granted = ["--grant", grant.as_str(), "--exec-root", EXEC_ROOT];
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, first, stderr) = run_args(&f, &carry_args(&f, &intent, &miss, "60", &granted));
+    assert_eq!(code, 0, "{stderr}");
+    let before = f.records().len();
+
+    // The same terms asking past the grant's end are refused, though a claim already holds.
+    let overlong = carry_args(&f, &intent, &miss, "600", &granted);
+    let out = run_args(&f, &overlong);
+    assert!(out.2.contains("would outlive the grant"), "{}", out.2);
+    assert_refused(&f, before, out, "expired");
+
+    // Within the grant's time the replay is the first claim, its deadline not extended.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let (code, again, stderr) = run_args(&f, &carry_args(&f, &intent, &miss, "120", &granted));
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["appended"], false);
+    assert_eq!(again["commitment"], first["commitment"]);
+    assert_eq!(again["validUntil"], first["validUntil"]);
+    assert_eq!(f.records().len(), before);
+
+    // A held claim that itself outlives the grant (a pre-fix claim) is not replayed.
+    let (intent, miss) = f.post_miss(PROJECT, "refs/heads/self/overlong");
+    let past_grant = (grant_until.timestamp() + 3_600).to_string();
+    forged_claim(&f, &first, intent, miss, &[("valid_until", past_grant)]);
+    let before = f.records().len();
+    let out = run_args(&f, &carry_args(&f, &intent, &miss, "60", &granted));
+    assert_refused(&f, before, out, "expired");
+}
+
+#[test]
+fn a_replay_that_changes_only_the_grant_or_only_the_runner_is_refused() {
+    let f = Local::new();
+    let (_, grant) = f.grant_unbound(an_hour());
+    let root = f.root_text();
+    let other = f.ok(&[
+        "covenant",
+        "record",
+        "--repo",
+        &root,
+        "--session",
+        SESSION,
+        "--kind",
+        "grantsCarry",
+        "--party",
+        MATTHEW,
+        "--quote",
+        "carry my self branches, again",
+        "--valid-until",
+        &an_hour().to_rfc3339(),
+        "--project",
+        PROJECT,
+        "--ref",
+        "self/*",
+        "--json",
+    ])["commitment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.bind_envelope();
+    f.stand(MATTHEW);
+    assert_ne!(grant, other);
+
+    // Only the grant differs: both verify for this device, so the replay branch decides.
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    let before = f.records().len();
+    let out = f.claim(&intent, &miss, PROJECT, &other);
+    assert!(out.2.contains(&format!("under grant {grant}")), "{}", out.2);
+    assert_refused(&f, before, out, "grant-mismatch");
+
+    // Only the runner differs: the held claim names another device under this same grant.
+    let (intent, miss) = f.post_miss(PROJECT, "refs/heads/self/other-runner");
+    let stranger = "did:key:z6MkAnotherDeviceEntirely";
+    forged_claim(
+        &f,
+        &claim,
+        intent,
+        miss,
+        &[("runner", stranger.to_string())],
+    );
+    let before = f.records().len();
+    let out = f.claim(&intent, &miss, PROJECT, &grant);
+    assert!(out.2.contains(stranger), "{}", out.2);
+    assert_refused(&f, before, out, "grant-mismatch");
+}
+
+#[test]
+fn carry_observe_refuses_another_kind_of_commitment_and_another_runners_grant() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    let (miss, root) = (miss.to_string(), f.root_text());
+    let observe = |grant: &str, key: &Path| {
+        let out = f
+            .command(&[
+                "flow",
+                "carry",
+                "observe",
+                "--measure",
+                "carry-unanswered@1",
+                "--grant",
+                grant,
+                "--subject",
+                &miss,
+                "--json",
+                "--root",
+                &root,
+            ])
+            .env(elohim_epr_cli::device_key::DEVICE_KEY_ENV, key)
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            Value::Null,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let before = f.records().len();
+
+    // The carry claim is a Commitment, but not a carry grant.
+    let out = observe(claim["commitment"].as_str().unwrap(), &f.key_file);
+    assert!(
+        out.2.contains("`commitment is carry-grant@1` failed"),
+        "{}",
+        out.2
+    );
+    assert_refused(&f, before, out, "grant-unverified");
+
+    // A carry grant whose runner is another device than the one observing.
+    let other = f.tools.path().join("other-device.seed");
+    elohim_epr_cli::device_key::DeviceKey::load_or_generate(&other).unwrap();
+    let out = observe(&grant, &other);
+    assert!(
+        out.2.contains("`clause runner is this device` failed"),
+        "{}",
+        out.2
+    );
+    assert_refused(&f, before, out, "grant-unverified");
+}
+
+#[test]
+fn a_granted_claim_refuses_an_unpinned_roster_root_as_signer() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let pin = f.key_file.parent().unwrap().join("rosters/matthew.root");
+    assert!(pin.is_file(), "stand pins the root: {}", pin.display());
+    std::fs::remove_file(&pin).unwrap();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let before = f.records().len();
+    let out = f.claim(&intent, &miss, PROJECT, &grant);
+    assert!(out.2.contains("unpinned"), "{}", out.2);
+    assert_refused(&f, before, out, "signer");
+}
+
+#[test]
+fn carry_watch_refuses_a_script_that_is_a_directory_or_a_fifo() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let script = f.root().join("genesis/agentic/bin/held-tool-watch");
+    let refused = || {
+        let out = f
+            .command(&["flow", "carry", "watch", "--grant", &grant])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("is not a regular file"), "{stderr}");
+        assert!(out.stdout.is_empty(), "the pass never ran");
+    };
+
+    std::fs::remove_file(&script).unwrap();
+    std::fs::create_dir(&script).unwrap();
+    refused();
+
+    std::fs::remove_dir(&script).unwrap();
+    let made = Command::new("mkfifo").arg(&script).status().unwrap();
+    assert!(made.success());
+    refused();
+}

@@ -454,6 +454,14 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
     if let Some(bound) = &bound {
         bound.require_ref(&open.git_ref)?;
     }
+    // A request that would outlive its grant is refused `expired` before any replay can answer it
+    // (review N-B2): a claim already on the miss does not make an overlong request acceptable.
+    let valid_until = now_s.checked_add(request.valid_for_s).ok_or_else(|| {
+        FlowError::InvalidArguments("--valid-for overflows the clock".to_string())
+    })?;
+    if let Some(bound) = &bound {
+        bound.require_until(valid_until)?;
+    }
 
     // A replay first: this device's own live claim on the same miss is the answer, unchanged,
     // but only when it was made under the same grant, runner and execution root (review N-B1).
@@ -478,6 +486,11 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
                 describe_terms(held),
                 describe_terms(asked)
             )));
+        }
+        // The held claim must itself end within the grant; a replay returns it with its own
+        // deadline, never extended.
+        if let Some(bound) = &bound {
+            bound.require_until(own.valid_until)?;
         }
         return Ok(receipt_from_live(root, own, &records, false));
     }
@@ -512,12 +525,6 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
         })?,
     };
 
-    let valid_until = now_s.checked_add(request.valid_for_s).ok_or_else(|| {
-        FlowError::InvalidArguments("--valid-for overflows the clock".to_string())
-    })?;
-    if let Some(bound) = &bound {
-        bound.require_until(valid_until)?;
-    }
     let commitment = Commitment {
         action: ReaVerb::Produce,
         provider: AgentRef(provider.clone()),
