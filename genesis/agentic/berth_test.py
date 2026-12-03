@@ -1955,8 +1955,8 @@ class BerthInboxTest(unittest.TestCase):
                                 text="hello   from\n the other device"))
         lines = self.berth.inbox_lines(self.SESSION)
         self.assertIn(f"NOTE from {DEVICE_A.split(':')[-1][:10]}…", lines)
-        self.assertIn(f"{self.SENDER[:8]} 5s ago to you (untrusted text from another device): "
-                      "«hello from the other device»", lines)
+        self.assertRegex(lines, rf"{self.SENDER[:8]}( #\d+)? 5s ago to you \(untrusted text from another device\): "
+                         "«hello from the other device»")
         # The hook path never hands an agent a ready-made command.
         self.assertNotIn("reply:", lines)
         self.assertEqual(self.berth.inbox_lines(self.SESSION), "")
@@ -5280,3 +5280,26 @@ class PresenceReading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoteLineDseqTest(unittest.TestCase):
+    """C1-ack: the one rendered note line names the sender's record number and a carrier's grant prefix."""
+
+    def line(self, **note):
+        note.setdefault("text", "t")
+        note.setdefault("at", 1001)
+        return Berth._note_line(note, "8c6bb834-a88f-42c6-acb5-b043cb95a845", 1002)
+
+    def test_dseq_follows_the_sender(self):
+        self.assertIn("/2de19c76 #7579 1s ago", self.line(session="2de19c76-aaaa", dseq=7579))
+
+    def test_absent_or_malformed_dseq_prints_nothing(self):
+        for dseq in (None, True, -1, "12", 1.5):
+            self.assertIn("/2de19c76 1s ago", self.line(session="2de19c76-aaaa", dseq=dseq), dseq)
+
+    def test_carrier_sender_keeps_its_grant_prefix(self):
+        line = self.line(session="carrier:bafyreifrpnz4vtwfxncal", dseq=3)
+        self.assertIn("/carrier:bafyreifrpnz #3 1s ago", line)
+
+    def test_ordinary_sender_still_cut_to_eight(self):
+        self.assertIn("/abcdefgh #1 ", self.line(session="abcdefghijkl", dseq=1))

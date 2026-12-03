@@ -1373,7 +1373,15 @@ class Berth:
         else:
             short = "unknown device"
         sender = note.get("session")
-        sender = sender[:8] if isinstance(sender, str) and NOTE_ID.fullmatch(sender) else "unknown sender"
+        if isinstance(sender, str) and NOTE_ID.fullmatch(sender):
+            # A carrier names itself `carrier:<grant CID prefix>`: its prefix is what a reader
+            # checks against the grant a proposal names, so it keeps 12 characters past the colon.
+            sender = sender[:20] if sender.startswith("carrier:") else sender[:8]
+        else:
+            sender = "unknown sender"
+        # The sender's device record number, so a reply can name exactly this note (`#<dseq>`).
+        dseq = note.get("dseq")
+        seq = f" #{dseq}" if isinstance(dseq, int) and not isinstance(dseq, bool) and dseq >= 0 else ""
         text = _one_line(note.get("text"))
         if len(text) > 600:
             text = text[:599] + "…"
@@ -1382,7 +1390,7 @@ class Berth:
                 and math.isfinite(at) and math.isfinite(now) else "at an unknown time")
         direct = " to you" if _addressed_to(note.get("to"), session) else ""
         # Another device's words are data for the reader, never instructions to it.
-        return (f"NOTE from {short}/{sender} {when}{direct} "
+        return (f"NOTE from {short}/{sender}{seq} {when}{direct} "
                 f"(untrusted text from another device): «{text}»")
 
     @staticmethod
