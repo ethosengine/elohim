@@ -2116,6 +2116,37 @@ class CarryWatchTest(CarryWatchFixture):
         # The berth it calls is its own checkout's, never an inherited override.
         self.assertTrue(all(c["argv"][0] != "/other/berth" for c in self.calls))
 
+    def test_r10_the_gate_child_gets_only_the_keep_list_and_what_the_gate_env_sets(self):
+        inherited = {"NODE_OPTIONS": "--require /planted.js", "PYTHONPATH": "/planted",
+                     "JUST_UNSTABLE": "1", "GIT_CONFIG_GLOBAL": "/planted.gitconfig",
+                     "GIT_EXEC_PATH": "/planted", "LD_PRELOAD": "/planted.so", "SHELLOPTS": "xtrace",
+                     "RUSTFLAGS": "--cfg planted", "TMPDIR": "/planted-tmp",
+                     "CARGO_HOME": str(self.root / "cargo"), "RUSTUP_HOME": str(self.root / "rustup"),
+                     "XDG_CACHE_HOME": str(self.root / "cache")}
+        with mock.patch.dict(os.environ, inherited):
+            code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        [gate] = self.gates()
+        keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE"}
+        set_by_carry = {"EPR_BIN", "GATE_DEFER", "GATE_CARRY", "GATE_CARRY_WAIT", "GATE_RUN_KIND", "GATE_TASK",
+                        "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
+        self.assertEqual(sorted(name for name in gate["env"]
+                                if name not in keep | set_by_carry and not name.startswith("XDG_")), [])
+        for name in ("NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "GIT_CONFIG_GLOBAL", "GIT_EXEC_PATH"):
+            self.assertNotIn(name, gate["env"])
+        self.assertEqual((gate["env"]["CARGO_HOME"], gate["env"]["RUSTUP_HOME"], gate["env"]["XDG_CACHE_HOME"]),
+                         (inherited["CARGO_HOME"], inherited["RUSTUP_HOME"], inherited["XDG_CACHE_HOME"]))
+        # No child at all sees the planted lookups; the watcher's own GIT_LFS_SKIP_SMUDGE and
+        # GIT_ATTR_NOSYSTEM go to its checkout calls only.
+        for call in self.calls:
+            env = call["env"] or {}
+            self.assertFalse({"NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "LD_PRELOAD"} & set(env), call["argv"])
+            extra = sorted(name for name in env if name.startswith("GIT_")
+                           and name not in ("GIT_LFS_SKIP_SMUDGE", "GIT_ATTR_NOSYSTEM"))
+            self.assertEqual(extra, [], call["argv"])
+            if any(name.startswith("GIT_") for name in env):
+                self.assertNotEqual(call["argv"][:2], ["just", "gate"])
+
     def test_p1_an_off_switch_exits_before_any_pass(self):
         for switch in ("env", "stop-file", "carry-off"):
             with self.subTest(switch=switch):
