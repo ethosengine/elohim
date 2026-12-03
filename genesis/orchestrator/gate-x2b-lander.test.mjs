@@ -61,7 +61,8 @@ function x2bLander(t, { modules = true } = {}) {
     let text;
     try { text = x2bRead(x2bJoin(X2B_CHECKOUT, path), 'utf8'); } catch { continue; }
     const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, env: X2B_BASE_ENV, encoding: 'utf8', maxBuffer: 1 << 28 });
-    if (r.status !== 0 || r.stdout !== text) files[path] = text;
+    // The audit compares mode as well as bytes, so an overlaid program keeps its declared mode.
+    if (r.status !== 0 || r.stdout !== text) files[path] = { text, mode: inventory.programs?.[path]?.mode ?? inventory.data?.[path]?.mode ?? '100644' };
   }
   const e = Object.keys(files).length ? x2bCommit(root, X2B_BASE, files, 'the lander\'s own machinery') : X2B_BASE;
   x2bGit(root, ['update-ref', 'refs/remotes/origin/dev', e]);
@@ -73,9 +74,10 @@ function x2bLander(t, { modules = true } = {}) {
 function x2bCommit(root, parent, files, message) {
   const env = { ...X2B_ENV, GIT_INDEX_FILE: x2bJoin(root, '.git', 'x2b-index') };
   x2bGit(root, ['read-tree', parent], { env });
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, file] of Object.entries(files)) {
+    const { text, mode = '100644' } = typeof file === 'string' ? { text: file } : file;
     const oid = x2bGit(root, ['hash-object', '-w', '--stdin'], { input: text, env });
-    x2bGit(root, ['update-index', '--add', '--cacheinfo', `100644,${oid},${path}`], { env });
+    x2bGit(root, ['update-index', '--add', '--cacheinfo', `${mode},${oid},${path}`], { env });
   }
   const tree = x2bGit(root, ['write-tree'], { env });
   return x2bGit(root, ['commit-tree', tree, '-p', parent, '-m', message], { env });
