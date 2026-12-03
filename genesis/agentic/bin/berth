@@ -1373,7 +1373,15 @@ class Berth:
         else:
             short = "unknown device"
         sender = note.get("session")
-        sender = sender[:8] if isinstance(sender, str) and NOTE_ID.fullmatch(sender) else "unknown sender"
+        if isinstance(sender, str) and NOTE_ID.fullmatch(sender):
+            # A carrier names itself `carrier:<grant CID prefix>`: its prefix is what a reader
+            # checks against the grant a proposal names, so it keeps 12 characters past the colon.
+            sender = sender[:20] if sender.startswith("carrier:") else sender[:8]
+        else:
+            sender = "unknown sender"
+        # The sender's device record number, so a reply can name exactly this note (`#<dseq>`).
+        dseq = note.get("dseq")
+        seq = f" #{dseq}" if isinstance(dseq, int) and not isinstance(dseq, bool) and dseq >= 0 else ""
         text = _one_line(note.get("text"))
         if len(text) > 600:
             text = text[:599] + "…"
@@ -1382,7 +1390,7 @@ class Berth:
                 and math.isfinite(at) and math.isfinite(now) else "at an unknown time")
         direct = " to you" if _addressed_to(note.get("to"), session) else ""
         # Another device's words are data for the reader, never instructions to it.
-        return (f"NOTE from {short}/{sender} {when}{direct} "
+        return (f"NOTE from {short}/{sender}{seq} {when}{direct} "
                 f"(untrusted text from another device): «{text}»")
 
     @staticmethod
@@ -3086,9 +3094,19 @@ def _reader_view(b, note, session):
     """What a reader's JSON carries for one note: its id and the one rendered line, never the raw
     text, so the output stays bounded whatever the sender wrote."""
     dseq = note.get("dseq")
-    return {"cid": str(note.get("cid") or "")[:128],
+    view = {"cid": str(note.get("cid") or "")[:128],
             "dseq": dseq if isinstance(dseq, int) and not isinstance(dseq, bool) else None,
-            "line": b._note_line(note, session, b.now())}
+            "line": b._note_line(note, session, b.now()),
+            # A note this device wrote carries no `via:` device; a folded one names its device.
+            "thisDevice": note.get("from_device") is None}
+    # C1-ack: what a reader needs to recognise a carrier's proposal without trusting the rendered
+    # line: the full sender label, and the raw text, bounded, only when it claims to be a proposal.
+    sender, text = note.get("session"), note.get("text")
+    if isinstance(sender, str) and sender.startswith("carrier:") and NOTE_ID.fullmatch(sender):
+        view["sender"] = sender
+        if isinstance(text, str) and text.startswith("carry-proposal@") and len(text) <= 512:
+            view["proposal"] = text
+    return view
 
 
 def _age(secs):
