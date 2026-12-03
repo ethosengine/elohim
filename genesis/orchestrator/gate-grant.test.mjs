@@ -261,9 +261,12 @@ import { rawCid as x2bRawCid } from './scripts/brit-attest.mjs';
 
 const X2B_BASE = '077e8500a5c126cce817b5ffdd217a3411d3fd4f';
 const X2B_CHECKOUT = x2bResolve(import.meta.dirname, '../..');
-const X2B_SOURCE = x2bDeviceRoot(X2B_CHECKOUT);
+// A pre-push hook exports GIT_DIR and friends; every git call here names its own repository.
+const X2B_BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+const x2bClean = (bin, args, opts = {}) => x2bSpawn(bin, args, { ...opts, env: opts.env ?? X2B_BASE_ENV });
+const X2B_SOURCE = x2bDeviceRoot(X2B_CHECKOUT, x2bClean);
 const X2B_CHECKER = 'elohim/sdk/schemas/scripts/check-dna.mjs';
-const X2B_ENV = { ...process.env, GIT_AUTHOR_NAME: 'x2b', GIT_AUTHOR_EMAIL: 'x2b@fixture', GIT_COMMITTER_NAME: 'x2b',
+const X2B_ENV = { ...X2B_BASE_ENV, GIT_AUTHOR_NAME: 'x2b', GIT_AUTHOR_EMAIL: 'x2b@fixture', GIT_COMMITTER_NAME: 'x2b',
   GIT_COMMITTER_EMAIL: 'x2b@fixture', GIT_AUTHOR_DATE: '2026-12-03T10:00:00Z', GIT_COMMITTER_DATE: '2026-12-03T10:00:00Z' };
 function x2bGit(cwd, args, { input, env = X2B_ENV } = {}) {
   const r = x2bSpawn('git', args, { cwd, env, encoding: 'utf8', input, maxBuffer: 1 << 28 });
@@ -271,7 +274,7 @@ function x2bGit(cwd, args, { input, env = X2B_ENV } = {}) {
   return r.stdout.trim();
 }
 const x2bSkip = (() => {
-  const r = x2bSpawn('git', ['cat-file', '-e', `${X2B_BASE}^{commit}`], { cwd: X2B_SOURCE });
+  const r = x2bSpawn('git', ['cat-file', '-e', `${X2B_BASE}^{commit}`], { cwd: X2B_SOURCE, env: X2B_BASE_ENV });
   if (r.status !== 0) return `pinned base ${X2B_BASE.slice(0, 9)} is not in this device's object store`;
   if (x2bSpawn('just', ['--version']).status !== 0) return 'just is not installed';
   return false;
@@ -300,7 +303,7 @@ function x2bLander(t, { modules = true } = {}) {
   for (const path of [declared, ...pinned]) {
     let text;
     try { text = x2bRead(x2bJoin(X2B_CHECKOUT, path), 'utf8'); } catch { continue; }
-    const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+    const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, env: X2B_BASE_ENV, encoding: 'utf8', maxBuffer: 1 << 28 });
     if (r.status !== 0 || r.stdout !== text) files[path] = text;
   }
   const e = Object.keys(files).length ? x2bCommit(root, X2B_BASE, files, 'the lander\'s own machinery') : X2B_BASE;
@@ -341,7 +344,7 @@ function x2bLand(root, { verdict, execRoot }) {
       asked.push(args);
       return { status: 1, stdout: JSON.stringify(record), stderr: '' };
     }
-    return x2bSpawn(bin, args, opts);
+    return x2bClean(bin, args, opts);
   };
   let admission = null;
   const decision = x2bDecideReuse(project, { key: closure, project: 'schema-dna', rows: [], unverifiable: [], dirty: false },
