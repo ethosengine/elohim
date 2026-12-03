@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -217,8 +217,12 @@ test('the historical lock binding is enforced and policy changes cannot introduc
 test('a committed gitlink without its local pinned manifest store withholds bootstrap coverage', t => {
   const { root, commit } = fixture(t, { nested: true });
   const options = { project: PROJECT };
-  assert.ok(bootstrapInventoryAt(root, commit, options).digest);
-  rmSync(join(root, 'elohim/brit/nested/.git'), { recursive: true });
+  const same = bootstrapInventoryAt(root, commit, options).digest;
+  assert.ok(same);
+  // The outer checkout may hold the same pin for a different consumer (rakia's brit).
+  renameSync(join(root, 'elohim/brit/nested'), join(root, 'nested'));
+  assert.equal(bootstrapInventoryAt(root, commit, options).digest, same);
+  rmSync(join(root, 'nested/.git'), { recursive: true });
   const unavailable = bootstrapInventoryAt(root, commit, options);
   assert.equal(unavailable.digest, null);
   assert.ok(unavailable.unresolved.some(reason => reason.includes('pinned manifests unreadable:') && reason.includes('nested')));

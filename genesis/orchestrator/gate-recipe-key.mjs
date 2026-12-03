@@ -415,10 +415,19 @@ function mentionPattern(names) {
 // parse candidate data; the schema enum selects allowed values and is machinery.
 // A source change requires a new review before these lookup declarations can certify it.
 const REACH_PROGRAM = 'genesis/seeder/scripts/check-reach-drift.mjs';
-const REACH_COMMAND = `node ${REACH_PROGRAM}`;
 const REACH_SHA256 = '59736648288b9646e2edcfa19ad93e80cf30cc85a1d6719948c632333cda8fa0';
 const REACH_SCHEMA = 'elohim/sdk/schemas/v1/enums/reach.schema.json';
 const REACH_DIRS = ['genesis/data/account-packages', 'genesis/data/lamad/content', 'genesis/data/lamad/paths'];
+// This checker reads candidate JSON and generated/source Rust as text; it executes none
+// of it. The checked script reads exactly these locator fields. Accept only the reviewed
+// target family for each; a newly introduced family needs its own source review.
+const DNA_PROGRAM = 'elohim/sdk/schemas/scripts/check-dna.mjs';
+const DNA_SHA256 = 'f2c1f82eeeae4eb49f1075cf837cd1de72c521b2155c53ba426a4b130dfc3a85';
+const DNA_MANIFEST = 'elohim/holochain/dna/build-manifest.json';
+const DNA_ENUMS = 'elohim/sdk/schemas/v1/enums';
+const DNA_RUST = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
+const DNA_DOMAINS = ['imagodei', 'lamad', 'infrastructure', 'mishpat'];
+const AUDITED_NODE_LINES = new Map([REACH_PROGRAM, DNA_PROGRAM].map(path => ['node ' + path, path]));
 const JUSTFILE_MARKER = '@JUSTFILE@';
 const relativeToJustfile = value => value.startsWith(JUSTFILE_MARKER + '/') ? value.slice(JUSTFILE_MARKER.length + 1) : value;
 const leavesTree = path => path === '..' || path.startsWith('../');
@@ -606,11 +615,15 @@ function memberPrograms(dump, reached, justDir) {
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
     // An audited dispatcher only applies to a whole line in the ordinary shell,
     // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
-    const boundLines = new Set(plainShell && justDir === '.' && !lines.some(line => line.endsWith('\\')) ? lines.filter(line => line.trim() === REACH_COMMAND) : []);
-    if (boundLines.size) bindings.add(REACH_PROGRAM);
+    const boundLines = new Set(plainShell && justDir === '.' && !lines.some(line => line.endsWith('\\'))
+      ? lines.filter(line => AUDITED_NODE_LINES.has(line.trim())) : []);
+    for (const line of boundLines) {
+      const program = AUDITED_NODE_LINES.get(line.trim());
+      bindings.add(program);
+      paths.add(program);
+    }
     if (plainShell) packages.push(...namedPackageScripts(lines, justDir));
     const otherText = lines.filter(line => !boundLines.has(line)).join('\n');
-    if (boundLines.size) paths.add(REACH_PROGRAM);
     const joined = otherText.replace(/\\\n/g, ' ');
     const scripts = plainShell ? joined.split('\n') : [joined];
     const statements = scripts.flatMap(script => {
@@ -905,6 +918,53 @@ function reachLookupError(root, commit, read, run, sources, recipe, project) {
 }
 
 
+function schemaDnaLookups({ root, commit, read, run, sources, recipe, project, readData }) {
+  if (sha(sources.get(DNA_PROGRAM) || '') !== DNA_SHA256) throw new Error('unreviewed program lookups: ' + DNA_PROGRAM);
+  const manifest = JSON.parse(sources.get(DNA_MANIFEST));
+  const config = manifest.gate?.projects?.['schema-dna'];
+  const step = manifest.steps?.['schema-dna'];
+  if (config?.run?.recipe !== recipe || config.run.kind !== 'root-just' || config.dir !== '.' ||
+      json(config.steps) !== json(['schema-dna']) || !Array.isArray(step?.inputs?.sources) ||
+      !['elohim/sdk/schemas/**', 'elohim/holochain/dna/**'].every(source => step.inputs.sources.includes(source)) ||
+      (project && ((project.name && project.name !== 'schema-dna') || project.dir !== '.' ||
+        json(project.steps) !== json(config.steps)))) throw new Error('schema-dna dispatched outside its whole-project input scope');
+
+  const scripts = JSON.parse(sources.get('package.json')).scripts;
+  if (scripts?.['schema:check-dna'] !== 'node ' + DNA_PROGRAM ||
+      Object.hasOwn(scripts, 'preschema:check-dna') || Object.hasOwn(scripts, 'postschema:check-dna')) {
+    throw new Error('schema-dna direct recipe differs from its package command or hooks');
+  }
+  const listing = read(root, ['ls-tree', '-z', commit + ':' + DNA_ENUMS], run);
+  if (listing === null) throw new Error('unreadable schema-dna enum directory');
+  const enums = [];
+  for (const row of listing.split('\0').filter(Boolean)) {
+    const name = row.slice(row.indexOf('\t') + 1);
+    if (!name.endsWith('.schema.json')) continue;
+    if (!/^(?:100644|100755) blob /.test(row) || !/^[\w.-]+$/.test(name)) throw new Error('unsupported schema-dna enum entry: ' + name);
+    enums.push(DNA_ENUMS + '/' + name);
+  }
+  const manifests = DNA_DOMAINS.map(domain => 'elohim/sdk/domains/' + domain + '/manifest.json');
+  readData([...enums, ...manifests, DNA_RUST + 'generated_enums.rs', DNA_RUST + 'generated_attestation_kinds.rs']);
+  const targets = new Set();
+  for (const file of enums) {
+    const mirror = JSON.parse(sources.get(file))._dnaMirror;
+    if (!mirror) continue;
+    if (mirror.file !== DNA_RUST + 'lib.rs') throw new Error('unsupported schema-dna _dnaMirror locator in ' + file);
+    targets.add(mirror.file);
+  }
+  for (const file of manifests) {
+    const domain = JSON.parse(sources.get(file));
+    for (const field of ['attestations', 'governance-actions']) {
+      const ref = domain[field]?.$ref;
+      if (!ref) continue;
+      if (ref !== './manifest/' + field + '.json') throw new Error('unsupported schema-dna $ref for ' + file + '#' + field);
+      targets.add(posix.join(dirname(file), ref));
+    }
+  }
+  if (targets.size) readData([...targets]);
+  return [...targets].sort();
+}
+
 /** Repository programs named by a manifest-selected recipe at a commit. A partial
  * inventory can prove a named file changed. Only a complete one has a digest.
  * Unknown executables (including internals of scripts we can name) stay visible.
@@ -926,6 +986,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const unresolved = new Set(closure.programs.unresolved);
   const inputs = new Map();
   const sources = new Map();
+  let lookups = [];
   let unavailable = null;
   const missing = why => { unavailable ||= why; unresolved.add(why); };
   const read = gitRead;
@@ -943,7 +1004,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     }
     return null;
   };
-  function readPrograms(names, cwd = root, rev = commit, prefix = '') {
+  function readPrograms(names, cwd = root, rev = commit, prefix = '', data = false) {
     const local = names.map(path => path.slice(prefix.length));
     const listing = read(cwd, ['ls-tree', '-z', '--full-tree', rev, '--', ...local], run);
     if (listing === null) throw new Error('program tree unavailable');
@@ -957,13 +1018,13 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const entry = regular.get(path);
       const text = entry && blobs.get(entry[2]);
       if (text == null) {
-        const pin = cwd === root && !entry && pinAt(path);
+        const pin = !data && cwd === root && !entry && pinAt(path);
         if (pin && pins.get(pin).store) {
           const { oid, store } = pins.get(pin);
           readPrograms([path], store, oid, pin + '/');
         } else missing('unreadable or non-regular program ' + path);
       } else {
-        inputs.set(path, entry);
+        if (!data) inputs.set(path, entry);
         sources.set(path, text);
       }
     }
@@ -981,6 +1042,11 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       packages.get(manifest).add(name);
     }
     const reach = closure.programs.bindings.includes(REACH_PROGRAM);
+    const dna = closure.programs.bindings.includes(DNA_PROGRAM);
+    if (dna) {
+      paths.add('package.json');
+      paths.add(DNA_MANIFEST);
+    }
     if (reach) {
       paths.add('genesis/build-manifest.json');
       paths.add(REACH_SCHEMA);
@@ -994,7 +1060,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         visited.add(path);
         const text = sources.get(path);
         if (text == null) continue;
-        if (!packages.has(path) && path !== REACH_SCHEMA && path !== 'genesis/build-manifest.json' && (!reach || path !== REACH_PROGRAM)) {
+        if (!packages.has(path) && !(dna && [DNA_PROGRAM, DNA_MANIFEST, 'package.json'].includes(path)) &&
+            !(reach && [REACH_PROGRAM, REACH_SCHEMA, 'genesis/build-manifest.json'].includes(path))) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
         if (packages.has(path)) {
@@ -1035,6 +1102,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         }
       }
     }
+    if (dna) {
+      lookups = schemaDnaLookups({ root, commit, read, run, sources, recipe, project: options.project,
+        readData: names => readPrograms(names, root, commit, '', true) });
+    }
     if (reach) {
       const why = reachLookupError(root, commit, read, run, sources, recipe, options.project);
       if (why) unresolved.add(why);
@@ -1048,7 +1119,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   }
   const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return { paths: [...paths].sort(), inputs: rows, unresolved: [...unresolved].sort(), unavailable,
-    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows })) };
+    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }) })) };
 }
 
 /** The row-141 diagnostic and the lander consume the same committed machinery inventory. */
@@ -1198,13 +1269,14 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     const oldInventory = gateMachineryInventoryAt(root, since, project.run.recipe, options);
     const newInventory = gateMachineryInventoryAt(root, commit, project.run.recipe, options);
     if (budget.exhausted) return stopped();
-    if (json(oldInventory.inputs) !== json(newInventory.inputs)) return `${head}, repository program inputs changed`;
+    const closed = oldInventory.digest && newInventory.digest;
+    const changed = closed ? oldInventory.digest !== newInventory.digest : json(oldInventory.inputs) !== json(newInventory.inputs);
     if (!oldInventory.programs.digest || !newInventory.programs.digest) {
-      return `${head}, recipe text unchanged; program inventory incomplete (${newInventory.programs.unresolved[0] || oldInventory.programs.unresolved[0]})`;
+      return `${head}, recipe text unchanged; program inventory incomplete (${newInventory.programs.unresolved[0] || oldInventory.programs.unresolved[0]})` +
+        (changed ? '; known repository program inputs changed' : '');
     }
-    // The line below speaks only about the justfile contribution. Explicitly distinguish a
-    // partial shared inventory from a verified full X1 comparison, even for builtin recipes.
-    const scope = oldInventory.digest && newInventory.digest ? '' : '; shared machinery inventory incomplete';
+    const scope = closed ? (changed ? '; committed machinery differs' : '; committed machinery matches')
+      : (changed ? '; known repository program inputs changed; shared machinery inventory incomplete' : '; shared machinery inventory incomplete');
     if (dirty !== false) return `${head}, recipe closure unchanged; the working tree is dirty or unknown, so no claim about the key is made`;
     const parsed = typeof material === 'string' ? JSON.parse(material) : material;
     const other = recipeOtherHolder(project, parsed, {
@@ -1212,7 +1284,7 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     });
     if (budget.exhausted) return stopped();
     if (other.unknown) return `${head}, recipe closure unchanged; whether another piece of the key holds the justfile cannot be told (${other.unknown})`;
-    if (other.holder) return `${head}, recipe closure unchanged, but ${other.holder} also holds the justfile — the justfile still moves this key`;
+    if (other.holder) return `${head}, recipe closure unchanged, but ${other.holder} also holds the justfile — the justfile still moves this key${scope}`;
     return `${head}, recipe closure unchanged — the recipe file would not have moved this key${scope}`;
   } catch (error) {
     return `recipe closure unavailable (${String(error?.message || error).split('\n')[0]})`;

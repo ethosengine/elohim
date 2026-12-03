@@ -981,7 +981,7 @@ _gate-elohim-sdk:
     bash scripts/ci/elohim-sdk-feature-matrix.sh
 
 _gate-schema-dna:
-    pnpm run schema:check-dna
+    node elohim/sdk/schemas/scripts/check-dna.mjs
 
 _gate-manifest-hygiene:
     cargo test --manifest-path elohim/holochain/tests/manifest-hygiene/Cargo.toml

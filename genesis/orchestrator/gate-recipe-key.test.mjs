@@ -419,6 +419,57 @@ test('X1 inventories reach-drift from its actual declared recipe, script, policy
   assert.ok(inventory(absent).paths.includes(policy));
 });
 
+test('X1 binds schema-dna to its exact Node checker and verifies the locators in candidate data', { skip }, t => {
+  const root = join(import.meta.dirname, '../..');
+  const source = path => readFileSync(join(root, path), 'utf8');
+  const name = '_gate-schema-dna';
+  const program = 'elohim/sdk/schemas/scripts/check-dna.mjs';
+  const declaration = 'elohim/holochain/dna/build-manifest.json';
+  const dir = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
+  const enumPath = 'elohim/sdk/schemas/v1/enums/check.schema.json';
+  const domain = 'elohim/sdk/domains/lamad/manifest.json';
+  const terms = 'elohim/sdk/domains/lamad/manifest/attestations.json';
+  const mirror = dir + 'lib.rs';
+  const example = JSON.stringify({ enum: ['one'], _dnaMirror: { file: mirror, constant: 'CHECK' } });
+  const extra = {
+    [program]: source(program), [declaration]: source(declaration), 'package.json': source('package.json'),
+    [enumPath]: example, [terms]: '{}', [mirror]: 'one',
+    [dir + 'generated_enums.rs']: 'one', [dir + 'generated_attestation_kinds.rs']: 'two',
+  };
+  for (const key of ['imagodei', 'lamad', 'infrastructure', 'mishpat']) {
+    const path = 'elohim/sdk/domains/' + key + '/manifest.json';
+    extra[path] = source(path);
+  }
+  const { repo, head } = fixtureRepo(t, source('justfile'), { extra });
+  const project = { name: 'schema-dna', ...JSON.parse(extra[declaration]).gate.projects['schema-dna'] };
+  const inventory = rev => recipeProgramInventoryAt(repo, rev, name, { env, project });
+  const first = inventory(head);
+  assert.match(first.digest, /^[a-f0-9]{64}$/, JSON.stringify(first));
+  assert.deepEqual(first.paths, [declaration, program, 'package.json']);
+  assert.equal(inventory(commitFiles(repo, { [mirror]: 'changed candidate Rust', [terms]: '{"v":true}' }, 'candidate data')).digest, first.digest);
+  for (const [path, text, reason] of [
+    [domain, '{"attestations":{"$ref":"../../anything.json"}}', /unsupported schema-dna \$ref/],
+    [domain, '{"attestations":{"$ref":"./manifest/unreviewed.json"}}', /unsupported schema-dna \$ref/],
+    [enumPath, '{"_dnaMirror":{"file":"/etc/unreviewed.rs"}}', /unsupported schema-dna _dnaMirror/],
+    [enumPath, '{"_dnaMirror":{"file":"justfile"}}', /unsupported schema-dna _dnaMirror/],
+    [program, source(program) + "\nawait import(process.env.EXTRA);\n", /unreviewed program lookups/],
+    ['package.json', JSON.stringify({ scripts: {
+      'schema:check-dna': 'node ' + program, 'preschema:check-dna': 'echo changed',
+    } }), /package command or hooks/],
+  ]) {
+    git(repo, ['switch', '-q', '--detach', head]);
+    const partial = inventory(commitFiles(repo, { [path]: text }, 'unexpected lookup'));
+    assert.equal(partial.digest, null);
+    assert.match(partial.unresolved.join(' '), reason);
+  }
+  git(repo, ['switch', '-q', '--detach', head]);
+  rmSync(join(repo, terms));
+  symlinkSync('../manifest.json', join(repo, terms));
+  const linked = inventory(commitFiles(repo, {}, 'ref points to a symlink'));
+  assert.equal(linked.digest, null);
+  assert.ok(linked.unresolved.some(reason => reason.includes(terms)));
+});
+
 test('X1 follows the subdirectory package, literal imports and spawned scripts with partial coverage', { skip }, t => {
   const recipe = 'gate:\n    cd p && pnpm run check\n    bash tools/verify.sh\n    node tools/worker.mjs\n    echo tools/display.mjs\n';
   const { repo, head } = fixtureRepo(t, recipe, { extra: {
@@ -677,7 +728,7 @@ test('an unchanged closure says which other piece holds the justfile, or that it
   const { repo, head } = fixtureRepo(t, BASE.replace('echo b', 'echo B'));
   const shadow = (material, project = fixtureProject, dirty = false) =>
     recipeKeyShadow(project, { root: repo, commit: head, env, material: JSON.stringify(material), dirty });
-  assert.match(shadow({ reads: { scope: 'tree', oid: 't' } }), /recipe closure unchanged, but the whole-tree read scope also holds the justfile — the justfile still moves this key$/);
+  assert.match(shadow({ reads: { scope: 'tree', oid: 't' } }), /recipe closure unchanged, but the whole-tree read scope also holds the justfile — the justfile still moves this key; shared machinery inventory incomplete$/);
   assert.match(shadow({ reads: { scope: 'paths', oids: [{ path: 'justfile', oid: 'o' }] } }), /but the read set \(justfile\) also holds/);
   assert.match(shadow({ reads: { scope: 'paths', oids: [] } }, { ...fixtureProject, dir: '.' }), /but the root directory tree also holds/);
   assert.match(shadow({ reads: { scope: 'paths', oids: [] } }, { ...fixtureProject, manifestPath: 'p/missing.json' }),
@@ -876,7 +927,7 @@ for (const reuse of [false, true]) {
     assert.deepEqual(off.unexpected, []);
     assert.equal(shadow.shadow.length, 1, 'the shadow run printed its line');
     // A gate with no audited reads keys on the whole tree, so the justfile still moves its key.
-    assert.match(shadow.shadow[0], /\[gate\] fixture-gate recipe-key \(shadow\): justfile changed since [0-9a-f]{9}, recipe closure unchanged, but the whole-tree read scope also holds the justfile — the justfile still moves this key$/);
+    assert.match(shadow.shadow[0], /\[gate\] fixture-gate recipe-key \(shadow\): justfile changed since [0-9a-f]{9}, recipe closure unchanged, but the whole-tree read scope also holds the justfile — the justfile still moves this key; shared machinery inventory incomplete$/);
     assert.equal(off.shadow.length, 0);
     assert.equal(shadow.status, off.status);
     // Every key looked up and recorded, the verdict JSON, --duration-ms and the cycle note args.
