@@ -321,8 +321,8 @@ After({ tags: '@concern:private-feedback-loop' }, function (this: FerryWorld) {
 });
 
 Given(
-  "Brit queued a refused command in Matthew's workspace while EPR was busy",
-  function (this: FerryWorld) {
+  "Brit queued invocation {string} with refused claim {string} in Matthew's workspace",
+  function (this: FerryWorld, invocation: string, claim: string) {
     makeDevice(this, 'matthew');
     const queue = join(this.ferryState!, 'brit/feedback-deferred');
     mkdirSync(queue, { recursive: true });
@@ -334,43 +334,43 @@ Given(
         producer: 'brit',
         operation: 'log',
         outcome: 'refused',
-        invocation: 'queued-command',
+        invocation,
         elapsed_ms: 7,
         root: this.ferryRoot,
-        claim: 'brit/unsupported-form',
+        claim,
         emitter: 'unrecorded:0.3.20+3fbe2577',
       })
     );
   }
 );
 
-When(
-  'Matthew runs another command and then retries the deferred drain',
-  function (this: FerryWorld) {
-    feedback(this, [
-      'capture',
-      '--producer',
-      'brit',
-      '--operation',
-      'status',
-      '--outcome',
-      'passed',
-      '--invocation',
-      'later-command',
-    ]);
-    assert.equal(feedback(this, ['drain-deferred']).drained, 0);
-  }
-);
+When('Matthew runs a successful command in that workspace', function (this: FerryWorld) {
+  feedback(this, [
+    'capture',
+    '--producer',
+    'brit',
+    '--operation',
+    'status',
+    '--outcome',
+    'passed',
+    '--invocation',
+    'later-command',
+  ]);
+});
 
 Then(
-  'the workspace holds the original refusal once and its queue is empty',
-  function (this: FerryWorld) {
+  'the recorder holds one refusal for {string} under {string} and the queue is empty',
+  function (this: FerryWorld, invocation: string, claim: string) {
     const rows = occurrences(this);
     assert.equal(rows.length, 2);
     const refusal = rows.filter(row => row.outcome === 'refused');
     assert.equal(refusal.length, 1);
-    assert.equal(refusal[0].source.run, 'queued-command');
-    assert.equal(refusal[0].subject, 'brit/unsupported-form');
+    assert.equal(refusal[0].source.run, invocation);
+    assert.equal(refusal[0].subject, claim);
     assert.deepEqual(readdirSync(join(this.ferryState!, 'brit/feedback-deferred')), []);
   }
 );
+
+When('Matthew retries the deferred drain', function (this: FerryWorld) {
+  assert.equal(feedback(this, ['drain-deferred']).drained, 0);
+});

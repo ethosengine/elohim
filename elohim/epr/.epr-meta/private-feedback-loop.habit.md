@@ -24,7 +24,7 @@ retire-when: >
   Every supported daily-use adapter has preserved these distinctions through a quarter
   of ordinary operation and the shared contract checks run at every release boundary.
 ---
-DELTA 2026-12-03 (Brit deferred refusal recovery): Linux Brit `3fbe25776baa1d2cfe4984fa93b6d1e48981564a` from Actions run 47178098615 queued a refusal on a migrated fixture store. Frozen EPR `4c293710` left it queued through rollback. With the recorder change, exit 86 at unlink left the queue bytes intact after commit. Six concurrent fresh drain processes retained one refusal at the original CID `bafyreian4v6snx2rkb5nxzayfbji5nptmes6o64b33r4rgz2joi4khxd7y` and emptied the queue. Both repository heads survived rollback and re-upgrade. The feedback CLI suite passed 21 tests and the host scenario passed all three steps.
+DELTA 2026-12-03 (Brit deferred refusal recovery): Linux Brit `3fbe25776baa1d2cfe4984fa93b6d1e48981564a` from Actions run 47178098615 queued a refusal on a migrated fixture store. Frozen EPR `4c293710` left it queued through rollback. With the recorder change, exit 86 at unlink left the queue bytes intact after commit. Six concurrent fresh drain processes retained one refusal at the original CID `bafyreian4v6snx2rkb5nxzayfbji5nptmes6o64b33r4rgz2joi4khxd7y` and emptied the queue. Both repository heads survived rollback and re-upgrade. The feedback CLI suite passed 21 tests and the host scenario passed all five steps.
 
 DELTA 2026-12-02b (roll 5 landed at 03:28 UTC, status unchanged). The two changes measured below reached `dev` as `535569d53d` and `7e1b2fac11` in `501af520fe9a`. A timing of a real brit command using a recorder built from this roll is still owed.
 

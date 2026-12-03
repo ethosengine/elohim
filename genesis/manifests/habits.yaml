@@ -1779,9 +1779,9 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-03 (Brit deferred refusal recovery): Linux Brit `3fbe25776baa1d2cfe4984fa93b6d1e48981564a` from Actions run 47178098615 queued a refusal on a migrated fixture store. Frozen EPR `4c293710` left it queued through rollback. With the recorder change, exit 86 at unlink left the queue bytes intact after commit. Six concurrent fresh drain processes retained one refusal at the original CID `bafyreian4v6snx2rkb5nxzayfbji5nptmes6o64b33r4rgz2joi4khxd7y` and emptied the queue. Both repository heads survived rollback and re-upgrade. The feedback CLI suite passed 21 tests and the host scenario passed all three steps.
-    evidence-fingerprint: sha256:6caa4cbc7e60b098
-    evidence-bytes: 31981
+      DELTA 2026-12-03 (Brit deferred refusal recovery): Linux Brit `3fbe25776baa1d2cfe4984fa93b6d1e48981564a` from Actions run 47178098615 queued a refusal on a migrated fixture store. Frozen EPR `4c293710` left it queued through rollback. With the recorder change, exit 86 at unlink left the queue bytes intact after commit. Six concurrent fresh drain processes retained one refusal at the original CID `bafyreian4v6snx2rkb5nxzayfbji5nptmes6o64b33r4rgz2joi4khxd7y` and emptied the queue. Both repository heads survived rollback and re-upgrade. The feedback CLI suite passed 21 tests and the host scenario passed all five steps.
+    evidence-fingerprint: sha256:e807ac2c0b5f0775
+    evidence-bytes: 31980
     evidence-entries: 26
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
