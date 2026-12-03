@@ -136,6 +136,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -685,6 +686,24 @@ const { siblingGovernanceChange } = await import(
 process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate, projectName: process.env.HELD_TOOL_CARRY_PROJECT })));
 """
 
+# The committed half of the execution-root start check, from the trusted checkout's code. The env it
+# describes is the carried gate's own, except EPR_BIN: the carrier sets that to the device head, the
+# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup.
+_EXEC_ROOT_PROGRAM = r"""
+import { pathToFileURL } from 'url';
+const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
+const { execRootExpectation } = await import(
+  pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
+);
+const env = Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN'));
+process.stdout.write(JSON.stringify(execRootExpectation({
+  root: trusted, execRoot: process.env.HELD_TOOL_CARRY_EXEC_ROOT, commit: process.env.HELD_TOOL_CARRY_CANDIDATE_COMMIT,
+  project: process.env.HELD_TOOL_CARRY_PROJECT, env,
+})));
+"""
+EXEC_ROOT_DECLINE = "governance change vs exec root"
+
 
 def device_head_epr(bin_store):
     """The authoritative device head binary, never a session pin."""
@@ -1116,6 +1135,261 @@ def candidate_governance_change(trusted_root, worktree, project, checkout_env, r
     return data
 
 
+def _pin_exec_root(repo, runner):
+    """E for this pass: the commit origin/dev names after this pass's own fetch, never a working tree."""
+    code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin",
+                           "refs/heads/dev:refs/remotes/origin/dev"], timeout=120)
+    if code != 0:
+        return None, f"dev fetch failed: {_one_line(err) or f'exit {code}'}"
+    code, out, err = runner(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
+                             "refs/remotes/origin/dev^{commit}"], timeout=30)
+    oid = (out or "").strip()
+    if code != 0 or not _OID.match(oid):
+        return None, f"origin/dev unresolved: {_one_line(err) or f'exit {code}'}"
+    return oid, None
+
+
+def _git_blob_id(data, width):
+    digest = hashlib.sha1() if width == 40 else hashlib.sha256()
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _tree_digest(top):
+    """Every entry under an installed package directory, symlinks by their text, never followed."""
+    digest = hashlib.sha256()
+    for here, dirs, files in os.walk(top, followlinks=False):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            path = os.path.join(here, name)
+            rel = os.path.relpath(path, top)
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                digest.update(json.dumps(["l", rel, os.readlink(path)]).encode())
+            elif stat.S_ISREG(info.st_mode):
+                with open(path, "rb") as f:
+                    body = hashlib.sha256(f.read()).hexdigest()
+                digest.update(json.dumps(["f", rel, bool(info.st_mode & 0o100), body]).encode())
+            elif stat.S_ISDIR(info.st_mode):
+                digest.update(json.dumps(["d", rel]).encode())
+            else:
+                digest.update(json.dumps(["o", rel]).encode())
+    return digest.hexdigest()
+
+
+def _python_module_stem(name):
+    stem = name.split(".")[0]
+    return stem if stem.isidentifier() and re.search(r"\.(?:py|pyc|so|pyd)$", name) else None
+
+
+def _python_lookups(checkout, python):
+    """On-disk Python import candidates under the declared search roots, by the committed rule
+    (gate-bootstrap-inventory.mjs isPythonLookup), except the audited module files themselves."""
+    audited = set(python.get("audited") or [])
+    helpers = {_python_module_stem(os.path.basename(path)) for path in python.get("helpers") or []}
+    found = []
+
+    def listing(path):
+        try:
+            return sorted(os.listdir(path))
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
+    def note(rel):
+        if rel not in audited:
+            found.append(rel)
+
+    for root in python.get("roots") or []:
+        base = checkout if root == "." else os.path.join(checkout, root)
+        prefix = "" if root == "." else root + "/"
+        for first in listing(base):
+            full = os.path.join(base, first)
+            link = os.path.islink(full)
+            if _python_module_stem(first) or (link and first.isidentifier()):
+                note(prefix + first)
+            if link or not os.path.isdir(full):
+                continue
+            if first == "__pycache__":
+                for second in listing(full):
+                    if _python_module_stem(second):
+                        note(f"{prefix}{first}/{second}")
+            elif first.isidentifier():
+                for second in listing(full):
+                    if _python_module_stem(second) == "__init__":
+                        note(f"{prefix}{first}/{second}")
+                    elif second == "__pycache__" and os.path.isdir(os.path.join(full, second)):
+                        for third in listing(os.path.join(full, second)):
+                            if _python_module_stem(third) == "__init__":
+                                note(f"{prefix}{first}/{second}/{third}")
+    package = os.path.join(checkout, ".claude", "scripts", "_lib")
+    for name in listing(package):
+        if name == "__pycache__":
+            for cached in listing(os.path.join(package, name)):
+                if _python_module_stem(cached) in helpers:
+                    note(f".claude/scripts/_lib/__pycache__/{cached}")
+        elif (_python_module_stem(name) in helpers
+              or (name in helpers and os.path.isdir(os.path.join(package, name)))):
+            note(f".claude/scripts/_lib/{name}")
+    return sorted(set(found))
+
+
+def _gitlink_problem(full, oid, runner):
+    """A pinned module directory is either not checked out (empty) or clean at its pin."""
+    if os.path.islink(full) or not os.path.isdir(full):
+        return "is not a directory"
+    entries = os.listdir(full)
+    if not entries:
+        return None
+    if ".git" not in entries:
+        return "has content but no module checkout"
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    code, out, _ = runner(["git", "-C", full, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                          timeout=30, env=env)
+    if code != 0 or (out or "").strip() != oid:
+        return "is not checked out at its pin"
+    code, out, _ = runner(["git", "-C", full, "status", "--porcelain", "--untracked-files=no",
+                           "--ignore-submodules=all"], timeout=60, env=env)
+    if code != 0 or (out or "").strip():
+        return "has tracked changes"
+    return None
+
+
+def exec_root_disk_state(checkout, expected, runner=run_command):
+    """Read one checkout against what the trusted reader expects of it. Returns the problems and
+    the values only the disk holds (installed package trees), to compare after the gate."""
+    problems = []
+    observed = {}
+
+    def regular(path, mode, oid, what):
+        if not (isinstance(path, str) and isinstance(mode, str) and isinstance(oid, str)
+                and _OID.match(oid)):
+            problems.append(f"{what} undescribed: {path}")
+            return
+        full = os.path.join(checkout, path)
+        try:
+            info = os.lstat(full)
+        except OSError:
+            problems.append(f"{what} missing: {path}")
+            return
+        if mode == "160000":
+            why = _gitlink_problem(full, oid, runner)
+            if why:
+                problems.append(f"{what} module {path} {why}")
+            return
+        if not stat.S_ISREG(info.st_mode):
+            problems.append(f"{what} not a regular file: {path}")
+            return
+        if ("100755" if info.st_mode & 0o100 else "100644") != mode:
+            problems.append(f"{what} mode differs: {path}")
+            return
+        try:
+            with open(full, "rb") as f:
+                data = f.read()
+        except OSError:
+            problems.append(f"{what} unreadable: {path}")
+            return
+        if _git_blob_id(data, len(oid)) != oid:
+            problems.append(f"{what} differs: {path}")
+
+    for row in expected["rows"]:
+        regular(row[0], row[1], row[2], "machinery")
+    for row in list(expected["selectors"]) + list(expected["targets"]):
+        regular(row.get("path"), row.get("mode"), row.get("oid"), "lookup")
+    for listing in expected["listings"]:
+        try:
+            names = sorted(name for name in os.listdir(os.path.join(checkout, listing["path"]))
+                           if name.endswith(listing["suffix"]))
+        except OSError:
+            names = None
+        if names != sorted(listing["names"]):
+            problems.append(f"lookup directory differs: {listing['path']}")
+    lookups = expected["lookups"]
+    node = lookups["node"]
+    store = os.path.join(checkout, node["store"])
+    for package in node["packages"]:
+        link = os.path.join(checkout, package["link"])
+        for shadow in package.get("shadowPaths") or []:
+            if os.path.lexists(os.path.join(checkout, shadow)):
+                problems.append(f"undeclared package lookup: {shadow}")
+        if not os.path.islink(link) or os.readlink(link) != package["target"]:
+            problems.append(f"package link differs: {package['link']}")
+            continue
+        real = os.path.realpath(link)
+        if os.path.islink(store) or not real.startswith(os.path.realpath(store) + os.sep):
+            problems.append(f"package resolves outside the checkout store: {package['link']}")
+            continue
+        try:
+            with open(os.path.join(real, "package.json")) as f:
+                version = json.load(f).get("version")
+            entry = os.lstat(os.path.join(real, package["entry"]))
+            if version != package["version"] or not stat.S_ISREG(entry.st_mode):
+                problems.append(f"installed package differs: {package['link']}")
+                continue
+            observed[f"package:{package['link']}"] = _tree_digest(real)
+        except (OSError, ValueError, AttributeError):
+            problems.append(f"installed package unreadable: {package['link']}")
+    for path in _python_lookups(checkout, lookups["python"]):
+        problems.append(f"undeclared Python lookup: {path}")
+    ark = lookups["ark"]
+    if os.path.lexists(os.path.join(checkout, ark["familyOverride"])):
+        problems.append(f"undeclared Ark family lookup: {ark['familyOverride']}")
+    if os.path.islink(os.path.join(checkout, ark["root"])):
+        problems.append(f"Ark freshness lookup obstructed: {ark['root']}")
+    return problems, observed
+
+
+def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, runner=run_command,
+                    timeout=300):
+    """Before any candidate recipe: compare the candidate with E in trusted code, then read both
+    checkouts on disk. Returns (captured inventory, None) or (None, why); never raises."""
+    if not exec_root:
+        return None, "execution root unavailable"
+    child = dict(env)
+    child.update({"HELD_TOOL_CARRY_PROJECT": project, "HELD_TOOL_CARRY_TRUSTED_ROOT": trusted_root,
+                  "HELD_TOOL_CARRY_CANDIDATE_COMMIT": commit, "HELD_TOOL_CARRY_EXEC_ROOT": exec_root})
+    try:
+        data = _json_call(runner, ["node", "--input-type=module", "--eval", _EXEC_ROOT_PROGRAM],
+                          timeout=timeout, cwd=trusted_root, env=child)
+        if not isinstance(data, dict) or type(data.get("ok")) is not bool:
+            return None, "unexpected execution-root answer"
+        if not data["ok"]:
+            return None, _one_line(data.get("why")) or "execution-root check refused"
+        if data.get("execRoot") != exec_root or data.get("commit") != commit:
+            return None, "execution-root answer names other commits"
+        captured = {"execRoot": exec_root, "commit": commit, "checkouts": []}
+        for role, checkout in (("trusted", trusted_root), ("candidate", worktree)):
+            expected = data[role]
+            problems, observed = exec_root_disk_state(checkout, expected, runner)
+            if problems:
+                return None, f"{role} checkout: {problems[0]}"
+            captured["checkouts"].append({"role": role, "root": checkout, "expected": expected,
+                                          "observed": observed})
+        return captured, None
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
+            AttributeError, IndexError, ValueError) as error:
+        return None, f"execution-root check unreadable: {_one_line(error)}"
+
+
+def exec_root_end(captured, runner=run_command):
+    """After the gate: both checkouts against the captured inventory, never the writable E
+    checkout. None means unchanged; any difference or unreadable read is the reason."""
+    try:
+        for checkout in captured["checkouts"]:
+            problems, observed = exec_root_disk_state(checkout["root"], checkout["expected"], runner)
+            if problems:
+                return f"{checkout['role']} checkout: {problems[0]}"
+            if observed != checkout["observed"]:
+                before = checkout["observed"]
+                changed = sorted(key for key in set(observed) | set(before)
+                                 if observed.get(key) != before.get(key))
+                return f"{checkout['role']} checkout: installed package changed: {changed[0]}"
+        return None
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
+            AttributeError, IndexError, ValueError) as error:
+        return f"execution-root end check unreadable: {_one_line(error)}"
+
+
 def _claim_cargo(repo, session, ttl_s, runner):
     code, out, err = runner(
         [berth_bin(), "claim", "cargo", "--session", session, "--class", "verify", "--ttl",
@@ -1194,10 +1468,12 @@ def _carrier_attestation(trusted_root, project, commit, runner):
 
 
 def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                         exited_at, attestation, stopped):
-    """The real carrier verb argv, kept pure so both implementors can pin its contract."""
+                         exited_at, attestation, stopped, exec_root=None):
+    """The real carrier verb argv, kept pure so both implementors can pin its contract.
+    `exec_root` is E only when both execution-root checks passed; otherwise `candidate`."""
+    machinery = ["exec-root", "--exec-root-commit", exec_root] if exec_root else ["candidate"]
     argv = [head, "flow", "carry", "record", commitment, "--project", project,
-            "--closure", closure, "--commit", commit, "--machinery", "candidate",
+            "--closure", closure, "--commit", commit, "--machinery", *machinery,
             "--exit-status", str(exit_status), "--exited-at", exited_at]
     if attestation:
         argv.extend(["--inputs-hash", attestation["inputsHash"],
@@ -1209,8 +1485,17 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
     return argv
 
 
+def _carry_gate_env(head):
+    """The carried gate's environment; the start check describes the same lookup it will run."""
+    env = dict(os.environ)
+    env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
+                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried"})
+    env.pop("GATE_EVIDENCE", None)
+    return env
+
+
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
-                          exited_at, stopped_reason, runner):
+                          exited_at, stopped_reason, runner, exec_root=None):
     """Best-effort producer call. Its failure is information, never the gate's outcome."""
     try:
         stopped = _carrier_stop_kind(stopped_reason)
@@ -1221,7 +1506,7 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
     # perhaps a clean one. So a stopped run states no attestation at all (integrator ruling, 2026-11-29).
     attestation = None if stopped else _carrier_attestation(REPO_ROOT, project, commit, runner)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                                exited_at, attestation, stopped)
+                                exited_at, attestation, stopped, exec_root)
     try:
         code, out, err = runner(argv, timeout=30, cwd=repo)
         result = json.loads(out) if code == 0 else None
@@ -1457,6 +1742,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
         say(carry_line(misses[0], reason))
         return 0
     sweep_carry_worktrees(repo, args.carry_deadline_s or MAX_CARRY_PASS_S, runner, now, say, pool)
+    exec_root, exec_root_why = _pin_exec_root(repo, runner)
 
     started = time.monotonic()
     for miss in misses:
@@ -1559,6 +1845,16 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, reason, runner)
                 say(carry_line(miss, local))
                 continue
+            # The merge-base decline above is unchanged. E is the second comparison: the candidate's
+            # covered machinery and both checkouts on disk must match it before any recipe runs.
+            remaining = max(1, pass_s - (time.monotonic() - started))
+            gate_env = _carry_gate_env(head)
+            captured, why = exec_root_start(REPO_ROOT, worktree, commit, project, exec_root,
+                                            gate_env, runner, timeout=remaining)
+            if captured is None:
+                decline_once(status_dir, repo, miss, EXEC_ROOT_DECLINE, runner)
+                say(carry_line(miss, f"{EXEC_ROOT_DECLINE}: {exec_root_why or why}"))
+                continue
             # Capacity and local integration are read again at the last safe point before candidate
             # code is authorized to run.
             if carry_stopped(status_dir) or not _parent_alive(args.parent_pid):
@@ -1619,10 +1915,6 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, capacity, runner)
                 say(carry_line(miss, f"{capacity}; gate not started"))
                 return 0
-            gate_env = dict(os.environ)
-            gate_env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
-                             "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried"})
-            gate_env.pop("GATE_EVIDENCE", None)
             deadline = started + pass_s
             holder_check = [0.0]
 
@@ -1654,10 +1946,13 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 failure = f"gate stop/close unconfirmed: {_one_line(err)}"
                 say(carry_line(miss, f"{failure}; claim, worktree, target slot and cargo seat retained"))
                 return 1
+            changed = exec_root_end(captured, runner)
+            if changed:
+                say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
             if commitment and exited_at:
                 record_error = _write_carrier_record(
                     head, repo, commitment, project, computed, commit, code, exited_at,
-                    stopped_reason, runner)
+                    stopped_reason, runner, None if changed else exec_root)
                 if record_error:
                     say(carry_line(miss, f"carrier record write failed: {record_error}"))
             if stopped_reason:

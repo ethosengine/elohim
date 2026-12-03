@@ -7,6 +7,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,12 @@ BERTH = runpy.run_path(str(HERE / "bin/berth"))
 Berth = BERTH["Berth"]
 
 SESSION = "0123abcd-aaaa-bbbb-cccc-000000000001"
+
+
+def blob_id(data):
+    """A blob's object id, computed here so the X2 fixtures do not borrow the code under test."""
+    import hashlib
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 T0 = 1_800_000_000.0
 
 
@@ -523,6 +530,14 @@ class CarryFixture(Fixture, NoStateDir):
         self.make_slot = False
         self.commitment = "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.misses = [self.miss()]
+        # E for the pass, and the trusted reader's answer about it (an empty expectation reads
+        # nothing on disk); tests that read real checkouts replace both expectations.
+        self.exec_root = "e" * 40
+        self.dev_fetch = 0
+        self.exec_root_reply = None
+        self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
+        self.during_gate = None
+        self.module_heads = {}
         Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](self.now + 7 * 86400) + "\n")
         self.pool_env = mock.patch.dict(os.environ, {
             "CARGO_TARGET_POOL_ROOT": str(self.pool), "TMPDIR": str(self.tmp),
@@ -539,6 +554,20 @@ class CarryFixture(Fixture, NoStateDir):
                "p90S": 100, "waitUntil": self.now + 2000, "carriedBy": []}
         row.update(changes)
         return row
+
+    @staticmethod
+    def expectation(rows=(), packages=(), python_roots=(), targets=(), listings=()):
+        return {"rows": [list(row) for row in rows], "selectors": [], "targets": list(targets),
+                "listings": list(listings),
+                "lookups": {"node": {"store": "node_modules/.pnpm", "packages": list(packages)},
+                            "python": {"roots": list(python_roots),
+                                       "audited": [".claude/scripts/_lib/deadline.py"] if python_roots else [],
+                                       "helpers": [".claude/scripts/_lib/deadline.py"] if python_roots else []},
+                            "ark": {"root": "elohim/ark", "familyOverride": ".family"}}}
+
+    def exec_root_answer(self):
+        return {"ok": True, "execRoot": self.exec_root, "commit": self.commit,
+                "mergeBase": "d" * 40, **self.expected}
 
     def args(self, **changes):
         values = dict(repo_root=str(self.repo), stasis_root=str(self.stasis), bin_store=str(self.store),
@@ -580,7 +609,15 @@ class CarryFixture(Fixture, NoStateDir):
                 [] if self.cargo_holder is None else [self.cargo_holder])
             return 0, json.dumps(rows), ""
         if argv[:4] == ["git", "-C", str(self.repo), "fetch"]:
+            if argv[-1] == "refs/heads/dev:refs/remotes/origin/dev":
+                return self.dev_fetch, "", "dev fetch refused" if self.dev_fetch else ""
             return self.fetch, "", "fetch refused" if self.fetch else ""
+        if argv[:4] == ["git", "-C", str(self.repo), "rev-parse"]:
+            return 0, self.exec_root + "\n", ""
+        if argv[0] == "git" and "rev-parse" in argv and "HEAD^{commit}" in argv:
+            if argv[2] in self.module_heads:
+                return 0, self.module_heads[argv[2]] + "\n", ""
+            return 128, "", "not a module checkout"
         if argv[0].endswith("ram-guard"):
             return (0, "RAM-GUARD  OK\n", "") if self.capacity["ram"] == "ok" else (3, "RAM-GUARD  HARD\n", "")
         if argv[0].endswith("cargo-pool"):
@@ -597,6 +634,10 @@ class CarryFixture(Fixture, NoStateDir):
                 if self.governance_reply is not None:
                     return self.governance_reply
                 return 0, json.dumps(self.governance), ""
+            if "execRootExpectation" in argv[3]:
+                if self.exec_root_reply is not None:
+                    return self.exec_root_reply
+                return 0, json.dumps(self.exec_root_answer()), ""
             return 0, json.dumps({"key": self.computed, "line": "miss"}), ""
         if argv[0].endswith("brit-build-ref") and argv[3:5] == ["build", "get"]:
             return (self.attestation_code,
@@ -625,6 +666,8 @@ class CarryFixture(Fixture, NoStateDir):
         if self.make_slot:
             slot = self.pool / "family" / "cd" / f"eprfs-wt-{Path(worktree).name}"
             slot.mkdir(parents=True)
+        if self.during_gate:
+            self.during_gate(Path(trusted), Path(worktree))
         if self.gate_stop:
             self.holder = {"holder": "local-lander"} if self.gate_stop == "landing" else self.holder
             self.cargo_holder = ({"holder": "interactive-builder"}
@@ -679,6 +722,23 @@ class CarryFixture(Fixture, NoStateDir):
     def records(self):
         return [c for c in self.calls if c["argv"][:4]
                 == [str(self.head), "flow", "carry", "record"]]
+
+    def machinery(self):
+        [record] = self.records()
+        argv = record["argv"]
+        machinery = argv[argv.index("--machinery") + 1]
+        if machinery == "exec-root":
+            return machinery, argv[argv.index("--exec-root-commit") + 1]
+        self.assertNotIn("--exec-root-commit", argv)
+        return machinery, None
+
+    def exec_root_calls(self):
+        return [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                and "execRootExpectation" in c["argv"][3]]
+
+    def declines(self):
+        return [" ".join(c["argv"]) for c in self.calls
+                if "say" in c["argv"] and any("carry-decline@1" in a for a in c["argv"])]
 
 
 class CarryTest(CarryFixture):
@@ -793,8 +853,10 @@ class CarryTest(CarryFixture):
         self.assertNotIn("own", self.claims()[0]["argv"])
         fetches = [c["argv"] for c in self.calls if c["argv"][:3] == ["git", "-C", str(self.repo)]
                    and "fetch" in c["argv"]]
-        self.assertEqual(fetches, [["git", "-C", str(self.repo), "fetch", "--no-tags", "origin",
-                                    self.commit]])
+        self.assertEqual(fetches, [
+            ["git", "-C", str(self.repo), "fetch", "--no-tags", "origin",
+             "refs/heads/dev:refs/remotes/origin/dev"],
+            ["git", "-C", str(self.repo), "fetch", "--no-tags", "origin", self.commit]])
 
     def test_closure_recomputation_imports_only_the_runners_orchestrator(self):
         code, _ = self.run_carry()
@@ -871,7 +933,11 @@ class CarryTest(CarryFixture):
 
     def test_green_writes_one_candidate_record_from_the_recomputed_closure_and_exit(self):
         self.computed = self.closure
-        code, _ = self.run_carry()
+        # Without a passed end check the machinery stays the candidate's (X2).
+        unreadable = mock.patch.dict(W["cmd_carry"].__globals__, {
+            "exec_root_end": lambda _captured, _runner: "trusted checkout: machinery differs: x"})
+        with unreadable:
+            code, _ = self.run_carry()
         self.assertEqual(code, 0)
         [record] = self.records()
         argv = record["argv"]
@@ -886,6 +952,262 @@ class CarryTest(CarryFixture):
         [read] = [call for call in self.calls if call["argv"][0].endswith("brit-build-ref")]
         self.assertEqual(read["argv"][1:3], ["--repo", W["REPO_ROOT"]])
         self.assertEqual(read["cwd"], W["REPO_ROOT"])
+
+    # ---------------------------------------------------------------- X2: the execution root E
+
+    def x2_checkouts(self):
+        """Real trusted and candidate checkouts holding E's committed machinery, an installed
+        declared package, an audited Python helper and a clean pinned module."""
+        trusted = self.root / "trusted"
+        shutil.rmtree(trusted, ignore_errors=True)
+        files = {"genesis/orchestrator/gate-runner.mjs": b"export const runner = 1;\n",
+                 "elohim/sdk/schemas/scripts/check-dna.mjs": b"console.log('dna');\n",
+                 ".claude/scripts/_lib/deadline.py": b"DEADLINE = 1\n"}
+        rows = [[path, "100644", blob_id(body)] for path, body in sorted(files.items())]
+        rows.append(["elohim/brit", "160000", "f" * 40])
+        target = {"path": "elohim/sdk/domains/lamad/manifest/attestations.json", "mode": "100644",
+                  "oid": blob_id(b"{}\n"),
+                  "lookup": ["elohim/sdk/domains/lamad/manifest.json#attestations.$ref"]}
+        listing = {"path": "elohim/sdk/schemas/v1/enums", "suffix": ".schema.json",
+                   "names": ["reach.schema.json"], "lookup": "schema-dna enum directory"}
+        package = {"name": "picomatch", "version": "4.0.4", "link": "node_modules/picomatch",
+                   "target": ".pnpm/picomatch@4.0.4/node_modules/picomatch", "entry": "index.js",
+                   "shadowPaths": ["genesis/orchestrator/node_modules/picomatch"]}
+
+        def populate(top, module_checked_out):
+            for path, body in files.items():
+                (top / path).parent.mkdir(parents=True, exist_ok=True)
+                (top / path).write_bytes(body)
+            (top / target["path"]).parent.mkdir(parents=True, exist_ok=True)
+            (top / target["path"]).write_text("{}\n")
+            (top / listing["path"]).mkdir(parents=True, exist_ok=True)
+            (top / listing["path"] / "reach.schema.json").write_text("{}")
+            real = top / "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch"
+            real.mkdir(parents=True, exist_ok=True)
+            (real / "package.json").write_text(json.dumps({"version": "4.0.4"}))
+            (real / "index.js").write_text("module.exports = 1;\n")
+            (top / "node_modules/picomatch").symlink_to(package["target"])
+            (top / "elohim/ark").mkdir(parents=True, exist_ok=True)
+            module = top / "elohim/brit"
+            module.mkdir(parents=True, exist_ok=True)
+            if module_checked_out:
+                (module / ".git").write_text("gitdir: elsewhere\n")
+                self.module_heads[str(module)] = "f" * 40
+
+        populate(trusted, True)
+        self.trusted = trusted
+        expectation = self.expectation(rows=rows, packages=[package],
+                                       python_roots=[".claude/scripts", "."],
+                                       targets=[target], listings=[listing])
+        self.expected = {"trusted": expectation, "candidate": expectation}
+        worktree_add = CarryFixture.runner.__get__(self)
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            result = worktree_add(argv, timeout=timeout, cwd=cwd, env=env)
+            if "worktree" in argv and "add" in argv:
+                populate(Path(argv[-2]), False)
+            return result
+
+        self.runner = runner
+        return mock.patch.dict(W["cmd_carry"].__globals__, {"REPO_ROOT": str(trusted)})
+
+    def test_x2_a_clean_run_on_an_inventoried_gate_earns_an_exec_root_record_carrying_e(self):
+        self.misses = [self.miss(project="schema-dna")]
+        with self.x2_checkouts():
+            code, lines = self.run_carry()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        [call] = self.exec_root_calls()
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_EXEC_ROOT"], self.exec_root)
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_CANDIDATE_COMMIT"], self.commit)
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_PROJECT"], "schema-dna")
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], str(self.trusted))
+        self.assertEqual(call["env"]["GATE_RUN_KIND"], "carried", "it describes the gate's own lookup")
+        self.assertEqual(call["cwd"], str(self.trusted))
+        # E is pinned once per pass from the dev fetch, never the trusted working tree.
+        pins = [c["argv"] for c in self.calls if c["argv"][:4] == ["git", "-C", str(self.repo), "rev-parse"]]
+        self.assertEqual(pins, [["git", "-C", str(self.repo), "rev-parse", "--verify", "--quiet",
+                                 "refs/remotes/origin/dev^{commit}"]])
+        self.assertLess(self.calls.index(call), self.calls.index(self.gates()[0]))
+
+    def test_x2_covered_machinery_differing_from_e_declines_before_the_recipe_runs(self):
+        cases = {
+            "committed": lambda: setattr(self, "exec_root_reply", (0, json.dumps({
+                "ok": False, "why": "governance-class change: genesis/orchestrator/gate-runner.mjs",
+                "paths": ["genesis/orchestrator/gate-runner.mjs"]}), "")),
+            "candidate on disk": lambda: None,
+            "trusted on disk": lambda: (self.trusted / "genesis/orchestrator/gate-runner.mjs").write_text("// edited\n"),
+        }
+        for name, arrange in cases.items():
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.exec_root_reply = None
+                # A miss is declined once (its intent, project and closure); each case is its own miss.
+                self.misses = [self.miss(project=f"eprfs-{len(name)}")]
+                with self.x2_checkouts():
+                    arrange()
+                    if name == "candidate on disk":
+                        add = self.runner
+
+                        def runner(argv, timeout=60, cwd=None, env=None, add=add):
+                            result = add(argv, timeout=timeout, cwd=cwd, env=env)
+                            if "worktree" in argv and "add" in argv:
+                                Path(argv[-2], "elohim/sdk/schemas/scripts/check-dna.mjs").write_text("// x\n")
+                            return result
+                        self.runner = runner
+                    code, lines = self.run_carry()
+                self.assertEqual(code, 0)
+                self.assertEqual(self.gates(), [], "no candidate recipe ran")
+                self.assertEqual(self.claims(), [])
+                self.assertEqual(self.records(), [])
+                self.assertIn("governance change vs exec root", lines[-1])
+                said = self.declines()
+                self.assertTrue(said and all("reason=governance change vs exec root" in line for line in said), said)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_unresolved_or_unreadable_lookup_declines_at_start_and_writes_candidate_at_end(self):
+        starts = {
+            "unresolved lookup": (0, json.dumps({"ok": False, "why": "execution-root coverage incomplete: "
+                                                 "bootstrap lookup override: NODE_OPTIONS"}), ""),
+            "unreadable answer": (0, "not json", ""),
+            "reader failed": (1, "", "node: cannot import"),
+        }
+        for name, reply in starts.items():
+            with self.subTest(start=name):
+                self.calls.clear()
+                self.exec_root_reply = reply
+                code, lines = self.run_carry()
+                self.assertEqual(code, 0)
+                self.assertEqual((self.gates(), self.claims(), self.records()), ([], [], []))
+                self.assertIn("governance change vs exec root", lines[-1])
+        self.exec_root_reply = None
+        with self.subTest(start="unreadable E"):
+            self.calls.clear()
+            self.dev_fetch = 1
+            code, lines = self.run_carry()
+            self.assertEqual((code, self.gates()), (0, []))
+            self.assertIn("governance change vs exec root: dev fetch failed", lines[-1])
+            self.dev_fetch = 0
+        ends = {
+            "lookup target replaced by a directory": lambda trusted, candidate: (
+                (candidate / "elohim/sdk/domains/lamad/manifest/attestations.json").unlink(),
+                (candidate / "elohim/sdk/domains/lamad/manifest/attestations.json").mkdir()),
+            "lookup directory gained a selector": lambda trusted, candidate: (
+                candidate / "elohim/sdk/schemas/v1/enums/extra.schema.json").write_text("{}"),
+            "module checkout unreadable": lambda trusted, candidate: self.module_heads.clear(),
+        }
+        for name, during in ends.items():
+            with self.subTest(end=name):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1, "the start check passed")
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_an_ignored_dependency_directory_appearing_during_the_run_writes_candidate(self):
+        def shadow(_trusted, candidate):
+            # An ignored, untracked node_modules that Node would resolve before the declared link.
+            path = candidate / "genesis/orchestrator/node_modules/picomatch"
+            path.mkdir(parents=True)
+            (path / "index.js").write_text("module.exports = 'alternate';\n")
+
+        def python_module(_trusted, candidate):
+            (candidate / "sitecustomize.py").write_text("raise SystemExit\n")
+
+        def package_bytes(trusted, _candidate):
+            (trusted / "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch/index.js").write_text("x\n")
+
+        for during in (shadow, python_module, package_bytes):
+            with self.subTest(during=during.__name__):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1)
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_an_ignored_dependency_already_present_at_startup_declines(self):
+        for name in ("present", "pycache"):
+            with self.subTest(case=name):
+                self.calls.clear()
+                with self.x2_checkouts():
+                    if name == "present":
+                        (self.trusted / "genesis/orchestrator/node_modules/picomatch").mkdir(parents=True)
+                    else:
+                        cache = self.trusted / ".claude/scripts/_lib/__pycache__"
+                        cache.mkdir(parents=True)
+                        (cache / "deadline.cpython-312.pyc").write_bytes(b"\0")
+                    code, lines = self.run_carry()
+                self.assertEqual((code, self.gates()), (0, []))
+                self.assertIn("governance change vs exec root: trusted checkout: undeclared", lines[-1])
+                shutil.rmtree(self.trusted)
+
+    def test_x2_a_trusted_checkout_change_during_the_run_writes_candidate(self):
+        def edit(trusted, _candidate):
+            (trusted / "genesis/orchestrator/gate-runner.mjs").write_text("export const runner = 2;\n")
+
+        def mode(trusted, _candidate):
+            (trusted / "elohim/sdk/schemas/scripts/check-dna.mjs").chmod(0o755)
+
+        def family(trusted, _candidate):
+            (trusted / ".family").write_text("other-slot\n")
+
+        for during in (edit, mode, family):
+            with self.subTest(during=during.__name__):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1)
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check: trusted checkout" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_a_candidate_matching_e_but_not_its_merge_base_still_declines(self):
+        # The trusted reader compares the candidate with its own merge base before E (see the
+        # orchestrator test of the same name); the carrier declines on that answer even when the
+        # ordinary merge-base fence was not what refused it.
+        self.governance = {"changed": False, "paths": []}
+        self.exec_root_reply = (0, json.dumps({
+            "ok": False, "why": "governance-class change: .ci-ignore", "paths": [".ci-ignore"]}), "")
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.gates(), self.claims(), self.records()), ([], [], []))
+        self.assertIn("governance change vs exec root: governance-class change: .ci-ignore", lines[-1])
+        # The existing merge-base decline still runs first and is unchanged.
+        self.calls.clear()
+        self.governance = {"changed": True, "why": "governance-class change: .ci-ignore", "paths": [".ci-ignore"]}
+        self.exec_root_reply = None
+        code, lines = self.run_carry()
+        self.assertIn("governance change: .ci-ignore", lines[-1])
+        self.assertEqual(self.exec_root_calls(), [])
+
+    def test_x2_a_gate_with_an_incomplete_inventory_never_writes_exec_root(self):
+        self.exec_root_reply = (0, json.dumps({
+            "ok": False, "why": "execution-root coverage incomplete: unreviewed program lookups: tools/x.mjs"}), "")
+        for gate_code in (0, 3):
+            with self.subTest(gate_code=gate_code):
+                self.calls.clear()
+                self.gate_code = gate_code
+                code, lines = self.run_carry()
+                self.assertEqual(self.records(), [])
+                self.assertFalse(any("exec-root" in " ".join(c["argv"]) for c in self.calls
+                                     if c["argv"][:1] == [str(self.head)]))
+                self.assertIn("coverage incomplete", lines[-1])
+        # An answer that claims coverage but names another E or commit is not believed either.
+        self.exec_root_reply = (0, json.dumps({**self.exec_root_answer(), "execRoot": "9" * 40}), "")
+        self.calls.clear()
+        code, lines = self.run_carry()
+        self.assertEqual((self.gates(), self.records()), ([], []))
+        self.assertIn("names other commits", lines[-1])
 
     def test_red_with_or_without_a_verdict_writes_before_any_claim_release(self):
         for verdict in (True, False):
