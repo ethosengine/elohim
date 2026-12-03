@@ -1433,3 +1433,67 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
         .into();
     assert_eq!(contracts, expected);
 }
+
+#[test]
+fn a_record_whose_grant_differs_from_its_claims_grant_is_refused() {
+    let f = Local::new();
+    let (clause, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    let (claim, root) = (
+        claim["commitment"].as_str().unwrap().to_string(),
+        f.root_text(),
+    );
+    let record = |named: Option<&str>| {
+        let mut args = vec![
+            "flow",
+            "carry",
+            "record",
+            &claim,
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--machinery",
+            "exec-root",
+            "--exec-root-commit",
+            EXEC_ROOT,
+            "--exit-status",
+            "0",
+            "--exited-at",
+            "2026-01-02T03:05:00Z",
+            "--inputs-hash",
+            "abcdef",
+            "--built-at",
+            "2026-01-02T03:04:00Z",
+            "--agent-id",
+            "agent-key",
+            "--json",
+            "--root",
+            &root,
+        ];
+        if let Some(named) = named {
+            args.extend(["--grant", named]);
+        }
+        f.run(&args)
+    };
+
+    // Another grant, or none at all, cannot stand for the grant the claim was made under.
+    let before = f.records().len();
+    for named in [Some(clause.as_str()), None] {
+        let (code, _, stderr) = record(named);
+        assert_eq!(code, 2, "{named:?}: {stderr}");
+        assert!(
+            stderr.contains("differs from carry claim grant"),
+            "{named:?}: {stderr}"
+        );
+    }
+    assert_eq!(f.records().len(), before, "a refusal appends nothing");
+
+    let (code, written, stderr) = record(Some(&grant));
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(written["written"], true);
+}

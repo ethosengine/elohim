@@ -451,6 +451,15 @@ pub(crate) fn write_record_once(
             claim_commit.unwrap_or("<missing or ambiguous>")
         )));
     }
+    if let Some(claimed) = claim_grant(&records, &record.carry)? {
+        let named = record.grant.map(|grant| grant.to_string());
+        if named.as_deref() != Some(claimed) {
+            return Err(FlowError::InvalidArguments(format!(
+                "carrier record grant `{}` differs from carry claim grant `{claimed}`",
+                named.as_deref().unwrap_or("<none>")
+            )));
+        }
+    }
     let mut replay = false;
     for (_, existing) in &records {
         let FlowRecord::Event(existing) = existing else {
@@ -473,6 +482,38 @@ pub(crate) fn write_record_once(
     }
     store.append(event)?;
     Ok(true)
+}
+
+/// The grant this device's carry claim on `carry` was made under: the `env:grant` of its own
+/// claim events naming that Commitment (C1 cut, N8). `None` for a claim made without a grant,
+/// including every claim written before granted claims existed, whose records stay as they were.
+fn claim_grant<'a>(records: &'a [(Cid, FlowRecord)], carry: &Cid) -> FlowResult<Option<&'a str>> {
+    let carry = carry.to_string();
+    let mut grants: Vec<&str> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if event.classified_as.first().map(String::as_str) == Some("dev-landing:carry")
+                    && via_device(event).is_none()
+                    && env_values(event, "commitment") == [carry.as_str()]
+                    && env_values(event, "release").is_empty()
+                    && env_values(event, "declined").is_empty() =>
+            {
+                Some(env_values(event, GRANT_SLOT))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    grants.sort_unstable();
+    grants.dedup();
+    match grants.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(FlowError::InvalidArguments(format!(
+            "carry claim {carry} names more than one grant; no carrier record can be checked against it"
+        ))),
+    }
 }
 
 /// `time` with its sub-second part dropped, the precision `emitGateVerdict` writes `observedAt` at.
