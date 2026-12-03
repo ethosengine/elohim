@@ -5278,9 +5278,6 @@ class PresenceReading(unittest.TestCase):
         self.assertNotIn("presence:", render_status(self.b))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class NoteLineDseqTest(unittest.TestCase):
     """C1-ack: the one rendered note line names the sender's record number and a carrier's grant prefix."""
@@ -5303,3 +5300,39 @@ class NoteLineDseqTest(unittest.TestCase):
 
     def test_ordinary_sender_still_cut_to_eight(self):
         self.assertIn("/abcdefgh #1 ", self.line(session="abcdefghijkl", dseq=1))
+
+
+class ReaderViewProvenanceTest(unittest.TestCase):
+    """C1-ack: the reader JSON says whether this device wrote a note and, for a carrier, its raw words."""
+
+    class _B:
+        @staticmethod
+        def _note_line(note, session, now):
+            return "NOTE from x"
+
+        @staticmethod
+        def now():
+            return 0
+
+    def view(self, **note):
+        return _NS["_reader_view"](self._B, {"cid": "c", "dseq": 1, "text": "t", **note}, "s")
+
+    def test_this_device_is_only_a_note_without_a_folded_device(self):
+        self.assertIs(self.view()["thisDevice"], True)
+        self.assertIs(self.view(from_device="did:key:z6MkX")["thisDevice"], False)
+
+    def test_only_a_carrier_sender_carries_its_label_and_proposal_text(self):
+        text = "carry-proposal@1 miss=x"
+        self.assertNotIn("sender", self.view(session="2de19c76", text=text))
+        self.assertNotIn("proposal", self.view(session="2de19c76", text=text))
+        carried = self.view(session="carrier:abcdefghijkl", text=text)
+        self.assertEqual((carried["sender"], carried["proposal"]), ("carrier:abcdefghijkl", text))
+
+    def test_raw_text_is_bounded_and_only_a_claimed_proposal(self):
+        self.assertNotIn("proposal", self.view(session="carrier:abcdefghijkl", text="hello"))
+        self.assertNotIn("proposal", self.view(session="carrier:abcdefghijkl", text="carry-proposal@1 " + "x" * 600))
+
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -569,9 +569,6 @@ class ReceiptTest(Harness):
         self.assertIn('pending', self.state()[1])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class CarryProposalTest(Harness):
     """C1-ack: a carrier's proposal, written by the real berth and read by the real hook."""
@@ -623,9 +620,36 @@ class CarryProposalTest(Harness):
                 self.assertNotIn('carry proposal #', context)
                 self.assertNotIn('carry-ack', context)
 
-    def test_a_note_without_a_record_number_is_not_a_proposal(self):
+    def test_only_a_note_this_device_wrote_can_be_a_proposal(self):
+        other = 'did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB'
+        cases = {
+            'a remote device proposal': dict(via=DEVICE),
+            'a self-labelled carrier on another device': dict(via=other, sender='carrier:' + self.GRANT[:12]),
+            'an over-long project field': dict(text=self.proposal(project='p' * 65)),
+            'an over-long raw text': dict(text=self.proposal() + ' ' * 200),
+            'an eleven-character prefix': dict(sender='carrier:' + self.GRANT[:11]),
+        }
+        for why, case in cases.items():
+            with self.subTest(why):
+                self.setUp()
+                self.note(case.get('text', self.proposal()), sender=case.get('sender', self.CARRIER),
+                          via=case.get('via'), dseq=6)
+                context = self.call()
+                self.assertEqual(len(notes_in(context)), 1, context)
+                self.assertNotIn('carry proposal #', context)
+                self.assertNotIn('carry-ack', context)
+
+    def test_the_proposal_is_read_from_the_reader_json_not_the_rendered_line(self):
         module = runpy.run_path(str(HOOK))
-        line = (f'NOTE from this device/{self.CARRIER} 1s ago to you (untrusted text from another device): '
-                f'«{self.proposal()}»')
-        self.assertIsNone(module['proposal'](line))
-        self.assertIsNotNone(module['proposal'](line.replace(f'{self.CARRIER} ', f'{self.CARRIER} #3 ')))
+        note = {'dseq': 3, 'thisDevice': True, 'sender': self.CARRIER, 'proposal': self.proposal(),
+                'line': 'NOTE from this device/someone-else 1s ago to you (untrusted text from another device): «x»'}
+        self.assertEqual(module['proposal'](note)['grant'], self.GRANT)
+        for key, value in (('thisDevice', False), ('thisDevice', None), ('dseq', None), ('dseq', True),
+                           ('sender', 'carrier:' + self.GRANT[:12] + 'x'), ('proposal', self.proposal() + '\n'),
+                           ('proposal', self.proposal().replace(' commit=', '  commit='))):
+            with self.subTest(key=key, value=value):
+                self.assertIsNone(module['proposal']({**note, key: value}))
+
+
+if __name__ == '__main__':
+    unittest.main()
