@@ -837,11 +837,16 @@ export function execRootRefusal({ root, base, head, project: name, spawn = spawn
     if (!tree || !other) return 'execution-root or verdict tree unavailable';
     const inventory = execRootInventory(root, base, project, env, run);
     if (tree !== other && inventory !== execRootInventory(root, head, project, env, run)) return 'covered machinery differs from the execution root';
-    return 'committed machinery matches the execution root; carried admission awaits X2b';
+    return EXEC_ROOT_MATCH;
   } catch (error) {
     return `execution-root check unavailable: ${String(error.message).split('\n')[0]}`;
   }
 }
+
+/** execRootRefusal's one admitting answer (X2b): E is in the lander's own origin/dev history and
+ * the verdict commit's covered machinery equals E's, read with the lander's own code. Every other
+ * answer is a refusal's reason. */
+export const EXEC_ROOT_MATCH = 'committed machinery matches the execution root';
 
 /**
  * The checkout whose flow store this device's peer daemon crosses: the main worktree of the git

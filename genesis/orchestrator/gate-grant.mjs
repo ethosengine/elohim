@@ -36,7 +36,7 @@
 
 import { spawnSync } from 'child_process';
 import { deviceEpr } from './device-epr.mjs';
-import { deviceRoot, execRootRefusal } from './gate-evidence.mjs';
+import { EXEC_ROOT_MATCH, deviceRoot, execRootRefusal } from './gate-evidence.mjs';
 
 /** The bound on one admission read, as for the other bounded reads beside a gate. */
 export const CARRY_ADMIT_TIMEOUT_MS = 10_000;
@@ -165,6 +165,9 @@ export function grantAdmission({
           typeof pending.execRootCommit !== 'string' || !evidenceCid(answer.grant) || !evidenceCid(answer.clause) || !exitTime ||
           !Array.isArray(answer.checks) || answer.checks.length !== 0) return unreadable('incomplete or mismatched execution-root record');
       const detail = execRootRefusal({ root, base: pending.execRootCommit, head: commit, project, spawn, deadline });
+      // X2b: epr checked the signed grant and the record's shape; the lander's own check of E
+      // (dev history, then covered machinery equality) is what turns that into an admission.
+      if (detail === EXEC_ROOT_MATCH) return { admit: true, reason: 'exec-root', detail, answer };
       return { admit: false, reason: 'exec-root-unverified', detail, answer };
     }
     const checks = Array.isArray(answer.checks) ? answer.checks.map(check => oneLine(check)).filter(Boolean) : [];

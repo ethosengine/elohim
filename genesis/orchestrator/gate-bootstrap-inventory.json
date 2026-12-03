@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "bc45b25a1c10c8521cf8f47f908380bb0d233ff9bc3fb02798892fcbb7185e6f",
+      "sha256": "745c919be6b025f7af8c61c485a6b5007e79c6917f08ed7e295fe827cf1dd662",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -195,7 +195,7 @@
     },
     "genesis/orchestrator/gate-grant.mjs": {
       "mode": "100644",
-      "sha256": "6f274322c141a2b7859ecdf0e9b0bfaf51db1799cb3e4da1a73a25e8e4dc2c2c",
+      "sha256": "7f785ba33af0d6b931621a20d732ee279496077576143a5b9ae33d9ec95ff1be",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-input-audit.mjs": {
