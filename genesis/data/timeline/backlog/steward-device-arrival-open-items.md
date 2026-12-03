@@ -3995,3 +3995,11 @@ Verify on a newly authored plan that its parent station, child intents, claims, 
 ## Row 42, delta 10 (2026-12-02) — A habit-only edit changed two parts of the eprfs key
 
 The eprfs keys for `cc330b29cf` and `e3090ec3ed` differed in the native source CID and the `rust-build-test` step fingerprint. The only changed file within either input was `elohim/epr/.epr-meta/private-feedback-loop.habit.md`. All 241 audited eprfs reads matched, and the live-corpus read set also excluded this habit. The native release source includes the whole dependency tree, and the build step declares `elohim/epr/**`. Consequently the earlier 1,023-second green could cover only its original key.
+
+## Row 178 — `just` is device toolchain that nothing pins or checks (OPEN; owner: shem orchestrator session of 2026-12-03 until reassigned; steward of record human:matthew)
+
+Found 2026-12-03 during the unattended gate carry work (plan `genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md`, stations X1 and X2b). The nested-Just lookup check in `genesis/orchestrator/gate-recipe-key.mjs` (near line 1070) closes the nested lookup only when `just --version` is exactly `1.58.0`. On any other version the reader reports `nested Just lookup is ambiguous or unverified`, the inventory is incomplete, and a carried verdict cannot earn `exec-root`.
+
+The ethosengine device's image ships `just 1.59.0`. Five `gate-recipe-key` tests failed there at the base commit until `just 1.58.0` was installed by hand at `/projects/.claude-config/tools/just-1.58.0` and put first on PATH for gates. It is not on PATH by default, so a supervised watcher (station C3) must be given it explicitly. shem has 1.58.0. So `just` is device toolchain that nothing pins or checks: not the devfile or image, and not `just status device`.
+
+Two cures are open and undecided. (a) Pin `just` as device toolchain in the image or devfile, with a `just status device` line that names the cure on a mismatch. (b) Audit `just 1.59.0` and widen the set of versions the reader closes. Until one is chosen, the watcher packet refuses to start on a version the reader does not close (ruling R9 of the C1 cut).
