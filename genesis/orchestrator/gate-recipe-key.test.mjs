@@ -1134,6 +1134,44 @@ test('X2 a candidate matching E but differing from its own merge base still decl
   assert.deepEqual(answer.paths, ['.ci-ignore']);
 });
 
+test('W5 residual: a just-kind gate is held to the root justfile its launch reads, by commit and on disk', { skip }, t => {
+  // The carried launch is `just gate <project>` in the candidate checkout, so the ROOT justfile is
+  // read for every gate, not only for root-just projects. Declare schema-dna as a just-kind project
+  // whose own recipe is a builtin (a complete project-local inventory), then move only the root
+  // justfile.
+  const { root, base } = execRootFixture(t);
+  const manifestPath = 'elohim/holochain/dna/build-manifest.json';
+  const manifest = JSON.parse(readFileSync(join(root, manifestPath), 'utf8'));
+  manifest.gate.projects['schema-dna'] = { ...manifest.gate.projects['schema-dna'], dir: 'elohim/sdk/schemas',
+    run: { kind: 'just', recipe: '_gate-schema-dna' } };
+  const E = commitFiles(root, {
+    [manifestPath]: JSON.stringify(manifest, null, 2) + '\n',
+    'elohim/sdk/schemas/justfile': "_gate-schema-dna:\n    echo checked\n",
+  }, 'schema-dna as a just-kind project');
+  const atE = execRootExpectation({ root, execRoot: E, commit: E, project: 'schema-dna', env });
+  assert.equal(atE.ok, true, atE.why);
+  const rootRow = (answer, role) => answer[role].recipeFiles.find(row => row.path === 'justfile');
+  // Disk vs commit: each checkout's root justfile is described by its own commit's blob, so the
+  // watcher's start and end checks hold the bytes the launch reads.
+  git(root, ['switch', '-qc', 'root-edit', E]);
+  const unrelated = commitFiles(root, { justfile: readFileSync(join(root, 'justfile'), 'utf8') + '\nhello:\n    echo hello\n' },
+    'a root recipe no gate reaches');
+  const answer = execRootExpectation({ root, execRoot: E, commit: unrelated, project: 'schema-dna', env });
+  assert.equal(answer.ok, true, answer.why);
+  assert.deepEqual(answer.trusted.recipeFiles.map(row => row.path), ['elohim/sdk/schemas/justfile', 'justfile']);
+  assert.deepEqual(rootRow(answer, 'trusted'), { path: 'justfile', mode: '100644', oid: git(root, ['rev-parse', `${E}:justfile`]), lookup: 'gate launch recipe file' });
+  assert.deepEqual(rootRow(answer, 'candidate'), { path: 'justfile', mode: '100644', oid: git(root, ['rev-parse', `${unrelated}:justfile`]), lookup: 'gate launch recipe file' });
+  // Commit vs E: a candidate that changes the root `gate` recipe the launch runs is refused.
+  git(root, ['switch', '-qc', 'gate-edit', E]);
+  const text = readFileSync(join(root, 'justfile'), 'utf8');
+  const edited = commitFiles(root, { justfile: text.replace(/^(gate [^\n]*:\n    #!\/usr\/bin\/env bash\n)/m, '$1    echo carried\n') },
+    'the root gate recipe edited');
+  assert.notEqual(git(root, ['rev-parse', `${edited}:justfile`]), git(root, ['rev-parse', `${E}:justfile`]));
+  const refused = execRootExpectation({ root, execRoot: E, commit: edited, project: 'schema-dna', env });
+  assert.equal(refused.ok, false);
+  assert.match(refused.why, /justfile recipe gate|gate recipe|governance/);
+});
+
 test('X2 an unresolved lookup or an incomplete gate inventory never yields an execution-root expectation', { skip }, t => {
   const { root, base: E } = execRootFixture(t);
   const override = execRootExpectation({ root, execRoot: E, commit: E, project: 'schema-dna', env: { ...env, NODE_OPTIONS: '--import=./x.mjs' } });

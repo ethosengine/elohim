@@ -841,8 +841,23 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
   };
   // The gate's `just` reads its recipe file live from the checkout, and the registry walk reads every
   // build-manifest.json it finds on disk: both are held to each checkout's own commit on disk.
-  const recipeFiles = inventory => inventory.lookupInventory.recipeFiles || [];
-  if (!recipeFiles(atE).length || !recipeFiles(atC).length) return refuse('gate recipe file undescribed');
+  // W5: the carried launch is `just gate <project>` in each checkout, so the root justfile is read
+  // for a just-kind project as well; it is held to each checkout's own commit like the project's.
+  const launch = new Map();
+  if (project.run.kind === 'just') {
+    for (const id of new Set([execRoot, commit])) {
+      const row = /^(\d{6}) (\w+) ([0-9a-f]+)\tjustfile\0?$/.exec(
+        gitRead(root, ['ls-tree', '-z', '--full-tree', id, '--', 'justfile'], spawn) || '');
+      if (!row || row[2] !== 'blob' || !['100644', '100755'].includes(row[1])) {
+        return refuse('gate launch recipe file missing or not a regular file: justfile');
+      }
+      launch.set(id, { path: 'justfile', mode: row[1], oid: row[3], lookup: 'gate launch recipe file' });
+    }
+  }
+  const recipeFiles = (inventory, id) => [...(inventory.lookupInventory.recipeFiles || []),
+    ...(launch.has(id) ? [launch.get(id)] : [])];
+  const described = inventory => (inventory.lookupInventory.recipeFiles || []).length > 0;
+  if (!described(atE) || !described(atC)) return refuse('gate recipe file undescribed');
   const manifests = new Map();
   for (const id of new Set([execRoot, commit])) {
     const listed = committedManifestsAt(root, id, spawn);
@@ -851,7 +866,7 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
   }
   const expect = (inventory, id) => ({ rows: atE.inputs, selectors: inventory.lookupInventory.selectors,
     targets: inventory.lookupInventory.targets, listings: inventory.lookupInventory.listings, lookups,
-    recipeFiles: recipeFiles(inventory), manifests: manifests.get(id), manifestSkips: [...MANIFEST_WALK_SKIPS] });
+    recipeFiles: recipeFiles(inventory, id), manifests: manifests.get(id), manifestSkips: [...MANIFEST_WALK_SKIPS] });
   return { ok: true, execRoot, commit, mergeBase, trusted: expect(atE, execRoot), candidate: expect(atC, commit) };
 }
 
