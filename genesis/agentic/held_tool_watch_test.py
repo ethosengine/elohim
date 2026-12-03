@@ -1961,6 +1961,7 @@ class CarryWatchFixture(CarryFixture):
         self.misses = [self.miss()]
         self.intents_seconds = 0  # how long the intents read takes on the fixture clock
         self.intents_fail = None  # an exit code the intents read fails with
+        self.claim_refusal = None  # an N1 refusal line for the granted claim, as `<code>: <detail>`
         self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
         # The ack window is waited on a clock that advances by each sleep.
         clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
@@ -2048,6 +2049,10 @@ class CarryWatchFixture(CarryFixture):
         if "merge-base" in argv and "--is-ancestor" in argv:
             self.calls.append(record)
             return self.ancestor, "", "not a commit" if self.ancestor > 1 else ""
+        if argv[:3] == [head, "flow", "intend"] and "--valid-for" in argv and self.claim_refusal:
+            # As N1 refuses: one line, exit 2, nothing appended.
+            self.calls.append(record)
+            return 2, "", self.claim_refusal + "\n"
         if argv[:2] == [head, "peer"]:
             # As the native verb (N4) prints: no --root, and this device's declines per miss.
             self.assertNotIn("--root", argv)
@@ -2225,6 +2230,56 @@ class CarryWatchTest(CarryWatchFixture):
                 self.assertEqual(self.epr_calls("flow", "intend"), [])
                 self.assertEqual((self.proposals(), self.seats(), self.gates(), self.records()), ([], [], [], []))
 
+    def test_n1_the_claims_ttl_never_outlives_the_grant(self):
+        # 300 s of grant left at P8: max(600, p90*3) would ask for 600 s, which N1 refuses as expired.
+        self.verify = [self.verified(validUntil=iso(self.now + 300))]
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        [claim] = self.granted_claims()
+        valid_for = int(claim["argv"][claim["argv"].index("--valid-for") + 1])
+        self.assertLessEqual(valid_for, 300)
+        self.assertGreater(valid_for, 0)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+
+    def test_n1_refused_expired_declines_expired_and_runs_no_gate(self):
+        self.claim_refusal = "expired: the claim would outlive grant bafyrei… (valid until …)"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), ["expired"], lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+        candidates = [c for c in self.calls if "worktree" in c["argv"] and "add" in c["argv"]
+                      and any(os.path.basename(a).startswith("carry-") for a in c["argv"])]
+        self.assertEqual(candidates, [])
+
+    def test_n1_refused_signer_declines_signer_and_stops_the_watcher(self):
+        self.claim_refusal = "signer: this device stands on no roster"
+        code, lines = self.run_watch(passes=3, every=1)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(self.declined(), ["signer"], lines)
+        self.assertEqual(len(self.granted_claims()), 1, "the watcher stopped after the first pass")
+        self.assertTrue(any("the watcher stops" in line for line in lines), lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_n1_refused_grant_mismatch_skips_without_a_decline(self):
+        self.claim_refusal = "grant-mismatch: a live claim bafyrei… holds this miss under other terms"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), [])
+        self.assertTrue(any("holds the miss under other terms" in line for line in lines), lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_n1_an_unknown_refusal_or_none_is_printed_and_skipped_never_run(self):
+        for refusal, said in (("runner-mismatch: the clause runner is not this device", "(runner-mismatch)"),
+                              ("something went wrong", "(no code)")):
+            with self.subTest(refusal=refusal):
+                self.calls.clear()
+                self.claim_refusal = refusal
+                code, lines = self.run_watch()
+                self.assertEqual(code, 0, lines)
+                self.assertEqual(self.declined(), [])
+                self.assertTrue(any(f"granted claim refused {said}" in line for line in lines), lines)
+                self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
     def test_p1_an_off_switch_exits_before_any_pass(self):
         for switch in ("env", "stop-file", "carry-off"):
             with self.subTest(switch=switch):
@@ -2398,7 +2453,7 @@ class CarryWatchTest(CarryWatchFixture):
     def test_p9_a_refused_granted_claim_skips_without_a_decline_or_seat(self):
         self.claim_replies = [(2, "", "already carried by did:key:z6MkX")]
         _code, lines = self.run_watch()
-        self.assertIn("skipped: granted claim refused: already carried", lines[-1])
+        self.assertIn("skipped: granted claim refused (no code): already carried", lines[-1])
         self.assertEqual((self.declined(), self.seats(), self.gates()), ([], [], []))
 
     def test_p10_capacity_or_a_refused_seat_declines_capacity(self):

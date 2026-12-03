@@ -2116,6 +2116,23 @@ CARRY_WATCH_KEEP_PREFIXES = ("XDG_",)
 CARRY_DECLINE_REASONS = ("grant", "signer", "declined-by-grant", "expired", "unanswered", "ref", "key",
                          "governance", "exec-root", "capacity", "yield", "stopped", "raced")
 SHOW_DECLINES = ("grant", "signer", "declined-by-grant")  # N7 reasonCode that declines (P6)
+# N1 refusals (`<code>: <detail>`, exit 2, nothing appended): expired and signer decline with the
+# same reason; signer also stops the watcher, because this device cannot stand for the grant's
+# steward (no roster, unpinned root, no key, or another steward) and no later miss would differ.
+# grant-mismatch is a skip with no decline: a live claim on this device already holds the miss
+# under other terms. Any other code is printed and skipped, never taken as permission to run.
+CLAIM_REFUSAL_DECLINES = ("expired", "signer")
+_REFUSAL_LINE = re.compile(r"^([a-z][a-z0-9-]*): ")
+
+
+def _refusal_code(out, err):
+    """The `<code>` of a native verb's one-line refusal, from stderr first, or None."""
+    for text in (err, out):
+        for line in (text or "").splitlines():
+            match = _REFUSAL_LINE.match(line.strip())
+            if match:
+                return match.group(1)
+    return None
 # R9: gate-recipe-key.mjs closes the nested Just lookup only for this version.
 JUST_CLOSED_VERSIONS = ("1.58.0",)
 ACK_WINDOW_S = 120
@@ -2519,7 +2536,7 @@ class CarryWatch:
         return None
 
     def run_pass(self):
-        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed' or 'retained'."""
+        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained' or 'signer'."""
         if self.off():  # P1
             self.line("switched off; exiting")
             return "exit"
@@ -2587,7 +2604,10 @@ class CarryWatch:
         bound, kind = self.verify_grant()  # P8
         if bound is None:
             return self.decline(miss, kind)
-        valid_for = min(MAX_CARRY_VALID_S, max(600, p90 * 3), int(miss["waitUntil"] - self.now()))
+        # N1 refuses (never clamps) a claim that would outlive the grant: the TTL is held to the
+        # grant's remaining time here, as well as to the miss's waitUntil.
+        valid_for = min(MAX_CARRY_VALID_S, max(600, p90 * 3), int(miss["waitUntil"] - self.now()),
+                        int(bound["until"] - self.now()))
         if valid_for <= 0:
             self.say(carry_line(miss, "skipped: waitUntil passed before the claim"))
             return "skipped"
@@ -2596,7 +2616,20 @@ class CarryWatch:
             self.repo))
         commitment = _claim_commitment(out) if code == 0 else None
         if commitment is None:
-            self.say(carry_line(miss, f"skipped: granted claim refused: {_one_line(err or out) or f'exit {code}'}"))
+            refusal = _refusal_code(out, err) if code != 0 else None
+            detail = _one_line(err or out) or f"exit {code}"
+            if refusal in CLAIM_REFUSAL_DECLINES:
+                self.decline(miss, refusal, f"granted claim refused: {detail}")
+                if refusal == "signer":
+                    self.line("granted claim refused signer: this device cannot stand for the grant's "
+                              "steward; the watcher stops")
+                    return "signer"
+                return "declined"
+            if refusal == "grant-mismatch":
+                self.say(carry_line(miss, f"skipped: a live claim on this device holds the miss under "
+                                          f"other terms: {detail}"))
+                return "skipped"
+            self.say(carry_line(miss, f"skipped: granted claim refused ({refusal or 'no code'}): {detail}"))
             return "skipped"
         pass_s = self.args.carry_deadline_s or min(MAX_CARRY_PASS_S, p90 * 3 + 600)
         state = {"seat": False, "worktree": None, "settled": True}
@@ -2790,7 +2823,7 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
             while True:
                 outcome = watch.run_pass()
                 passes += 1
-                if outcome in ("exit", "retained") or (args.passes and passes >= args.passes):
+                if outcome in ("exit", "retained", "signer") or (args.passes and passes >= args.passes):
                     break
                 time.sleep(args.every)
         finally:
@@ -2798,7 +2831,7 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
                 watch._remove_trusted()
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 watch.line(f"trusted checkout removal failed: {_one_line(error)}")
-        return 0
+        return 1 if outcome == "signer" else 0
 
 
 # ---------------------------------------------------------------- announcing, once, from the record
