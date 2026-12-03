@@ -321,6 +321,217 @@ pub(super) struct VerifiedGrantBound {
     valid_until: String,
 }
 
+/// One refusal of a granted carry act: a closed code first, then what was found (C1 cut, N1).
+fn refused(code: &str, detail: impl std::fmt::Display) -> FlowError {
+    FlowError::InvalidArguments(format!("{code}: {detail}"))
+}
+
+impl VerifiedGrantBound {
+    /// Whether the grant covers this gate project.
+    pub(super) fn covers_project(&self, project: &str) -> bool {
+        self.projects == ["*"] || self.projects.iter().any(|covered| covered == project)
+    }
+
+    /// Whether the grant covers this posted ref: a full branch ref, never dev or main, matched
+    /// by one of the grant's ref patterns.
+    pub(super) fn covers_ref(&self, git_ref: &str) -> bool {
+        git_ref.strip_prefix("refs/heads/").is_some_and(|branch| {
+            !branch.is_empty()
+                && !matches!(branch, "dev" | "main")
+                && self
+                    .refs
+                    .iter()
+                    .any(|pattern| crate::covenant::glob_matches(pattern, branch))
+        })
+    }
+
+    /// Refuse `project-outside-grant` when the grant does not cover the project.
+    pub(super) fn require_project(&self, project: &str) -> FlowResult<()> {
+        if self.covers_project(project) {
+            Ok(())
+        } else {
+            Err(refused(
+                "project-outside-grant",
+                format!(
+                    "the grant covers {}, not {project}",
+                    self.projects.join(",")
+                ),
+            ))
+        }
+    }
+
+    /// Whether the grant's runner is `me` and its steward is `steward`, the steward this device
+    /// stands for on its pinned roster ([`pinned_steward`]). `carry show` and a granted claim
+    /// make this one comparison (review N-B2).
+    pub(super) fn signed_for(&self, me: &str, steward: &str) -> bool {
+        self.runner == me && self.steward == steward
+    }
+
+    /// Refuse `expired` when a claim valid until `valid_until` (unix seconds) would outlive the
+    /// grant. The claim is refused, never clamped (review N-B2).
+    pub(super) fn require_until(&self, valid_until: u64) -> FlowResult<()> {
+        let until = DateTime::parse_from_rfc3339(&self.valid_until)
+            .map_err(|_| refused("grant-unverified", "the grant's validUntil does not parse"))?;
+        if i64::try_from(valid_until).map_or(true, |claimed| claimed > until.timestamp()) {
+            return Err(refused(
+                "expired",
+                format!(
+                    "a claim valid until {} would outlive the grant, which ends at {}",
+                    DateTime::<Utc>::from_timestamp(
+                        i64::try_from(valid_until).unwrap_or(i64::MAX),
+                        0
+                    )
+                    .map_or_else(|| valid_until.to_string(), |at| at.to_rfc3339()),
+                    self.valid_until
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refuse `ref-outside-grant` when the grant does not cover the miss's posted ref.
+    pub(super) fn require_ref(&self, git_ref: &str) -> FlowResult<()> {
+        if self.covers_ref(git_ref) {
+            Ok(())
+        } else {
+            Err(refused(
+                "ref-outside-grant",
+                format!(
+                    "the miss was posted on {git_ref}; the grant covers {} and never dev or main",
+                    self.refs.join(",")
+                ),
+            ))
+        }
+    }
+}
+
+/// The bound of the grant `commitment` that `runner` may act under now, verified exactly as
+/// `epr flow carry verify-grant` verifies it. Each refusal is one line under a closed code:
+/// `runner-mismatch`, `expired`, `revoked` or `grant-unverified` (C1 cut, N1).
+pub(super) fn acting_bound(
+    root: &Path,
+    commitment: &str,
+    runner: &str,
+) -> FlowResult<VerifiedGrantBound> {
+    let _: Cid = commitment.parse().map_err(|_| {
+        FlowError::InvalidArguments(format!(
+            "--grant `{commitment}` is not a content identifier"
+        ))
+    })?;
+    let result = verify_grant(root, VerifyTarget::Commitment(commitment))?;
+    let failed = |name: &str| {
+        result
+            .checks
+            .iter()
+            .find(|check| check.check == name && !check.passed)
+    };
+    if let Some(check) = failed("clause runner is this device")
+        .filter(|check| check.basis == GrantCheckBasis::Content)
+    {
+        return Err(refused("runner-mismatch", &check.detail));
+    }
+    if let Some(check) = failed("grant has not expired") {
+        return Err(refused("expired", &check.detail));
+    }
+    if let Some(check) = failed("no revokesClause names the grant clause") {
+        return Err(refused("revoked", &check.detail));
+    }
+    if let Some(check) = result.checks.iter().find(|check| !check.passed) {
+        return Err(refused(
+            "grant-unverified",
+            format!("`{}` failed: {}", check.check, check.detail),
+        ));
+    }
+    let bound = result.verified_bound.ok_or_else(|| {
+        refused(
+            "grant-unverified",
+            "the grant has no current verified bound (it is not yet in force)",
+        )
+    })?;
+    if bound.runner != runner {
+        return Err(refused(
+            "runner-mismatch",
+            format!("the grant names runner {}, not {runner}", bound.runner),
+        ));
+    }
+    let until = DateTime::parse_from_rfc3339(&bound.valid_until)
+        .map_err(|_| refused("grant-unverified", "the grant's validUntil does not parse"))?;
+    if Utc::now() >= until {
+        return Err(refused(
+            "expired",
+            format!("the grant ended at {}", bound.valid_until),
+        ));
+    }
+    let key_file = device_key::resolve_path()
+        .map_err(|error| refused("signer", format!("this device's key: {error}")))?;
+    let (_, steward) =
+        pinned_steward(root, runner, &key_file).map_err(|why| refused("signer", why))?;
+    if !bound.signed_for(runner, &steward) {
+        return Err(refused(
+            "signer",
+            format!(
+                "the verified grant's steward {} differs from {steward}, whom this device stands for on its pinned roster",
+                bound.steward
+            ),
+        ));
+    }
+    Ok(bound)
+}
+
+/// The steward this device (`me`, keyed by `key_file`) stands for on its roster in the checkout at
+/// `root`, refused unless that roster's chain root is the root this device pinned. A granting
+/// session's own human claim is not enough: `carry show` and a granted claim both read the steward
+/// here and compare it with [`VerifiedGrantBound::signed_for`] (review N-B2).
+pub(super) fn pinned_steward(
+    root: &Path,
+    me: &str,
+    key_file: &Path,
+) -> Result<(actor::StewardLineage, String), String> {
+    let lineage = actor::steward_lineage(root, None, me, key_file)
+        .map_err(|e| format!("cannot establish this device's roster standing: {e}"))?;
+    if device_key::read_root_pin(key_file, &lineage.handle)
+        .map_err(|e| e.to_string())?
+        .as_deref()
+        != Some(&lineage.chain_root)
+    {
+        return Err("the steward's roster root is unpinned or unreadable".into());
+    }
+    let steward = format!("human:{}", lineage.handle);
+    Ok((lineage, steward))
+}
+
+/// The grant a carrier exception observation names (review N-B6): a carry-grant Commitment in
+/// this fold whose verified grantsCarry clause names this device as its runner. It may have
+/// expired or been revoked, since `carry-grant-expired@1` reports exactly that; it may not be
+/// absent, of another kind, or another device's.
+pub(super) fn require_observed_grant(root: &Path, grant: &str) -> FlowResult<()> {
+    let result = verify_grant(root, VerifyTarget::Commitment(grant))?;
+    for name in [
+        "commitment exists",
+        "commitment is carry-grant@1",
+        "clause is grantsCarry",
+        "clause runner matches commitment runner",
+        "clause runner is this device",
+    ] {
+        match result.checks.iter().find(|check| check.check == name) {
+            Some(check) if check.passed => {}
+            Some(check) => {
+                return Err(refused(
+                    "grant-unverified",
+                    format!("`{name}` failed for {grant}: {}", check.detail),
+                ))
+            }
+            None => {
+                return Err(refused(
+                    "grant-unverified",
+                    format!("`{name}` was not checked for {grant}"),
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 impl VerifiedGrantBound {
     fn current(clause: GrantClause, commitment: &Commitment, now: DateTime<Utc>) -> Option<Self> {
         // The legacy audit checks that validUntil agrees and the signed interval is bounded.
@@ -532,24 +743,84 @@ pub(crate) fn verify_grant_voiding_failure(
 }
 
 fn validate_voiding_session(root: &Path, session: &str) -> FlowResult<String> {
-    let runner = session_envelope::require_live_on_this_device(session).map_err(|reason| {
-        FlowError::InvalidArguments(format!(
-            "--void-on-failure requires --session to name a live envelope on this device: {reason}"
-        ))
-    })?;
+    session_standing(root, session).map_err(|refusal| {
+        FlowError::InvalidArguments(match refusal {
+            SessionRefusal::Envelope(reason) => format!(
+                "--void-on-failure requires --session to name a live envelope on this device: {reason}"
+            ),
+            SessionRefusal::ActorSidecarAbsent => format!(
+                "--void-on-failure requires session `{session}` to carry an actor claim; the actor sidecar is absent"
+            ),
+            SessionRefusal::NoActorClaim => format!(
+                "--void-on-failure requires session `{session}` to carry an actor claim"
+            ),
+            SessionRefusal::ClaimUnreadable(error) => format!(
+                "--void-on-failure could not read session `{session}`'s actor claim: {error}"
+            ),
+        })
+    })
+}
+
+/// Why a session cannot act for this device, by the step that refused it.
+#[derive(Debug)]
+pub(crate) enum SessionRefusal {
+    /// The envelope reader's own refusal: an invalid name, no envelope, a closed one, one bound
+    /// to another device key, or one that could not be read.
+    Envelope(String),
+    /// The checkout has no actor sidecar, so no session here carries a claim.
+    ActorSidecarAbsent,
+    /// The session's envelope is live but it registered no actor claim.
+    NoActorClaim,
+    /// The actor sidecar could not be read.
+    ClaimUnreadable(String),
+}
+
+impl SessionRefusal {
+    /// The closed `carry answerer` reason (C1 cut, N5), or `None` when the refusal is a record
+    /// this device could not read, which the answerer reports as an error rather than a reason.
+    pub(crate) fn answerer_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Envelope(reason) => {
+                if reason.starts_with("session-invalid") {
+                    Some("session-invalid")
+                } else if reason.starts_with("session-envelope-absent") {
+                    Some("envelope-absent")
+                } else if reason.starts_with("session-conflict") {
+                    Some("other-device")
+                } else if reason.contains("envelope-closed") {
+                    Some("not-live")
+                } else {
+                    None
+                }
+            }
+            Self::ActorSidecarAbsent => Some("actor-sidecar-absent"),
+            Self::NoActorClaim => Some("no-actor-claim"),
+            Self::ClaimUnreadable(_) => None,
+        }
+    }
+
+    pub(crate) fn detail(&self) -> &str {
+        match self {
+            Self::Envelope(reason) | Self::ClaimUnreadable(reason) => reason,
+            Self::ActorSidecarAbsent => "the actor sidecar is absent",
+            Self::NoActorClaim => "the session registered no actor claim",
+        }
+    }
+}
+
+/// The one rule for a session that acts on this device's behalf without being its runner: a live
+/// envelope bound to this device key, and an actor claim in this checkout. Shared by the
+/// failure-void path and `carry answerer`. Returns this device's did.
+pub(crate) fn session_standing(root: &Path, session: &str) -> Result<String, SessionRefusal> {
+    let runner =
+        session_envelope::require_live_on_this_device(session).map_err(SessionRefusal::Envelope)?;
     if !root.join(".eprfs/status/actors.jsonl").is_file() {
-        return Err(FlowError::InvalidArguments(format!(
-            "--void-on-failure requires session `{session}` to carry an actor claim; the actor sidecar is absent"
-        )));
+        return Err(SessionRefusal::ActorSidecarAbsent);
     }
     match actor::current_claim(root, session) {
         Ok(Some(_)) => Ok(runner),
-        Ok(None) => Err(FlowError::InvalidArguments(format!(
-            "--void-on-failure requires session `{session}` to carry an actor claim"
-        ))),
-        Err(error) => Err(FlowError::InvalidArguments(format!(
-            "--void-on-failure could not read session `{session}`'s actor claim: {error}"
-        ))),
+        Ok(None) => Err(SessionRefusal::NoActorClaim),
+        Err(error) => Err(SessionRefusal::ClaimUnreadable(error.to_string())),
     }
 }
 

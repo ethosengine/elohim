@@ -39,6 +39,7 @@
 pub(crate) mod admit;
 pub(crate) mod grant;
 pub(super) mod proposal;
+pub(super) mod watcher;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -56,8 +57,8 @@ use super::intend::{self, EventCommon, INTENT_TAG, LANDING_MEASURE, VIA_PREFIX};
 use super::measures::{self, MeasureRef, Registry};
 use super::misses;
 use super::note::{
-    named_identity, resolve_attribution, NoteActor, ENV_SLOT_PREFIX, MEASURE_SLOT_PREFIX,
-    REASON_SLOT_PREFIX,
+    named_identity, resolve_attribution, resolve_runner_attribution, NoteActor, ENV_SLOT_PREFIX,
+    MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX,
 };
 use super::{head_commit_provenance, repository_agent, repository_scope, FlowError, FlowResult};
 
@@ -73,6 +74,10 @@ const CARRY_TAG: &str = "dev-landing:carry";
 
 /// Slot 0 of a carry release event (the existing crossing policy's carry kind).
 const RELEASE_TAG: &str = CARRY_TAG;
+
+/// Slot 0 of a declined claim's local Commitment. It never crosses (only the claim event does), and
+/// it is not [`CARRY_TAG`], so no carrier record can name a declined claim as its carry.
+const DECLINED_TAG: &str = "dev-landing:carry-declined";
 
 /// Whether a device stands admitted on this device's roster, as the caller reads it.
 pub type Admits<'a> = dyn Fn(&str) -> bool + 'a;
@@ -100,6 +105,20 @@ pub struct CarryRequest<'a> {
     pub admits: &'a dyn Fn(&str) -> bool,
     /// Repository-local evidence that the open miss's commit reached its integration ref.
     pub landing: &'a dyn Fn(&misses::OpenMiss) -> misses::Landing,
+    /// `--grant`: the claim is this device's runner acting under a steward's carry grant.
+    pub granted: Option<Granted<'a>>,
+}
+
+/// A claim made under a carry grant (`--grant G --exec-root X`). The claim is the runner's act
+/// (ruling R4 of the C1 cut): no actor, the steward in the steward slot, `env:runner`, and the
+/// grant and execution root named on the crossing event.
+pub struct Granted<'a> {
+    /// The grant Commitment's CID.
+    pub grant: &'a str,
+    /// The execution root's commit, 40 to 64 lowercase hexadecimal characters.
+    pub exec_root: &'a str,
+    /// This device's did, the runner the grant must name.
+    pub runner: &'a str,
 }
 
 /// What this device asks to release. The commitment identifies the claim without repeating its
@@ -111,6 +130,50 @@ pub struct ReleaseRequest<'a> {
     pub me: Option<&'a str>,
     pub admits: &'a dyn Fn(&str) -> bool,
     pub landing: &'a dyn Fn(&misses::OpenMiss) -> misses::Landing,
+    /// `--grant`: the release is the runner's act under the grant the claim was made under.
+    pub grant: Option<RunnerGrant<'a>>,
+}
+
+/// A grant a runner names on an act that is not itself checked against the grant's bound: a
+/// release of a claim made under it, or a declined claim (C1 cut, N2 and N3).
+pub struct RunnerGrant<'a> {
+    /// The grant Commitment's CID.
+    pub grant: &'a str,
+    /// This device's did.
+    pub runner: &'a str,
+}
+
+/// The closed set of reasons a carrier declines a miss under a grant (ruling R3 of the C1 cut).
+pub const DECLINE_REASONS: [&str; 13] = [
+    "grant",
+    "signer",
+    "declined-by-grant",
+    "expired",
+    "unanswered",
+    "ref",
+    "key",
+    "governance",
+    "exec-root",
+    "capacity",
+    "yield",
+    "stopped",
+    "raced",
+];
+
+/// What a carrier declines: one posted miss, under one grant, for one closed reason.
+pub struct DeclineRequest<'a> {
+    pub intent: &'a str,
+    pub project: &'a str,
+    pub closure: &'a str,
+    /// The CID of the `misses` event that posted this miss.
+    pub miss: &'a str,
+    pub reason: &'a str,
+    pub grant: RunnerGrant<'a>,
+    /// The landing change, when no record in this store names it for the intent.
+    pub change: Option<&'a str>,
+    pub measures: Option<&'a Path>,
+    pub me: Option<&'a str>,
+    pub admits: &'a dyn Fn(&str) -> bool,
 }
 
 /// The machine-facing result of one carry write (`--json` consumers read this).
@@ -131,6 +194,12 @@ pub struct CarryReceipt {
     pub store: String,
     /// `false` when this device already held a live claim on the same miss: a replay.
     pub appended: bool,
+    /// The grant Commitment the claim was made under, when it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+    /// The reason of a declined claim: a refusal recorded under the grant, which never holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
 }
 
 impl CarryReceipt {
@@ -143,6 +212,9 @@ impl CarryReceipt {
             self.valid_until,
             if self.appended { "" } else { "  (replay)" }
         );
+        if let Some(reason) = &self.declined {
+            println!("        declined: {reason}");
+        }
         println!("        commitment: {}", short(&self.commitment));
         println!("        event: {}", short(&self.event));
     }
@@ -329,6 +401,17 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
     if let Some(change) = request.change {
         validate_one_line(change, "--change")?;
     }
+    // A granted claim is refused before anything is read from the store when its grant does not
+    // hold for this device and project now.
+    let bound = match &request.granted {
+        Some(granted) => {
+            validate_exec_root(granted.exec_root)?;
+            let bound = grant::acting_bound(root, granted.grant, granted.runner)?;
+            bound.require_project(request.project)?;
+            Some(bound)
+        }
+        None => None,
+    };
 
     let registry_path = request
         .measures
@@ -350,8 +433,15 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
             Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         )
     });
-    let attribution = resolve_attribution(root, named, request.actor.session.as_deref(), &author);
-    let provider = attribution.provider(&author);
+    let (attribution, provider) = match &request.granted {
+        Some(granted) => runner_attribution(root, granted.runner, &author),
+        None => {
+            let attribution =
+                resolve_attribution(root, named, request.actor.session.as_deref(), &author);
+            let provider = attribution.provider(&author);
+            (attribution, provider)
+        }
+    };
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
@@ -360,9 +450,21 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
     let now_ms = unix_ms();
     let now_s = now_ms / 1000;
 
-    require_open_miss(&records, request, &intent, &miss, now_s)?;
+    let open = require_open_miss(&records, request, &intent, &miss, now_s)?;
+    if let Some(bound) = &bound {
+        bound.require_ref(&open.git_ref)?;
+    }
+    // A request that would outlive its grant is refused `expired` before any replay can answer it
+    // (review N-B2): a claim already on the miss does not make an overlong request acceptable.
+    let valid_until = now_s.checked_add(request.valid_for_s).ok_or_else(|| {
+        FlowError::InvalidArguments("--valid-for overflows the clock".to_string())
+    })?;
+    if let Some(bound) = &bound {
+        bound.require_until(valid_until)?;
+    }
 
-    // A replay first: this device's own live claim on the same miss is the answer, unchanged.
+    // A replay first: this device's own live claim on the same miss is the answer, unchanged,
+    // but only when it was made under the same grant, runner and execution root (review N-B1).
     let live = live_carries(&records, request.admits, request.me, now_s);
     if let Some(own) = live.iter().find(|carry| {
         carry.carrier.is_none()
@@ -370,6 +472,26 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
             && carry.project == request.project
             && carry.closure == request.closure
     }) {
+        let held = granted_terms(&records, &own.event);
+        let asked = request
+            .granted
+            .as_ref()
+            .map(|granted| (granted.grant, granted.runner, granted.exec_root));
+        if held != asked {
+            return Err(FlowError::InvalidArguments(format!(
+                "grant-mismatch: this device's live claim {} on {}={} was made {}, not {}; it is not replayed",
+                own.commitment,
+                request.project,
+                request.closure,
+                describe_terms(held),
+                describe_terms(asked)
+            )));
+        }
+        // The held claim must itself end within the grant; a replay returns it with its own
+        // deadline, never extended.
+        if let Some(bound) = &bound {
+            bound.require_until(own.valid_until)?;
+        }
         return Ok(receipt_from_live(root, own, &records, false));
     }
     if let CarryDecision::AlreadyCarried {
@@ -403,9 +525,6 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
         })?,
     };
 
-    let valid_until = now_s.checked_add(request.valid_for_s).ok_or_else(|| {
-        FlowError::InvalidArguments("--valid-for overflows the clock".to_string())
-    })?;
     let commitment = Commitment {
         action: ReaVerb::Produce,
         provider: AgentRef(provider.clone()),
@@ -426,7 +545,7 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
 
     let dseq = intend::next_dseq(&records);
     let at = intend::unix_seconds_millis();
-    let env = BTreeMap::from([
+    let mut env = BTreeMap::from([
         ("at".to_string(), at.clone()),
         ("change".to_string(), change),
         ("closure".to_string(), request.closure.to_string()),
@@ -436,6 +555,13 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
         ("project".to_string(), request.project.to_string()),
         ("valid_until".to_string(), valid_until.to_string()),
     ]);
+    if let Some(granted) = &request.granted {
+        env.extend([
+            ("grant".to_string(), granted.grant.to_string()),
+            ("runner".to_string(), granted.runner.to_string()),
+            ("exec_root".to_string(), granted.exec_root.to_string()),
+        ]);
+    }
     let common = EventCommon {
         provider: &provider,
         receiver: &receiver,
@@ -460,7 +586,58 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
         dseq: Some(dseq),
         store: intend::store_name(root),
         appended: true,
+        grant: request
+            .granted
+            .as_ref()
+            .map(|granted| granted.grant.to_string()),
+        declined: None,
     })
+}
+
+/// The runner arm of attribution (ruling R4 of the C1 cut): no actor and no session, the device's
+/// steward of record in the steward slot, and a provider that is that steward (else the runner),
+/// never the commit author. Session variables and process ancestry are never consulted.
+/// The grant, runner and execution root a claim's crossing event `event` names, all three or none.
+/// A claim that names only some of them reads as named, so it never equals a request.
+fn granted_terms<'r>(
+    records: &'r [(Cid, FlowRecord)],
+    event: &str,
+) -> Option<(&'r str, &'r str, &'r str)> {
+    let event = records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Event(found) if cid.to_string() == event => Some(found),
+        _ => None,
+    })?;
+    let env = |key: &str| intend::slot(&event.classified_as, &format!("{ENV_SLOT_PREFIX}{key}="));
+    match (env("grant"), env("runner"), env("exec_root")) {
+        (None, None, None) => None,
+        (grant, runner, exec_root) => Some((
+            grant.unwrap_or("<none>"),
+            runner.unwrap_or("<none>"),
+            exec_root.unwrap_or("<none>"),
+        )),
+    }
+}
+
+fn describe_terms(terms: Option<(&str, &str, &str)>) -> String {
+    terms.map_or_else(
+        || "without a grant".to_string(),
+        |(grant, runner, exec_root)| {
+            format!("under grant {grant} by runner {runner} at exec root {exec_root}")
+        },
+    )
+}
+
+fn runner_attribution(
+    root: &Path,
+    runner: &str,
+    author: &str,
+) -> (super::note::Attribution, String) {
+    let attribution = resolve_runner_attribution(root, runner, author);
+    let provider = attribution
+        .steward
+        .clone()
+        .unwrap_or_else(|| runner.to_string());
+    (attribution, provider)
 }
 
 fn append_carry_records(
@@ -479,6 +656,231 @@ fn append_carry_records(
     Ok(())
 }
 
+/// Append a declined claim: the carrier's refusal of one miss under one grant, recorded in the
+/// claim's own shape so every device folds it (C1 cut, N2; ruling R3).
+///
+/// The claim's `valid_until` is its own time, so a reader that does not know `env:declined`
+/// sees a claim that lapsed as it was written, and this reader never counts it as live or, by
+/// ruling R1, as a carry. A live claim this device holds on the same miss is released in the same
+/// batch. Grant checks are not applied, since a decline records a refusal; the grant must only
+/// parse. A second decline of the same miss event under the same grant appends nothing and
+/// returns the first, with `appended: false`.
+///
+/// The native Commitment beside it is `Revoked` and is tagged `dev-landing:carry-declined`, so it
+/// is never read as a carry claim a carrier record could name.
+///
+/// # Errors
+///
+/// [`FlowError::InvalidArguments`] for a malformed request, a reason outside
+/// [`DECLINE_REASONS`], or a miss event that does not post this miss on this intent; store and
+/// registry errors as `epr flow intend` reports them.
+pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<CarryReceipt> {
+    intend::served_store_guard(root)?;
+    let intent = parse_cid(request.intent, "--carry")?;
+    let miss = parse_cid(request.miss, "--miss")?;
+    validate_project(request.project)?;
+    validate_closure(request.closure)?;
+    parse_cid(request.grant.grant, "--grant")?;
+    if !DECLINE_REASONS.contains(&request.reason) {
+        return Err(FlowError::InvalidArguments(format!(
+            "--declined needs one of {}, got `{}`",
+            DECLINE_REASONS.join(" "),
+            request.reason
+        )));
+    }
+    if let Some(change) = request.change {
+        validate_one_line(change, "--change")?;
+    }
+    let registry_path = request
+        .measures
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| measures::default_measures(root));
+    let measure = MeasureRef::parse(LANDING_MEASURE, &registry_path)?;
+    let registry = Registry::open(&registry_path)?;
+    if !registry.declares(&measure) {
+        return Err(FlowError::InvalidArguments(format!(
+            "unknown measure `{LANDING_MEASURE}` — declare it in {} before writing a carry",
+            registry_path.display()
+        )));
+    }
+    let unit_slot = registry.declared_unit(&measure);
+    let (author, occurred_at) = head_commit_provenance(root).unwrap_or_else(|| {
+        (
+            repository_agent(root).map_or_else(|_| "unknown".to_string(), |agent| agent.0),
+            Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        )
+    });
+    let (attribution, provider) = runner_attribution(root, request.grant.runner, &author);
+    let receiver = repository_agent(root)?;
+    let scope = repository_scope(root)?;
+
+    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
+    if let Some(first) = records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Event(event) => claim_from_event(*cid, event, request.admits, request.me)
+            .filter(|claim| {
+                claim.carrier.is_none()
+                    && claim.declined.is_some()
+                    && claim.miss == request.miss
+                    && claim.grant.as_deref() == Some(request.grant.grant)
+            })
+            .map(|claim| (claim, event)),
+        _ => None,
+    }) {
+        let (claim, event) = first;
+        let env =
+            |key: &str| intend::slot(&event.classified_as, &format!("{ENV_SLOT_PREFIX}{key}="));
+        return Ok(CarryReceipt {
+            intent: claim.intent.to_string(),
+            project: claim.project,
+            closure: claim.closure,
+            miss: claim.miss,
+            commitment: claim.commitment.to_string(),
+            event: claim.event.to_string(),
+            valid_until: claim.valid_until,
+            at: env("at").map(str::to_string),
+            dseq: claim.dseq,
+            store: intend::store_name(root),
+            appended: false,
+            grant: claim.grant,
+            declined: claim.declined,
+        });
+    }
+    let posting = records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Event(event) if *cid == miss => Some(event),
+        _ => None,
+    });
+    let posts_miss = posting.is_some_and(|event| {
+        event.resource == intent
+            && event.classified_as.first().map(String::as_str) == Some("dev-landing:misses")
+            && intend::slot(&event.classified_as, &format!("{ENV_SLOT_PREFIX}miss="))
+                .and_then(|raw| intend::posted_closures(raw).ok())
+                .is_some_and(|posted| {
+                    posted.get(request.project).map(String::as_str) == Some(request.closure)
+                })
+    });
+    if !posts_miss {
+        return Err(FlowError::InvalidArguments(format!(
+            "event {miss} in this device's fold does not post the miss {}={} on intent {intent}",
+            request.project, request.closure
+        )));
+    }
+    let change = match request.change {
+        Some(change) => change.to_string(),
+        None => intent_change(&records, &intent).ok_or_else(|| {
+            FlowError::InvalidArguments(format!(
+                "no record in this store names the change of intent {intent}; pass --change"
+            ))
+        })?,
+    };
+
+    let now_s = unix_ms() / 1000;
+    let common = EventCommon {
+        provider: &provider,
+        receiver: &receiver,
+        scope: &scope,
+        occurred_at: &occurred_at,
+        unit_slot: unit_slot.as_deref(),
+        attribution: &attribution,
+    };
+    let mut dseq = intend::next_dseq(&records);
+    let at = intend::unix_seconds_millis();
+    let mut batch = Vec::with_capacity(3);
+    // This device's live claim on the miss ends in the same batch, before the decline. Only a claim
+    // made under this same grant: a decline under another grant, or of a claim made without one,
+    // does not release it and is refused (review N-B4).
+    if let Some(held) = live_carries(&records, request.admits, request.me, now_s)
+        .iter()
+        .find(|carry| {
+            carry.carrier.is_none()
+                && carry.intent == intent.to_string()
+                && carry.project == request.project
+                && carry.closure == request.closure
+        })
+    {
+        let held_grant = granted_terms(&records, &held.event).map(|(grant, _, _)| grant);
+        if held_grant != Some(request.grant.grant) {
+            return Err(FlowError::InvalidArguments(format!(
+                "grant-mismatch: this device's live claim {} on this miss was made {}; a decline under grant {} does not release it",
+                held.commitment,
+                held_grant.map_or_else(|| "without a grant".to_string(), |grant| format!("under grant {grant}")),
+                request.grant.grant
+            )));
+        }
+        batch.push(release_record(
+            &records,
+            held,
+            intent,
+            dseq,
+            &at,
+            Some(&request.grant),
+            &common,
+        ));
+        dseq += 1;
+    }
+    let mut slots = vec![
+        DECLINED_TAG.to_string(),
+        change.clone(),
+        format!("project:{}", request.project),
+        format!("closure:{}={}", request.project, request.closure),
+        format!("miss:{miss}"),
+        format!("grant:{}", request.grant.grant),
+        format!("declined:{}", request.reason),
+    ];
+    attribution.append_slots(&mut slots);
+    let commitment = FlowRecord::Commitment(Commitment {
+        action: ReaVerb::Produce,
+        provider: AgentRef(provider.clone()),
+        receiver: receiver.clone(),
+        resource_spec: ResourceSpec {
+            quantity: None,
+            classified_as: slots,
+        },
+        in_scope_of: scope,
+        valid_from: Some(rfc3339(now_s)),
+        valid_until: Some(rfc3339(now_s)),
+        state: CommitmentState::Revoked,
+        satisfies: vec![intent],
+        bound: None,
+    });
+    let commitment_cid = commitment.cid()?;
+    let env = BTreeMap::from([
+        ("at".to_string(), at.clone()),
+        ("change".to_string(), change),
+        ("closure".to_string(), request.closure.to_string()),
+        ("commitment".to_string(), commitment_cid.to_string()),
+        ("declined".to_string(), request.reason.to_string()),
+        ("dseq".to_string(), dseq.to_string()),
+        ("grant".to_string(), request.grant.grant.to_string()),
+        ("miss".to_string(), miss.to_string()),
+        ("project".to_string(), request.project.to_string()),
+        ("runner".to_string(), request.grant.runner.to_string()),
+        ("valid_until".to_string(), now_s.to_string()),
+    ]);
+    let event = intend::event_record(CARRY_KIND, ReaVerb::Cite, intent, vec![], env, &common);
+    let event_cid = event.cid()?;
+    if !records.iter().any(|(cid, _)| *cid == commitment_cid) {
+        batch.push(commitment);
+    }
+    batch.push(event);
+    store.append_batch(batch)?;
+    Ok(CarryReceipt {
+        intent: intent.to_string(),
+        project: request.project.to_string(),
+        closure: request.closure.to_string(),
+        miss: miss.to_string(),
+        commitment: commitment_cid.to_string(),
+        event: event_cid.to_string(),
+        valid_until: now_s,
+        at: Some(at),
+        dseq: Some(dseq),
+        store: intend::store_name(root),
+        appended: true,
+        grant: Some(request.grant.grant.to_string()),
+        declined: Some(request.reason.to_string()),
+    })
+}
+
 /// Append this device's early release of one live carry. A release is an event on the intent atom
 /// and names the commitment it ends; no mutable commitment state is introduced.
 ///
@@ -490,6 +892,9 @@ fn append_carry_records(
 pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<ReleaseReceipt> {
     intend::served_store_guard(root)?;
     let commitment = parse_cid(request.commitment, "--release-carry")?;
+    if let Some(granted) = &request.grant {
+        parse_cid(granted.grant, "--grant")?;
+    }
     let registry_path = request
         .measures
         .map(Path::to_path_buf)
@@ -510,8 +915,15 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
             Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         )
     });
-    let attribution = resolve_attribution(root, named, request.actor.session.as_deref(), &author);
-    let provider = attribution.provider(&author);
+    let (attribution, provider) = match &request.grant {
+        Some(granted) => runner_attribution(root, granted.runner, &author),
+        None => {
+            let attribution =
+                resolve_attribution(root, named, request.actor.session.as_deref(), &author);
+            let provider = attribution.provider(&author);
+            (attribution, provider)
+        }
+    };
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
@@ -544,6 +956,23 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
             "carry commitment {commitment} is already released, settled, or lapsed"
         )));
     };
+    // A granted claim is released only with its own grant, and an ungranted one only without
+    // a grant (review N-B4).
+    let claimed = claims
+        .iter()
+        .find(|candidate| candidate.event.to_string() == claim.event)
+        .and_then(|candidate| candidate.grant.as_deref());
+    let named = request.grant.as_ref().map(|granted| granted.grant);
+    if claimed != named {
+        return Err(FlowError::InvalidArguments(format!(
+            "grant-mismatch: carry commitment {commitment} was claimed under {}, not {}",
+            claimed.map_or_else(|| "no grant".to_string(), |grant| format!("grant {grant}")),
+            named.map_or_else(
+                || "without a grant".to_string(),
+                |grant| format!("grant {grant}")
+            )
+        )));
+    }
     // The local landing probe is part of the same liveness reading as a carry decision. Calling it
     // here makes a release refuse if the miss settled between the live fold above and this append.
     if let CarryDecision::Settled { reason, .. } = decide(
@@ -567,18 +996,8 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
     let intent: Cid = claim.intent.parse().map_err(|_| {
         FlowError::InvalidArguments("the carry's intent is not a content identifier".into())
     })?;
-    let change = intent_change(&records, &intent).unwrap_or_default();
     let dseq = intend::next_dseq(&records);
     let at = intend::unix_seconds_millis();
-    let env = BTreeMap::from([
-        ("at".to_string(), at.clone()),
-        ("change".to_string(), change),
-        ("closure".to_string(), claim.closure.clone()),
-        ("commitment".to_string(), commitment.to_string()),
-        ("dseq".to_string(), dseq.to_string()),
-        ("project".to_string(), claim.project.clone()),
-        ("release".to_string(), "1".to_string()),
-    ]);
     let common = EventCommon {
         provider: &provider,
         receiver: &receiver,
@@ -587,7 +1006,15 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
         unit_slot: unit_slot.as_deref(),
         attribution: &attribution,
     };
-    let event = intend::event_record(RELEASE_KIND, ReaVerb::Cite, intent, vec![], env, &common);
+    let event = release_record(
+        &records,
+        claim,
+        intent,
+        dseq,
+        &at,
+        request.grant.as_ref(),
+        &common,
+    );
     let event_cid = event.cid()?;
     store.append(event)?;
     Ok(ReleaseReceipt {
@@ -598,6 +1025,35 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
         dseq: Some(dseq),
         store: intend::store_name(root),
     })
+}
+
+/// The crossing release of this device's live claim `claim`, numbered `dseq`.
+fn release_record(
+    records: &[(Cid, FlowRecord)],
+    claim: &LiveCarry,
+    intent: Cid,
+    dseq: u64,
+    at: &str,
+    grant: Option<&RunnerGrant<'_>>,
+    common: &EventCommon<'_>,
+) -> FlowRecord {
+    let change = intent_change(records, &intent).unwrap_or_default();
+    let mut env = BTreeMap::from([
+        ("at".to_string(), at.to_string()),
+        ("change".to_string(), change),
+        ("closure".to_string(), claim.closure.clone()),
+        ("commitment".to_string(), claim.commitment.clone()),
+        ("dseq".to_string(), dseq.to_string()),
+        ("project".to_string(), claim.project.clone()),
+        ("release".to_string(), "1".to_string()),
+    ]);
+    if let Some(granted) = grant {
+        env.extend([
+            ("grant".to_string(), granted.grant.to_string()),
+            ("runner".to_string(), granted.runner.to_string()),
+        ]);
+    }
+    intend::event_record(RELEASE_KIND, ReaVerb::Cite, intent, vec![], env, common)
 }
 
 /// The records of the flow store at `root`, or none when it has no store yet.
@@ -641,7 +1097,10 @@ pub fn live_carries(
         let FlowRecord::Event(event) = record else {
             continue;
         };
-        let Some(claim) = claim_from_event(*cid, event, admits, me) else {
+        // A declined claim records a refusal; it never holds a miss, whatever the clocks say.
+        let Some(claim) =
+            claim_from_event(*cid, event, admits, me).filter(|claim| claim.declined.is_none())
+        else {
             continue;
         };
         chains
@@ -847,7 +1306,7 @@ fn require_open_miss(
     intent: &Cid,
     miss: &Cid,
     now_s: u64,
-) -> FlowResult<()> {
+) -> FlowResult<misses::OpenMiss> {
     let intent_text = intent.to_string();
     let Some(found) = matching_open_miss(
         records,
@@ -868,14 +1327,19 @@ fn require_open_miss(
             request.project, request.closure, found.event
         )));
     }
-    let (_, mut settled) = misses::offerable_misses(vec![found], request.landing, now_s);
+    let (mut open, mut settled) = misses::offerable_misses(vec![found], request.landing, now_s);
     if let Some(settled) = settled.pop() {
         return Err(FlowError::InvalidArguments(settled_reason(
             &settled.miss,
             settled.by,
         )));
     }
-    Ok(())
+    open.pop().ok_or_else(|| {
+        FlowError::InvalidArguments(format!(
+            "no open miss {}={} on intent {intent} in this device's fold",
+            request.project, request.closure
+        ))
+    })
 }
 
 fn matching_open_miss(
@@ -937,6 +1401,10 @@ struct Claim {
     valid_until: u64,
     at_ms: Option<u64>,
     dseq: Option<u64>,
+    /// `env:grant`: the grant Commitment a granted claim was made under.
+    grant: Option<String>,
+    /// `env:declined`: the reason of a declined claim, which records a refusal and never holds.
+    declined: Option<String>,
 }
 
 struct Release {
@@ -979,12 +1447,18 @@ fn claim_from_event(
         valid_until: env("valid_until")?.parse().ok()?,
         at_ms: env("at").and_then(intend::unix_slot_ms),
         dseq: env("dseq").and_then(|raw| raw.parse().ok()),
+        grant: env("grant").map(str::to_string),
+        declined: env("declined").map(str::to_string),
     })
 }
 
 /// Whether `carrier` (`None`: this device) ever claimed a carry, live or lapsed, of `project` at
 /// `closure` whose miss event names `commit`. Read by `admit-verdict` so that a verdict whose own
 /// recorder omits its grant is still judged as a carried one.
+///
+/// A declined claim is no carry (ruling R1 of the C1 cut): a device that declined a miss and later
+/// ran the same gate for itself recorded an ordinary verdict. A stopped run keeps its original,
+/// undeclined claim, so it still reads as carried.
 pub(crate) fn carried_by(
     records: &[(Cid, FlowRecord)],
     admits: &dyn Fn(&str) -> bool,
@@ -997,7 +1471,8 @@ pub(crate) fn carried_by(
     records.iter().any(|(cid, record)| match record {
         FlowRecord::Event(event) => {
             claim_from_event(*cid, event, admits, me).is_some_and(|claim| {
-                claim.carrier.as_deref() == carrier
+                claim.declined.is_none()
+                    && claim.carrier.as_deref() == carrier
                     && claim.project == project
                     && claim.closure == closure
                     && miss_event_commit(records, &claim.miss) == Some(commit)
@@ -1005,6 +1480,54 @@ pub(crate) fn carried_by(
         }
         _ => false,
     })
+}
+
+/// One of this device's declined claims on a posted miss (C1 cut, N4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decline {
+    /// The grant Commitment the miss was declined under.
+    pub grant: String,
+    /// The reason, one of [`DECLINE_REASONS`].
+    pub reason: String,
+    /// When it was declined: the claim's own `valid_until`, unix seconds on this clock.
+    pub at: u64,
+}
+
+/// This device's own declined claims on the miss that event `miss` posted for `project` at
+/// `closure`, in the order they were written. A sibling's declines are its own business and are
+/// not listed.
+#[must_use]
+pub fn own_declines(
+    records: &[(Cid, FlowRecord)],
+    miss: &str,
+    project: &str,
+    closure: &str,
+) -> Vec<Decline> {
+    let mut declines: Vec<(Option<u64>, Decline)> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Event(event) => claim_from_event(*cid, event, &|_| false, None),
+            _ => None,
+        })
+        .filter(|claim| {
+            claim.carrier.is_none()
+                && claim.miss == miss
+                && claim.project == project
+                && claim.closure == closure
+        })
+        .filter_map(|claim| {
+            Some((
+                claim.dseq,
+                Decline {
+                    grant: claim.grant?,
+                    reason: claim.declined?,
+                    at: claim.valid_until,
+                },
+            ))
+        })
+        .collect();
+    declines.sort_by_key(|(dseq, decline)| (*dseq, decline.at));
+    declines.into_iter().map(|(_, decline)| decline).collect()
 }
 
 /// The one commit named by the miss event `miss`, or `None` when the event is absent or its commit
@@ -1183,6 +1706,8 @@ fn receipt_from_live(
         dseq: env("dseq").and_then(|raw| raw.parse().ok()),
         store: intend::store_name(root),
         appended,
+        grant: env("grant").map(str::to_string),
+        declined: env("declined").map(str::to_string),
     }
 }
 
@@ -1212,6 +1737,17 @@ fn validate_closure(raw: &str) -> FlowResult<()> {
     } else {
         Err(FlowError::InvalidArguments(format!(
             "--closure needs a lowercase hexadecimal closure key, got `{raw}`"
+        )))
+    }
+}
+
+/// An execution root names one commit: 40 (SHA-1) to 64 (SHA-256) lowercase hex characters.
+fn validate_exec_root(raw: &str) -> FlowResult<()> {
+    if (40..=64).contains(&raw.len()) && intend::is_hex(raw) {
+        Ok(())
+    } else {
+        Err(FlowError::InvalidArguments(format!(
+            "--exec-root needs a commit of 40 to 64 lowercase hexadecimal characters, got `{raw}`"
         )))
     }
 }

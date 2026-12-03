@@ -2460,6 +2460,109 @@ fn a_stopped_record_that_read_the_clean_runs_attestation_does_not_steal_its_verd
 
 /// This device holds the signed grant locally. The sibling's posting appears with the via
 /// stamped by the receiver, as the normal peer-intents reader presents it to an answering agent.
+/// Every refusal names one code from a closed set (C1 cut, N7); a proposal names none. The full
+/// map of reason to code is held in the inspection test below; this one holds the codes a device
+/// with no sibling reaches.
+#[test]
+fn carry_show_reason_codes_are_a_closed_set() {
+    const CODES: [&str; 7] = [
+        "grant",
+        "signer",
+        "declined-by-grant",
+        "settled",
+        "stale",
+        "already-carried",
+        "unreadable",
+    ];
+    const CLOSURE: &str = "abc123";
+    let f = Local::new();
+    let (clause, grant) = f.grant_with_clause(Utc::now() + TimeDelta::hours(1));
+    let root = f.root().to_str().unwrap().to_string();
+    let mut row = miss(MISS_REF);
+    for slot in &mut row.classified_as {
+        if slot.starts_with("env:miss=") {
+            *slot = format!("env:miss={PROJECT}={CLOSURE}");
+        }
+    }
+    row.classified_as
+        .push(format!("env:wait_until={}", Utc::now().timestamp() + 3600));
+    let id = append_one(f.root(), row).to_string();
+    let show = |grant_id: &str| {
+        let out = f
+            .command(&[
+                "flow",
+                "carry",
+                "show",
+                "--miss",
+                &id,
+                "--project",
+                PROJECT,
+                "--closure",
+                CLOSURE,
+                "--commit",
+                COMMIT,
+                "--grant",
+                grant_id,
+                "--root",
+                &root,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "a decided refusal: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let code = view["reasonCode"].as_str().unwrap().to_string();
+        assert!(CODES.contains(&code.as_str()), "{view:#}");
+        assert!(view["reason"].is_string(), "{view:#}");
+        format!("{code}: {}", view["reason"].as_str().unwrap())
+    };
+    assert!(
+        show(&grant).starts_with("unreadable: "),
+        "no served flow store yet"
+    );
+    witness(
+        f.root(),
+        MATTHEW,
+        "agent:orchestrator@claude-opus-5-5",
+        "s1",
+        "operator of this stewarded device; present in this session",
+        false,
+        &DeviceKey::load(&f.key_file).unwrap(),
+    )
+    .unwrap();
+    let own_id = f.command(&["peer", "id"]).output().unwrap();
+    assert!(own_id.status.success());
+    device_endpoint(
+        f.root(),
+        None,
+        String::from_utf8_lossy(&own_id.stdout).trim(),
+        &DeviceKey::load(&f.key_file).unwrap(),
+    )
+    .unwrap();
+    f.ok(&["actor", "current", "--device", "--root", &root, "--json"]);
+    let table = eprfs_peer::HeadTable {
+        store: Some(eprfs_peer::StorePlace {
+            root: f.root().canonicalize().unwrap(),
+            log: f.root().join(".eprfs/status/flows.jsonl"),
+        }),
+        ..eprfs_peer::HeadTable::default()
+    };
+    table.save(&f.tools.path().join("config/epr/peer")).unwrap();
+    let not_a_grant = show(&clause);
+    assert!(not_a_grant.starts_with("grant: "), "{not_a_grant}");
+    let local = show(&grant);
+    assert!(
+        local.starts_with("signer: ") && local.contains("did not cross"),
+        "{local}"
+    );
+}
+
 #[test]
 fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposals() {
     const CLOSURE: &str = "abc123";
@@ -2571,10 +2674,12 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
     let deadline = Utc::now().timestamp() + 3600;
     let did = sibling.did();
     let id = post(MISS_REF, Some(&did), deadline, None);
-    assert!(show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1)["reason"]
+    let unserved = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1);
+    assert!(unserved["reason"]
         .as_str()
         .unwrap()
         .contains("no recorded served flow store"));
+    assert_eq!(unserved["reasonCode"], "unreadable");
     let table = eprfs_peer::HeadTable {
         store: Some(eprfs_peer::StorePlace {
             root: f.root().canonicalize().unwrap(),
@@ -2616,6 +2721,7 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
     }
     let view = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 0);
     assert_eq!(view["status"], "proposed");
+    assert_eq!(view["reasonCode"], Value::Null);
     assert_eq!(view["proposal"]["event"], id);
     assert_eq!(view["proposal"]["project"], PROJECT);
     assert_eq!(view["proposal"]["announcer"], did);
@@ -2628,21 +2734,30 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
     assert_eq!(view["refReachability"], "unchecked-before-fetch");
     assert!(!lock.exists());
 
-    for (project, closure, commit, grant_id, reason) in [
+    for (project, closure, commit, grant_id, reason, code) in [
         (
             "other",
             "def456",
             COMMIT,
             grant.as_str(),
             "does not cover this project",
+            "declined-by-grant",
         ),
-        (PROJECT, "def456", COMMIT, &grant, "no open folded miss"),
+        (
+            PROJECT,
+            "def456",
+            COMMIT,
+            &grant,
+            "no open folded miss",
+            "settled",
+        ),
         (
             PROJECT,
             CLOSURE,
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             &grant,
             "no open folded miss",
+            "settled",
         ),
         (
             PROJECT,
@@ -2650,6 +2765,7 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
             COMMIT,
             clause.as_str(),
             "no current verified bound",
+            "grant",
         ),
     ] {
         let refusal = show(&id, project, closure, commit, grant_id, 1);
@@ -2657,6 +2773,7 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
             refusal["reason"].as_str().unwrap().contains(reason),
             "{refusal}"
         );
+        assert_eq!(refusal["reasonCode"], code, "{refusal}");
     }
     // The same lander can repost a project/closure on its original intent, with a new ref,
     // commit and deadline. The display coalesces that row. The exact inspector never mixes it.
@@ -2678,26 +2795,36 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
     let current = append_one(f.root(), repost).to_string();
     let stale = show(&id, PROJECT, CLOSURE, COMMIT, &grant, 1);
     assert!(stale["reason"].as_str().unwrap().contains(&current));
+    assert_eq!(stale["reasonCode"], "stale");
     let latest = show(&current, PROJECT, CLOSURE, new_commit, &grant, 0);
     assert_eq!(latest["proposal"]["event"], current);
     assert_eq!(latest["proposal"]["gitRef"], "refs/heads/self/repost");
     assert_eq!(latest["proposal"]["waitUntil"], deadline + 1);
 
-    for (branch, signer, wait, extra, reason) in [
+    for (branch, signer, wait, extra, reason, code) in [
         (
             "refs/heads/main",
             Some(did.as_str()),
             deadline,
             None,
             "outside the verified grant",
+            "declined-by-grant",
         ),
-        ("refs/heads/self/past", Some(&did), 1, None, "has passed"),
+        (
+            "refs/heads/self/past",
+            Some(&did),
+            1,
+            None,
+            "has passed",
+            "settled",
+        ),
         (
             "refs/heads/self/ambiguous",
             Some(&did),
             deadline,
             Some("env:ref=refs/heads/self/splice"),
             "ambiguous",
+            "unreadable",
         ),
         (
             "refs/heads/self/local",
@@ -2705,13 +2832,16 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
             deadline,
             None,
             "did not cross",
+            "signer",
         ),
         (
             "refs/heads/self/stranger",
             Some("did:key:unknown"),
             deadline,
             None,
-            "no open folded miss",
+            // A posting the fold holds but did not admit stops the pass (review N-B8).
+            "did not cross",
+            "signer",
         ),
     ] {
         let id = post(branch, signer, wait, extra);
@@ -2720,7 +2850,23 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
             refusal["reason"].as_str().unwrap().contains(reason),
             "{refusal}"
         );
+        assert_eq!(refusal["reasonCode"], code, "{refusal}");
     }
+    // A miss a carry already holds is skipped, never declined.
+    let held = post("refs/heads/self/held", Some(&did), deadline, None);
+    let held_cid: Cid = held.parse().unwrap();
+    let mut claim = carry_claim(held_cid, &did);
+    for slot in &mut claim.classified_as {
+        if slot.starts_with("env:closure=") {
+            *slot = format!("env:closure={CLOSURE}");
+        } else if slot.starts_with("env:valid_until=") {
+            *slot = format!("env:valid_until={deadline}");
+        }
+    }
+    claim.resource = atom_cid(&"intent refs/heads/self/held".to_string()).unwrap();
+    append_one(f.root(), claim);
+    let carried = show(&held, PROJECT, CLOSURE, COMMIT, &grant, 1);
+    assert_eq!(carried["reasonCode"], "already-carried", "{carried}");
     let id = post("refs/heads/self/before-verdict", Some(&did), deadline, None);
     let mut done = verdict(None, None, None);
     let closure = done

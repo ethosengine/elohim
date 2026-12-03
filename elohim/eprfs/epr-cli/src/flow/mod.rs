@@ -695,9 +695,19 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     if args.first().map(String::as_str) == Some("record") {
         return run_carry_record(&args[1..]);
     }
+    match args.first().map(String::as_str) {
+        Some("answerer") => return carry::watcher::run_answerer(&args[1..]),
+        Some("observe") => return carry::watcher::run_observe(&args[1..]),
+        Some("watch") => return carry::watcher::run_watch(&args[1..]),
+        _ => {}
+    }
     if args.first().map(String::as_str) != Some("verify-grant") {
         return Err(FlowError::InvalidArguments(format!(
-            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}", carry::proposal::USAGE
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}\n       {}\n       {}\n       {}",
+            carry::proposal::USAGE,
+            carry::watcher::ANSWERER_USAGE,
+            carry::watcher::OBSERVE_USAGE,
+            carry::watcher::WATCH_USAGE
         )));
     }
     let (opts, rest) = parse_global(&args[1..])?;
@@ -1015,9 +1025,8 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
             | "--misses" | "--ref" | "--miss" | "--p90" | "--wait-until" | "--land" | "--tip"
             | "--commit" | "--landed-as" | "--regated-s" | "--withdraw" | "--why" | "--dismiss"
             | "--capsule" | "--measures" | "--as" | "--carry" | "--release-carry" | "--project"
-            | "--valid-for" | "--carry-decision" | "--role" | "--freshness-s" | "--max-wait-s" => {
-                i += 2
-            }
+            | "--valid-for" | "--carry-decision" | "--role" | "--freshness-s" | "--max-wait-s"
+            | "--grant" | "--exec-root" | "--declined" => i += 2,
             other => {
                 return Err(FlowError::InvalidArguments(format!(
                     "unknown intend argument `{other}`{}",
@@ -1060,7 +1069,10 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
                             "--role",
                             "--freshness-s",
                             "--wait-until",
-                            "--max-wait-s"
+                            "--max-wait-s",
+                            "--grant",
+                            "--exec-root",
+                            "--declined"
                         ]
                     )
                 )))
@@ -1279,11 +1291,20 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
                 "--session",
                 "--measures",
                 "--as",
+                "--grant",
+                "--exec-root",
+                "--declined",
             ],
         ),
         "--release-carry" => (
             "release-carry",
-            &["--release-carry", "--session", "--measures", "--as"],
+            &[
+                "--release-carry",
+                "--session",
+                "--measures",
+                "--as",
+                "--grant",
+            ],
         ),
         _ => (
             "carry-decision",
@@ -1326,13 +1347,29 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
     #[cfg(not(feature = "peer"))]
     let admits: Box<carry::Admits<'_>> = Box::new(|_: &str| false);
     let landing = misses::landing_probe(root);
+    // A granted act is the runner's (ruling R4 of the C1 cut): no session, no named actor, and no
+    // session variable or process ancestry is read.
+    let grant = take_opt(rest, "--grant")?;
+    if grant.is_some() && rest.iter().any(|arg| arg == "--session" || arg == "--as") {
+        return Err(FlowError::InvalidArguments(
+            "--session and --as are refused beside --grant: a granted carry is the runner's act"
+                .to_string(),
+        ));
+    }
+    let runner = match &grant {
+        Some(_) => Some(carry::grant::current_device().map_err(FlowError::InvalidArguments)?),
+        None => None,
+    };
+    let actor = if grant.is_some() {
+        note::NoteActor::default()
+    } else {
+        note::NoteActor {
+            as_ref: take_opt(rest, "--as")?,
+            session: resolve_session(take_opt(rest, "--session")?),
+        }
+    };
 
     if mode_name == "release-carry" {
-        let session = resolve_session(take_opt(rest, "--session")?);
-        let actor = note::NoteActor {
-            as_ref: take_opt(rest, "--as")?,
-            session,
-        };
         let measures = take_opt(rest, "--measures")?.map(PathBuf::from);
         let commitment = need(take_opt(rest, "--release-carry")?, "--release-carry")?;
         let receipt = carry::write_release(
@@ -1344,6 +1381,10 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
                 me,
                 admits: admits.as_ref(),
                 landing: &landing,
+                grant: grant
+                    .as_deref()
+                    .zip(runner.as_deref())
+                    .map(|(grant, runner)| carry::RunnerGrant { grant, runner }),
             },
         )?;
         if opts.json {
@@ -1358,18 +1399,71 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
     let closure = need(take_opt(rest, "--closure")?, "--closure")?;
 
     if mode_name == "carry" {
-        let session = resolve_session(take_opt(rest, "--session")?);
-        let actor = note::NoteActor {
-            as_ref: take_opt(rest, "--as")?,
-            session,
-        };
         let measures = take_opt(rest, "--measures")?.map(PathBuf::from);
         let intent = need(take_opt(rest, "--carry")?, "--carry")?;
         let miss = need(take_opt(rest, "--miss")?, "--miss")?;
         let change = take_opt(rest, "--change")?;
+        let exec_root = take_opt(rest, "--exec-root")?;
+        if let Some(reason) = take_opt(rest, "--declined")? {
+            // A declined claim records a refusal: it holds nothing, so it has no bound and names
+            // no execution root, and it is always the runner's act under a grant.
+            let (Some(grant), Some(runner)) = (grant.as_deref(), runner.as_deref()) else {
+                return Err(FlowError::InvalidArguments(
+                    "--declined needs --grant <commitment-cid>: a decline is recorded under a grant"
+                        .to_string(),
+                ));
+            };
+            if rest
+                .iter()
+                .any(|arg| arg == "--valid-for" || arg == "--exec-root")
+            {
+                return Err(FlowError::InvalidArguments(
+                    "--declined takes no --valid-for or --exec-root: a decline holds nothing"
+                        .to_string(),
+                ));
+            }
+            let receipt = carry::write_decline(
+                &opts.root,
+                &carry::DeclineRequest {
+                    intent: &intent,
+                    project: &project,
+                    closure: &closure,
+                    miss: &miss,
+                    reason: &reason,
+                    grant: carry::RunnerGrant { grant, runner },
+                    change: change.as_deref(),
+                    measures: measures.as_deref(),
+                    me,
+                    admits: admits.as_ref(),
+                },
+            )?;
+            if opts.json {
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+            } else {
+                receipt.render();
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let valid_for_s = parse_u64("--valid-for")?.ok_or_else(|| {
             FlowError::InvalidArguments("intend needs --valid-for <seconds>".to_string())
         })?;
+        let granted = match (grant.as_deref(), runner.as_deref(), exec_root.as_deref()) {
+            (Some(grant), Some(runner), Some(exec_root)) => Some(carry::Granted {
+                grant,
+                exec_root,
+                runner,
+            }),
+            (Some(_), _, None) => return Err(FlowError::InvalidArguments(
+                "a granted carry needs --exec-root <commit>: the claim names its execution root"
+                    .to_string(),
+            )),
+            (None, _, Some(_)) => {
+                return Err(FlowError::InvalidArguments(
+                    "--exec-root applies only beside --grant".to_string(),
+                ))
+            }
+            _ => None,
+        };
         // A write lands in the store this device's peer serves, or is refused there.
         let receipt = carry::write_carry(
             &opts.root,
@@ -1386,6 +1480,7 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
                 me,
                 admits: admits.as_ref(),
                 landing: &landing,
+                granted,
             },
         )?;
         if opts.json {
@@ -2855,7 +2950,13 @@ fn usage() -> String {
      | ledger <path|cid> [--json] [--root DIR] \
      (the FORWARD read — claims, fulfilments and notes oldest first, rendered as markdown a \
      status section is pasted from rather than retyped)\n  \
-     | carry show --miss <folded-event-cid> --project P --closure K --commit C --grant <commitment-cid> [--json] [--root DIR] (inspect one pre-claim proposal on the carrying device)\n  \
+     | carry show --miss <folded-event-cid> --project P --closure K --commit C --grant <commitment-cid> [--json] [--root DIR] (inspect one pre-claim proposal on the carrying device; a refusal names its reasonCode)\n  \
+     | carry answerer --session S [--json] [--root DIR] (whether that session may answer a carry \
+     proposal on this device: exit 0 eligible, 1 not, with one closed reason)\n  \
+     | carry observe --measure carry-unanswered@1|carry-grant-expired@1 --grant G --subject S \
+     [--json] [--root DIR] (one runner-attributed carrier exception, once per measure and subject)\n  \
+     | carry watch --grant G [--every SECONDS] (exec the served checkout's carry watcher pass with \
+     only HOME, PATH, XDG_*, CARGO_HOME, RUSTUP_HOME and CARGO_TARGET_POOL_ROOT kept)\n  \
      | carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n  \
      | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
      (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \

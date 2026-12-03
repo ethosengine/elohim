@@ -80,6 +80,27 @@ impl<'a> Selection<'a> {
     }
 }
 
+/// The closed set of `reasonCode`s a refused inspection carries (C1 cut, N7). The watcher maps
+/// each to its pass: `grant`, `signer` and `declined-by-grant` decline the miss under the grant;
+/// `settled`, `stale` and `already-carried` skip it with no decline; `unreadable` ends the pass.
+pub(in crate::flow) const REASON_CODES: [&str; 7] = [
+    "grant",
+    "signer",
+    "declined-by-grant",
+    "settled",
+    "stale",
+    "already-carried",
+    "unreadable",
+];
+
+/// One refusal: its closed code and the sentence a reader is shown.
+type Refusal = (&'static str, String);
+
+fn refusal(code: &'static str, reason: impl Into<String>) -> Refusal {
+    debug_assert!(REASON_CODES.contains(&code));
+    (code, reason.into())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Inspection<'a> {
@@ -87,6 +108,7 @@ struct Inspection<'a> {
     status: &'static str,
     served_store: Option<PathBuf>,
     reason: Option<String>,
+    reason_code: Option<&'static str>,
     proposal: Option<OpenMiss>,
     grant: Option<GrantVerification>,
     local_integration_landing: Option<crate::flow::misses::Landing>,
@@ -100,6 +122,7 @@ impl<'a> Inspection<'a> {
             status: "refused",
             served_store: None,
             reason: None,
+            reason_code: None,
             proposal: None,
             grant: None,
             local_integration_landing: None,
@@ -114,7 +137,10 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let mut result = Inspection::refused(&selection);
     match inspect(&mut result)? {
         Ok(()) => result.status = "proposed",
-        Err(reason) => result.reason = Some(reason),
+        Err((code, reason)) => {
+            result.reason_code = Some(code);
+            result.reason = Some(reason);
+        }
     }
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&result)?);
@@ -155,8 +181,8 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
                 );
             }
         }
-        if let Some(reason) = &result.reason {
-            println!("reason: {reason}");
+        if let (Some(code), Some(reason)) = (result.reason_code, &result.reason) {
+            println!("reason ({code}): {reason}");
         }
         if let Some(landing) = result.local_integration_landing {
             println!(
@@ -187,7 +213,7 @@ fn inspector() -> Result<Inspector, String> {
 
 #[cfg(feature = "peer")]
 fn inspector() -> Result<Inspector, String> {
-    use crate::{actor, device_key, peer};
+    use crate::{device_key, peer};
     use eprfs_peer::HeadTable;
 
     let peer_dir = peer::peer_dir().map_err(|e| e.to_string())?;
@@ -209,16 +235,7 @@ fn inspector() -> Result<Inspector, String> {
     let key = device_key::DeviceKey::inspect(&key_file)
         .map_err(|e| format!("cannot inspect this device key: {e}"))?;
     let me = key.did_key();
-    let lineage = actor::steward_lineage(&root, None, &me, &key_file)
-        .map_err(|e| format!("cannot establish this device's roster standing: {e}"))?;
-    if device_key::read_root_pin(&key_file, &lineage.handle)
-        .map_err(|e| e.to_string())?
-        .as_deref()
-        != Some(&lineage.chain_root)
-    {
-        return Err("the steward's roster root is unpinned or unreadable".into());
-    }
-    let steward = format!("human:{}", lineage.handle);
+    let (lineage, steward) = super::grant::pinned_steward(&root, &me, &key_file)?;
     let device = peer::Device {
         key,
         lineage,
@@ -236,7 +253,7 @@ fn inspector() -> Result<Inspector, String> {
     })
 }
 
-fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
+fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), Refusal>> {
     let selection = result.selection;
     let Inspector {
         root,
@@ -245,7 +262,7 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
         admits,
     } = match inspector() {
         Ok(inspector) => inspector,
-        Err(why) => return Ok(Err(why)),
+        Err(why) => return Ok(Err(refusal("unreadable", why))),
     };
     result.served_store = Some(root.clone());
     let records = super::grant::read_records(&root)?;
@@ -257,12 +274,16 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
         &root, &records, &grant_id, &me,
     )?);
     let Some(bound) = &grant.verified_bound else {
-        return Ok(Err("the exact grant has no current verified bound".into()));
+        return Ok(Err(refusal(
+            "grant",
+            "the exact grant has no current verified bound",
+        )));
     };
-    if bound.runner != me || bound.steward != steward {
-        return Ok(Err(
-            "the verified grant runner or steward differs from the pinned roster".into(),
-        ));
+    if !bound.signed_for(&me, &steward) {
+        return Ok(Err(refusal(
+            "signer",
+            "the verified grant runner or steward differs from the pinned roster",
+        )));
     }
 
     let open = misses::open_misses_with(
@@ -278,10 +299,21 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
             && row.commit == selection.commit
     });
     let Some(miss) = matches.next() else {
-        if let Some(posting) = records
+        let posting = records
             .iter()
-            .find(|(cid, _)| cid.to_string() == selection.miss)
-        {
+            .find(|(cid, _)| cid.to_string() == selection.miss);
+        // A posting the fold holds but did not admit is a signer refusal, which the pass stops
+        // on and records; `settled` would let it skip silently (review N-B8).
+        if let Some((_, elohim_epr_rea::FlowRecord::Event(event))) = posting {
+            if crate::flow::via_device(event).is_some_and(|writer| writer == me || !admits(writer))
+            {
+                return Ok(Err(refusal(
+                    "signer",
+                    "the miss did not cross from an admitted sibling of the grant's steward",
+                )));
+            }
+        }
+        if let Some(posting) = posting {
             let old = misses::open_misses(std::slice::from_ref(posting), &*admits, Some(&me));
             if let Some(current) = old
                 .iter()
@@ -300,20 +332,25 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
                     })
                 })
             {
-                return Ok(Err(format!(
-                    "stale proposal; the current folded posting is {} at commit {} on {}",
-                    current.event, current.commit, current.git_ref
+                return Ok(Err(refusal(
+                    "stale",
+                    format!(
+                        "stale proposal; the current folded posting is {} at commit {} on {}",
+                        current.event, current.commit, current.git_ref
+                    ),
                 )));
             }
         }
-        return Ok(Err(
-            "no open folded miss matches this event, project, closure and commit".into(),
-        ));
+        return Ok(Err(refusal(
+            "settled",
+            "no open folded miss matches this event, project, closure and commit",
+        )));
     };
     if matches.next().is_some() || !exact_posting(&records, miss) {
-        return Ok(Err(
-            "the named posting has ambiguous or mismatched proposal fields".into(),
-        ));
+        return Ok(Err(refusal(
+            "unreadable",
+            "the named posting has ambiguous or mismatched proposal fields",
+        )));
     }
     let miss = result.proposal.insert(miss.clone());
     if miss
@@ -321,44 +358,49 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), String>> {
         .as_deref()
         .is_none_or(|did| did == me || !admits(did))
     {
-        return Ok(Err(
-            "the miss did not cross from an admitted sibling of the grant's steward".into(),
-        ));
+        return Ok(Err(refusal(
+            "signer",
+            "the miss did not cross from an admitted sibling of the grant's steward",
+        )));
     }
-    if !(bound.projects == ["*"] || bound.projects.iter().any(|p| p == &miss.project)) {
-        return Ok(Err("the verified grant does not cover this project".into()));
+    if !bound.covers_project(&miss.project) {
+        return Ok(Err(refusal(
+            "declined-by-grant",
+            "the verified grant does not cover this project",
+        )));
     }
-    let Some(branch) = miss.git_ref.strip_prefix("refs/heads/") else {
-        return Ok(Err("the posting does not name a full branch ref".into()));
-    };
-    if branch.is_empty()
-        || matches!(branch, "dev" | "main")
-        || !bound
-            .refs
-            .iter()
-            .any(|pattern| crate::covenant::glob_matches(pattern, branch))
-    {
-        return Ok(Err(
-            "the proposed branch is outside the verified grant".into()
-        ));
+    if miss.git_ref.strip_prefix("refs/heads/").is_none() {
+        return Ok(Err(refusal(
+            "declined-by-grant",
+            "the posting does not name a full branch ref",
+        )));
+    }
+    if !bound.covers_ref(&miss.git_ref) {
+        return Ok(Err(refusal(
+            "declined-by-grant",
+            "the proposed branch is outside the verified grant",
+        )));
     }
     let landing = crate::flow::misses::landing_probe(&root)(miss);
     result.local_integration_landing = Some(landing);
     let now = super::unix_ms() / 1000;
     if miss.wait_until.is_none() {
-        return Ok(Err("the posting has no usable wait deadline".into()));
+        return Ok(Err(refusal(
+            "unreadable",
+            "the posting has no usable wait deadline",
+        )));
     }
     let (_, settled) = crate::flow::misses::offerable_misses(vec![miss.clone()], &|_| landing, now);
     if let Some(row) = settled.first() {
-        return Ok(Err(super::settled_reason(miss, row.by)));
+        return Ok(Err(refusal("settled", super::settled_reason(miss, row.by))));
     }
     if let Some(claim) = super::live_carries(&records, &admits, Some(&me), now)
         .iter()
         .find(|c| c.intent == miss.intent && c.project == miss.project && c.closure == miss.closure)
     {
-        return Ok(Err(format!(
-            "this miss already has a live carry {}",
-            claim.commitment
+        return Ok(Err(refusal(
+            "already-carried",
+            format!("this miss already has a live carry {}", claim.commitment),
         )));
     }
     Ok(Ok(()))

@@ -11,7 +11,8 @@ use elohim_epr_rea::{
 };
 
 use super::{
-    append_carry_records, decide, live_carries, CarryDecision, CarryQuery, CarryRole, LanderBounds,
+    append_carry_records, carried_by, decide, live_carries, own_declines, CarryDecision,
+    CarryQuery, CarryRole, LanderBounds,
 };
 use crate::flow::intend::INTENT_TAG;
 use crate::flow::misses::{self, Landing, OpenMiss, SettledBy};
@@ -23,6 +24,7 @@ const L: &str = "did:key:l";
 const PROJECT: &str = "eprfs";
 const CLOSURE: &str = "abcdef01";
 const CHANGE: &str = "I0123456789abcdef0123456789abcdef01234567";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_CHANGE: &str = "Ifedcba9876543210fedcba9876543210fedcba98";
 
 fn cid(label: &str) -> Cid {
@@ -864,4 +866,84 @@ fn a_lander_never_waits_on_its_own_devices_carry() {
         600
     )));
     assert_eq!(carrier(&records, A, 1_010), CarryDecision::Run);
+}
+
+/// A declined claim (C1 cut, N2) as the decline verb writes it: the claim's own shape, with
+/// `valid_until` equal to its own time and `env:declined` and `env:grant` beside it.
+fn declined(via: Option<&str>, at_s: u64, with_reason: bool) -> (Cid, FlowRecord) {
+    let (_, record) = carry(via, "c-declined", at_s, at_s);
+    let FlowRecord::Event(mut event) = record else {
+        unreachable!("carry() builds an event");
+    };
+    let miss = format!("env:miss={}", misses().0);
+    for slot in &mut event.classified_as {
+        if slot.starts_with("env:miss=") {
+            slot.clone_from(&miss);
+        }
+    }
+    event
+        .classified_as
+        .push(format!("env:grant={}", cid("grant")));
+    if with_reason {
+        event
+            .classified_as
+            .push("env:declined=unanswered".to_string());
+    }
+    let record = FlowRecord::Event(event);
+    (record.cid().expect("an event always encodes"), record)
+}
+
+#[test]
+fn an_older_reader_sees_a_declined_claim_lapsed() {
+    // A reader that does not know `env:declined` reads the decline as a claim whose bound is its
+    // own time: lapsed at that instant and every instant after, so it never holds the miss.
+    let older = vec![misses(), declined(Some(B), 1_000, false)];
+    assert!(live_carries(&older, &admits, Some(A), 1_000).is_empty());
+    // An older admission reader counts every claim, lapsed or not, so it reads the decline as a
+    // carry and refuses an ordinary verdict of the same commit: the fail-closed direction.
+    assert!(carried_by(
+        &older,
+        &admits,
+        Some(A),
+        Some(B),
+        PROJECT,
+        CLOSURE,
+        COMMIT
+    ));
+    assert!(live_carries(&older, &admits, Some(A), 5_000).is_empty());
+    assert_eq!(carrier(&older, A, 1_000), CarryDecision::Run);
+
+    // This reader never counts it live, even on a clock that runs behind the writer's, and by
+    // ruling R1 never counts it as a carry for admission.
+    let current = vec![misses(), declined(Some(B), 1_000, true)];
+    assert!(live_carries(&current, &admits, Some(A), 999).is_empty());
+    assert_eq!(carrier(&current, A, 999), CarryDecision::Run);
+    assert!(!carried_by(
+        &current,
+        &admits,
+        Some(A),
+        Some(B),
+        PROJECT,
+        CLOSURE,
+        COMMIT
+    ));
+    let mine = vec![misses(), declined(None, 1_000, true)];
+    assert!(!carried_by(
+        &mine,
+        &admits,
+        Some(A),
+        None,
+        PROJECT,
+        CLOSURE,
+        COMMIT
+    ));
+
+    // Only this device's own declines are listed for the miss it declined.
+    let miss = misses().0.to_string();
+    let listed = own_declines(&mine, &miss, PROJECT, CLOSURE);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].reason, "unanswered");
+    assert_eq!(listed[0].grant, cid("grant").to_string());
+    assert_eq!(listed[0].at, 1_000);
+    assert!(own_declines(&current, &miss, PROJECT, CLOSURE).is_empty());
 }
