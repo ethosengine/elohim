@@ -2,8 +2,8 @@
   "version": "1.0",
   "$schemaVersion": "rakia-steward-commitment-1.0",
   "description": "Operator-authored ledger of cluster compute commitments. Genesis devops artifact (Category C). Derived from compute-capacity-snapshot.json (live kubectl snapshot).",
-  "snapshotTimestamp": "2026-10-21T20:38:29Z",
-  "snapshotMethod": "k8s-bridge observe from Prometheus host kube-prom-stack-kube-prome-prometheus.observability.svc.cluster.local using kube_node_status_allocatable (CPU cores and memory bytes) and kube_node_status_condition (Ready) at 2026-10-21T20:38:29Z; commitments/actuals/ephemeral storage retained from 2026-09-05T18:54:00Z.",
+  "snapshotTimestamp": "2026-12-03T22:31:44Z",
+  "snapshotMethod": "k8s-bridge observe from Prometheus host kube-prom-stack-kube-prome-prometheus.observability.svc.cluster.local using kube_node_status_allocatable (CPU cores and memory bytes) and kube_node_status_condition (Ready) at 2026-12-03T22:31:44Z; commitments/actuals/ephemeral storage retained from 2026-10-21T20:38:29Z.",
   "cluster": {
     "ratifications": [
       {
@@ -22,7 +22,7 @@
     "notReadyNodes": [],
     "totalAllocatable": {
       "cpu_m": 70000,
-      "memory_Mi": 227532,
+      "memory_Mi": 283895,
       "ephemeralStorage_Gi": 6943
     },
     "totalCommitted": {
@@ -31,7 +31,7 @@
     },
     "totalHeadroom": {
       "cpu_m": 58820,
-      "memory_Mi": 204390
+      "memory_Mi": 260753
     },
     "actuals": {
       "ethosengine": {
@@ -74,7 +74,7 @@
         "note": "transient Jenkins build storm"
       },
       "shem": {
-        "status": "Ready (observed 2026-10-21T20:38:29Z via Prometheus); utilization not re-sampled in this promotion"
+        "status": "Ready (observed 2026-12-03T22:31:44Z via Prometheus); utilization not re-sampled in this promotion"
       }
     },
     "nodeTypes": {
@@ -165,7 +165,7 @@
             "role": "control-plane",
             "allocatable": {
               "cpu_m": 4000,
-              "memory_Mi": 7731,
+              "memory_Mi": 15783,
               "ephemeralStorage_Gi": 466
             },
             "committed": {
@@ -195,7 +195,7 @@
             "role": "control-plane",
             "allocatable": {
               "cpu_m": 4000,
-              "memory_Mi": 7731,
+              "memory_Mi": 31887,
               "ephemeralStorage_Gi": 457
             },
             "committed": {
@@ -225,7 +225,7 @@
             "role": "control-plane",
             "allocatable": {
               "cpu_m": 4000,
-              "memory_Mi": 7731,
+              "memory_Mi": 31887,
               "ephemeralStorage_Gi": 457
             },
             "committed": {
@@ -253,7 +253,7 @@
         ],
         "totals": {
           "cpu_m": 12000,
-          "memory_Mi": 23194,
+          "memory_Mi": 79558,
           "ephemeralStorage_Gi": 1380
         }
       },
