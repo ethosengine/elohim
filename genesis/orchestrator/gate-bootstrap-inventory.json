@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "40832d691311813d722e8f40e0d27a8043adce6ea9198b3f8a77616112497eca",
+      "sha256": "7f2165409b5a753fe3e0dd11c4c5389383417486239b9c1067f24990b0056586",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "745c919be6b025f7af8c61c485a6b5007e79c6917f08ed7e295fe827cf1dd662",
+      "sha256": "34b64222ecd783c9d99c54b3d3b589610bb9806a9c8f852c97c11d780eb7b84c",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "41be037dfe6ec5060cfaada10f840b003c3a7584ebd081f51f781a683fbc6e6d",
+      "sha256": "93e9b83e7c82b4b45b0d9e926ca83253489e75c6fed6c608c246ebcbdf016389",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -394,7 +394,8 @@
         ".npmrc",
         "pnpm-workspace.yaml",
         "package.json",
-        "genesis/orchestrator/package.json"
+        "genesis/orchestrator/package.json",
+        ".pnpmfile.cjs"
       ],
       "store": "node_modules/.pnpm",
       "packages": [

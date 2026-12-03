@@ -7,6 +7,10 @@ import io
 import json
 import os
 import runpy
+import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +24,33 @@ BERTH = runpy.run_path(str(HERE / "bin/berth"))
 Berth = BERTH["Berth"]
 
 SESSION = "0123abcd-aaaa-bbbb-cccc-000000000001"
+
+
+def blob_id(data):
+    """A blob's object id, computed here so the X2 fixtures do not borrow the code under test."""
+    import hashlib
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 T0 = 1_800_000_000.0
+MANIFEST_SKIPS = (".claude", ".git", ".superpowers", ".worktrees", "local-dev", "node_modules")
+_DISK_MANIFESTS = {}
+
+
+def disk_manifests(top):
+    """The build manifests a checkout holds on disk, described as an expectation lists them; walked
+    here (as manifest-utils.mjs discoverManifests walks) so the fixtures do not borrow the code."""
+    top = str(top)
+    if top not in _DISK_MANIFESTS:
+        rows = []
+        for here, dirs, files in os.walk(top):
+            dirs[:] = sorted(d for d in dirs if d not in MANIFEST_SKIPS
+                             and not os.path.islink(os.path.join(here, d)))
+            path = os.path.join(here, "build-manifest.json")
+            if "build-manifest.json" in files and not os.path.islink(path):
+                mode = "100755" if os.stat(path).st_mode & 0o100 else "100644"
+                rows.append({"path": os.path.relpath(path, top), "mode": mode,
+                             "oid": blob_id(Path(path).read_bytes())})
+        _DISK_MANIFESTS[top] = sorted(rows, key=lambda row: row["path"])
+    return _DISK_MANIFESTS[top]
 
 
 def iso(t):
@@ -523,6 +553,15 @@ class CarryFixture(Fixture, NoStateDir):
         self.make_slot = False
         self.commitment = "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.misses = [self.miss()]
+        # E for the pass, and the trusted reader's answer about it (an empty expectation reads
+        # nothing on disk); tests that read real checkouts replace both expectations.
+        self.exec_root = "e" * 40
+        self.dev_fetch = 0
+        self.exec_root_reply = None
+        self.expected = {"trusted": self.expectation(manifests=disk_manifests(W["REPO_ROOT"])),
+                         "candidate": self.expectation()}
+        self.during_gate = None
+        self.module_heads = {}
         Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](self.now + 7 * 86400) + "\n")
         self.pool_env = mock.patch.dict(os.environ, {
             "CARGO_TARGET_POOL_ROOT": str(self.pool), "TMPDIR": str(self.tmp),
@@ -539,6 +578,22 @@ class CarryFixture(Fixture, NoStateDir):
                "p90S": 100, "waitUntil": self.now + 2000, "carriedBy": []}
         row.update(changes)
         return row
+
+    @staticmethod
+    def expectation(rows=(), packages=(), python_roots=(), targets=(), listings=(), recipe_files=(),
+                    manifests=()):
+        return {"rows": [list(row) for row in rows], "selectors": [], "targets": list(targets),
+                "listings": list(listings), "recipeFiles": list(recipe_files),
+                "manifests": list(manifests), "manifestSkips": list(MANIFEST_SKIPS),
+                "lookups": {"node": {"store": "node_modules/.pnpm", "packages": list(packages)},
+                            "python": {"roots": list(python_roots),
+                                       "audited": [".claude/scripts/_lib/deadline.py"] if python_roots else [],
+                                       "helpers": [".claude/scripts/_lib/deadline.py"] if python_roots else []},
+                            "ark": {"root": "elohim/ark", "familyOverride": ".family"}}}
+
+    def exec_root_answer(self):
+        return {"ok": True, "execRoot": self.exec_root, "commit": self.commit,
+                "mergeBase": "d" * 40, **self.expected}
 
     def args(self, **changes):
         values = dict(repo_root=str(self.repo), stasis_root=str(self.stasis), bin_store=str(self.store),
@@ -580,10 +635,18 @@ class CarryFixture(Fixture, NoStateDir):
                 [] if self.cargo_holder is None else [self.cargo_holder])
             return 0, json.dumps(rows), ""
         if argv[:4] == ["git", "-C", str(self.repo), "fetch"]:
+            if argv[-1] == "refs/heads/dev:refs/remotes/origin/dev":
+                return self.dev_fetch, "", "dev fetch refused" if self.dev_fetch else ""
             return self.fetch, "", "fetch refused" if self.fetch else ""
+        if argv[:4] == ["git", "-C", str(self.repo), "rev-parse"]:
+            return 0, self.exec_root + "\n", ""
+        if argv[0] == "git" and "rev-parse" in argv and "HEAD^{commit}" in argv:
+            if argv[2] in self.module_heads:
+                return 0, self.module_heads[argv[2]] + "\n", ""
+            return 128, "", "not a module checkout"
         if argv[0].endswith("ram-guard"):
             return (0, "RAM-GUARD  OK\n", "") if self.capacity["ram"] == "ok" else (3, "RAM-GUARD  HARD\n", "")
-        if argv[0].endswith("cargo-pool"):
+        if argv[:2] == ["bash", "-c"] and argv[3] == W["POOL_PRESSURE_LABEL"]:
             return (0, "Volume: fixture (status=ok)\n", "") if self.capacity["pool"] == "ok" else (3, "Volume: fixture (status=hard)\n", "")
         if "cat-file" in argv:
             return 0, "", ""
@@ -597,6 +660,10 @@ class CarryFixture(Fixture, NoStateDir):
                 if self.governance_reply is not None:
                     return self.governance_reply
                 return 0, json.dumps(self.governance), ""
+            if "execRootExpectation" in argv[3]:
+                if self.exec_root_reply is not None:
+                    return self.exec_root_reply
+                return 0, json.dumps(self.exec_root_answer()), ""
             return 0, json.dumps({"key": self.computed, "line": "miss"}), ""
         if argv[0].endswith("brit-build-ref") and argv[3:5] == ["build", "get"]:
             return (self.attestation_code,
@@ -625,6 +692,8 @@ class CarryFixture(Fixture, NoStateDir):
         if self.make_slot:
             slot = self.pool / "family" / "cd" / f"eprfs-wt-{Path(worktree).name}"
             slot.mkdir(parents=True)
+        if self.during_gate:
+            self.during_gate(Path(trusted), Path(worktree))
         if self.gate_stop:
             self.holder = {"holder": "local-lander"} if self.gate_stop == "landing" else self.holder
             self.cargo_holder = ({"holder": "interactive-builder"}
@@ -635,6 +704,8 @@ class CarryFixture(Fixture, NoStateDir):
                 Path(self.root, W["CARRY_ON_FILE"]).unlink()
             if self.gate_stop == "expired":
                 Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](W["time"].time() - 1) + "\n")
+            if self.gate_stop == "signal":
+                signal.raise_signal(signal.SIGTERM)
             stopped = stop_reason()
         else:
             stopped = None
@@ -679,6 +750,23 @@ class CarryFixture(Fixture, NoStateDir):
     def records(self):
         return [c for c in self.calls if c["argv"][:4]
                 == [str(self.head), "flow", "carry", "record"]]
+
+    def machinery(self):
+        [record] = self.records()
+        argv = record["argv"]
+        machinery = argv[argv.index("--machinery") + 1]
+        if machinery == "exec-root":
+            return machinery, argv[argv.index("--exec-root-commit") + 1]
+        self.assertNotIn("--exec-root-commit", argv)
+        return machinery, None
+
+    def exec_root_calls(self):
+        return [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                and "execRootExpectation" in c["argv"][3]]
+
+    def declines(self):
+        return [" ".join(c["argv"]) for c in self.calls
+                if "say" in c["argv"] and any("carry-decline@1" in a for a in c["argv"])]
 
 
 class CarryTest(CarryFixture):
@@ -793,8 +881,10 @@ class CarryTest(CarryFixture):
         self.assertNotIn("own", self.claims()[0]["argv"])
         fetches = [c["argv"] for c in self.calls if c["argv"][:3] == ["git", "-C", str(self.repo)]
                    and "fetch" in c["argv"]]
-        self.assertEqual(fetches, [["git", "-C", str(self.repo), "fetch", "--no-tags", "origin",
-                                    self.commit]])
+        self.assertEqual(fetches, [
+            ["git", "-C", str(self.repo), "fetch", "--no-tags", "origin",
+             "refs/heads/dev:refs/remotes/origin/dev"],
+            ["git", "-C", str(self.repo), "fetch", "--no-tags", "origin", self.commit]])
 
     def test_closure_recomputation_imports_only_the_runners_orchestrator(self):
         code, _ = self.run_carry()
@@ -871,7 +961,11 @@ class CarryTest(CarryFixture):
 
     def test_green_writes_one_candidate_record_from_the_recomputed_closure_and_exit(self):
         self.computed = self.closure
-        code, _ = self.run_carry()
+        # Without a passed end check the machinery stays the candidate's (X2).
+        unreadable = mock.patch.dict(W["cmd_carry"].__globals__, {
+            "exec_root_end": lambda _captured, _runner: "trusted checkout: machinery differs: x"})
+        with unreadable:
+            code, _ = self.run_carry()
         self.assertEqual(code, 0)
         [record] = self.records()
         argv = record["argv"]
@@ -886,6 +980,481 @@ class CarryTest(CarryFixture):
         [read] = [call for call in self.calls if call["argv"][0].endswith("brit-build-ref")]
         self.assertEqual(read["argv"][1:3], ["--repo", W["REPO_ROOT"]])
         self.assertEqual(read["cwd"], W["REPO_ROOT"])
+
+    # ---------------------------------------------------------------- X2: the execution root E
+
+    def x2_checkouts(self, yaml_package=False):
+        """Real trusted and candidate checkouts holding E's committed machinery, an installed
+        declared package, an audited Python helper and a clean pinned module."""
+        trusted = self.root / "trusted"
+        shutil.rmtree(trusted, ignore_errors=True)
+        files = {"genesis/orchestrator/gate-runner.mjs": b"export const runner = 1;\n",
+                 "elohim/sdk/schemas/scripts/check-dna.mjs": b"console.log('dna');\n",
+                 ".claude/scripts/_lib/deadline.py": b"DEADLINE = 1\n"}
+        rows = [[path, "100644", blob_id(body)] for path, body in sorted(files.items())]
+        rows.append(["elohim/brit", "160000", "f" * 40])
+        target = {"path": "elohim/sdk/domains/lamad/manifest/attestations.json", "mode": "100644",
+                  "oid": blob_id(b"{}\n"),
+                  "lookup": ["elohim/sdk/domains/lamad/manifest.json#attestations.$ref"]}
+        listing = {"path": "elohim/sdk/schemas/v1/enums", "suffix": ".schema.json",
+                   "names": ["reach.schema.json"], "lookup": "schema-dna enum directory"}
+        package = {"name": "picomatch", "version": "4.0.4", "link": "node_modules/picomatch",
+                   "target": ".pnpm/picomatch@4.0.4/node_modules/picomatch", "entry": "index.js",
+                   "shadowPaths": ["genesis/orchestrator/node_modules/picomatch"]}
+        # Decision 2: a package linked below the root, as yaml is, with no declared shadow path.
+        yaml = {"name": "yaml", "version": "2.8.1", "link": "genesis/orchestrator/node_modules/yaml",
+                "target": "../../../node_modules/.pnpm/yaml@2.8.1/node_modules/yaml", "entry": "dist/index.js",
+                "shadowPaths": []}
+        # The recipe file and a build manifest are each checkout's own commit's (X2 review B4).
+        justfile = b"_gate-schema-dna:\n    node elohim/sdk/schemas/scripts/check-dna.mjs\n"
+        manifest = b'{"pipeline": "fixture-dna"}\n'
+        recipe = {"path": "justfile", "mode": "100644", "oid": blob_id(justfile), "lookup": "gate recipe file"}
+        built = {"path": "elohim/holochain/dna/build-manifest.json", "mode": "100644", "oid": blob_id(manifest)}
+
+        def populate(top, module_checked_out):
+            for path, body in {**files, "justfile": justfile, built["path"]: manifest}.items():
+                (top / path).parent.mkdir(parents=True, exist_ok=True)
+                (top / path).write_bytes(body)
+            (top / target["path"]).parent.mkdir(parents=True, exist_ok=True)
+            (top / target["path"]).write_text("{}\n")
+            (top / listing["path"]).mkdir(parents=True, exist_ok=True)
+            (top / listing["path"] / "reach.schema.json").write_text("{}")
+            real = top / "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch"
+            real.mkdir(parents=True, exist_ok=True)
+            (real / "package.json").write_text(json.dumps({"version": "4.0.4"}))
+            (real / "index.js").write_text("module.exports = 1;\n")
+            (top / "node_modules/picomatch").symlink_to(package["target"])
+            if yaml_package:
+                real = top / "node_modules/.pnpm/yaml@2.8.1/node_modules/yaml"
+                (real / "dist").mkdir(parents=True, exist_ok=True)
+                (real / "package.json").write_text(json.dumps({"version": "2.8.1"}))
+                (real / "dist/index.js").write_text("module.exports = 1;\n")
+                (top / "genesis/orchestrator/node_modules").mkdir(parents=True, exist_ok=True)
+                (top / yaml["link"]).symlink_to(yaml["target"])
+            (top / "elohim/ark").mkdir(parents=True, exist_ok=True)
+            module = top / "elohim/brit"
+            module.mkdir(parents=True, exist_ok=True)
+            if module_checked_out:
+                (module / ".git").write_text("gitdir: elsewhere\n")
+                self.module_heads[str(module)] = "f" * 40
+
+        populate(trusted, True)
+        self.trusted = trusted
+        expectation = self.expectation(rows=rows, packages=[package, yaml] if yaml_package else [package],
+                                       python_roots=[".claude/scripts", "."],
+                                       targets=[target], listings=[listing],
+                                       recipe_files=[recipe], manifests=[built])
+        self.expected = {"trusted": expectation, "candidate": expectation}
+        worktree_add = CarryFixture.runner.__get__(self)
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            result = worktree_add(argv, timeout=timeout, cwd=cwd, env=env)
+            if "worktree" in argv and "add" in argv:
+                populate(Path(argv[-2]), False)
+            return result
+
+        self.runner = runner
+        return mock.patch.dict(W["cmd_carry"].__globals__, {"REPO_ROOT": str(trusted)})
+
+    def test_x2_a_clean_run_on_an_inventoried_gate_earns_an_exec_root_record_carrying_e(self):
+        self.misses = [self.miss(project="schema-dna")]
+        with self.x2_checkouts():
+            code, lines = self.run_carry()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        [call] = self.exec_root_calls()
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_EXEC_ROOT"], self.exec_root)
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_CANDIDATE_COMMIT"], self.commit)
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_PROJECT"], "schema-dna")
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], str(self.trusted))
+        self.assertEqual(call["env"]["GATE_RUN_KIND"], "carried", "it describes the gate's own lookup")
+        self.assertEqual(call["cwd"], str(self.trusted))
+        # E is pinned once per pass from the dev fetch, never the trusted working tree.
+        pins = [c["argv"] for c in self.calls if c["argv"][:4] == ["git", "-C", str(self.repo), "rev-parse"]]
+        self.assertEqual(pins, [["git", "-C", str(self.repo), "rev-parse", "--verify", "--quiet",
+                                 "refs/remotes/origin/dev^{commit}"]])
+        self.assertLess(self.calls.index(call), self.calls.index(self.gates()[0]))
+
+    def test_x2_covered_machinery_differing_from_e_declines_before_the_recipe_runs(self):
+        cases = {
+            "committed": lambda: setattr(self, "exec_root_reply", (0, json.dumps({
+                "ok": False, "why": "governance-class change: genesis/orchestrator/gate-runner.mjs",
+                "paths": ["genesis/orchestrator/gate-runner.mjs"]}), "")),
+            "candidate on disk": lambda: None,
+            "trusted on disk": lambda: (self.trusted / "genesis/orchestrator/gate-runner.mjs").write_text("// edited\n"),
+        }
+        for name, arrange in cases.items():
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.exec_root_reply = None
+                # A miss is declined once (its intent, project and closure); each case is its own miss.
+                self.misses = [self.miss(project=f"eprfs-{len(name)}")]
+                with self.x2_checkouts():
+                    arrange()
+                    if name == "candidate on disk":
+                        add = self.runner
+
+                        def runner(argv, timeout=60, cwd=None, env=None, add=add):
+                            result = add(argv, timeout=timeout, cwd=cwd, env=env)
+                            if "worktree" in argv and "add" in argv:
+                                Path(argv[-2], "elohim/sdk/schemas/scripts/check-dna.mjs").write_text("// x\n")
+                            return result
+                        self.runner = runner
+                    code, lines = self.run_carry()
+                self.assertEqual(code, 0)
+                self.assertEqual(self.gates(), [], "no candidate recipe ran")
+                self.assertEqual(self.claims(), [])
+                self.assertEqual(self.records(), [])
+                self.assertIn("governance change vs exec root", lines[-1])
+                said = self.declines()
+                self.assertTrue(said and all("reason=governance change vs exec root" in line for line in said), said)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_unresolved_or_unreadable_lookup_declines_at_start_and_writes_candidate_at_end(self):
+        starts = {
+            "unresolved lookup": (0, json.dumps({"ok": False, "why": "execution-root coverage incomplete: "
+                                                 "bootstrap lookup override: NODE_OPTIONS"}), ""),
+            "unreadable answer": (0, "not json", ""),
+            "reader failed": (1, "", "node: cannot import"),
+        }
+        for name, reply in starts.items():
+            with self.subTest(start=name):
+                self.calls.clear()
+                self.exec_root_reply = reply
+                code, lines = self.run_carry()
+                self.assertEqual(code, 0)
+                self.assertEqual((self.gates(), self.claims(), self.records()), ([], [], []))
+                self.assertIn("governance change vs exec root", lines[-1])
+        self.exec_root_reply = None
+        with self.subTest(start="unreadable E"):
+            self.calls.clear()
+            self.dev_fetch = 1
+            code, lines = self.run_carry()
+            self.assertEqual((code, self.gates()), (0, []))
+            self.assertIn("governance change vs exec root: dev fetch failed", lines[-1])
+            self.dev_fetch = 0
+        ends = {
+            "lookup target replaced by a directory": lambda trusted, candidate: (
+                (candidate / "elohim/sdk/domains/lamad/manifest/attestations.json").unlink(),
+                (candidate / "elohim/sdk/domains/lamad/manifest/attestations.json").mkdir()),
+            "lookup directory gained a selector": lambda trusted, candidate: (
+                candidate / "elohim/sdk/schemas/v1/enums/extra.schema.json").write_text("{}"),
+            "module checkout unreadable": lambda trusted, candidate: self.module_heads.clear(),
+        }
+        for name, during in ends.items():
+            with self.subTest(end=name):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1, "the start check passed")
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_an_ignored_dependency_directory_appearing_during_the_run_writes_candidate(self):
+        def shadow(_trusted, candidate):
+            # An ignored, untracked node_modules that Node would resolve before the declared link.
+            path = candidate / "genesis/orchestrator/node_modules/picomatch"
+            path.mkdir(parents=True)
+            (path / "index.js").write_text("module.exports = 'alternate';\n")
+
+        def python_module(_trusted, candidate):
+            (candidate / "sitecustomize.py").write_text("raise SystemExit\n")
+
+        def package_bytes(trusted, _candidate):
+            (trusted / "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch/index.js").write_text("x\n")
+
+        for during in (shadow, python_module, package_bytes):
+            with self.subTest(during=during.__name__):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1)
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_decision2_a_file_named_for_a_package_in_any_lookup_directory_writes_candidate(self):
+        # Node resolves `require('yaml')` from genesis/orchestrator through every ancestor
+        # node_modules, and a file `yaml.js` (or .json .node .cjs .mjs) there shadows the package
+        # directory. The end check re-runs the shadow check for each declared name and suffix.
+        for path in ("node_modules/yaml.js", "genesis/orchestrator/node_modules/yaml.json",
+                     "genesis/node_modules/yaml.cjs", "node_modules/picomatch.mjs",
+                     "genesis/orchestrator/node_modules/picomatch.node"):
+            with self.subTest(dropped=path):
+                def drop(_trusted, candidate):
+                    (candidate / path).parent.mkdir(parents=True, exist_ok=True)
+                    (candidate / path).write_text("module.exports = 'alternate';\n")
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts(yaml_package=True):
+                    self.during_gate = drop
+                    _code, lines = self.run_carry()
+                shutil.rmtree(self.trusted)
+                self.assert_candidate_at_end(lines, f"undeclared package lookup: {path}")
+
+    def test_decision2_boundary_an_unrelated_file_in_a_lookup_directory_keeps_exec_root(self):
+        # The check is by declared name and suffix: a file named for no declared package, or a
+        # declared name with a suffix Node does not try, changes nothing.
+        for path in ("node_modules/unrelated.js", "node_modules/yaml.txt", "genesis/orchestrator/node_modules/yamlx.js"):
+            with self.subTest(dropped=path):
+                def drop(_trusted, candidate):
+                    (candidate / path).parent.mkdir(parents=True, exist_ok=True)
+                    (candidate / path).write_text("1\n")
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts(yaml_package=True):
+                    self.during_gate = drop
+                    _code, lines = self.run_carry()
+                shutil.rmtree(self.trusted)
+                self.assertEqual(len(self.gates()), 1, lines)
+                self.assertEqual(self.machinery()[0], "exec-root", lines)
+
+    def test_x2_an_ignored_dependency_already_present_at_startup_declines(self):
+        for name in ("present", "pycache"):
+            with self.subTest(case=name):
+                self.calls.clear()
+                with self.x2_checkouts():
+                    if name == "present":
+                        (self.trusted / "genesis/orchestrator/node_modules/picomatch").mkdir(parents=True)
+                    else:
+                        cache = self.trusted / ".claude/scripts/_lib/__pycache__"
+                        cache.mkdir(parents=True)
+                        (cache / "deadline.cpython-312.pyc").write_bytes(b"\0")
+                    code, lines = self.run_carry()
+                self.assertEqual((code, self.gates()), (0, []))
+                self.assertIn("governance change vs exec root: trusted checkout: undeclared", lines[-1])
+                shutil.rmtree(self.trusted)
+
+    def test_x2_a_trusted_checkout_change_during_the_run_writes_candidate(self):
+        def edit(trusted, _candidate):
+            (trusted / "genesis/orchestrator/gate-runner.mjs").write_text("export const runner = 2;\n")
+
+        def mode(trusted, _candidate):
+            (trusted / "elohim/sdk/schemas/scripts/check-dna.mjs").chmod(0o755)
+
+        def family(trusted, _candidate):
+            (trusted / ".family").write_text("other-slot\n")
+
+        for during in (edit, mode, family):
+            with self.subTest(during=during.__name__):
+                self.calls.clear()
+                self.misses = [self.miss(project="schema-dna")]
+                with self.x2_checkouts():
+                    self.during_gate = during
+                    code, lines = self.run_carry()
+                self.assertEqual(len(self.gates()), 1)
+                self.assertEqual(self.machinery(), ("candidate", None))
+                self.assertTrue(any("execution-root end check: trusted checkout" in line for line in lines), lines)
+                shutil.rmtree(self.trusted)
+
+    def test_x2_a_candidate_matching_e_but_not_its_merge_base_still_declines(self):
+        # The trusted reader compares the candidate with its own merge base before E (see the
+        # orchestrator test of the same name); the carrier declines on that answer even when the
+        # ordinary merge-base fence was not what refused it.
+        self.governance = {"changed": False, "paths": []}
+        self.exec_root_reply = (0, json.dumps({
+            "ok": False, "why": "governance-class change: .ci-ignore", "paths": [".ci-ignore"]}), "")
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.gates(), self.claims(), self.records()), ([], [], []))
+        self.assertIn("governance change vs exec root: governance-class change: .ci-ignore", lines[-1])
+        # The existing merge-base decline still runs first and is unchanged.
+        self.calls.clear()
+        self.governance = {"changed": True, "why": "governance-class change: .ci-ignore", "paths": [".ci-ignore"]}
+        self.exec_root_reply = None
+        code, lines = self.run_carry()
+        self.assertIn("governance change: .ci-ignore", lines[-1])
+        self.assertEqual(self.exec_root_calls(), [])
+
+    def test_x2_a_gate_with_an_incomplete_inventory_never_writes_exec_root(self):
+        self.exec_root_reply = (0, json.dumps({
+            "ok": False, "why": "execution-root coverage incomplete: unreviewed program lookups: tools/x.mjs"}), "")
+        for gate_code in (0, 3):
+            with self.subTest(gate_code=gate_code):
+                self.calls.clear()
+                self.gate_code = gate_code
+                code, lines = self.run_carry()
+                self.assertEqual(self.records(), [])
+                self.assertFalse(any("exec-root" in " ".join(c["argv"]) for c in self.calls
+                                     if c["argv"][:1] == [str(self.head)]))
+                self.assertIn("coverage incomplete", lines[-1])
+        # An answer that claims coverage but names another E or commit is not believed either.
+        self.exec_root_reply = (0, json.dumps({**self.exec_root_answer(), "execRoot": "9" * 40}), "")
+        self.calls.clear()
+        code, lines = self.run_carry()
+        self.assertEqual((self.gates(), self.records()), ([], []))
+        self.assertIn("names other commits", lines[-1])
+
+    # ---------------------------------------------------------------- the X2 review's fixes (C1)
+
+    def x2_run(self, before=None, during=None):
+        """One schema-dna carry over the X2 checkouts; `before` arranges both checkouts after the
+        candidate worktree exists and before the start check, `during` runs inside the gate."""
+        self.calls.clear()
+        self.misses = [self.miss(project="schema-dna")]
+        with self.x2_checkouts():
+            if before:
+                add = self.runner
+
+                def runner(argv, timeout=60, cwd=None, env=None):
+                    result = add(argv, timeout=timeout, cwd=cwd, env=env)
+                    if "worktree" in argv and "add" in argv:
+                        before(self.trusted, Path(argv[-2]))
+                    return result
+                self.runner = runner
+            self.during_gate = during
+            code, lines = self.run_carry()
+        shutil.rmtree(self.trusted)
+        return code, lines
+
+    def assert_declined_at_start(self, lines, why):
+        self.assertEqual(self.gates(), [], lines)
+        self.assertIn("governance change vs exec root", lines[-1])
+        self.assertIn(why, lines[-1])
+
+    def assert_candidate_at_end(self, lines, why):
+        self.assertEqual(len(self.gates()), 1, lines)
+        self.assertEqual(self.machinery(), ("candidate", None))
+        self.assertTrue(any("execution-root end check" in line and why in line for line in lines), lines)
+
+    def test_review_b2_an_unreadable_package_subtree_never_yields_a_digest(self):
+        package = "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch"
+        listdir = os.listdir
+
+        def locked(path):
+            if str(path).endswith("/lib"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return listdir(path)
+
+        def subtree(_trusted, candidate):
+            (candidate / package / "lib").mkdir()
+            (candidate / package / "lib/x.js").write_text("1\n")
+
+        with mock.patch.object(os, "listdir", locked):
+            _code, lines = self.x2_run(before=subtree)
+        self.assert_declined_at_start(lines, "installed package unreadable: node_modules/picomatch")
+
+        def lock_during(_trusted, candidate):
+            subtree(None, candidate)
+            os.listdir = locked
+
+        try:
+            _code, lines = self.x2_run(during=lock_during)
+        finally:
+            os.listdir = listdir
+        self.assert_candidate_at_end(lines, "installed package unreadable: node_modules/picomatch")
+
+    def test_review_b4_each_checkouts_recipe_file_is_its_own_commits_at_start_and_end(self):
+        def rewrite(_trusted, candidate):
+            (candidate / "justfile").write_text("export EPR_BIN := '/tmp/other-epr'\n_gate-schema-dna:\n    true\n")
+
+        _code, lines = self.x2_run(before=rewrite)
+        self.assert_declined_at_start(lines, "candidate checkout: recipe file differs: justfile")
+        _code, lines = self.x2_run(during=rewrite)
+        self.assert_candidate_at_end(lines, "candidate checkout: recipe file differs: justfile")
+
+        def trusted_edit(trusted, _candidate):
+            (trusted / "justfile").chmod(0o755)
+
+        _code, lines = self.x2_run(before=trusted_edit)
+        self.assert_declined_at_start(lines, "trusted checkout: recipe file mode differs: justfile")
+
+        def second_justfile(_trusted, candidate):
+            (candidate / ".justfile").write_text("_gate-schema-dna:\n    true\n")
+
+        _code, lines = self.x2_run(before=second_justfile)
+        self.assert_declined_at_start(lines, "candidate checkout: recipe file lookup differs: .")
+        _code, lines = self.x2_run(during=second_justfile)
+        self.assert_candidate_at_end(lines, "recipe file lookup differs")
+
+    def test_review_b4_the_manifests_on_disk_are_exactly_the_committed_set(self):
+        def extra(_trusted, candidate):
+            (candidate / "genesis/planted").mkdir(parents=True, exist_ok=True)
+            (candidate / "genesis/planted/build-manifest.json").write_text('{"pipeline": "planted"}\n')
+
+        def changed(_trusted, candidate):
+            (candidate / "elohim/holochain/dna/build-manifest.json").write_text('{"pipeline": "other"}\n')
+
+        def missing(trusted, _candidate):
+            (trusted / "elohim/holochain/dna/build-manifest.json").unlink()
+
+        def skipped(_trusted, candidate):
+            # The registry walk never enters these, so neither does the check.
+            for name in ("node_modules", ".worktrees", "local-dev"):
+                (candidate / name / "x").mkdir(parents=True, exist_ok=True)
+                (candidate / name / "x/build-manifest.json").write_text("{}\n")
+
+        _code, lines = self.x2_run(before=extra)
+        self.assert_declined_at_start(lines, "candidate checkout: undeclared build manifest: genesis/planted/build-manifest.json")
+        _code, lines = self.x2_run(during=extra)
+        self.assert_candidate_at_end(lines, "undeclared build manifest: genesis/planted/build-manifest.json")
+        _code, lines = self.x2_run(before=changed)
+        self.assert_declined_at_start(lines, "candidate checkout: build manifest differs: elohim/holochain/dna/build-manifest.json")
+        _code, lines = self.x2_run(during=changed)
+        self.assert_candidate_at_end(lines, "build manifest differs")
+        _code, lines = self.x2_run(before=missing)
+        self.assert_declined_at_start(lines, "trusted checkout: build manifest missing: elohim/holochain/dna/build-manifest.json")
+        _code, lines = self.x2_run(during=skipped)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+
+    def test_review_b4_the_carried_gate_runs_direct_never_through_a_placement_task(self):
+        with mock.patch.dict(os.environ, {"GATE_TASK": "on"}):
+            env = W["_carry_gate_env"]("/fixture/epr")
+            self.assertEqual(env["GATE_TASK"], "off")
+            self.run_carry()
+        [gate] = self.gates()
+        self.assertEqual(gate["env"]["GATE_TASK"], "off")
+        [call] = self.exec_root_calls()
+        self.assertEqual(call["env"]["GATE_TASK"], "off", "the start check describes the direct route")
+
+    def test_review_b4_package_bytes_are_read_through_links_inside_the_store(self):
+        store = "node_modules/.pnpm"
+        package = f"{store}/picomatch@4.0.4/node_modules/picomatch"
+        dep = f"{store}/dep@1.0.0/node_modules/dep"
+
+        def linked(_trusted, candidate):
+            (candidate / dep).mkdir(parents=True)
+            (candidate / dep / "index.js").write_text("module.exports = 'dep';\n")
+            (candidate / package / "dep").symlink_to("../../../dep@1.0.0/node_modules/dep")
+
+        def through_link(trusted, candidate):
+            (candidate / dep / "index.js").write_text("module.exports = 'changed';\n")
+
+        def retarget(_trusted, candidate):
+            other = candidate / f"{store}/dep@2.0.0/node_modules/dep"
+            other.mkdir(parents=True)
+            (other / "index.js").write_text("module.exports = 'other';\n")
+            (candidate / dep).rename(candidate / f"{store}/dep-old")
+            (candidate / f"{store}/dep@1.0.0/node_modules/dep").symlink_to("../../dep@2.0.0/node_modules/dep")
+
+        for during in (through_link, retarget):
+            with self.subTest(during=during.__name__):
+                _code, lines = self.x2_run(before=linked, during=during)
+                self.assert_candidate_at_end(lines, "candidate checkout: installed package changed: package:node_modules/picomatch")
+
+        def hardlinked(_trusted, candidate):
+            # pnpm hardlinks package files from its content store outside the checkout.
+            outside = self.root / "pnpm-store-file.js"
+            outside.write_text("module.exports = 1;\n")
+            (candidate / package / "index.js").unlink()
+            os.link(outside, candidate / package / "index.js")
+
+        def through_store(_trusted, _candidate):
+            (self.root / "pnpm-store-file.js").write_text("module.exports = 'store edit';\n")
+
+        _code, lines = self.x2_run(before=hardlinked, during=through_store)
+        self.assert_candidate_at_end(lines, "installed package changed: package:node_modules/picomatch")
+
+        def escapes(_trusted, candidate):
+            (candidate / package / "dep").symlink_to(str(self.root))
+
+        _code, lines = self.x2_run(before=escapes)
+        self.assert_declined_at_start(lines, "candidate checkout: installed package unreadable: node_modules/picomatch")
 
     def test_red_with_or_without_a_verdict_writes_before_any_claim_release(self):
         for verdict in (True, False):
@@ -1190,7 +1759,7 @@ class CarryTest(CarryFixture):
 
     def test_gate_stop_uses_gate_live_now_instead_of_killing_the_wrapper_group(self):
         popens, stop_calls = [], []
-        run_log = self.root / "gate.run"
+        run_log = self.root / "gate.run.jsonl"
 
         class GateProcess:
             def __init__(self):
@@ -1213,7 +1782,7 @@ class CarryTest(CarryFixture):
             self.calls.append({"argv": list(argv), "timeout": timeout, "cwd": str(cwd), "env": env})
             if "open" in argv:
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
-                return 0, json.dumps({"path": str(run_log)}), ""
+                return 0, f"{run_log}\n", ""
             if "stop" in argv:
                 stop_calls.append(list(argv))
                 gate_process.done = True
@@ -1243,7 +1812,7 @@ class CarryTest(CarryFixture):
         self.assertEqual(popens, [["just", "gate", "eprfs"]])
 
     def test_failed_berth_who_check_stops_the_gate_and_failed_stop_retries_three_times(self):
-        run_log = self.root / "gate-retry.run"
+        run_log = self.root / "gate-retry.run.jsonl"
 
         class GateProcess:
             def poll(self):
@@ -1254,7 +1823,7 @@ class CarryTest(CarryFixture):
         def runner(argv, timeout=60, cwd=None, env=None):
             if "open" in argv:
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
-                return 0, json.dumps({"path": str(run_log)}), ""
+                return 0, f"{run_log}\n", ""
             if "stop" in argv:
                 attempts.append(list(argv))
                 return 9, "", "stop transport failed"
@@ -1340,6 +1909,2027 @@ class CarryTest(CarryFixture):
 LOCAL = "0123abcd-aaaa-bbbb-cccc-0000000000aa"   # another session moored on this device
 SIBLING = "0123abcd-aaaa-bbbb-cccc-0000000000bb"  # a session moored on a sibling device
 DID = "did:key:z6MkTESTdeviceTESTdeviceTESTdeviceTESTdevice"
+
+
+GRANT = "bafyreigrantgrantgrantgrantgrantgrantgrantgrantgrantgrantgrant"
+ANSWERER = "0123abcd-aaaa-bbbb-cccc-0000000000a1"
+OTHER = "0123abcd-aaaa-bbbb-cccc-0000000000b2"
+
+
+class CarryWatchArgvContractTest(HeldToolTestCase):
+    def test_fixture_is_generated_by_the_watchers_argv_builders(self):
+        commit, e = "0123456789abcdef0123456789abcdef01234567", "1123456789abcdef0123456789abcdef01234567"
+        attestation = {"inputsHash": "abcdef", "builtAt": "2026-01-02T03:04:00Z", "agentId": "agent-key"}
+        record = W["_carrier_record_argv"]
+        cases = [
+            ("granted-claim", "N1", W["_granted_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", 600, "@GRANT@", e, "@ROOT@")),
+            ("carrier-record-granted", "record", record(
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, 0, "2026-01-02T03:05:00Z",
+                attestation, None, e, grant="@GRANT@")[1:]),
+            ("carrier-record-granted-stopped", "record", record(
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, -15, "2026-01-02T03:06:00Z",
+                None, "deadline", None, grant="@GRANT@")[1:]),
+            ("granted-release", "N3", W["_granted_release_argv"]("@CLAIM@", "@GRANT@", "@ROOT@")),
+            ("declined-claim", "N2", W["_declined_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "unanswered", "@ROOT@")),
+            ("declined-claim-stopped", "N2", W["_declined_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "stopped", "@ROOT@")),
+            ("answerer", "N5", W["_answerer_argv"]("@SESSION@", "@ROOT@")),
+            ("observe-unanswered", "N6", W["_carry_observe_argv"](
+                "carry-unanswered@1", "@GRANT@", "@MISS@", "@ROOT@")),
+            ("observe-grant-expired", "N6", W["_carry_observe_argv"](
+                "carry-grant-expired@1", "@GRANT@", "@GRANT@", "@ROOT@")),
+            ("carry-show", "N7", W["_carry_show_argv"]("@MISS@", "eprfs", "abcdef", commit, "@GRANT@")),
+            ("peer-intents", "N4", W["_peer_intents_argv"]()),
+            ("carry-watch", "N9", W["_carry_watch_argv"]("@GRANT@", 60)),
+        ]
+        fixture = HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json"
+        expected = json.loads(fixture.read_text())
+        self.assertEqual([(row["name"], row["argv"]) for row in expected],
+                         [(name, argv) for name, _contract, argv in cases])
+        self.assertEqual([row["contract"] for row in expected], [contract for _, contract, _ in cases])
+        # A reason outside R3's closed set is never sent.
+        with self.assertRaises(ValueError):
+            W["_declined_claim_argv"]("@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "busy", "@ROOT@")
+
+
+class TrustedNodeEvalTest(HeldToolTestCase):
+    def test_a_trusted_eval_program_can_import_the_gate_evidence_chain(self):
+        # Real node, real ci-ignore.mjs: under a bare --eval it throws at import (argv[1] undefined),
+        # which every trusted program reaches through gate-evidence.mjs. The rehearsal found it.
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        target = Path(W["REPO_ROOT"], "genesis/orchestrator/ci-ignore.mjs").as_uri()
+        program = f"await import({json.dumps(target)}); process.stdout.write('imported');"
+        argv = W["_node_eval_argv"](program)
+        self.assertEqual(argv[:4], ["node", "--input-type=module", "--eval", program])
+        code, out, err = W["run_command"](argv, timeout=60, cwd=W["REPO_ROOT"])
+        self.assertEqual((code, out), (0, "imported"), err)
+        bare = W["run_command"](argv[:4], timeout=60, cwd=W["REPO_ROOT"])
+        self.assertNotEqual(bare[0], 0, "a bare --eval still fails: the label is what makes it work")
+
+
+class GateLiveOpenTest(HeldToolTestCase):
+    def test_the_run_path_is_read_as_real_gate_live_open_prints_it(self):
+        # Real node, real gate-live.mjs: `open` prints the run log's path alone, not JSON. The
+        # rehearsal's gate never started while the watcher parsed it as JSON.
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as root:
+            code, out, err = W["run_command"](
+                ["node", str(Path(W["REPO_ROOT"], "genesis/orchestrator/gate-live.mjs")), "open", "--sha",
+                 "0123456789abcdef0123456789abcdef01234567", "--target", "held-tool-carry:schema-dna",
+                 "--session", "held-tool-test"], timeout=30, cwd=root)
+            self.assertEqual(code, 0, err)
+            path = W["_gate_live_run_path"](out)
+            self.assertIsNotNone(path, out)
+            self.assertTrue(os.path.isfile(path))
+            self.assertTrue(os.path.realpath(path).startswith(os.path.realpath(root)))
+        for refused in ("", '{"path": "/x.jsonl"}', "relative.jsonl", "/a.jsonl\n/b.jsonl", "/not-a-log"):
+            self.assertIsNone(W["_gate_live_run_path"](refused), refused)
+
+
+class PoolPressureTest(HeldToolTestCase):
+    def test_the_pressure_probe_prints_cargo_pool_status_verdict_without_the_family_walk(self):
+        # Real bash, real pool-lib.sh: `cargo-pool status` walked every family for over five minutes
+        # on the rehearsal device, so the probe reads only the verdict that command prints.
+        with tempfile.TemporaryDirectory() as pool:
+            env = dict(os.environ, CARGO_TARGET_POOL_ROOT=pool, POOL_PARENT_REPO=pool)
+            code, out, err = W["run_command"](W["_pool_pressure_argv"](W["REPO_ROOT"]), timeout=30,
+                                              cwd=W["REPO_ROOT"], env=env)
+            self.assertEqual(code, 0, err)
+            pct = int(subprocess.run(["df", "-P", pool], capture_output=True, text=True, check=True)
+                      .stdout.splitlines()[1].split()[4].rstrip("%"))
+            verdict = "critical" if pct >= 90 else "warn" if pct >= 80 else "ok"
+            self.assertEqual(out, f"status={verdict}\n")
+            self.assertTrue(os.path.isdir(os.path.join(pool, "family")))
+
+
+class CarryWatchFixture(CarryFixture):
+    """`carry-watch` on the carry fixture, extended with replies for the grant-bound verbs."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ("just", "pnpm"):
+            (self.bin / name).write_text("#!/bin/sh\nexit 99\n")
+            (self.bin / name).chmod(0o755)
+        self.just_version = "1.58.0"
+        self.holder_kinds = ["grant", "session"]
+        self.verify = [self.verified()]  # the last reply repeats
+        self.show = {"status": "proposed", "reason": None, "reasonCode": None}
+        self.moorings = [ANSWERER, OTHER]
+        self.dseq = {ANSWERER: 41, OTHER: 42}
+        self.said = {}  # session -> notes; None replies with the ack for that session's own note
+        self.acks = {ANSWERER: True}
+        self.eligible = {ANSWERER: True, OTHER: True}
+        self.posted_fetch = 0
+        self.ancestor = 0
+        self.install = {}
+        self.observed = []
+        self.misses = [self.miss()]
+        self.intents_seconds = 0  # how long the intents read takes on the fixture clock
+        self.intents_fail = None  # an exit code the intents read fails with
+        self.answerer_seconds = 0  # how long the eligibility read takes on the fixture clock
+        self.claim_refusal = None  # an N1 refusal line for the granted claim, as `<code>: <detail>`
+        self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
+        # W3: berth's policy file, as berth itself resolves it, and E's blobs for the served files.
+        self.policy = self.root / "pool-policy.json"
+        self.policy.write_text('{"fixture": "policy"}\n')
+        # R12, W6: E's and the candidate's trees, the blobs trusted code reads from them, this
+        # device's module stores, and the modules a carry materialises.
+        self.blobs = {}
+        self.trees = {self.exec_root: self.base_tree()}
+        self.trees[self.commit] = dict(self.trees[self.exec_root])
+        self.stores_missing_pin = set()
+        for name in ("elohim/brit", "sophia"):
+            (self.repo / ".git" / "modules" / name).mkdir(parents=True)
+        self.module_heads = {}
+        self.module_dirty = {}
+        self.module_adds = []
+        self.module_removes = []
+        self.own_seats = []
+        self.gate_never_starts = None
+        self.launch_refusals = []
+        self.install_seconds = {}  # worktree name -> seconds its install takes on the fixture clock
+        self.on_install = {}  # worktree name -> called as its install returns
+        self.on_sleep = None  # called once, at the next sleep that advances the clock
+        self.seat_ttl_none = False
+        self.on_checkout = None  # called with each fresh checkout's path, after its blobs are written
+        # W1: the granted claim as the native record lists it (`carriedBy`), held by the fixture.
+        self.live_claim = None
+        self.claim_lost = False  # the claim is gone from the native record (released elsewhere)
+        # The ack window is waited on a clock that advances by each sleep.
+        clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
+                                sleep=self.sleep)
+        patch = mock.patch.dict(W["cmd_carry_watch"].__globals__, {
+            "time": clock, "_carry_paths_in_use": lambda *_args: False})
+        patch.start()
+        self.addCleanup(patch.stop)
+        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                                           "HOME": str(self.root)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.monotonic += seconds
+        if self.on_sleep and seconds > 0:
+            hook, self.on_sleep = self.on_sleep, None
+            hook()
+
+    def blob(self, text):
+        data = text.encode() if isinstance(text, str) else text
+        oid = W["_git_blob_id"](data, 40)
+        self.blobs[oid] = data.decode()
+        return ("100644", "blob", oid)
+
+    def base_tree(self):
+        """E's tree as trusted code reads it: the install inputs, the submodule declaration, two
+        attested pins, and the three served files' real bytes."""
+        tree = {
+            ".gitmodules": self.blob('[submodule "sophia"]\n\tpath = sophia\n\turl = https://example.invalid/s\n'
+                                     '[submodule "elohim/brit"]\n\tpath = elohim/brit\n'
+                                     '\turl = https://example.invalid/b\n'),
+            W["ATTESTED_LIST"]: self.blob("# attested\nelohim/brit\nsophia\n"),
+            W["BOOTSTRAP_INVENTORY"]: self.blob(json.dumps({"lookup": {"node": {
+                "lockfile": "pnpm-lock.yaml",
+                "layoutFiles": [".npmrc", "pnpm-workspace.yaml", "package.json",
+                                "genesis/orchestrator/package.json", ".pnpmfile.cjs"]}}})),
+            "pnpm-workspace.yaml": self.blob("packages:\n  - genesis/orchestrator\n  - app/*\n"
+                                             "  - '!app/held'\n\nonlyBuiltDependencies:\n  - esbuild\n"),
+            "pnpm-lock.yaml": self.blob("lockfileVersion: '9.0'\n"),
+            "package.json": self.blob('{"name": "root"}\n'),
+            ".npmrc": self.blob("shamefully-hoist=true\n"),
+            "genesis/orchestrator/package.json": self.blob('{"name": "orchestrator"}\n'),
+            "app/web/package.json": self.blob('{"name": "web"}\n'),
+            "app/held/package.json": self.blob('{"name": "held"}\n'),
+            "docs/example/package.json": self.blob('{"name": "not-a-workspace-package"}\n'),
+            "elohim/brit": ("160000", "commit", "1" * 40),
+            "sophia": ("160000", "commit", "2" * 40),
+        }
+        for (_, rel), path in zip(W["SERVED_PATHS"], (W["__file__"], W["berth_bin"](), self.policy)):
+            tree[rel] = self.blob(Path(path).read_bytes())
+        # W3: berth's import closure, as the checkout berth lives in holds it.
+        for rel, data in self.berth_imports().items():
+            tree[rel] = self.blob(data)
+        return tree
+
+    @staticmethod
+    def berth_root():
+        return Path(os.path.realpath(W["berth_bin"]())).parents[3]
+
+    def berth_imports(self):
+        found = {}
+        for root in W["BERTH_IMPORT_ROOTS"]:
+            for directory, dirs, files in os.walk(self.berth_root() / root):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for name in files:
+                    rel = os.path.relpath(os.path.join(directory, name), self.berth_root())
+                    if W["_berth_import_path"](rel):
+                        found[rel] = Path(directory, name).read_bytes()
+        return found
+
+    def tree_reply(self, argv):
+        commit = argv[7]
+        rows = self.trees.get(commit)
+        if rows is None:
+            return 128, "", f"fatal: not a tree object: {commit}"
+        wanted = argv[argv.index("--") + 1:] if "--" in argv else None
+        listing = "".join(f"{mode} {kind} {oid}\t{path}\0" for path, (mode, kind, oid) in sorted(rows.items())
+                          if wanted is None or any(path == w or path.startswith(w + "/") for w in wanted))
+        return 0, listing, ""
+
+    def module_reply(self, argv):
+        """A trusted Git call into a module store (`--git-dir`), on the fixture's disk."""
+        target = argv[argv.index("--git-dir") + 1]
+        if "--work-tree" in argv:
+            full = argv[argv.index("--work-tree") + 1]
+            if "rev-parse" in argv:
+                head = self.module_heads.get(full)
+                if head is None:
+                    rel = os.path.relpath(full, self.carry_worktree())
+                    head = self.trees[self.commit][rel][2]
+                return 0, head + "\n", ""
+            if "status" in argv:
+                return 0, self.module_dirty.get(os.path.relpath(full, self.carry_worktree()), ""), ""
+            if "ls-files" in argv:
+                return 0, "", ""
+        if "cat-file" in argv:
+            store = os.path.relpath(target, self.repo / ".git" / "modules")
+            return (1 if store in self.stores_missing_pin else 0), "", ""
+        if argv[-4:-2] == ["add", "--detach"] or "add" in argv:
+            full = Path(argv[-2])
+            admin = Path(target) / "worktrees" / full.name
+            admin.mkdir(parents=True, exist_ok=True)
+            full.mkdir(parents=True, exist_ok=True)
+            (full / ".git").write_text(f"gitdir: {admin}\n")
+            self.module_adds.append(str(full))
+            return 0, "", ""
+        if "remove" in argv:
+            full = Path(argv[-1])
+            gitfile = full / ".git"
+            if gitfile.is_file():
+                import shutil
+                shutil.rmtree(gitfile.read_text().split(": ", 1)[1].strip(), ignore_errors=True)
+                shutil.rmtree(full, ignore_errors=True)
+            self.module_removes.append(str(full))
+            return 0, "", ""
+        if "prune" in argv:
+            return 0, "", ""
+        raise AssertionError(f"unexpected module call: {argv}")
+
+    def carry_worktree(self):
+        return self.repo / ".worktrees" / f"carry-{self.commit[:12]}-eprfs"
+
+    def gate(self, trusted, worktree, commit, project, env, deadline, stop_reason, runner=None,
+             launch_check=None):
+        if self.gate_never_starts:
+            raise W["GateNeverStarted"](self.gate_never_starts)
+        if launch_check is not None:
+            why = launch_check()
+            if why:
+                self.launch_refusals.append(why)
+                raise W["GateNeverStarted"](why)
+        return super().gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=runner)
+
+    def verified(self, **changes):
+        bound = {"steward": "human:fixture", "runner": "did:key:z6MkLOCAL", "projects": ["eprfs", "schema-dna"],
+                 "refs": ["refs/heads/self/*"], "validFrom": iso(self.now - 60),
+                 "validUntil": iso(self.now + 86400)}
+        bound.update(changes)
+        return {"status": "verified", "checks": [], "verifiedBound": bound}
+
+    @staticmethod
+    def refused(*checks):
+        return {"status": "failed", "checks": [{"check": check, "passed": False} for check in checks],
+                "verifiedBound": None}
+
+    def args(self, **changes):
+        values = dict(grant=GRANT, every=60, passes=1, repo_root=str(self.repo), bin_store=str(self.store),
+                      stasis_root=str(self.stasis), carry_deadline_s=None, now=None)
+        values.update(changes)
+        return SimpleNamespace(**values)
+
+    def runner(self, argv, timeout=60, cwd=None, env=None):
+        argv = [str(v) for v in argv]
+        head = str(self.head)
+        record = dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
+                      env=dict(env) if env is not None else None)
+        if argv[1:] == ["--version"] and argv[0].endswith("/just"):
+            self.calls.append(record)
+            return 0, f"just {self.just_version}\n", ""
+        if argv[-1] == W["BERTH_POLICY_PROBE_LABEL"]:
+            self.calls.append(record)
+            return 0, f"{self.policy}\n", ""
+        if argv[:4] == ["git", "-C", str(self.repo), "ls-tree"]:
+            self.calls.append(record)
+            return self.tree_reply(argv)
+        if argv[:5] == ["git", "-C", str(self.repo), "cat-file", "blob"]:
+            self.calls.append(record)
+            commit, path = argv[5].split(":", 1)
+            row = self.trees.get(commit, {}).get(path)
+            if row is None:
+                return 128, "", f"fatal: path '{path}' does not exist in '{commit}'"
+            return 0, self.blobs[row[2]], ""
+        if argv[0] == "git" and "--git-dir" in argv:
+            self.calls.append(record)
+            return self.module_reply(argv)
+        if argv[0] == "git" and "worktree" in argv and "add" in argv:
+            # A checkout writes the commit's blobs (the install inputs pnpm will read among them).
+            self.calls.append(record)
+            target = Path(argv[-2])
+            target.mkdir(parents=True)
+            for rel, (mode, kind, oid) in self.trees.get(argv[-1], {}).items():
+                if kind == "blob":
+                    (target / rel).parent.mkdir(parents=True, exist_ok=True)
+                    if mode == "120000":
+                        (target / rel).symlink_to(self.blobs[oid])
+                        continue
+                    (target / rel).write_text(self.blobs[oid])
+                    if mode == "100755":
+                        (target / rel).chmod(0o755)
+            if self.on_checkout:
+                self.on_checkout(target)
+            return 0, "", ""
+        if argv[1:3] == ["claim", "cargo"] and "--grant" in argv:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.own_seats.append({"holder": f"grant:{argv[argv.index('--grant') + 1]}",
+                                       "pid": int(argv[argv.index("--pid") + 1]),
+                                       "expires_at": None if self.seat_ttl_none
+                                       else self.now + int(argv[argv.index("--ttl") + 1])})
+            return code, out, err
+        if argv[1:3] == ["release", "cargo"] and "--grant" in argv:
+            self.own_seats = [seat for seat in self.own_seats
+                              if seat["pid"] != int(argv[argv.index("--pid") + 1])]
+            return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+        if argv[1:3] == ["who", "cargo"]:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            return code, json.dumps(json.loads(out) + list(self.own_seats)), err
+        if argv[0].endswith("/pnpm"):
+            self.calls.append(record)
+            self.sleep(self.install_seconds.get(Path(cwd).name, 0))
+            if Path(cwd).name in self.on_install:
+                self.on_install[Path(cwd).name]()
+            return self.install.get(Path(cwd).name, 0), "", "install refused" if self.install.get(Path(cwd).name) else ""
+        if argv[1:3] == ["capabilities", "--json"]:
+            self.calls.append(record)
+            return 0, json.dumps({"holder_kinds": self.holder_kinds, "verbs": []}), ""
+        if argv[1:4] == ["status", "--json", "--no-peer"]:
+            self.calls.append(record)
+            return 0, json.dumps({"moorings": [{"session": s} for s in self.moorings]}), ""
+        if len(argv) > 2 and argv[1] == "say" and argv[3].startswith("carrier:"):
+            self.calls.append(record)
+            to = argv[argv.index("--to") + 1]
+            return 0, "", f"berth say: note #{self.dseq[to]} at {iso(self.now)} to {to}\n"
+        if argv[1:2] == ["said"]:
+            self.calls.append(record)
+            session = argv[argv.index("--session") + 1]
+            notes = self.said.get(session)
+            if notes is None and self.acks.get(session):
+                notes = [{"session": session, "to": None, "text": f"carry-ack #{self.dseq[session]}",
+                          "dseq": 900, "at": self.now, "from_device": "did:key:z6MkLOCAL"}]
+            notes = [{k: v for k, v in note.items() if k != "_after"} for note in notes or []
+                     if note.get("_after", 0) <= self.now]
+            return 0, json.dumps(notes), ""
+        if argv[:4] == [head, "flow", "carry", "verify-grant"]:
+            self.calls.append(record)
+            reply = self.verify.pop(0) if len(self.verify) > 1 else self.verify[0]
+            return (0 if reply["status"] == "verified" else 1), json.dumps(reply), ""
+        if argv[:4] == [head, "flow", "carry", "show"]:
+            self.calls.append(record)
+            return (0 if self.show["status"] == "proposed" else 1), json.dumps(self.show), ""
+        if argv[:4] == [head, "flow", "carry", "answerer"]:
+            self.calls.append(record)
+            self.sleep(self.answerer_seconds)
+            session = argv[argv.index("--session") + 1]
+            ok = self.eligible.get(session, False)
+            return (0 if ok else 1), json.dumps({"session": session, "eligible": ok,
+                                                 "reason": None if ok else "not-live"}), ""
+        if argv[:4] == [head, "flow", "carry", "observe"]:
+            self.calls.append(record)
+            self.observed.append((argv[argv.index("--measure") + 1], argv[argv.index("--subject") + 1]))
+            return 0, json.dumps({"written": True}), ""
+        if "fetch" in argv and argv[-1].endswith(W["POSTED_REF"]):
+            self.calls.append(record)
+            return self.posted_fetch, "", "posted fetch refused" if self.posted_fetch else ""
+        if "merge-base" in argv and "--is-ancestor" in argv:
+            self.calls.append(record)
+            return self.ancestor, "", "not a commit" if self.ancestor > 1 else ""
+        if argv[:3] == [head, "flow", "intend"] and "--valid-for" in argv and self.claim_refusal:
+            # As N1 refuses: one line, exit 2, nothing appended.
+            self.calls.append(record)
+            return 2, "", self.claim_refusal + "\n"
+        if argv[:2] == [head, "peer"]:
+            # As the native verb (N4) prints: no --root, and this device's declines per miss.
+            self.assertNotIn("--root", argv)
+            if self.intents_seconds > timeout:
+                # As run_command does when a child outlives its budget.
+                self.calls.append(record)
+                raise subprocess.TimeoutExpired(argv, timeout)
+            self.sleep(self.intents_seconds)
+            if self.intents_fail is not None:
+                self.calls.append(record)
+                return self.intents_fail, "", "peer daemon unreachable"
+            listed, self.misses = self.misses, [
+                dict(miss, carriedBy=list(miss.get("carriedBy") or []) + (
+                    [self.live_claim[1]] if self.live_claim and not self.claim_lost
+                    and self.live_claim[0] == miss.get("event") else []))
+                for miss in self.misses]
+            try:
+                return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            finally:
+                self.misses = listed
+        if argv[:3] == [head, "flow", "intend"] and "--valid-for" in argv:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                # As write_carry: a live claim of this device's on the miss is returned unchanged
+                # (appended: false); otherwise one is made. The receipt names its validUntil.
+                if self.live_claim and self.live_claim[0] == argv[argv.index("--miss") + 1] \
+                        and not self.claim_lost:
+                    until, appended = self.live_claim[2], False
+                else:
+                    until, appended = int(self.now) + int(argv[argv.index("--valid-for") + 1]), True
+                    self.live_claim = (argv[argv.index("--miss") + 1], {
+                        "device": "did:key:z6MkLOCAL", "until": iso(until)}, until)
+                    self.claim_lost = False
+                try:
+                    reply = json.loads(out)
+                except ValueError:
+                    reply = None
+                if isinstance(reply, dict) and "commitment" in reply and "validUntil" not in reply:
+                    reply.update(validUntil=until, appended=appended)
+                    out = json.dumps(reply)
+            return code, out, err
+        if argv[:4] == [head, "flow", "carry", "record"]:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = None  # the verdict settles the miss; no claim is listed on it
+            return code, out, err
+        if argv[:3] == [head, "flow", "intend"] and "--declined" in argv:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = None
+            return code, out, err
+        if argv[:3] == [head, "flow", "intend"] and "--release-carry" in argv:
+            if not self.release_failures and (self.live_claim is None or self.claim_lost):
+                self.calls.append(record)
+                self.live_claim, self.claim_lost = None, False  # it ended elsewhere already
+                commitment = argv[argv.index("--release-carry") + 1]
+                return 2, "", f"invalid arguments: carry commitment {commitment} {W['RELEASE_ENDED']}\n"
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = None
+            return code, out, err
+        return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+
+    def run_watch(self, **changes):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = W["cmd_carry_watch"](self.args(**changes), runner=self.runner, gate_runner=self.gate)
+        return code, out.getvalue().splitlines()
+
+    def epr_calls(self, *verb):
+        return [c for c in self.calls if c["argv"][:1 + len(verb)] == [str(self.head), *verb]]
+
+    def granted_claims(self):
+        return [c for c in self.epr_calls("flow", "intend") if "--valid-for" in c["argv"]]
+
+    def declined(self):
+        return [c["argv"][c["argv"].index("--declined") + 1] for c in self.epr_calls("flow", "intend")
+                if "--declined" in c["argv"]]
+
+    def proposals(self):
+        return [c for c in self.calls if len(c["argv"]) > 3 and c["argv"][1] == "say"
+                and c["argv"][3].startswith("carrier:")]
+
+    def seats(self):
+        return [c["argv"] for c in self.calls if c["argv"][1:3] in (["claim", "cargo"], ["release", "cargo"])]
+
+
+class CarryWatchTest(CarryWatchFixture):
+    def assert_declined(self, reason, lines):
+        self.assertEqual(self.declined(), [reason], lines)
+        [decline] = [c for c in self.epr_calls("flow", "intend") if "--declined" in c["argv"]]
+        self.assertEqual(decline["argv"][1:], W["_declined_claim_argv"](
+            self.misses[0]["intent"], "eprfs", self.closure, self.misses[0]["event"], GRANT, reason,
+            str(self.repo)))
+        self.assertEqual(self.gates(), [])
+        self.assertEqual(self.records(), [])
+
+    def test_a_clean_pass_claims_under_the_grant_and_records_exec_root_with_the_grant(self):
+        # W10: the disk reads are counted, so a pass that kept promotion but dropped the end check
+        # (or ran it without the materialised modules) fails here.
+        reads = []
+        real_state = W["exec_root_disk_state"]
+
+        def counted(checkout, expected, runner=None, modules=None):
+            reads.append((Path(checkout).name, sorted(modules) if modules is not None else None))
+            return real_state(checkout, expected, runner, modules)
+
+        with mock.patch.dict(W["exec_root_end"].__globals__, {"exec_root_disk_state": counted}):
+            code, lines = self.run_watch()
+        candidate = f"carry-{self.commit[:12]}-eprfs"
+        self.assertEqual(reads, [(W["EXEC_ROOT_WORKTREE"], None), (candidate, ["elohim/brit", "sophia"])] * 2,
+                         lines)
+        # R12: each attested pin checked out from this device's module store, then removed with
+        # its registration before the candidate worktree goes.
+        modules = [str(self.repo / ".worktrees" / candidate / path) for path in ("elohim/brit", "sophia")]
+        self.assertEqual((self.module_adds, sorted(self.module_removes)), (modules, modules))
+        self.assertEqual(code, 0, lines)
+        start = [line for line in lines if " start grant=" in line]
+        self.assertEqual(len(start), 1, lines)
+        self.assertIn(f"just=1.58.0 ({self.bin / 'just'})", start[0])
+        trusted = str(self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"])
+        [claim] = self.granted_claims()
+        self.assertEqual(claim["argv"][1:], W["_granted_claim_argv"](
+            self.misses[0]["intent"], "eprfs", self.closure, self.misses[0]["event"], 600, GRANT,
+            self.exec_root, str(self.repo)))
+        # R2: the seat after the claim, as the grant holder, for the pass, then released by grant and pid.
+        claim_at = self.calls.index(claim)
+        seat = next(c for c in self.calls if c["argv"][1:3] == ["claim", "cargo"])
+        self.assertGreater(self.calls.index(seat), claim_at)
+        self.assertEqual(seat["argv"][3:9], ["--grant", GRANT, "--pid", str(os.getpid()), "--ttl", "900"])
+        self.assertEqual(self.seats()[-1][1:], ["release", "cargo", "--grant", GRANT, "--pid", str(os.getpid())])
+        # R6: the closure, the capacity probes and the start check run from E's private worktree,
+        # never the main checkout.
+        probes = [c["argv"][0] if c["argv"][0].endswith("/ram-guard") else c["argv"][4] for c in self.calls
+                  if c["argv"][0].endswith("/ram-guard") or c["argv"][3:4] == [W["POOL_PRESSURE_LABEL"]]]
+        self.assertEqual(probes, [f"{trusted}/genesis/agentic/bin/ram-guard", trusted])
+        [start_check] = self.exec_root_calls()
+        self.assertEqual(start_check["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], trusted)
+        [gate] = self.gates()
+        self.assertEqual((gate["env"]["GATE_CARRY_GRANT"], gate["env"]["GATE_CARRY_COMMITMENT"],
+                          gate["env"]["GATE_TASK"], gate["env"]["GATE_RUN_KIND"]),
+                         (GRANT, self.commitment, "off", "carried"))
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--grant") + 1], GRANT)
+        self.assertEqual(self.declined(), [])
+        # R8: each worktree is installed from its own lockfile with lifecycle scripts off.
+        installs = [c for c in self.calls if c["argv"][0].endswith("/pnpm")]
+        self.assertEqual([Path(c["cwd"]).name for c in installs],
+                         [W["EXEC_ROOT_WORKTREE"], f"carry-{self.commit[:12]}-eprfs"])
+        for call in installs:
+            # W6: E has no .pnpmfile.cjs, so pnpm is told to ignore any.
+            self.assertEqual(call["argv"][1:], ["install", "--frozen-lockfile", "--ignore-scripts", "--prefer-offline",
+                                                "--ignore-pnpmfile"])
+        self.assertFalse(Path(trusted).exists(), "the trusted checkout goes when the watcher ends")
+
+    def test_every_child_gets_no_session_or_git_variables(self):
+        inherited = {"ELOHIM_SESSION_ID": SESSION, "ELOHIM_SESSION_OWNER_PID": "1",
+                     "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_SESSION_ID": SESSION,
+                     "CODEX_SESSION_ID": SESSION, "CODEX_THREAD_ID": "t", "ELOHIM_SHIFT_BERTH_TOKEN": "x",
+                     "EPR_BIN": "/other/epr", "BRIT_BUILD_REF_BIN": "/other/brit-build-ref",
+                     "BERTH_BIN": "/other/berth", "GIT_DIR": "/elsewhere", "GIT_INDEX_FILE": "/x",
+                     "GIT_LFS_SKIP_SMUDGE": "0", "NODE_OPTIONS": "--require /x.js", "PYTHONPATH": "/x",
+                     "XDG_CONFIG_HOME": str(self.root / "xdg")}
+        with mock.patch.dict(os.environ, inherited):
+            code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        children = [c for c in self.calls if c["argv"][:2] != ["just", "gate"]]
+        self.assertTrue(children)
+        for call in children + self.gates():
+            env = call["env"]
+            self.assertIsNotNone(env, call["argv"])
+            leaked = sorted(name for name in env if name in inherited and env[name] == inherited[name]
+                            and name != "XDG_CONFIG_HOME")
+            self.assertEqual(leaked, [], call["argv"])
+            self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+            self.assertEqual(env["XDG_CONFIG_HOME"], str(self.root / "xdg"))
+            self.assertTrue(env["PATH"].startswith(f"{self.bin}{os.pathsep}"), "R9: just's directory first")
+        [gate] = self.gates()
+        self.assertEqual(gate["env"]["EPR_BIN"], str(self.head), "the carrier sets the device head itself")
+        # The berth it calls is its own checkout's, never an inherited override.
+        self.assertTrue(all(c["argv"][0] != "/other/berth" for c in self.calls))
+
+    def test_r10_the_gate_child_gets_only_the_keep_list_and_what_the_gate_env_sets(self):
+        inherited = {"NODE_OPTIONS": "--require /planted.js", "PYTHONPATH": "/planted",
+                     "JUST_UNSTABLE": "1", "GIT_CONFIG_GLOBAL": "/planted.gitconfig",
+                     "GIT_EXEC_PATH": "/planted", "LD_PRELOAD": "/planted.so", "SHELLOPTS": "xtrace",
+                     "RUSTFLAGS": "--cfg planted", "TMPDIR": "/planted-tmp",
+                     "CARGO_HOME": str(self.root / "cargo"), "RUSTUP_HOME": str(self.root / "rustup"),
+                     "XDG_CACHE_HOME": str(self.root / "cache")}
+        with mock.patch.dict(os.environ, inherited):
+            code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        [gate] = self.gates()
+        keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE",
+                "GIT_NO_LAZY_FETCH", "PYTHONPYCACHEPREFIX"}
+        set_by_carry = {"EPR_BIN", "GATE_DEFER", "GATE_CARRY", "GATE_CARRY_WAIT", "GATE_RUN_KIND", "GATE_TASK",
+                        "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
+        self.assertEqual(sorted(name for name in gate["env"]
+                                if name not in keep | set_by_carry and not name.startswith("XDG_")), [])
+        for name in ("NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "GIT_CONFIG_GLOBAL", "GIT_EXEC_PATH"):
+            self.assertNotIn(name, gate["env"])
+        self.assertEqual((gate["env"]["CARGO_HOME"], gate["env"]["RUSTUP_HOME"], gate["env"]["XDG_CACHE_HOME"]),
+                         (inherited["CARGO_HOME"], inherited["RUSTUP_HOME"], inherited["XDG_CACHE_HOME"]))
+        # No child at all sees the planted lookups; the watcher's own GIT_LFS_SKIP_SMUDGE and
+        # GIT_ATTR_NOSYSTEM go to its checkout calls only.
+        for call in self.calls:
+            env = call["env"] or {}
+            self.assertFalse({"NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "LD_PRELOAD"} & set(env), call["argv"])
+            extra = sorted(name for name in env if name.startswith("GIT_")
+                           and name not in ("GIT_LFS_SKIP_SMUDGE", "GIT_ATTR_NOSYSTEM",
+                                            "GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH"))
+            self.assertEqual(extra, [], call["argv"])
+            if any(name.startswith("GIT_") and name != "GIT_NO_LAZY_FETCH" for name in env):
+                self.assertNotEqual(call["argv"][:2], ["just", "gate"])
+
+    def test_r11_a_slow_intents_read_within_its_budget_is_used_and_said(self):
+        # 45 s: past _json_call's default 30 s, which would have timed out and seen no miss.
+        self.intents_seconds = 45
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len(self.granted_claims()), 1, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        # Two reads: P5's, and W1's re-read of the claim at the launch boundary.
+        said = [line for line in lines if "intents read took" in line]
+        self.assertEqual(said, ["held-tool-watch carry-watch: intents read took 45.0 s (budget 120 s)"] * 2, lines)
+        reads = [c for c in self.epr_calls("peer", "intents")]
+        self.assertEqual([read["timeout"] for read in reads], [120, 120])
+        self.assertEqual(W["INTENTS_READ_BUDGET_S"], 120)
+        # A read under 30 s says nothing.
+        self.calls.clear()
+        self.intents_seconds = 29
+        _code, lines = self.run_watch()
+        self.assertFalse([line for line in lines if "intents read took" in line], lines)
+
+    def test_r11_a_failed_or_timed_out_intents_read_is_a_pass_line_never_a_decline_or_claim(self):
+        for seconds, fail, expect in ((0, 1, "exit 1: peer daemon unreachable"), (121, None, "timed out")):
+            with self.subTest(seconds=seconds, fail=fail):
+                self.calls.clear()
+                self.intents_seconds, self.intents_fail = seconds, fail
+                code, lines = self.run_watch()
+                self.assertEqual(code, 0, lines)
+                unreadable = [line for line in lines if "intents unreadable" in line]
+                self.assertEqual(len(unreadable), 1, lines)
+                self.assertIn(expect, unreadable[0])
+                self.assertEqual(self.epr_calls("flow", "intend"), [])
+                self.assertEqual((self.proposals(), self.seats(), self.gates(), self.records()), ([], [], [], []))
+
+    def test_n1_the_claims_ttl_never_outlives_the_grant(self):
+        # 300 s of grant left at P8: max(600, p90*3) would ask for 600 s, which N1 refuses as expired.
+        self.verify = [self.verified(validUntil=iso(self.now + 300))]
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        [claim] = self.granted_claims()
+        valid_for = int(claim["argv"][claim["argv"].index("--valid-for") + 1])
+        self.assertLessEqual(valid_for, 300)
+        self.assertGreater(valid_for, 0)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+
+    def test_n1_refused_expired_declines_expired_and_runs_no_gate(self):
+        self.claim_refusal = "expired: the claim would outlive grant bafyrei… (valid until …)"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), ["expired"], lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+        candidates = [c for c in self.calls if "worktree" in c["argv"] and "add" in c["argv"]
+                      and any(os.path.basename(a).startswith("carry-") for a in c["argv"])]
+        self.assertEqual(candidates, [])
+
+    def test_n1_refused_signer_declines_signer_and_stops_the_watcher(self):
+        self.claim_refusal = "signer: this device stands on no roster"
+        code, lines = self.run_watch(passes=3, every=1)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(self.declined(), ["signer"], lines)
+        self.assertEqual(len(self.granted_claims()), 1, "the watcher stopped after the first pass")
+        self.assertTrue(any("the watcher stops" in line for line in lines), lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_n1_refused_grant_mismatch_skips_without_a_decline(self):
+        self.claim_refusal = "grant-mismatch: a live claim bafyrei… holds this miss under other terms"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), [])
+        self.assertTrue(any("holds the miss under other terms" in line for line in lines), lines)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_n1_an_unknown_refusal_or_none_is_printed_and_skipped_never_run(self):
+        for refusal, said in (("runner-mismatch: the clause runner is not this device", "(runner-mismatch)"),
+                              ("something went wrong", "(no code)")):
+            with self.subTest(refusal=refusal):
+                self.calls.clear()
+                self.claim_refusal = refusal
+                code, lines = self.run_watch()
+                self.assertEqual(code, 0, lines)
+                self.assertEqual(self.declined(), [])
+                self.assertTrue(any(f"granted claim refused {said}" in line for line in lines), lines)
+                self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_p1_an_off_switch_exits_before_any_pass(self):
+        for switch in ("env", "stop-file", "carry-off"):
+            with self.subTest(switch=switch):
+                self.calls.clear()
+                env = {"HELD_TOOL_CARRY": "off"} if switch == "env" else {}
+                path = self.root / (W["STOP_FILE"] if switch == "stop-file" else W["CARRY_STOP_FILE"])
+                if switch != "env":
+                    path.write_text("off\n")
+                with mock.patch.dict(os.environ, env):
+                    code, lines = self.run_watch(passes=3)
+                path.unlink(missing_ok=True)
+                self.assertEqual(code, 0)
+                self.assertIn("switched off", lines[-1])
+                self.assertEqual((self.granted_claims(), self.proposals(), self.declined()), ([], [], []))
+
+    def test_start_refuses_a_just_the_reader_does_not_close_and_a_berth_without_grant_holders(self):
+        self.just_version = "1.59.0"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1)
+        self.assertIn("just 1.59.0", lines[-1])
+        self.assertIn("cure: put just 1.58.0 first on PATH", lines[-1])
+        self.just_version = "1.58.0"
+        self.holder_kinds = ["session"]
+        self.calls.clear()
+        code, lines = self.run_watch()
+        # W3: berth is asked only after E is pinned and its bytes compared, so this is P2's idle.
+        self.assertEqual(code, 0)
+        self.assertIn("berth lists no grant holder kind; pass ends", lines[-1])
+        self.assertEqual((self.epr_calls("flow"), self.epr_calls("peer")), ([], []))
+
+    def test_p2_a_berth_that_loses_grant_holders_ends_the_pass_without_a_decline(self):
+        kinds = iter([["session"]])
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if argv[1:3] == ["capabilities", "--json"]:
+                self.holder_kinds = next(kinds)
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertIn("pass ends", lines[-1])
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+
+    def test_p4_an_unverified_grant_chooses_no_miss_and_an_expiry_with_a_miss_waiting_is_observed(self):
+        self.verify = [self.refused("grant signature verifies")]
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertIn("grant not verified (grant)", lines[-1])
+        self.assertEqual((self.epr_calls("peer"), self.proposals(), self.declined(), self.observed),
+                         ([], [], [], []))
+        # Verified once with nothing covered, then expired while a covered miss waits: one N6.
+        self.calls.clear()
+        self.verify = [self.verified(), self.refused("grant has not expired")]
+        self.misses = [self.miss(project="outside")]
+        # Capabilities are read at each pass's P2 (W3: never before the pass's comparison).
+        passes = iter([lambda: None, lambda: setattr(self, "misses", [self.miss()])])
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if argv[1:3] == ["capabilities", "--json"]:
+                next(passes)()
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch(passes=2)
+        self.assertEqual(self.observed, [("carry-grant-expired@1", GRANT)])
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+
+    def test_p5_only_a_covered_waiting_uncarried_sibling_miss_is_considered(self):
+        for name, miss in (("outside the grant", self.miss(project="other")),
+                           ("own", self.miss(announcer="did:key:z6MkLOCAL")),
+                           ("waited out", self.miss(waitUntil=self.now - 1)),
+                           ("carried", self.miss(carriedBy=[{"device": "did:key:z6MkX", "until": "x"}]))):
+            with self.subTest(miss=name):
+                self.calls.clear()
+                self.misses = [miss]
+                code, lines = self.run_watch()
+                self.assertIn("no covered sibling miss", lines[-1])
+                self.assertEqual((self.epr_calls("flow", "carry", "show"), self.declined()), ([], []))
+
+    def test_p6_carry_show_reason_codes_decline_or_skip_and_a_long_p90_is_expired(self):
+        for code_name in ("grant", "signer", "declined-by-grant"):
+            with self.subTest(reason=code_name):
+                self.calls.clear()
+                self.declined_reset()
+                self.show = {"status": "refused", "reason": "fixture", "reasonCode": code_name}
+                _code, lines = self.run_watch()
+                self.assert_declined(code_name, lines)
+                self.assertEqual(self.proposals(), [])
+        for code_name in ("settled", "stale", "already-carried", "unreadable", None):
+            with self.subTest(skip=code_name):
+                self.calls.clear()
+                self.declined_reset()
+                self.show = {"status": "refused", "reason": "fixture", "reasonCode": code_name}
+                _code, lines = self.run_watch()
+                self.assertEqual((self.declined(), self.proposals()), ([], []))
+                self.assertIn("skipped: carry show", lines[-1])
+        self.calls.clear()
+        self.declined_reset()
+        self.show = {"status": "proposed"}
+        self.verify = [self.verified(validUntil=iso(self.now + 50))]
+        _code, lines = self.run_watch()
+        self.assert_declined("expired", lines)
+        self.assertEqual(self.proposals(), [])
+
+    def declined_reset(self):
+        Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+
+    def test_p7_unanswered_declines_and_observes_once(self):
+        self.acks = {}
+        code, lines = self.run_watch()
+        self.assertEqual(len(self.proposals()), 2)
+        for call in self.proposals():
+            to = call["argv"][call["argv"].index("--to") + 1]
+            self.assertEqual(call["argv"][1:], ["say", "--session", f"carrier:{GRANT[:12]}", "--to", to,
+                                                W["_proposal_text"](self.misses[0]["event"], "eprfs",
+                                                                    self.commit, self.closure, GRANT)])
+        self.assertEqual(self.observed, [("carry-unanswered@1", self.misses[0]["event"])])
+        self.assert_declined("unanswered", lines)
+        self.assertEqual((self.granted_claims(), self.seats()), ([], []))
+
+    def test_first_accepted_reply_wins(self):
+        # W2: replies are ordered by this device's record number, never by a clock: OTHER's ack was
+        # recorded first even though its clock reading is the later one.
+        self.acks = {ANSWERER: True, OTHER: True}
+        self.said = {OTHER: [{"session": OTHER, "to": None, "text": f"carry-ack #{self.dseq[OTHER]}",
+                              "dseq": 100, "at": self.now + 9}],
+                     ANSWERER: [{"session": ANSWERER, "to": None, "text": f"carry-ack #{self.dseq[ANSWERER]}",
+                                 "dseq": 101, "at": self.now + 2}]}
+        code, lines = self.run_watch()
+        self.assertTrue(any(f"acknowledged by {OTHER[:8]} (note #42)" in line for line in lines), lines)
+        self.assertEqual(len(self.granted_claims()), 1)
+        self.assertEqual([c["argv"][c["argv"].index("--session") + 1]
+                          for c in self.epr_calls("flow", "carry", "answerer")], [OTHER])
+
+    def test_late_wrong_dseq_or_ineligible_reply_is_ignored(self):
+        sent = self.now
+        cases = {
+            # Recorded only after the window closed (the fixture shows it from sent + 121).
+            "late": {"session": ANSWERER, "to": None, "text": "carry-ack #41", "dseq": 50, "_after": sent + 121},
+            "wrong dseq": {"session": ANSWERER, "to": None, "text": "carry-ack #42", "dseq": 50, "at": sent + 1},
+            "addressed": {"session": ANSWERER, "to": OTHER, "text": "carry-ack #41", "dseq": 50, "at": sent + 1},
+            # W2: an ack written before the proposal it names (predicting its number) carries a
+            # lower record number than the proposal, whatever its clock says.
+            "written before the proposal": {"session": ANSWERER, "to": None, "text": "carry-ack #41",
+                                            "dseq": 40, "at": sent + 1},
+            "no record number": {"session": ANSWERER, "to": None, "text": "carry-ack #41", "at": sent + 1},
+        }
+        for name, note in cases.items():
+            with self.subTest(reply=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.now = sent
+                self.acks = {}
+                self.said = {ANSWERER: [note]}
+                _code, lines = self.run_watch()
+                self.assert_declined("unanswered", lines)
+        with self.subTest(reply="ineligible"):
+            self.calls.clear()
+            self.declined_reset()
+            self.said = {}
+            self.acks = {ANSWERER: True}
+            self.eligible = {ANSWERER: False}
+            _code, lines = self.run_watch()
+            self.assert_declined("unanswered", lines)
+            self.assertEqual(len(self.epr_calls("flow", "carry", "answerer")), 1, "asked once per session")
+        with self.subTest(reply="eligibility read outlasts the window"):
+            # W2: the window is read before a reply is accepted, not after.
+            self.calls.clear()
+            self.declined_reset()
+            self.now = sent
+            self.said = {}
+            self.acks = {ANSWERER: True}
+            self.eligible = {ANSWERER: True}
+            self.answerer_seconds = 130
+            _code, lines = self.run_watch()
+            self.assert_declined("unanswered", lines)
+            self.assertEqual(self.granted_claims(), [])
+
+    def test_p8_a_grant_that_fails_after_the_answer_declines_before_the_claim(self):
+        for refusal, reason in ((self.refused("grant has not expired"), "expired"),
+                                (self.refused("no void names the Commitment"), "grant")):
+            with self.subTest(reason=reason):
+                self.calls.clear()
+                self.declined_reset()
+                self.verify = [self.verified(), refusal]
+                _code, lines = self.run_watch()
+                self.assert_declined(reason, lines)
+                self.assertEqual(self.granted_claims(), [])
+
+    def test_p9_a_refused_granted_claim_skips_without_a_decline_or_seat(self):
+        self.claim_replies = [(2, "", "already carried by did:key:z6MkX")]
+        _code, lines = self.run_watch()
+        self.assertIn("skipped: granted claim refused (no code): already carried", lines[-1])
+        self.assertEqual((self.declined(), self.seats(), self.gates()), ([], [], []))
+
+    def test_p10_capacity_or_a_refused_seat_declines_capacity(self):
+        for name in ("ram", "seat"):
+            with self.subTest(refusal=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.capacity = {"ram": "hard" if name == "ram" else "ok", "room": "admit", "pool": "ok"}
+                self.room = {"verdict": "refuse" if name == "seat" else "admit"}
+                _code, lines = self.run_watch()
+                self.assert_declined("capacity", lines)
+                self.assertFalse(any(argv[1] == "release" for argv in self.seats()), "no seat was taken")
+
+    def test_p11_an_unfetchable_or_unreachable_commit_declines_ref(self):
+        for name in ("commit", "posted", "not-ancestor", "unreadable", "no-ref"):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.fetch = 1 if name == "commit" else 0
+                self.posted_fetch = 1 if name == "posted" else 0
+                self.ancestor = {"not-ancestor": 1, "unreadable": 128}.get(name, 0)
+                self.misses = [self.miss(gitRef="" if name == "no-ref" else "refs/heads/self/integration")]
+                _code, lines = self.run_watch()
+                self.assert_declined("ref", lines)
+                self.assertEqual(self.seats()[-1][1], "release", "the seat goes back")
+
+    def test_p12_p13_p14_closure_governance_and_start_check_decline_before_the_gate(self):
+        def closure():
+            self.computed = "c" * 64
+
+        def governance():
+            self.governance = {"changed": True, "why": "x", "paths": [".ci-ignore"]}
+
+        def start():
+            self.exec_root_reply = (0, json.dumps({"ok": False, "why": "covered machinery differs"}), "")
+
+        def install():
+            self.install = {f"carry-{self.commit[:12]}-eprfs": 1}
+
+        def trusted_install():
+            self.install = {W["EXEC_ROOT_WORKTREE"]: 1}
+
+        for arrange, reason in ((closure, "key"), (governance, "governance"), (start, "exec-root"),
+                                (install, "exec-root"), (trusted_install, "exec-root")):
+            with self.subTest(reason=arrange.__name__):
+                self.calls.clear()
+                self.declined_reset()
+                self.computed, self.exec_root_reply, self.install = self.closure, None, {}
+                self.governance = {"changed": False, "paths": []}
+                arrange()
+                _code, lines = self.run_watch()
+                self.assert_declined(reason, lines)
+
+    def test_p15_the_launch_boundary_declines_expired_or_yields(self):
+        self.verify = [self.verified(), self.verified(), self.refused("grant has not expired")]
+        _code, lines = self.run_watch()
+        self.assert_declined("expired", lines)
+        for holder in ("landing", "cargo", "interactive"):
+            with self.subTest(holder=holder):
+                self.calls.clear()
+                self.declined_reset()
+                self.verify = [self.verified()]
+                self.holder = {"holder": "lander"} if holder == "landing" else None
+                self.cargo_holder = {"holder": "builder"} if holder == "cargo" else None
+                runs = self.repo / ".eprfs/status/gate-live/runs"
+                shutil.rmtree(runs, ignore_errors=True)
+                if holder == "interactive":
+                    self.open_live_run("just gate", "interactive-agent")
+                _code, lines = self.run_watch()
+                self.assert_declined("yield", lines)
+
+    def test_own_grant_seat_is_not_a_foreign_cargo_holder(self):
+        self.cargo_holder = [{"holder": f"grant:{GRANT}"}]
+        self.gate_stop = "cargo-own"
+        code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        self.assertEqual(self.declined(), [])
+        self.calls.clear()
+        self.declined_reset()
+        self.cargo_holder = [{"holder": f"grant:{GRANT}"}, {"holder": "grant:bafyreiothergrant"}]
+        _code, lines = self.run_watch()
+        self.assert_declined("yield", lines)
+
+    def test_p17_a_stopped_gate_records_stopped_and_declines_stopped(self):
+        self.gate_stop = "landing"
+        code, lines = self.run_watch()
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--stopped") + 1], "yield")
+        self.assertEqual(argv[argv.index("--machinery") + 1], "exec-root", "both checks passed")
+        self.assertEqual(argv[argv.index("--grant") + 1], GRANT)
+        self.assertEqual(self.declined(), ["stopped"])
+        # The record is written before the decline, and the seat goes back last.
+        self.assertLess(self.calls.index(record), next(i for i, c in enumerate(self.calls) if "--declined" in c["argv"]))
+        self.assertEqual(self.seats()[-1][1], "release")
+
+    def test_a_declined_miss_is_not_retried_for_the_same_grant(self):
+        self.acks = {}
+        _code, _lines = self.run_watch()
+        self.assertEqual(self.declined(), ["unanswered"])
+        self.calls.clear()
+        _code, lines = self.run_watch()  # the ledger is the cache of the declined claim
+        self.assertEqual((self.proposals(), self.declined()), ([], []))
+        self.declined_reset()
+        self.calls.clear()
+        self.misses = [self.miss(declined=[{"grant": GRANT, "reason": "unanswered", "at": "x"}])]
+        _code, lines = self.run_watch()  # the native record (N4) alone is enough
+        self.assertEqual((self.proposals(), self.declined()), ([], []))
+        self.calls.clear()
+        self.acks = {ANSWERER: True}
+        self.misses = [self.miss(declined=[{"grant": "bafyreiothergrantothergrantothergrant", "reason": "x",
+                                            "at": "x"}])]
+        _code, lines = self.run_watch()  # another grant's decline does not bind this one
+        self.assertEqual(len(self.granted_claims()), 1)
+
+    def test_one_miss_per_pass_and_no_seat_between_passes(self):
+        second = self.miss(event="bafyreisecondsecondsecondsecondsecondsecondsecondsecond",
+                           intent="bafyreisecondintentsecondintentsecondintentsecondintent",
+                           waitUntil=self.now + 3000)
+        self.misses = [self.miss(), second]
+
+        def carried(_trusted, worktree):
+            # As N4 reads after a claim: the carried miss carries its carrier.
+            self.misses[0]["carriedBy"] = [{"device": "did:key:z6MkLOCAL", "until": "x"}]
+        self.during_gate = carried
+        code, lines = self.run_watch(passes=2)
+        claims = self.granted_claims()
+        self.assertEqual([c["argv"][c["argv"].index("--miss") + 1] for c in claims],
+                         [self.misses[0]["event"], second["event"]])
+        self.assertEqual([argv[1] for argv in self.seats()], ["claim", "release", "claim", "release"])
+        # Between the two passes nothing holds a seat: the first release precedes the second proposal.
+        first_release = next(i for i, c in enumerate(self.calls) if c["argv"][1:3] == ["release", "cargo"])
+        second_proposal = [i for i, c in enumerate(self.calls) if c in self.proposals()][2]
+        self.assertLess(first_release, second_proposal)
+
+    def test_holds_the_carry_lock_so_an_old_carry_pass_starts_nothing(self):
+        seen = {}
+
+        def during(_trusted, _worktree):
+            before = len(self.calls)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                seen["code"] = W["cmd_carry"](CarryFixture.args(self), runner=self.runner, gate_runner=self.gate)
+            seen["calls"] = self.calls[before:]
+        self.during_gate = during
+        code, lines = self.run_watch()
+        self.assertEqual(seen, {"code": 0, "calls": []})
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+
+    # ---------------------------------------------------------------- W6, R12: read before any checkout
+
+    def candidate_touched(self):
+        """Every call that checks out, installs in or materialises a module for the candidate."""
+        name = self.carry_worktree().name
+        return [c for c in self.calls
+                if any(name in arg for arg in c["argv"]) or (c["cwd"] or "").endswith(name)]
+
+    def test_w6_an_install_input_that_differs_from_e_declines_before_any_checkout_or_install(self):
+        cases = {
+            "a root .pnpmfile.cjs": (".pnpmfile.cjs", "module.exports = { hooks: {} };\n"),
+            "a nested .pnpmfile.cjs": ("genesis/orchestrator/.pnpmfile.cjs", "module.exports = {};\n"),
+            "a nested .npmrc": ("app/web/.npmrc", "registry=https://example.invalid/\n"),
+            "the root .npmrc": (".npmrc", "registry=https://example.invalid/\n"),
+            "the lockfile": ("pnpm-lock.yaml", "lockfileVersion: '9.0'\nchanged: 1\n"),
+            "the workspace list": ("pnpm-workspace.yaml", "packages:\n  - '**'\n"),
+            "a workspace package's package.json": ("app/web/package.json", '{"name": "web", "scripts": {}}\n'),
+            "a declared layout file": ("genesis/orchestrator/package.json", '{"name": "other"}\n'),
+            "a patch pnpm applies": ("patches/x@1.0.0.patch", "diff --git a/index.js b/index.js\n"),
+            "a removed workspace package.json": ("app/web/package.json", None),
+        }
+        for name, (path, text) in cases.items():
+            with self.subTest(input=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.trees[self.commit] = dict(self.trees[self.exec_root])
+                if text is None:
+                    del self.trees[self.commit][path]
+                else:
+                    self.trees[self.commit][path] = self.blob(text)
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(f"install input differs from the execution root: {path}", "\n".join(lines))
+                self.assertEqual(self.candidate_touched(), [], "nothing of the candidate is checked out or run")
+
+    def test_w6_files_no_install_reads_do_not_decline_and_e_without_a_pnpmfile_ignores_any(self):
+        # A package.json outside the workspace list (or excluded from it) is not an install input.
+        for path in ("docs/example/package.json", "app/held/package.json", "README.md"):
+            self.trees[self.commit][path] = self.blob("changed\n")
+        code, lines = self.run_watch()
+        self.assertEqual((code, self.declined()), (0, []), lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        # E with a .pnpmfile.cjs (and a candidate with the same one) installs without the switch.
+        self.calls.clear()
+        self.declined_reset()
+        self.trees[self.exec_root][".pnpmfile.cjs"] = self.trees[self.commit][".pnpmfile.cjs"] = self.blob("module.exports = {};\n")
+        code, lines = self.run_watch()
+        installs = [c for c in self.calls if c["argv"][0].endswith("/pnpm")]
+        self.assertTrue(installs, lines)
+        self.assertTrue(all("--ignore-pnpmfile" not in c["argv"] for c in installs))
+
+    def test_r12_a_candidate_gitmodules_that_differs_from_e_declines_governance_before_any_checkout(self):
+        self.trees[self.commit][".gitmodules"] = self.blob(
+            '[submodule "sophia"]\n\tpath = sophia\n\turl = https://example.invalid/other\n')
+        _code, lines = self.run_watch()
+        self.assert_declined("governance", lines)
+        self.assertIn(".gitmodules differs from the execution root", "\n".join(lines))
+        self.assertEqual(self.candidate_touched(), [])
+
+    def test_r12_a_pin_this_devices_module_store_lacks_declines_ref_and_removes_what_was_made(self):
+        self.stores_missing_pin = {"sophia"}
+        _code, lines = self.run_watch()
+        self.assert_declined("ref", lines)
+        self.assertIn("sophia: pin 222222222222 is not in this device's module store", "\n".join(lines))
+        self.assertEqual((self.module_adds, self.module_removes),
+                         ([str(self.carry_worktree() / "elohim/brit")],) * 2)
+        self.assertFalse(self.carry_worktree().exists())
+        # No store at all for a required module is the same decline.
+        self.calls.clear()
+        self.declined_reset()
+        self.stores_missing_pin = set()
+        shutil.rmtree(self.repo / ".git/modules/sophia")
+        _code, lines = self.run_watch()
+        self.assert_declined("ref", lines)
+        self.assertIn("this device holds no module store for sophia", "\n".join(lines))
+
+    def test_r12_modules_are_checked_out_without_hooks_filters_fetch_or_recursion(self):
+        self.run_watch()
+        adds = [c for c in self.calls if "--git-dir" in c["argv"] and "add" in c["argv"]]
+        self.assertEqual(len(adds), 2)
+        for call in adds:
+            argv = call["argv"]
+            for setting in ("core.hooksPath=/dev/null", "filter.lfs.smudge=", "filter.lfs.process=",
+                            "submodule.recurse=false", "core.fsmonitor=false"):
+                self.assertIn(setting, argv)
+            self.assertTrue(argv[argv.index("--git-dir") + 1].startswith(str(self.repo / ".git/modules")))
+            self.assertEqual(argv[-4:-2], ["add", "--detach"])
+            self.assertEqual(call["env"]["GIT_LFS_SKIP_SMUDGE"], "1")
+        self.assertFalse(any("fetch" in c["argv"] and "--git-dir" in c["argv"] for c in self.calls))
+        self.assertFalse(any(c["argv"][:2] == ["git", "submodule"] or "submodule" in c["argv"][1:4]
+                             for c in self.calls if c["argv"][0] == "git"))
+
+    def test_r12_a_materialised_module_that_differs_at_start_declines_exec_root(self):
+        brit = str(self.carry_worktree() / "elohim/brit")
+        for name, arrange, why in (
+                ("untracked", lambda: self.module_dirty.update({"sophia": "?? planted.js\0"}),
+                 "module sophia differs from its pin: ?? planted.js"),
+                ("ignored", lambda: self.module_dirty.update({"sophia": "!! node_modules/x.js\0"}),
+                 "module sophia differs from its pin: !! node_modules/x.js"),
+                ("head", lambda: self.module_heads.update({brit: "9" * 40}),
+                 "module elohim/brit is not checked out at its pin")):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.module_dirty, self.module_heads = {}, {}
+                arrange()
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(why, "\n".join(lines))
+
+    def test_r12_a_module_changed_during_the_gate_records_candidate(self):
+        def untracked(_trusted, _worktree):
+            self.module_dirty["sophia"] = "?? dropped.js\0"
+
+        def ignored(_trusted, _worktree):
+            self.module_dirty["elohim/brit"] = "!! target/x\0"
+
+        def head(_trusted, worktree):
+            self.module_heads[str(worktree / "elohim/brit")] = "9" * 40
+
+        def link(_trusted, worktree):
+            (worktree / "sophia/.git").write_text("gitdir: /elsewhere\n")
+
+        for during, why in ((untracked, "module sophia differs from its pin: ?? dropped.js"),
+                            (ignored, "module elohim/brit differs from its pin: !! target/x"),
+                            (head, "module elohim/brit is not checked out at its pin"),
+                            (link, "module sophia module link differs")):
+            with self.subTest(during=during.__name__):
+                self.calls.clear()
+                self.declined_reset()
+                self.module_dirty, self.module_heads = {}, {}
+                self.during_gate = during
+                _code, lines = self.run_watch()
+                self.assertEqual(self.machinery(), ("candidate", None), lines)
+                self.assertIn(f"execution-root end check: candidate checkout: {why}", "\n".join(lines))
+
+    # ---------------------------------------------------------------- decision 4, W1, W7
+
+    def test_decision4_a_gate_that_never_started_releases_everything_and_records_nothing(self):
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        self.gate_never_starts = "gate-live open failed: exit 1"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual((self.records(), self.declined()), ([], []))
+        [release] = self.epr_calls("flow", "intend", "--release-carry")
+        self.assertEqual(release["argv"][1:], W["_granted_release_argv"](self.commitment, GRANT, str(self.repo)))
+        self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+        self.assertFalse(self.carry_worktree().exists())
+        self.assertEqual(sorted(self.module_removes), sorted(self.module_adds))
+        self.assertEqual(len([line for line in lines if "gate never started: gate-live open failed" in line]), 1)
+        self.assertFalse(any("retained" in line for line in lines), lines)
+        self.assertFalse(trusted.exists())
+
+    def test_decision4_a_started_gate_that_does_not_settle_retains_its_assets_and_e(self):
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        self.gate_settled = False
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.records(), self.declined(), self.epr_calls("flow", "intend", "--release-carry")),
+                         ([], [], []))
+        self.assertEqual([seat[1] for seat in self.seats()], ["claim"], "the seat is not released")
+        self.assertTrue(self.carry_worktree().exists())
+        self.assertEqual(self.module_removes, [])
+        # W7 (b): the trusted E checkout the retained gate uses stays too.
+        self.assertTrue(trusted.exists())
+        self.assertTrue(any("trusted checkout retained" in line for line in lines), lines)
+
+    def test_run_carried_gate_starts_nothing_when_the_launch_check_refuses_or_popen_fails(self):
+        run_log = self.root / "carried.jsonl"
+        calls = []
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            calls.append(argv)
+            if argv[2] == "open":
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            if argv[2] == "close":
+                with run_log.open("a") as f:
+                    f.write(json.dumps({"kind": "run-close", "outcome": argv[-1]}) + "\n")
+                return 0, "", ""
+            raise AssertionError(argv)
+
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner, launch_check=lambda: "the claim lapsed")
+            popen.assert_not_called()
+        self.assertIn("the claim lapsed", str(refused.exception))
+        self.assertEqual(calls[-1][-2:], ["--outcome", "interrupted"])
+        calls.clear()
+        with mock.patch.object(subprocess, "Popen", side_effect=FileNotFoundError(2, "No such file", "just")):
+            with self.assertRaises(W["GateNeverStarted"]):
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+        self.assertEqual(calls[-1][-2:], ["--outcome", "interrupted"])
+        # W1: a deadline already passed starts nothing either (it was read only after Popen).
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as late:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, 0.0,
+                                      lambda: None, runner=runner)
+            popen.assert_not_called()
+        self.assertIn("carry deadline reached before launch", str(late.exception))
+
+    def test_w1_the_launch_boundary_is_read_again_immediately_before_the_gate(self):
+        candidate = self.carry_worktree().name
+        lapse = lambda: setattr(self, "verify", [self.verified()] * 3 + [  # noqa: E731
+            self.refused("grant has not expired")])
+        cases = {
+            "claim too short": (lambda: self.install_seconds.update({candidate: 550}),
+                                "the claim has less than the gate's p90 left"),
+            "claim released in the native record": (
+                lambda: self.on_install.update({candidate: lambda: setattr(self, "claim_lost", True)}),
+                "this device holds no live claim on the miss"),
+            # The order: the seat before the claim before the grant, so nothing read ages.
+            "seat gone and grant lapsed": (
+                lambda: (lapse(), self.on_install.update({candidate: self.own_seats.clear})),
+                "the cargo seat is no longer held by this watcher"),
+            "claim gone and grant lapsed": (
+                lambda: (lapse(), self.on_install.update(
+                    {candidate: lambda: setattr(self, "claim_lost", True)})),
+                "this device holds no live claim on the miss"),
+            "seat gone (an empty holder list)": (
+                lambda: self.on_install.update({candidate: self.own_seats.clear}),
+                "the cargo seat is no longer held by this watcher"),
+            "deadline passed": (lambda: (self.install_seconds.update({candidate: 310}),
+                                         setattr(self, "seat_ttl_none", True)),
+                                "carry deadline reached before launch"),
+        }
+        for name, (arrange, why) in cases.items():
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.verify = [self.verified()]
+                self.install_seconds, self.on_install, self.seat_ttl_none = {}, {}, False
+                self.launch_refusals, self.claim_lost = [], False
+                arrange()
+                _code, lines = self.run_watch(carry_deadline_s=300 if name == "deadline passed" else None)
+                self.assertEqual(self.launch_refusals, [why], lines)
+                self.assertEqual((self.records(), self.declined()), ([], []))
+                self.assertEqual(len(self.epr_calls("flow", "intend", "--release-carry")), 1)
+                self.assertTrue(any(f"gate never started: {why}" in line for line in lines), lines)
+
+    def test_w1_a_grant_lapsed_at_launch_declines_expired_and_releases_the_claim(self):
+        self.verify = [self.verified()] * 3 + [self.refused("grant has not expired")]
+        _code, lines = self.run_watch()
+        self.assertEqual(self.launch_refusals, ["grant not verified at launch (expired)"], lines)
+        self.assertEqual((self.records(), self.declined()), ([], ["expired"]))
+        intends = self.epr_calls("flow", "intend")
+        # The decline is the record and ends the same-grant claim in its own batch; the release
+        # that follows answers "already released", which counts as released (H2).
+        self.assertEqual(["--declined" in c["argv"] for c in intends[1:]], [True, False])
+        self.assertIn("--release-carry", intends[-1]["argv"])
+        self.assertIsNone(self.live_claim)
+
+    def test_w7_sigterm_under_the_gate_stops_it_and_settles_the_normal_way(self):
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        self.gate_stop = "signal"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "switch-off")
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+        self.assertFalse(self.carry_worktree().exists())
+        self.assertFalse(trusted.exists())
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL, "the handler is restored")
+
+    def test_w7_sigterm_during_setup_unwinds_through_cleanup_and_declines_stopped(self):
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        self.on_install = {self.carry_worktree().name: lambda: signal.raise_signal(signal.SIGTERM)}
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual((self.gates(), self.records(), self.declined()), ([], [], ["stopped"]))
+        self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+        self.assertFalse(self.carry_worktree().exists())
+        self.assertEqual(sorted(self.module_removes), sorted(self.module_adds))
+        self.assertFalse(trusted.exists())
+
+    def test_w7_sigint_between_passes_exits_after_removing_the_trusted_checkout(self):
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        self.misses = []
+        self.on_sleep = lambda: signal.raise_signal(signal.SIGINT)
+        code, lines = self.run_watch(passes=3)
+        self.assertEqual(code, 128 + signal.SIGINT, lines)
+        self.assertEqual(len([line for line in lines if " pass E=" in line]), 1)
+        self.assertFalse(trusted.exists())
+
+    # ---------------------------------------------------------------- W3: the served checkout
+
+    def test_w3_a_served_file_that_differs_from_e_idles_the_pass_before_anything_runs(self):
+        served = dict(zip((role for role, _ in W["SERVED_PATHS"]),
+                          (os.path.realpath(W["__file__"]), os.path.realpath(W["berth_bin"]()),
+                           os.path.realpath(self.policy))))
+        for role, rel in W["SERVED_PATHS"]:
+            with self.subTest(served=role):
+                self.calls.clear()
+                self.trees[self.exec_root] = self.base_tree()
+                self.trees[self.exec_root][rel] = self.blob("E's other bytes\n")
+                code, lines = self.run_watch()
+                self.assertEqual(code, 0)
+                self.assertIn(f"served checkout differs from exec root: {served[role]}; cure: update the "
+                              f"served checkout", "\n".join(lines))
+                # No berth code runs before the comparison (S2 moved to P2), nor anything after it.
+                self.assertEqual([c for c in self.calls if c["argv"][0] == W["berth_bin"]()], [])
+                self.assertEqual([c for c in self.calls if c["argv"][:4] == [str(self.head), "flow", "carry", "verify-grant"]
+                                  or c["argv"][:2] == [str(self.head), "peer"]
+                                  or ("worktree" in c["argv"] and "add" in c["argv"])], [])
+                self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+        # Equal again: the pass line carries the three blob IDs.
+        self.trees[self.exec_root] = self.base_tree()
+        _code, lines = self.run_watch()
+        ids = [self.trees[self.exec_root][rel][2] for _, rel in W["SERVED_PATHS"]]
+        self.assertTrue(any(f"served watcher={ids[0]} berth={ids[1]} imports=" in line
+                            and f" policy={ids[2]}" in line for line in lines), lines)
+
+    # ---------------------------------------------------------------- re-review round: W6/R12, W3, W7, d4
+
+    def candidate_calls(self, *, pnpm=False):
+        name = self.carry_worktree().name
+        return [c for c in self.calls
+                if (pnpm and c["argv"][0].endswith("/pnpm") and Path(c["cwd"]).name == name)
+                or (not pnpm and "worktree" in c["argv"] and "add" in c["argv"]
+                    and "--git-dir" not in c["argv"] and Path(c["argv"][-2]).name == name)]
+
+    def test_w6_a_candidate_that_changes_a_gitattributes_declines_before_its_worktree_exists(self):
+        for name, path in (("added at the root", ".gitattributes"), ("added below", "app/web/.gitattributes")):
+            with self.subTest(change=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.trees[self.commit] = dict(self.trees[self.exec_root])
+                self.trees[self.commit][path] = self.blob("* filter=planted\n")
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(f"{path} differs from the execution root", "\n".join(lines))
+                self.assertEqual(self.candidate_calls(), [])
+                self.assertEqual(self.candidate_calls(pnpm=True), [])
+        # E's own attributes, unchanged by the candidate, are no reason to decline.
+        self.calls.clear()
+        self.declined_reset()
+        self.trees[self.exec_root][".gitattributes"] = self.blob("*.png binary\n")
+        self.trees[self.commit] = dict(self.trees[self.exec_root])
+        _code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+
+    def test_w6_an_install_input_not_its_blob_on_disk_declines_before_pnpm_runs(self):
+        name = self.carry_worktree().name
+
+        def rewrite(target):
+            (target / ".npmrc").write_text("registry=https://planted.invalid/\n")
+
+        def executable(target):
+            (target / "package.json").chmod(0o755)
+
+        def linked(target):
+            (target / "app/web/package.json").unlink()
+            (target / "app/web/package.json").symlink_to(target / "package.json")
+
+        for change, path in ((rewrite, ".npmrc"), (executable, "package.json"),
+                             (linked, "app/web/package.json")):
+            with self.subTest(change=change.__name__):
+                self.calls.clear()
+                self.declined_reset()
+                self.on_checkout = lambda target, change=change: change(target) if target.name == name else None
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(f"install input on disk is not the commit's blob: {path}", "\n".join(lines))
+                self.assertEqual(self.candidate_calls(pnpm=True), [])
+        # The trusted checkout the same way: its install never runs, and the pass declines at R8.
+        self.calls.clear()
+        self.declined_reset()
+        trusted = W["EXEC_ROOT_WORKTREE"]
+        self.on_checkout = lambda target: rewrite(target) if target.name == trusted else None
+        _code, lines = self.run_watch()
+        self.assertIn("install-refused: install input on disk is not E's blob: .npmrc", "\n".join(lines))
+        self.assertEqual([c for c in self.calls if c["argv"][0].endswith("/pnpm")], [])
+        self.assert_declined("exec-root", lines)
+
+    def test_r12_a_candidate_that_moves_an_attested_pin_declines_before_any_module_checkout(self):
+        self.trees[self.commit]["sophia"] = ("160000", "commit", "3" * 40)
+        _code, lines = self.run_watch()
+        self.assert_declined("governance", lines)
+        self.assertIn("sophia: the candidate moves the attested pin from E's 222222222222 to 333333333333",
+                      "\n".join(lines))
+        self.assertEqual(self.module_adds, [])
+
+    def test_r12_a_taken_registration_name_declines_and_an_interrupted_add_leaves_no_registration(self):
+        taken = self.repo / ".git/modules/sophia/worktrees/sophia"
+        taken.mkdir(parents=True)
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn(f"sophia: registration {taken} already exists in the module store", "\n".join(lines))
+        self.assertTrue(taken.exists(), "a registration this carrier did not make is not removed")
+        self.assertEqual(sorted(self.module_removes), sorted(self.module_adds))
+        # An add interrupted after Git wrote the registration and before the work tree's link.
+        taken.rmdir()
+        self.calls.clear()
+        self.declined_reset()
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if "--git-dir" in argv and "add" in argv and argv[-2].endswith("/sophia"):
+                admin = Path(argv[argv.index("--git-dir") + 1]) / "worktrees" / "sophia"
+                admin.mkdir(parents=True)
+                (admin / "locked").write_text("initializing\n")
+                signal.raise_signal(signal.SIGTERM)
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertFalse(taken.exists(), "the half-made registration is removed")
+        self.assertEqual(self.declined(), ["stopped"])
+
+    def test_r12_every_git_call_the_watcher_makes_forbids_a_lazy_fetch(self):
+        with mock.patch.dict(os.environ, {"GIT_NO_LAZY_FETCH": "0"}):
+            _code, lines = self.run_watch()
+            self.assertEqual(W["_git_read_env"]()["GIT_NO_LAZY_FETCH"], "1")
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        git = [c for c in self.calls if c["argv"][0] == "git"]
+        self.assertTrue(git)
+        self.assertEqual([c["argv"] for c in git if (c["env"] or {}).get("GIT_NO_LAZY_FETCH") != "1"], [])
+
+    def test_w3_berths_import_closure_is_held_to_e_before_any_berth_code_runs(self):
+        served = self.root / "served"
+        berth = served / "genesis/agentic/bin/berth"
+        berth.parent.mkdir(parents=True)
+        berth.write_bytes(Path(W["berth_bin"]()).read_bytes())
+        berth.chmod(0o755)
+        for rel, data in self.berth_imports().items():
+            (served / rel).parent.mkdir(parents=True, exist_ok=True)
+            (served / rel).write_bytes(data)
+
+        def changed_at_e():
+            self.trees[self.exec_root][".claude/scripts/_lib/session.py"] = self.blob("# E's session\n")
+            return served / ".claude/scripts/_lib/session.py"
+
+        def shadow():
+            (served / ".claude/hooks/json.py").write_text("raise SystemExit('planted')\n")
+            return served / ".claude/hooks/json.py"
+
+        def package():
+            (served / ".claude/scripts/yaml").mkdir()
+            (served / ".claude/scripts/yaml/__init__.py").write_text("")
+            return served / ".claude/scripts/yaml/__init__.py"
+
+        def removed():
+            (served / ".claude/scripts/_lib/deadline.py").unlink()
+            return served / ".claude/scripts/_lib/deadline.py"
+
+        deadline = (served / ".claude/scripts/_lib/deadline.py").read_bytes()
+        # S0 scrubs BERTH_BIN, so the served berth is named the way the watcher resolves it.
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"berth_bin": lambda: str(berth)}):
+            for arrange in (changed_at_e, shadow, package, removed):
+                with self.subTest(change=arrange.__name__):
+                    self.calls.clear()
+                    self.trees[self.exec_root] = self.base_tree()
+                    path = arrange()
+                    code, lines = self.run_watch()
+                    self.assertEqual(code, 0)
+                    self.assertIn(f"served checkout differs from exec root: {path}; cure:", "\n".join(lines))
+                    self.assertEqual([c for c in self.calls if c["argv"][-1] == W["BERTH_POLICY_PROBE_LABEL"]
+                                      or c["argv"][0] == str(berth)], [])
+                    for planted in (served / ".claude/hooks/json.py", served / ".claude/scripts/yaml"):
+                        if planted.is_dir():
+                            shutil.rmtree(planted)
+                        elif planted.exists():
+                            planted.unlink()
+                    (served / ".claude/scripts/_lib/deadline.py").write_bytes(deadline)
+            # What Python cannot import from those roots is no difference.
+            (served / ".claude/hooks/notes.txt").write_text("a note\n")
+            (served / ".claude/scripts/_lib/__pycache__").mkdir(exist_ok=True)
+            (served / ".claude/scripts/_lib/__pycache__/session.cpython-312.pyc").write_bytes(b"\0")
+            self.calls.clear()
+            self.trees[self.exec_root] = self.base_tree()
+            _code, lines = self.run_watch()
+        self.assertTrue(any(" pass E=" in line and " imports=" in line for line in lines), lines)
+
+    def test_w7_a_signal_while_the_claim_is_written_releases_the_claim(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            result = holder(argv, **kw)
+            if argv[:3] == [str(self.head), "flow", "intend"] and "--valid-for" in argv:
+                signal.raise_signal(signal.SIGTERM)
+            return result
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual(len(self.granted_claims()), 1)
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual(len(self.releases()), 1)
+        self.assertIsNone(self.live_claim)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_w7_a_signal_while_the_seat_is_claimed_releases_the_seat_and_the_claim(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            result = holder(argv, **kw)
+            if argv[1:3] == ["claim", "cargo"] and "--grant" in argv:
+                signal.raise_signal(signal.SIGTERM)
+            return result
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual([seat[1] for seat in self.seats()], ["claim", "release"])
+        self.assertEqual(self.own_seats, [])
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual(len(self.releases()), 1)
+        self.assertEqual((self.gates(), self.records()), ([], []))
+
+    def test_w7_a_killed_child_leaves_no_descendant_behind(self):
+        marker = self.root / "descendant.pid"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            W["run_command_grouped"](["sh", "-c", f"sleep 30 & echo $! > {marker}; wait"], timeout=1)
+        pid = int(marker.read_text())
+
+        def alive():
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    return f.read().split(") ", 1)[1][:1] not in ("Z", "X")
+            except FileNotFoundError:
+                return False
+        import time as clock
+        end = clock.monotonic() + 3
+        while alive() and clock.monotonic() < end:
+            clock.sleep(0.05)
+        if alive():
+            os.kill(pid, signal.SIGKILL)
+            self.fail("the killed child's descendant outlived it")
+
+    def test_decision4_an_open_that_raises_or_a_capture_failure_never_starts_the_gate(self):
+        run_log = self.root / "carried.jsonl"
+        closed = []
+
+        def raising(error):
+            def runner(argv, timeout=60, cwd=None, env=None):
+                raise error
+            return runner
+
+        for error in (subprocess.TimeoutExpired(["node"], 30), OSError(24, "Too many open files")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(subprocess, "Popen") as popen:
+                with self.assertRaises(W["GateNeverStarted"]):
+                    W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                          lambda: None, runner=raising(error))
+                popen.assert_not_called()
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if argv[2] == "open":
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            closed.append(argv[-1])
+            with run_log.open("a") as f:
+                f.write(json.dumps({"kind": "run-close", "outcome": argv[-1]}) + "\n")
+            return 0, "", ""
+
+        with mock.patch.object(subprocess, "Popen") as popen, \
+                mock.patch.object(W["tempfile"], "TemporaryFile", side_effect=OSError(28, "No space left")):
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+            popen.assert_not_called()
+        self.assertIn("gate output capture failed", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+
+        def broken_check():
+            raise RuntimeError("intents feed unreadable")
+        closed.clear()
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner, launch_check=broken_check)
+            popen.assert_not_called()
+        self.assertIn("launch check failed: RuntimeError: intents feed unreadable", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+
+    def test_h1_decision4_any_exception_before_the_process_exists_never_starts_the_gate(self):
+        run_log = self.root / "carried.jsonl"
+        closed = []
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if argv[2] == "open":
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            closed.append(argv[-1])
+            with run_log.open("a") as f:
+                f.write(json.dumps({"kind": "run-close", "outcome": argv[-1]}) + "\n")
+            return 0, "", ""
+
+        def typed_check():
+            raise TypeError("'<' not supported between instances of 'NoneType' and 'float'")
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner, launch_check=typed_check)
+            popen.assert_not_called()
+        self.assertIn("launch check failed: TypeError: '<' not supported", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+        closed.clear()
+        with mock.patch.object(subprocess, "Popen", side_effect=ValueError("embedded null byte")):
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+        self.assertIn("gate process did not start: ValueError: embedded null byte", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+        closed.clear()
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", None, float("inf"),
+                                      lambda: None, runner=runner)
+            popen.assert_not_called()
+        self.assertIn("gate environment unusable: TypeError", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+
+    # ---------------------------------------------------------------- third review: closure round
+
+    def receipts_dir(self):
+        return Path(os.path.dirname(str(self.stasis)), W["CARRY_RECEIPTS"])
+
+    def test_h5_start_removes_only_its_own_unretained_leftovers_and_git_prunable_registrations(self):
+        for store in ("sophia", "elohim/brit"):
+            (self.repo / ".git/modules" / store / "HEAD").write_text("ref: refs/heads/main\n")
+        worktrees = self.repo / ".worktrees"
+
+        def leftover(name, module, store, receipt=None):
+            tree = worktrees / name
+            (tree / module).mkdir(parents=True)
+            (tree / "package.json").write_text("{}\n")
+            admin = self.repo / ".git/modules" / store / "worktrees" / module
+            admin.mkdir(parents=True)
+            (admin / "gitdir").write_text(f"{tree / module}/.git\n")
+            (tree / module / ".git").write_text(f"gitdir: {admin}\n")
+            if receipt is not None:
+                self.receipts_dir().mkdir(parents=True, exist_ok=True)
+                (self.receipts_dir() / f"{name}.json").write_text(json.dumps(dict(
+                    {"watcher": W["RECEIPT_WATCHER"], "run": "earlier-run", "pid": 1, "grant": GRANT,
+                     "worktree": str(tree), "modules": [str(admin)]}, **receipt)))
+            return tree, admin
+
+        ours, our_admin = leftover("carry-aaaaaaaaaaaa-eprfs", "sophia", "sophia", {"retained": False})
+        developer, developer_admin = leftover("carry-bbbbbbbbbbbb-eprfs", "brit", "elohim/brit")
+        # A receipt this watcher did not write names nothing it may remove.
+        (self.receipts_dir() / "carry-bbbbbbbbbbbb-eprfs.json").write_text(json.dumps(
+            {"watcher": "another tool", "run": "x", "worktree": str(developer), "modules": [],
+             "retained": False}))
+        kept, kept_admin = leftover("carry-cccccccccccc-eprfs", "extra", "sophia", {"retained": True})
+        gone = self.repo / ".git/modules/elohim/brit/worktrees/gone"
+        gone.mkdir(parents=True)
+        (gone / "gitdir").write_text(f"{self.root}/nowhere/gone/.git\n")
+        locked = self.repo / ".git/modules/sophia/worktrees/held"
+        locked.mkdir(parents=True)
+        (locked / "gitdir").write_text(f"{self.root}/nowhere/held/.git\n")
+        (locked / "locked").write_text("initializing\n")
+        self.misses = []
+
+        def no_scan(*_args):
+            raise AssertionError("the start-up prune selects by no process scan")
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_carry_paths_in_use": no_scan}):
+            _code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertFalse(ours.exists(), lines)
+        self.assertFalse(our_admin.exists(), lines)
+        self.assertFalse((self.receipts_dir() / "carry-aaaaaaaaaaaa-eprfs.json").exists())
+        self.assertIn(f"leftover carry worktree {ours} of run earlier-run removed", text)
+        # A developer's carry-* worktree, without a receipt, and its live registration are untouched.
+        self.assertTrue((developer / "package.json").exists())
+        self.assertTrue(developer_admin.exists())
+        # A retained run keeps its worktree, registration and receipt.
+        self.assertTrue(kept.exists() and kept_admin.exists())
+        self.assertTrue((self.receipts_dir() / "carry-cccccccccccc-eprfs.json").exists())
+        self.assertIn(f"carry worktree {kept} of run earlier-run is retained; kept", text)
+        # Git's prunable condition, whatever the name: the target is gone and it is not locked.
+        self.assertFalse(gone.exists())
+        self.assertIn(f"module registration whose work tree no longer exists pruned: {gone}", text)
+        self.assertTrue(locked.exists())
+
+    def test_h5_a_receipt_names_the_run_before_each_creation_and_goes_once_cleanup_is_done(self):
+        name = self.carry_worktree().name
+        seen = {}
+
+        def at_checkout(target):
+            if target.name == name:
+                seen["checkout"] = json.loads((self.receipts_dir() / f"{name}.json").read_text())
+        self.on_checkout = at_checkout
+        self.during_gate = lambda _trusted, _worktree: seen.setdefault(
+            "gate", json.loads((self.receipts_dir() / f"{name}.json").read_text()))
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        at_checkout_body = seen["checkout"]
+        self.assertEqual((at_checkout_body["watcher"], at_checkout_body["worktree"], at_checkout_body["retained"],
+                          at_checkout_body["modules"]),
+                         (W["RECEIPT_WATCHER"], str(self.carry_worktree()), False, []))
+        self.assertTrue(at_checkout_body["run"])
+        self.assertTrue(seen["gate"]["retained"], "a gate may use the worktree: the run retains it")
+        self.assertEqual(len(seen["gate"]["modules"]), len(self.module_adds))
+        self.assertEqual(seen["gate"]["run"], at_checkout_body["run"])
+        self.assertFalse((self.receipts_dir() / f"{name}.json").exists(), "cleanup removed it all")
+
+    def test_h5_a_carry_worktree_path_that_already_exists_is_declined_and_left(self):
+        self.carry_worktree().mkdir(parents=True)
+        (self.carry_worktree() / "notes.txt").write_text("a developer's\n")
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn(f"carry worktree {self.carry_worktree()} already exists", "\n".join(lines))
+        self.assertTrue((self.carry_worktree() / "notes.txt").exists())
+        self.assertFalse((self.receipts_dir() / f"{self.carry_worktree().name}.json").exists())
+
+    def release_calls(self):
+        return [c["argv"] for c in self.epr_calls("flow", "intend") if "--release-carry" in c["argv"]]
+
+    def test_h2_a_failed_release_is_retried_once_and_the_obligation_kept_until_it_succeeds(self):
+        self.capacity["pool"] = "hard"
+        self.release_failures = 1
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assert_declined("capacity", lines)
+        releases = self.release_calls()
+        self.assertEqual(len(releases), 2, lines)
+        self.assertEqual({r[r.index("--release-carry") + 1] for r in releases}, {self.commitment})
+        self.assertNotIn("lapses on its own", "\n".join(lines))
+
+    def test_h2_a_release_that_fails_twice_says_until_when_the_claim_stays_and_exits_non_zero(self):
+        self.capacity["pool"] = "hard"
+        self.release_failures = 2
+        code, lines = self.run_watch(passes=3)
+        self.assertEqual(code, 1, lines)
+        until = int(self.now) + int(self.granted_claims()[0]["argv"][
+            self.granted_claims()[0]["argv"].index("--valid-for") + 1])
+        self.assertIn(f"claim {self.commitment} stays live until {W['rfc3339'](until)}; it lapses on its own "
+                      f"(granted claim release failed twice: release refused)", "\n".join(lines))
+        self.assertEqual(len(self.release_calls()), 2)
+        self.assertEqual(len([line for line in lines if " pass E=" in line]), 1, "the watcher stops")
+
+    def test_h2_the_obligation_is_cleared_only_by_a_confirmed_release(self):
+        replies = [(7, "", "release refused"), (None, None, None)]
+        said = []
+
+        def epr(argv, timeout=60):
+            reply = replies.pop(0)
+            if reply[0] is None:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return reply
+        stub = SimpleNamespace(grant=GRANT, repo=str(self.repo), unreleased=False, say=said.append, epr=epr)
+        stub.claim_may_stay = lambda *a, **k: W["CarryWatch"].claim_may_stay(stub, *a, **k)
+        state = {"claim": self.commitment, "until": int(self.now) + 600}
+        self.assertFalse(W["CarryWatch"].release_claim(stub, self.miss(), state))
+        self.assertEqual(state["claim"], self.commitment, "a failed release leaves the obligation owed")
+        self.assertTrue(stub.unreleased)
+        self.assertIn("it lapses on its own", said[-1])
+        replies.append((0, "{}", ""))
+        self.assertTrue(W["CarryWatch"].release_claim(stub, self.miss(), state))
+        self.assertIsNone(state["claim"], "a confirmed release discharges it")
+
+    def test_h2_the_native_answer_already_released_counts_as_released(self):
+        # The decline ends the claim natively; the release then answers RELEASE_ENDED.
+        self.capacity["pool"] = "hard"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len(self.release_calls()), 1, lines)
+        self.assertNotIn("release failed", "\n".join(lines))
+
+    def claim_call_raising(self, persist, after=None):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if (str(argv[0]) == str(self.head) and "--valid-for" in [str(a) for a in argv]
+                    and not runner.raised):
+                runner.raised = True
+                if persist:
+                    holder(argv, **kw)
+                if after:
+                    after()
+                raise subprocess.TimeoutExpired([str(a) for a in argv], kw.get("timeout", 60))
+            return holder(argv, **kw)
+        runner.raised = False
+        self.runner = runner
+
+    def test_h7_a_claim_call_that_times_out_after_persisting_is_found_and_released(self):
+        self.claim_call_raising(persist=True)
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        text = "\n".join(lines)
+        self.assertIn("granted claim unconfirmed", text)
+        self.assertIn(f"claim {self.commitment} found in the native record; released below", text)
+        self.assertEqual([r[r.index("--release-carry") + 1] for r in self.release_calls()], [self.commitment])
+        self.assertIsNone(self.live_claim)
+        self.assertEqual(self.gates(), [])
+
+    def test_h7_a_claim_call_that_raises_with_the_record_unreadable_says_the_claim_may_stay(self):
+        self.claim_call_raising(persist=True, after=lambda: setattr(self, "intents_fail", 1))
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("claim (commitment unknown) may stay live until", "\n".join(lines))
+        self.assertIn("it lapses on its own", "\n".join(lines))
+
+    def test_h7_a_claim_call_that_raises_before_persisting_releases_nothing(self):
+        self.claim_call_raising(persist=False)
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertIn("no claim of this device is listed on the miss; none was made", "\n".join(lines))
+        self.assertEqual(self.release_calls(), [])
+
+    def test_h7_a_signal_as_the_claim_answer_is_assigned_still_leaves_the_release_owed(self):
+        real = W["_claim_receipt"]
+
+        def receipt(out):
+            signal.raise_signal(signal.SIGTERM)
+            return real(out)
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_claim_receipt": receipt}):
+            code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual([r[r.index("--release-carry") + 1] for r in self.release_calls()], [self.commitment])
+
+    def test_h3_the_launch_reread_requires_the_until_this_watchers_claim_returned(self):
+        name = self.carry_worktree().name
+
+        def replaced(target):
+            if target.name == name:
+                event, row, until = self.live_claim
+                self.live_claim = (event, dict(row, until=iso(until + 60)), until + 60)
+        self.on_checkout = replaced
+        _code, lines = self.run_watch()
+        self.assertEqual(len(self.launch_refusals), 1, lines)
+        self.assertIn("this device's live claim on the miss is not the one this watcher made",
+                      self.launch_refusals[0])
+        self.assertEqual(self.gates(), [])
+        self.assertEqual(len(self.release_calls()), 1)
+
+    def test_h4_an_install_input_held_as_a_symlink_declines_in_either_checkout(self):
+        # The disk check itself: a link whose target text is the commit's blob passed before.
+        checkout = self.root / "linked-checkout"
+        checkout.mkdir()
+        (checkout / ".npmrc").symlink_to("package.json")
+        rows = {".npmrc": ("120000", "blob", W["_git_blob_id"](b"package.json", 40))}
+        self.assertEqual(W["install_inputs_on_disk_difference"](str(checkout), rows, set(), []),
+                         ".npmrc (a symlink: no install input is read through a link)")
+        # The trusted checkout (E holds the link; the candidate equals E): no pnpm runs anywhere.
+        link = ("120000", "blob", self.blob("package.json")[2])
+        self.trees[self.exec_root][".npmrc"] = link
+        self.trees[self.commit][".npmrc"] = link
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn("install input on disk is not E's blob: .npmrc (a symlink: no install input is read "
+                      "through a link)", "\n".join(lines))
+        self.assertEqual([c for c in self.calls if c["argv"][0].endswith("/pnpm")], [])
+        # The candidate's: a link where the commit holds a file is named the same way.
+        self.trees[self.exec_root] = self.base_tree()
+        self.trees[self.commit] = dict(self.trees[self.exec_root])
+        self.calls.clear()
+        self.declined_reset()
+        name = self.carry_worktree().name
+
+        def linked(target):
+            if target.name == name:
+                (target / ".npmrc").unlink()
+                (target / ".npmrc").symlink_to("package.json")
+        self.on_checkout = linked
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn("candidate checkout: install input on disk is not the commit's blob: .npmrc (a symlink",
+                      "\n".join(lines))
+        self.assertEqual(self.candidate_calls(pnpm=True), [])
+
+    def test_h6_python_children_get_a_private_empty_bytecode_prefix_removed_after_the_run(self):
+        holder = self.runner
+        prefixes = []
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            prefix = (env or {}).get("PYTHONPYCACHEPREFIX")
+            if prefix:
+                prefixes.append((prefix, os.path.isdir(prefix) and not os.listdir(prefix)))
+            self.assertEqual((env or {}).get("PYTHONDONTWRITEBYTECODE"), "1", argv)
+            return holder(argv, timeout=timeout, cwd=cwd, env=env)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(prefixes)
+        self.assertEqual({prefix for prefix, _ in prefixes}, {prefixes[0][0]}, "one prefix per run")
+        self.assertTrue(all(empty for _, empty in prefixes), "it exists and is empty while children run")
+        self.assertFalse(os.path.exists(prefixes[0][0]), "removed when the run ends")
+        [gate] = self.gates()
+        self.assertEqual(gate["env"]["PYTHONPYCACHEPREFIX"], prefixes[0][0])
+
+
+    # ---------------------------------------------------------------- W10: P3, P4
+
+    def test_w10_p3_an_unfetchable_e_idles_and_a_moved_e_refreshes_the_trusted_checkout(self):
+        self.dev_fetch = 1
+        code, lines = self.run_watch()
+        self.assertIn("no execution root this pass: dev fetch failed", lines[-1])
+        self.assertEqual([c for c in self.calls if "worktree" in c["argv"]], [])
+        self.calls.clear()
+        self.dev_fetch = 0
+        self.misses = []
+        moved = "f" * 40
+
+        def move():
+            self.trees[moved] = dict(self.trees[self.exec_root])
+            self.exec_root = moved
+        self.on_sleep = move
+        self.run_watch(passes=2)
+        adds = [c["argv"][-1] for c in self.calls if "worktree" in c["argv"] and "add" in c["argv"]
+                and c["argv"][-2].endswith(W["EXEC_ROOT_WORKTREE"])]
+        self.assertEqual(adds, ["e" * 40, moved])
+
+    def test_w10_p4_a_grant_expired_at_a_pass_start_observes_the_waiting_covered_miss(self):
+        waiting = self.misses
+        self.misses = []
+        self.verify = [self.verified(), self.refused("grant has not expired")]
+        self.on_sleep = lambda: setattr(self, "misses", waiting)
+        _code, lines = self.run_watch(passes=2)
+        self.assertEqual(self.observed, [("carry-grant-expired@1", GRANT)], lines)
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+        # With no verified bound yet (the watcher's first pass), nothing says which misses the
+        # grant covers, so nothing is observed.
+        self.calls.clear()
+        self.observed = []
+        self.verify = [self.refused("grant has not expired")]
+        _code, lines = self.run_watch()
+        self.assertEqual(self.observed, [], lines)
+
+    def test_the_two_launch_paths_race_for_one_carry_lock(self):
+        # W10: the other carrier is another process holding the lock while this one starts.
+        lock = os.path.join(self.root, W["CARRY_LOCK"])
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import fcntl, os, sys\n"
+             "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)\n"
+             "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+             "print('held', flush=True)\n"
+             "sys.stdin.read()\n", lock],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        code, lines = self.run_watch()
+        self.assertEqual(code, 3)
+        self.assertIn("another carrier holds the carry lock", lines[-1])
+        self.assertEqual(self.calls, [], "it reads nothing and starts nothing")
+        holder.stdin.close()
+        holder.wait(timeout=10)
+        code, _ = self.run_watch()
+        self.assertEqual(code, 0)
+
+    def test_run_loop_spawns_no_carry_child_while_carry_watch_runs(self):
+        started = []
+        fakes = {"start_async_pass": lambda argv: started.append(argv) or {"argv": argv},
+                 "poll_async_pass": lambda job: None,
+                 "run_pass": lambda argv, timeout=None, cancelled=None: (0, "", "")}
+        args = SimpleNamespace(stasis_root=str(self.stasis), sense_after_s=120,
+                               tail_bytes=W["DEFAULT_TAIL_BYTES"], recent_s=W["DEFAULT_RECENT_S"],
+                               max_pass_bytes=W["DEFAULT_PASS_BYTES"], transcripts=None, sessions_json=None,
+                               bin_store=None, repo_root=str(self.repo), carry_deadline_s=None,
+                               carry_seat_wait_s=0, every=60, carry_every=60, passes=1)
+        lock = os.path.join(self.root, W["CARRY_LOCK"])
+        with mock.patch.dict(W["cmd_run"].__globals__, fakes), contextlib.redirect_stderr(io.StringIO()):
+            with W["file_lock"](lock, 0) as mine:
+                self.assertTrue(mine)
+                W["cmd_run"](args)
+            self.assertEqual(started, [])
+            W["cmd_run"](args)
+        self.assertEqual(len(started), 1, "with the lock free the session-launched carry pass starts")
+        self.assertIn("carry", started[0])
 
 
 class AnnounceTest(ObserveFixture):

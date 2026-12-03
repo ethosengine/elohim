@@ -725,7 +725,7 @@ function recipeGovernanceChange(root, base, head, recipe, options) {
   return before.digest === after.digest ? null : { changed: true, why: `governance-class change: ${named}`, paths: [named] };
 }
 
-function governanceChangeAt({ root, base, head, env, spawn, project }) {
+export function governanceChangeAt({ root, base, head, env, spawn, project }) {
   const diff = gitRead(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, head], spawn);
   const modes = diff === null ? null : rawModes(diff);
   if (!modes) return { changed: true, why: 'governance diff unavailable' };
@@ -783,6 +783,112 @@ function governanceChangeAt({ root, base, head, env, spawn, project }) {
     if (change) return change;
   }
   return { changed: false, paths: [] };
+}
+
+/**
+ * The committed half of a carried run's execution-root start check (X2). E is a commit the carrier
+ * pinned, never a working tree. The candidate must not change governance against its own merge base
+ * with E (matching a newer E cannot excuse its own machinery edits) nor against E itself, and both
+ * commits need complete machinery inventories with the same digest and the same lookup resolution.
+ * The answer is what each checkout must hold on disk: E's committed machinery rows for both, and
+ * each commit's own lookup reads (they are candidate data, so only their resolution must match E).
+ * Any unreadable or unresolved read answers `ok: false`; it never establishes a match.
+ */
+export function execRootExpectation({ root, execRoot, commit, project: name, env = process.env, spawn = spawnSync }) {
+  const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const refuse = (why, paths = []) => ({ ok: false, why, paths });
+  if (!fullId.test(execRoot || '') || !fullId.test(commit || '')) return refuse('execution root and candidate must name full commit IDs');
+  for (const id of new Set([execRoot, commit])) {
+    if (gitRead(root, ['cat-file', '-t', id], spawn)?.trim() !== 'commit') return refuse('execution root or candidate commit unavailable');
+  }
+  const mergeBase = gitRead(root, ['merge-base', commit, execRoot], spawn)?.trim();
+  if (!mergeBase || !fullId.test(mergeBase)) return refuse('candidate has no readable merge base with the execution root');
+  let project;
+  try {
+    project = projectAt(root, execRoot, name, spawn);
+  } catch (error) {
+    return refuse(`gate project unreadable at the execution root: ${error.message}`);
+  }
+  if (!project?.run?.recipe || !['root-just', 'just'].includes(project.run.kind) ||
+      !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(project.run.recipe)) {
+    return refuse('no unique supported gate recipe at the execution root');
+  }
+  for (const against of new Set([mergeBase, execRoot])) {
+    const change = governanceChangeAt({ root, base: against, head: commit, env, spawn, project });
+    if (change.changed) return refuse(change.why || 'governance change', change.paths || []);
+  }
+  const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
+  const [atE, atC] = [execRoot, commit].map(id =>
+    gateMachineryInventoryAt(root, id, project.run.recipe, { file, project, env, spawn, fresh: true }));
+  for (const inventory of [atE, atC]) {
+    if (!inventory.digest || !inventory.lookupInventory) {
+      return refuse(`execution-root coverage incomplete: ${inventory.unresolved[0] || inventory.unavailable || file}`);
+    }
+  }
+  if (atE.digest !== atC.digest) return refuse('covered machinery differs from the execution root');
+  const resolution = inventory => JSON.stringify(inventory.lookupInventory.targets.map(({ path, mode, lookup }) => [path, mode, lookup]));
+  if (resolution(atE) !== resolution(atC)) return refuse('lookup resolution differs from the execution root');
+  const { node, python, ark } = atE.bootstrap.lookup || {};
+  if (!node?.store || !Array.isArray(node.packages) || !Array.isArray(python?.roots) || !ark?.familyOverride) {
+    return refuse('execution-root lookup declaration unreadable');
+  }
+  const lookups = {
+    node: { store: node.store, packages: node.packages.map(({ name: pkg, version, link, target, entry, shadowPaths }) =>
+      ({ name: pkg, version, link, target, entry, shadowPaths })) },
+    python: { roots: python.roots.map(({ path }) => path), audited: Object.values(python.auditedModules).flat().sort(),
+      helpers: [...python.auditedModules._lib].sort() },
+    ark: { root: ark.root, familyOverride: ark.familyOverride },
+  };
+  // The gate's `just` reads its recipe file live from the checkout, and the registry walk reads every
+  // build-manifest.json it finds on disk: both are held to each checkout's own commit on disk.
+  // W5: the carried launch is `just gate <project>` in each checkout, so the root justfile is read
+  // for a just-kind project as well; it is held to each checkout's own commit like the project's.
+  const launch = new Map();
+  if (project.run.kind === 'just') {
+    for (const id of new Set([execRoot, commit])) {
+      const row = /^(\d{6}) (\w+) ([0-9a-f]+)\tjustfile\0?$/.exec(
+        gitRead(root, ['ls-tree', '-z', '--full-tree', id, '--', 'justfile'], spawn) || '');
+      if (!row || row[2] !== 'blob' || !['100644', '100755'].includes(row[1])) {
+        return refuse('gate launch recipe file missing or not a regular file: justfile');
+      }
+      launch.set(id, { path: 'justfile', mode: row[1], oid: row[3], lookup: 'gate launch recipe file' });
+    }
+  }
+  const recipeFiles = (inventory, id) => [...(inventory.lookupInventory.recipeFiles || []),
+    ...(launch.has(id) ? [launch.get(id)] : [])];
+  const described = inventory => (inventory.lookupInventory.recipeFiles || []).length > 0;
+  if (!described(atE) || !described(atC)) return refuse('gate recipe file undescribed');
+  const manifests = new Map();
+  for (const id of new Set([execRoot, commit])) {
+    const listed = committedManifestsAt(root, id, spawn);
+    if (!listed) return refuse('committed build manifests unreadable');
+    manifests.set(id, listed);
+  }
+  const expect = (inventory, id) => ({ rows: atE.inputs, selectors: inventory.lookupInventory.selectors,
+    targets: inventory.lookupInventory.targets, listings: inventory.lookupInventory.listings, lookups,
+    recipeFiles: recipeFiles(inventory, id), manifests: manifests.get(id), manifestSkips: [...MANIFEST_WALK_SKIPS] });
+  return { ok: true, execRoot, commit, mergeBase, trusted: expect(atE, execRoot), candidate: expect(atC, commit) };
+}
+
+// manifest-utils.mjs discoverManifests: the directory names its walk never enters. A checkout's
+// manifests on disk must be exactly the regular committed ones outside these directories.
+const MANIFEST_WALK_SKIPS = Object.freeze(['.claude', '.git', '.superpowers', '.worktrees', 'local-dev', 'node_modules']);
+
+/** The regular `build-manifest.json` blobs committed at `commit` that the registry walk would read
+ * from a checkout of it (module pins are not checked out in a carry worktree), or null. */
+function committedManifestsAt(root, commit, spawn) {
+  const listing = gitRead(root, ['ls-tree', '-r', '-z', '--full-tree', commit], spawn);
+  if (listing === null) return null;
+  const found = [];
+  for (const row of listing.split('\0')) {
+    const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+    if (!match || !isManifestPath(match[4])) continue;
+    const [, mode, type, oid, path] = match;
+    if (path.split('/').slice(0, -1).some(part => MANIFEST_WALK_SKIPS.includes(part))) continue;
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) continue;
+    found.push({ path, mode, oid });
+  }
+  return found.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
 // The manifest registry is independently read at its immutable pins above. Row 141,

@@ -136,6 +136,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -470,22 +471,37 @@ _CID = re.compile(r"^baf[a-z2-7]{20,}$")
 PASS_GRACE_S = 0.5
 
 
-def run_command(argv, timeout=60, cwd=None, env=None):
+def run_command(argv, timeout=60, cwd=None, env=None, group=False):
     """(returncode, stdout, stderr) of one call inside a pass. EPR_BIN is dropped from the inherited
     environment so the named binary runs; an explicit environment (the carry gate's device-head
-    EPR_BIN) is preserved. The child stays in the pass's process group; on its own timeout only that
-    child is killed, through its unreaped Popen (its pid cannot have been reused), and TimeoutExpired
-    is raised. Anything it started is in the pass's group and ends with the pass (run_pass)."""
+    EPR_BIN) is preserved. By default the child stays in the pass's process group; on its own
+    timeout only that child is killed, through its unreaped Popen (its pid cannot have been reused),
+    and TimeoutExpired is raised. Anything it started is in the pass's group and ends with the pass
+    (run_pass). With `group` (the carrier's calls, W7) the child leads its own process group, and a
+    timeout or a signal stops that whole group before the child is reaped, so a killed pnpm or git
+    leaves no descendant behind."""
     env = dict(env) if env is not None else {k: v for k, v in os.environ.items() if k != "EPR_BIN"}
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, env=env, cwd=cwd)
+                            text=True, env=env, cwd=cwd, **({"process_group": 0} if group else {}))
     try:
         out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except BaseException:
+        # Its own timeout, or a signal the carrier turned into an exception (W7): the child never
+        # outlives the call that started it. Unreaped, its pid names its group still.
+        if group:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         proc.kill()
         proc.wait()
         raise
     return proc.returncode, out, err
+
+
+def run_command_grouped(argv, timeout=60, cwd=None, env=None):
+    """run_command with the child in its own process group (W7): the carrier's runner."""
+    return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True)
 
 
 def _exited(pid):
@@ -650,6 +666,15 @@ _PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _OID = re.compile(r"^[0-9a-f]{40,64}$")
 _CLOSURE = re.compile(r"^[0-9a-f]{64}$")
 
+def _node_eval_argv(program):
+    """`node --eval` for a trusted program, with a label as process.argv[1]. Under --eval node sets
+    no argv[1], and genesis/orchestrator/ci-ignore.mjs (imported by gate-evidence.mjs) resolves
+    process.argv[1] at import time to ask whether it is the main module, which throws on undefined:
+    every trusted program here imports gate-evidence.mjs. The label names no file, so ci-ignore.mjs
+    is never taken for the main module."""
+    return ["node", "--input-type=module", "--eval", program, "held-tool-watch-eval"]
+
+
 _CLOSURE_PROGRAM = r"""
 import { pathToFileURL } from 'url';
 const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
@@ -684,6 +709,27 @@ const { siblingGovernanceChange } = await import(
 );
 process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate, projectName: process.env.HELD_TOOL_CARRY_PROJECT })));
 """
+
+# The committed half of the execution-root start check, from the trusted checkout's code. The env it
+# describes is the carried gate's own, except EPR_BIN: the carrier sets that to the device head, the
+# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup. And except
+# PYTHONDONTWRITEBYTECODE=1 (C1 ruling R7): it stops bytecode being written and changes no import
+# resolution; the disk checks refuse any bytecode cache, so the source is what every import reads.
+_EXEC_ROOT_PROGRAM = r"""
+import { pathToFileURL } from 'url';
+const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
+const { execRootExpectation } = await import(
+  pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
+);
+const env = Object.fromEntries(Object.entries(process.env)
+  .filter(([name, value]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN' &&
+    !(name === 'PYTHONDONTWRITEBYTECODE' && value === '1')));
+process.stdout.write(JSON.stringify(execRootExpectation({
+  root: trusted, execRoot: process.env.HELD_TOOL_CARRY_EXEC_ROOT, commit: process.env.HELD_TOOL_CARRY_CANDIDATE_COMMIT,
+  project: process.env.HELD_TOOL_CARRY_PROJECT, env,
+})));
+"""
+EXEC_ROOT_DECLINE = "governance change vs exec root"
 
 
 def device_head_epr(bin_store):
@@ -911,6 +957,24 @@ def _json_call(runner, argv, *, timeout=30, cwd=None, env=None):
         raise RuntimeError("invalid JSON") from error
 
 
+# R11: the miss feed's read budget. `epr peer intents` was measured at about 23.5 s on an idle
+# carrier device (4.6 to 5.0 s on another), so _json_call's default 30 s would pass under a running
+# gate and leave every pass without misses. A read slower than INTENTS_READ_SAY_S is said with its
+# duration; a failed read is a pass line only, never a decline or a claim.
+INTENTS_READ_BUDGET_S = 120
+INTENTS_READ_SAY_S = 30
+
+
+def _read_intents(runner, argv, cwd, say):
+    started = time.monotonic()
+    try:
+        return _json_call(runner, argv, timeout=INTENTS_READ_BUDGET_S, cwd=cwd)
+    finally:
+        took = time.monotonic() - started
+        if took > INTENTS_READ_SAY_S:
+            say(f"intents read took {took:.1f} s (budget {INTENTS_READ_BUDGET_S} s)")
+
+
 def _remove_carry_worktree(repo, path, runner=run_command, pool=None):
     """Remove one validated carry worktree and only its exact linked-worktree cargo slots."""
     parent = os.path.realpath(os.path.join(repo, ".worktrees"))
@@ -1086,7 +1150,7 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     with _closure_execution_root() as execution_root:
         env["HELD_TOOL_CARRY_CARGO_HOME"] = cargo_home
         env["HELD_TOOL_CARRY_EXECUTION_ROOT"] = execution_root
-        data = _json_call(runner, ["node", "--input-type=module", "--eval", _CLOSURE_PROGRAM],
+        data = _json_call(runner, _node_eval_argv(_CLOSURE_PROGRAM),
                           timeout=timeout, cwd=trusted_root, env=env)
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, str) or not _CLOSURE.match(key):
@@ -1103,7 +1167,7 @@ def candidate_governance_change(trusted_root, worktree, project, checkout_env, r
     env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
     env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
     env.pop("GATE_EVIDENCE", None)
-    data = _json_call(runner, ["node", "--input-type=module", "--eval", _GOVERNANCE_PROGRAM],
+    data = _json_call(runner, _node_eval_argv(_GOVERNANCE_PROGRAM),
                       timeout=timeout, cwd=trusted_root, env=env)
     if not isinstance(data, dict) or type(data.get("changed")) is not bool:
         raise RuntimeError("unexpected governance answer")
@@ -1114,6 +1178,607 @@ def candidate_governance_change(trusted_root, worktree, project, checkout_env, r
             or (data["changed"] and not paths and not why)):
         raise RuntimeError("unexpected governance answer")
     return data
+
+
+def _pin_exec_root(repo, runner):
+    """E for this pass: the commit origin/dev names after this pass's own fetch, never a working tree."""
+    code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin",
+                           "refs/heads/dev:refs/remotes/origin/dev"], timeout=120)
+    if code != 0:
+        return None, f"dev fetch failed: {_one_line(err) or f'exit {code}'}"
+    code, out, err = runner(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
+                             "refs/remotes/origin/dev^{commit}"], timeout=30)
+    oid = (out or "").strip()
+    if code != 0 or not _OID.match(oid):
+        return None, f"origin/dev unresolved: {_one_line(err) or f'exit {code}'}"
+    return oid, None
+
+
+def _git_blob_id(data, width):
+    digest = hashlib.sha1() if width == 40 else hashlib.sha256()
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _tree_digest(top, store):
+    """Every entry under an installed package directory, by its bytes. A symlink is digested by its
+    text AND by what it resolves to, which must lie inside `store` (the checkout's own package store),
+    so a changed link target or a file changed through a store hardlink shows. Any enumeration or
+    read error raises: a partial walk never yields a digest (X2 review B2)."""
+    digest = hashlib.sha256()
+    store = os.path.realpath(store)
+    seen = set()
+
+    def resolved(path, rel):
+        real = os.path.realpath(path)
+        if not _path_is_within(real, store):
+            raise OSError(f"package entry resolves outside the store: {rel}")
+        info = os.stat(real)
+        if stat.S_ISDIR(info.st_mode):
+            if real in seen:
+                digest.update(json.dumps(["seen", rel]).encode())
+                return
+            seen.add(real)
+            digest.update(json.dumps(["d", rel]).encode())
+            for name in sorted(os.listdir(real)):
+                entry(os.path.join(real, name), f"{rel}/{name}" if rel else name)
+        elif stat.S_ISREG(info.st_mode):
+            with open(real, "rb") as f:
+                body = hashlib.sha256(f.read()).hexdigest()
+            digest.update(json.dumps(["f", rel, bool(info.st_mode & 0o100), body]).encode())
+        else:
+            raise OSError(f"package entry is neither a file nor a directory: {rel}")
+
+    def entry(path, rel):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            digest.update(json.dumps(["l", rel, os.readlink(path)]).encode())
+        resolved(path, rel)
+
+    resolved(top, "")
+    return digest.hexdigest()
+
+
+_JUSTFILE_NAME = re.compile(r"^\.?justfile$", re.IGNORECASE)
+
+
+def _manifests_on_disk(checkout, skips, pruned=()):
+    """The build-manifest.json files manifest-utils.mjs discoverManifests would read from this
+    checkout: it enters real directories only (never a symlink) and skips `skips` by name, and it
+    reads a regular file only; `pruned` paths are not entered. Any enumeration error raises."""
+    found = []
+
+    def visit(directory, rel):
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name):
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name not in skips and path not in pruned:
+                    visit(entry.path, path)
+            elif entry.name == "build-manifest.json" and entry.is_file(follow_symlinks=False):
+                found.append(path)
+
+    visit(checkout, "")
+    return sorted(found)
+
+
+def _python_module_stem(name):
+    stem = name.split(".")[0]
+    return stem if stem.isidentifier() and re.search(r"\.(?:py|pyc|so|pyd)$", name) else None
+
+
+def _python_lookups(checkout, python):
+    """On-disk Python import candidates under the declared search roots, by the committed rule
+    (gate-bootstrap-inventory.mjs isPythonLookup), except the audited module files themselves."""
+    audited = set(python.get("audited") or [])
+    helpers = {_python_module_stem(os.path.basename(path)) for path in python.get("helpers") or []}
+    found = []
+
+    def listing(path):
+        try:
+            return sorted(os.listdir(path))
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
+    def note(rel):
+        if rel not in audited:
+            found.append(rel)
+
+    for root in python.get("roots") or []:
+        base = checkout if root == "." else os.path.join(checkout, root)
+        prefix = "" if root == "." else root + "/"
+        for first in listing(base):
+            full = os.path.join(base, first)
+            link = os.path.islink(full)
+            if _python_module_stem(first) or (link and first.isidentifier()):
+                note(prefix + first)
+            if link or not os.path.isdir(full):
+                continue
+            if first == "__pycache__":
+                for second in listing(full):
+                    if _python_module_stem(second):
+                        note(f"{prefix}{first}/{second}")
+            elif first.isidentifier():
+                for second in listing(full):
+                    if _python_module_stem(second) == "__init__":
+                        note(f"{prefix}{first}/{second}")
+                    elif second == "__pycache__" and os.path.isdir(os.path.join(full, second)):
+                        for third in listing(os.path.join(full, second)):
+                            if _python_module_stem(third) == "__init__":
+                                note(f"{prefix}{first}/{second}/{third}")
+    package = os.path.join(checkout, ".claude", "scripts", "_lib")
+    for name in listing(package):
+        if name == "__pycache__":
+            for cached in listing(os.path.join(package, name)):
+                if _python_module_stem(cached) in helpers:
+                    note(f".claude/scripts/_lib/__pycache__/{cached}")
+        elif (_python_module_stem(name) in helpers
+              or (name in helpers and os.path.isdir(os.path.join(package, name)))):
+            note(f".claude/scripts/_lib/{name}")
+    return sorted(set(found))
+
+
+# ---------------------------------------------------------------- R12, W6: read before any checkout
+
+# The configuration every trusted Git call into a checkout runs with: no hooks, no fsmonitor, no
+# untracked cache, no LFS or other filter process, every change of ctime counted.
+_SAFE_GIT_CONFIG = (
+    "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null",
+    "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.trustctime=true",
+    "-c", "core.checkStat=default", "-c", "core.autocrlf=false", "-c", "submodule.recurse=false",
+    "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.process=",
+    "-c", "filter.lfs.required=false",
+)
+# W6: install inputs read at any level of a tree, besides the declared layout list and lockfile.
+INSTALL_INPUT_NAMES = (".npmrc", ".pnpmfile.cjs")
+INSTALL_INPUT_PREFIXES = ("patches/",)  # pnpm-workspace.yaml patchedDependencies, applied at install
+ATTESTED_LIST = "genesis/orchestrator/attested-submodules.txt"
+BOOTSTRAP_INVENTORY = "genesis/orchestrator/gate-bootstrap-inventory.json"
+
+
+def _git_read_env():
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1",
+                "GIT_NO_LAZY_FETCH": "1"})
+    return env
+
+
+def _tree_rows(repo, commit, runner, paths=None):
+    """{path: (mode, type, oid)} of one commit's whole tree, read from this repository's objects;
+    a gitlink is listed, never entered."""
+    argv = ["git", "-C", repo, "ls-tree", "-r", "-z", "--full-tree", commit]
+    if paths:
+        argv += ["--", *paths]
+    code, out, err = runner(argv, timeout=120, env=_git_read_env())
+    if code != 0:
+        raise RuntimeError(f"tree of {commit[:12]} unreadable: {_one_line(err) or f'exit {code}'}")
+    rows = {}
+    for row in (out or "").split("\0"):
+        if not row:
+            continue
+        meta, _, path = row.partition("\t")
+        parts = meta.split()
+        if len(parts) != 3 or not path:
+            raise RuntimeError(f"tree of {commit[:12]} unreadable")
+        rows[path] = tuple(parts)
+    return rows
+
+
+def _blob_text(repo, commit, path, runner):
+    code, out, err = runner(["git", "-C", repo, "cat-file", "blob", f"{commit}:{path}"], timeout=60,
+                            env=_git_read_env())
+    if code != 0:
+        raise RuntimeError(f"{path} unreadable at {commit[:12]}: {_one_line(err) or f'exit {code}'}")
+    return out
+
+
+def _workspace_globs(text):
+    """The `packages:` list of a pnpm-workspace.yaml text (a plain block list, as this repo writes it)."""
+    globs, inside = [], False
+    for line in text.splitlines():
+        if re.match(r"^packages\s*:\s*$", line):
+            inside = True
+            continue
+        if not inside or not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = re.match(r"^\s+-\s+(.+?)\s*$", line)
+        if not match:
+            if not line[:1].isspace():
+                break
+            raise RuntimeError("pnpm-workspace.yaml packages list unreadable")
+        globs.append(match.group(1).strip("'\""))
+    if not globs:
+        raise RuntimeError("pnpm-workspace.yaml lists no packages")
+    return globs
+
+
+def _glob_regex(glob):
+    parts = re.split(r"(\*\*|\*|\?)", glob.strip("/"))
+    return re.compile("^" + "".join({"**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part))
+                                    for part in parts) + "$")
+
+
+def _workspace_member(directory, globs):
+    included = any(_glob_regex(glob).match(directory) for glob in globs if not glob.startswith("!"))
+    return included and not any(_glob_regex(glob[1:]).match(directory)
+                                for glob in globs if glob.startswith("!"))
+
+
+def _install_input(path, declared, globs):
+    """W6: whether a tree path is an install input: the declared layout list and lockfile, every
+    `.npmrc` and `.pnpmfile.cjs` at any level, every workspace package's package.json, and the
+    patches pnpm applies at install."""
+    name = os.path.basename(path)
+    if path in declared or name in INSTALL_INPUT_NAMES or path.startswith(INSTALL_INPUT_PREFIXES):
+        return True
+    return name == "package.json" and _workspace_member(os.path.dirname(path), globs)
+
+
+def install_input_difference(exec_rows, candidate_rows, declared, globs):
+    """W6: the first install input whose blob differs between E and the candidate commit (absent in
+    both, or equal, passes), or None."""
+    for path in sorted(set(exec_rows) | set(candidate_rows)):
+        if _install_input(path, declared, globs) and exec_rows.get(path) != candidate_rows.get(path):
+            return path
+    return None
+
+
+def checkout_attributes_difference(exec_rows, candidate_rows):
+    """W6, R12: the first `.gitattributes` (at any level) the candidate commit adds, removes or
+    changes against E, or None. Attributes select filter drivers for checkout, so a candidate that
+    changes one never gets a worktree: the worktree is made only under E's attributes."""
+    for path in sorted(set(exec_rows) | set(candidate_rows)):
+        if os.path.basename(path) == ".gitattributes" and exec_rows.get(path) != candidate_rows.get(path):
+            return path
+    return None
+
+
+def install_inputs_on_disk_difference(checkout, rows, declared, globs):
+    """W6: before pnpm runs in a checkout, the first install input of its commit whose bytes on
+    disk are not that commit's blob (a regular file, by content and executable bit), or None. H4:
+    an install input the commit holds as a symlink is named and declined whatever it points at, so
+    nothing is ever read through a link. A path the commit does not hold is not an input here; the
+    fresh worktree's status check already found nothing untracked."""
+    for path in sorted(rows):
+        if not _install_input(path, declared, globs):
+            continue
+        mode, kind, oid = rows[path]
+        full = os.path.join(checkout, path)
+        try:
+            info = os.lstat(full)
+            if kind != "blob":
+                return path
+            if mode == "120000" or stat.S_ISLNK(info.st_mode):
+                return f"{path} (a symlink: no install input is read through a link)"
+            same = (stat.S_ISREG(info.st_mode) and _disk_blob_id(full, len(oid)) == oid
+                    and bool(info.st_mode & 0o100) == (mode == "100755"))
+        except OSError:
+            return path
+        if not same:
+            return path
+    return None
+
+
+def gitmodules_paths(text):
+    """{path: name} of a .gitmodules text."""
+    modules, name = {}, None
+    for line in text.splitlines():
+        stripped = line.strip()
+        header = re.match(r'^\[submodule\s+"([^"]+)"\]$', stripped)
+        if header:
+            name = header.group(1)
+            continue
+        if stripped.startswith("["):
+            name = None
+            continue
+        match = re.match(r"^path\s*=\s*(.+?)$", stripped)
+        if match and name:
+            modules[match.group(1)] = name
+    return modules
+
+
+def attested_paths(text, declared):
+    """The attested-submodule list (attested-list.mjs parseList's rules), each a .gitmodules path."""
+    paths = []
+    for line in text.split("\n"):
+        if line == "" or line.startswith("#"):
+            continue
+        if line != line.strip() or line not in declared or line in paths:
+            raise RuntimeError(f"attested-submodule list unreadable at E: {line.strip()!r}")
+        paths.append(line)
+    if not paths:
+        raise RuntimeError("attested-submodule list is empty at E")
+    return paths
+
+
+def common_git_dir(repo):
+    """The repository's common Git directory, read from disk (no Git call)."""
+    dot = os.path.join(repo, ".git")
+    if os.path.isdir(dot):
+        return os.path.realpath(dot)
+    with open(dot) as f:
+        marker = f.read().strip()
+    if not marker.startswith("gitdir: "):
+        raise RuntimeError(f"{dot} is not a Git link")
+    git_dir = os.path.realpath(os.path.join(repo, marker[8:]))
+    with open(os.path.join(git_dir, "commondir")) as f:
+        return os.path.realpath(os.path.join(git_dir, f.read().strip()))
+
+
+def _module_git(module, full):
+    """A trusted Git call into one materialised module: its administrative directory and work tree
+    as this carrier registered them, never as the checkout's own `.git` link says."""
+    return ["git", "--no-optional-locks", *_SAFE_GIT_CONFIG, "--git-dir", module["admin"],
+            "--work-tree", full]
+
+
+def _module_problem(full, module, runner):
+    """R12: a materialised module equals its gitlink commit's tree exactly: the registered link,
+    HEAD at the pin, no tracked change, no untracked or ignored file, every nested module empty."""
+    if os.path.islink(full) or not os.path.isdir(full):
+        return "is not a directory"
+    link = os.path.join(full, ".git")
+    try:
+        if os.path.islink(link) or not os.path.isfile(link):
+            return "module link differs"
+        with open(link) as f:
+            if f.read() != module["gitfile"]:
+                return "module link differs"
+    except OSError:
+        return "module link unreadable"
+    base = _module_git(module, full)
+    env = _git_read_env()
+    code, out, _ = runner(base + ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], timeout=30,
+                          cwd=full, env=env)
+    if code != 0 or (out or "").strip() != module["oid"]:
+        return "is not checked out at its pin"
+    code, out, err = runner(base + ["status", "--porcelain=v1", "-z", "--untracked-files=all",
+                                    "--ignored=traditional", "--ignore-submodules=none"],
+                            timeout=300, cwd=full, env=env)
+    if code != 0:
+        return f"status unreadable: {_one_line(err) or f'exit {code}'}"
+    changed = [row for row in (out or "").split("\0") if row]
+    if changed:
+        return f"differs from its pin: {changed[0]}"
+    code, out, err = runner(base + ["ls-files", "-s", "-z"], timeout=120, cwd=full, env=env)
+    if code != 0:
+        return f"index unreadable: {_one_line(err) or f'exit {code}'}"
+    for row in (out or "").split("\0"):
+        meta, _, path = row.partition("\t")
+        if meta.startswith("160000 "):
+            nested = os.path.join(full, path)
+            if os.path.islink(nested) or (os.path.lexists(nested) and (
+                    not os.path.isdir(nested) or os.listdir(nested))):
+                return f"nested module is not empty: {path}"
+    return None
+
+
+# Decision 2: Node's CommonJS lookup tries node_modules/<name> as a FILE with these suffixes before
+# the directory, and walks every node_modules from the importer up to the checkout root.
+NODE_FILE_SHADOW_SUFFIXES = (".js", ".json", ".node", ".cjs", ".mjs")
+
+
+def _node_shadow_dirs(package):
+    """Every node_modules directory a declared package's lookup passes: the link's, each declared
+    shadow path's, and each of their ancestors' up to the root."""
+    dirs = set()
+    for path in [package["link"]] + list(package.get("shadowPaths") or []):
+        directory = os.path.dirname(path)
+        while True:
+            parent = os.path.dirname(os.path.dirname(directory)) if directory != "node_modules" else ""
+            dirs.add(directory)
+            if not parent and directory == "node_modules":
+                break
+            directory = os.path.join(parent, "node_modules") if parent else "node_modules"
+    return sorted(dirs)
+
+
+def _gitlink_problem(full, oid, runner):
+    """A pinned module directory is either not checked out (empty) or clean at its pin."""
+    if os.path.islink(full) or not os.path.isdir(full):
+        return "is not a directory"
+    entries = os.listdir(full)
+    if not entries:
+        return None
+    if ".git" not in entries:
+        return "has content but no module checkout"
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    code, out, _ = runner(["git", "-C", full, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                          timeout=30, env=env)
+    if code != 0 or (out or "").strip() != oid:
+        return "is not checked out at its pin"
+    code, out, _ = runner(["git", "-C", full, "status", "--porcelain", "--untracked-files=no",
+                           "--ignore-submodules=all"], timeout=60, env=env)
+    if code != 0 or (out or "").strip():
+        return "has tracked changes"
+    return None
+
+
+def exec_root_disk_state(checkout, expected, runner=run_command, modules=None):
+    """Read one checkout against what the trusted reader expects of it. Returns the problems and
+    the values only the disk holds (installed package trees), to compare after the gate.
+    `modules` ({path: registration}) names the submodules this carrier materialised (R12): each
+    must equal its gitlink commit's tree, and every other gitlink stays empty. None keeps the
+    older reading (an attended carry materialises none)."""
+    problems = []
+    observed = {}
+    modules_checked = set()
+
+    def module_row(path, oid):
+        if path in modules:
+            modules_checked.add(path)
+            if modules[path]["oid"] != oid:
+                return "pin differs from the one materialised"
+            return _module_problem(os.path.join(checkout, path), modules[path], runner)
+        full = os.path.join(checkout, path)
+        if os.path.islink(full) or not os.path.isdir(full):
+            return "is not a directory"
+        return "is not empty" if os.listdir(full) else None
+
+    def regular(path, mode, oid, what):
+        if not (isinstance(path, str) and isinstance(mode, str) and isinstance(oid, str)
+                and _OID.match(oid)):
+            problems.append(f"{what} undescribed: {path}")
+            return
+        full = os.path.join(checkout, path)
+        try:
+            info = os.lstat(full)
+        except OSError:
+            problems.append(f"{what} missing: {path}")
+            return
+        if mode == "160000":
+            why = (_gitlink_problem(full, oid, runner) if modules is None
+                   else module_row(path, oid))
+            if why:
+                problems.append(f"{what} module {path} {why}")
+            return
+        if not stat.S_ISREG(info.st_mode):
+            problems.append(f"{what} not a regular file: {path}")
+            return
+        if ("100755" if info.st_mode & 0o100 else "100644") != mode:
+            problems.append(f"{what} mode differs: {path}")
+            return
+        try:
+            with open(full, "rb") as f:
+                data = f.read()
+        except OSError:
+            problems.append(f"{what} unreadable: {path}")
+            return
+        if _git_blob_id(data, len(oid)) != oid:
+            problems.append(f"{what} differs: {path}")
+
+    for row in expected["rows"]:
+        regular(row[0], row[1], row[2], "machinery")
+    for row in list(expected["selectors"]) + list(expected["targets"]):
+        regular(row.get("path"), row.get("mode"), row.get("oid"), "lookup")
+    # The gate's `just` reads its recipe file live, and a nested `just` searches the same directory
+    # by name: the file must be this checkout's own commit's, and the only justfile there.
+    for row in expected["recipeFiles"]:
+        regular(row.get("path"), row.get("mode"), row.get("oid"), "recipe file")
+        directory = os.path.dirname(row["path"])
+        names = sorted(name for name in os.listdir(os.path.join(checkout, directory))
+                       if _JUSTFILE_NAME.match(name))
+        if names != [os.path.basename(row["path"])]:
+            problems.append(f"recipe file lookup differs: {directory or '.'}")
+    # The registry walk reads every build-manifest.json it finds on disk: exactly the committed set.
+    manifests = {row["path"]: row for row in expected["manifests"]}
+    # A materialised module's manifests are its pinned commit's (the module check below holds its
+    # whole tree to the gitlink), so the walk of the superproject's own manifests does not enter it.
+    on_disk = _manifests_on_disk(checkout, set(expected["manifestSkips"]), set(modules or ()))
+    extra = sorted(set(on_disk) - set(manifests))
+    absent = sorted(set(manifests) - set(on_disk))
+    if extra:
+        problems.append(f"undeclared build manifest: {extra[0]}")
+    if absent:
+        problems.append(f"build manifest missing: {absent[0]}")
+    for path in sorted(set(on_disk) & set(manifests)):
+        row = manifests[path]
+        regular(path, row.get("mode"), row.get("oid"), "build manifest")
+    for listing in expected["listings"]:
+        try:
+            names = sorted(name for name in os.listdir(os.path.join(checkout, listing["path"]))
+                           if name.endswith(listing["suffix"]))
+        except OSError:
+            names = None
+        if names != sorted(listing["names"]):
+            problems.append(f"lookup directory differs: {listing['path']}")
+    lookups = expected["lookups"]
+    node = lookups["node"]
+    store = os.path.join(checkout, node["store"])
+    for package in node["packages"]:
+        link = os.path.join(checkout, package["link"])
+        for shadow in package.get("shadowPaths") or []:
+            if os.path.lexists(os.path.join(checkout, shadow)):
+                problems.append(f"undeclared package lookup: {shadow}")
+        # Decision 2: a file named for the package shadows its directory in CommonJS lookup.
+        for directory in _node_shadow_dirs(package):
+            for suffix in NODE_FILE_SHADOW_SUFFIXES:
+                shadow = f"{directory}/{package['name']}{suffix}"
+                if os.path.lexists(os.path.join(checkout, shadow)):
+                    problems.append(f"undeclared package lookup: {shadow}")
+        if not os.path.islink(link) or os.readlink(link) != package["target"]:
+            problems.append(f"package link differs: {package['link']}")
+            continue
+        real = os.path.realpath(link)
+        if os.path.islink(store) or not real.startswith(os.path.realpath(store) + os.sep):
+            problems.append(f"package resolves outside the checkout store: {package['link']}")
+            continue
+        try:
+            with open(os.path.join(real, "package.json")) as f:
+                version = json.load(f).get("version")
+            entry = os.lstat(os.path.join(real, package["entry"]))
+            if version != package["version"] or not stat.S_ISREG(entry.st_mode):
+                problems.append(f"installed package differs: {package['link']}")
+                continue
+            observed[f"package:{package['link']}"] = _tree_digest(real, store)
+        except (OSError, ValueError, AttributeError):
+            problems.append(f"installed package unreadable: {package['link']}")
+    for path in sorted(set(modules or ()) - modules_checked):
+        why = _module_problem(os.path.join(checkout, path), modules[path], runner)
+        if why:
+            problems.append(f"module {path} {why}")
+    for path in _python_lookups(checkout, lookups["python"]):
+        problems.append(f"undeclared Python lookup: {path}")
+    ark = lookups["ark"]
+    if os.path.lexists(os.path.join(checkout, ark["familyOverride"])):
+        problems.append(f"undeclared Ark family lookup: {ark['familyOverride']}")
+    if os.path.islink(os.path.join(checkout, ark["root"])):
+        problems.append(f"Ark freshness lookup obstructed: {ark['root']}")
+    return problems, observed
+
+
+def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, runner=run_command,
+                    timeout=300, modules=None):
+    """Before any candidate recipe: compare the candidate with E in trusted code, then read both
+    checkouts on disk. Returns (captured inventory, None) or (None, why); never raises.
+    `modules` are the candidate's materialised submodules (R12), read at both ends."""
+    if not exec_root:
+        return None, "execution root unavailable"
+    child = dict(env)
+    child.update({"HELD_TOOL_CARRY_PROJECT": project, "HELD_TOOL_CARRY_TRUSTED_ROOT": trusted_root,
+                  "HELD_TOOL_CARRY_CANDIDATE_COMMIT": commit, "HELD_TOOL_CARRY_EXEC_ROOT": exec_root})
+    try:
+        data = _json_call(runner, _node_eval_argv(_EXEC_ROOT_PROGRAM),
+                          timeout=timeout, cwd=trusted_root, env=child)
+        if not isinstance(data, dict) or type(data.get("ok")) is not bool:
+            return None, "unexpected execution-root answer"
+        if not data["ok"]:
+            return None, _one_line(data.get("why")) or "execution-root check refused"
+        if data.get("execRoot") != exec_root or data.get("commit") != commit:
+            return None, "execution-root answer names other commits"
+        captured = {"execRoot": exec_root, "commit": commit, "checkouts": []}
+        for role, checkout in (("trusted", trusted_root), ("candidate", worktree)):
+            expected = data[role]
+            held = modules if role == "candidate" else None
+            problems, observed = exec_root_disk_state(checkout, expected, runner, held)
+            if problems:
+                return None, f"{role} checkout: {problems[0]}"
+            captured["checkouts"].append({"role": role, "root": checkout, "expected": expected,
+                                          "observed": observed, "modules": held})
+        return captured, None
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
+            AttributeError, IndexError, ValueError) as error:
+        return None, f"execution-root check unreadable: {_one_line(error)}"
+
+
+def exec_root_end(captured, runner=run_command):
+    """After the gate: both checkouts against the captured inventory, never the writable E
+    checkout. None means unchanged; any difference or unreadable read is the reason."""
+    try:
+        for checkout in captured["checkouts"]:
+            problems, observed = exec_root_disk_state(checkout["root"], checkout["expected"], runner,
+                                                      checkout.get("modules"))
+            if problems:
+                return f"{checkout['role']} checkout: {problems[0]}"
+            if observed != checkout["observed"]:
+                before = checkout["observed"]
+                changed = sorted(key for key in set(observed) | set(before)
+                                 if observed.get(key) != before.get(key))
+                return f"{checkout['role']} checkout: installed package changed: {changed[0]}"
+        return None
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
+            AttributeError, IndexError, ValueError) as error:
+        return f"execution-root end check unreadable: {_one_line(error)}"
 
 
 def _claim_cargo(repo, session, ttl_s, runner):
@@ -1148,6 +1813,33 @@ def _claim_commitment(output):
     return commitment if isinstance(commitment, str) and _CID.match(commitment) else None
 
 
+def _claim_receipt(output):
+    """(commitment, validUntil seconds) of a granted claim's receipt (flow/carry.rs CarryReceipt),
+    (None, None) without a commitment; the until is None when the receipt names none."""
+    commitment = _claim_commitment(output)
+    if commitment is None:
+        return None, None
+    until = json.loads(output).get("validUntil")
+    return commitment, (until if isinstance(until, int) and not isinstance(until, bool) else None)
+
+
+def _release_already_ended(out, err):
+    """H2: the native release refused because the claim is no longer live: a decline under the
+    same grant ended it in its own batch, a verdict settled it, or it lapsed. That is released."""
+    return RELEASE_ENDED in f"{err or ''}\n{out or ''}"
+
+
+def _gitdir_target(admin):
+    """The path a worktree registration's `gitdir` file names (relative to the registration when
+    it is relative), or None when it is unreadable."""
+    try:
+        with open(os.path.join(admin, "gitdir")) as f:
+            named = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return os.path.normpath(os.path.join(admin, named)) if named else None
+
+
 def _carrier_exit_time():
     """The carrier's post-wait clock, at the precision the record contract carries."""
     return (datetime.datetime.now(datetime.timezone.utc)
@@ -1162,7 +1854,7 @@ def _carrier_stop_kind(reason):
             or reason.startswith("local cargo started (")
             or reason.startswith("interactive gate started (")):
         return "yield"
-    if reason in ("carry switched off", "runner parent exited"):
+    if reason in ("carry switched off", "runner parent exited") or reason.startswith("watcher received SIG"):
         return "switch-off"
     if reason == "carry deadline reached":
         return "deadline"
@@ -1194,10 +1886,13 @@ def _carrier_attestation(trusted_root, project, commit, runner):
 
 
 def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                         exited_at, attestation, stopped):
-    """The real carrier verb argv, kept pure so both implementors can pin its contract."""
+                         exited_at, attestation, stopped, exec_root=None, grant=None):
+    """The real carrier verb argv, kept pure so both implementors can pin its contract.
+    `exec_root` is E only when both execution-root checks passed; otherwise `candidate`. A granted
+    carrier (carry-watch) names its grant, which `carry record` holds to its claim's (N8)."""
+    machinery = ["exec-root", "--exec-root-commit", exec_root] if exec_root else ["candidate"]
     argv = [head, "flow", "carry", "record", commitment, "--project", project,
-            "--closure", closure, "--commit", commit, "--machinery", "candidate",
+            "--closure", closure, "--commit", commit, "--machinery", *machinery,
             "--exit-status", str(exit_status), "--exited-at", exited_at]
     if attestation:
         argv.extend(["--inputs-hash", attestation["inputsHash"],
@@ -1205,12 +1900,26 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
                      "--agent-id", attestation["agentId"]])
     if stopped:
         argv.extend(["--stopped", stopped])
+    if grant:
+        argv.extend(["--grant", grant])
     argv.extend(["--json", "--root", repo])
     return argv
 
 
+def _carry_gate_env(head):
+    """The carried gate's environment; the start check describes the same lookup it will run.
+    GATE_TASK=off runs the gate direct: the placement-Task route resolves and spawns a pool
+    executable by mtime (gate-task.mjs), which no execution-root check reads (X2 review B4)."""
+    env = dict(os.environ)
+    env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
+                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried", "GATE_TASK": "off"})
+    env.pop("GATE_EVIDENCE", None)
+    return env
+
+
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
-                          exited_at, stopped_reason, runner):
+                          exited_at, stopped_reason, runner, exec_root=None, grant=None,
+                          trusted_root=None):
     """Best-effort producer call. Its failure is information, never the gate's outcome."""
     try:
         stopped = _carrier_stop_kind(stopped_reason)
@@ -1219,9 +1928,10 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
     # A run the carrier stopped may never have reached its own put, and the note at that commit is the
     # latest put for the step (latest put wins): what it would read is an earlier run's attestation,
     # perhaps a clean one. So a stopped run states no attestation at all (integrator ruling, 2026-11-29).
-    attestation = None if stopped else _carrier_attestation(REPO_ROOT, project, commit, runner)
+    attestation = None if stopped else _carrier_attestation(trusted_root or REPO_ROOT, project, commit,
+                                                             runner)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                                exited_at, attestation, stopped)
+                                exited_at, attestation, stopped, exec_root, grant)
     try:
         code, out, err = runner(argv, timeout=30, cwd=repo)
         result = json.loads(out) if code == 0 else None
@@ -1232,6 +1942,20 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
         return _one_line(err or out) or f"exit {code}"
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         return _one_line(error)
+
+
+# The pool's pressure verdict, from the same pool-lib functions `cargo-pool status` prints it with
+# (its `Volume: … status=<ok|warn|critical>` line), without the per-family disk walk after it: on
+# this device that walk ran past five minutes (`timeout 300 cargo-pool status`, exit 124), so the
+# old 30 s probe could never admit a carry. $1 is the checkout whose pool-lib.sh is read.
+_POOL_PRESSURE_PROGRAM = (
+    'source "$1/genesis/agentic/bin/pool-lib.sh" && pool_init && '
+    'printf "status=%s\\n" "$(disk_status_for_pct "$(disk_pct_used)")"')
+POOL_PRESSURE_LABEL = "cargo-pool-pressure"
+
+
+def _pool_pressure_argv(checkout):
+    return ["bash", "-c", _POOL_PRESSURE_PROGRAM, POOL_PRESSURE_LABEL, checkout]
 
 
 def _capacity_refusal(repo, pool, runner):
@@ -1246,10 +1970,9 @@ def _capacity_refusal(repo, pool, runner):
         room = {}
     if room.get("verdict") != "admit":
         return f"cargo seats refused: {_one_line(room.get('reason') or err or out) or f'exit {code}'}"
-    cargo_pool = os.path.join(repo, "genesis", "agentic", "bin", "cargo-pool")
     env = dict(os.environ)
     env["CARGO_TARGET_POOL_ROOT"] = pool
-    code, out, err = runner([cargo_pool, "status"], timeout=30, cwd=repo, env=env)
+    code, out, err = runner(_pool_pressure_argv(repo), timeout=30, cwd=repo, env=env)
     if code != 0 or not re.search(r"\bstatus=ok\b", out):
         return f"cargo pool pressure refused: {_one_line(err or out) or f'exit {code}'}"
     return None
@@ -1327,33 +2050,81 @@ def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner):
     return _gate_run_closed(run_log), last
 
 
+def _gate_live_run_path(out):
+    """The run log `gate-live.mjs open` names: it prints the path alone on one line (not JSON)."""
+    lines = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    if len(lines) != 1 or not os.path.isabs(lines[0]) or not lines[0].endswith(".jsonl"):
+        return None
+    return lines[0]
+
+
+class GateNeverStarted(RuntimeError):
+    """No gate process was started: nothing ran, so nothing is retained (decision 4)."""
+
+
+def _raised(error):
+    """Decision 4: an exception on the never-started path, named by its class."""
+    return f"{type(error).__name__}: {_one_line(error)}"
+
+
+def _close_unstarted(gate_live, trusted_root, run_log, runner):
+    """Close the run log of a gate that never started; a failed close is said, never retained."""
+    try:
+        code, _, err = runner(["node", gate_live, "close", "--run", run_log, "--outcome", "interrupted"],
+                              timeout=30, cwd=trusted_root)
+    except Exception as error:  # decision 4: never anything but the never-started path
+        code, err = 1, _raised(error)
+    if code == 0 or _gate_run_closed(run_log):
+        return ""
+    return f"; its run log stays open: {_one_line(err) or f'exit {code}'}"
+
+
 def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, stop_reason,
-                     runner=run_command):
-    """Run the authorized gate; return only after its gate-live record proves it closed."""
+                     runner=run_command, launch_check=None):
+    """Run the authorized gate; return only after its gate-live record proves it closed. Raises
+    GateNeverStarted when no gate process was started. `launch_check` is asked immediately before
+    the process starts (after the run log opens); a reason it returns starts nothing."""
     gate_live = os.path.join(trusted_root, "genesis", "orchestrator", "gate-live.mjs")
-    opened = _json_call(
-        runner,
-        ["node", gate_live, "open", "--sha", commit, "--target", f"held-tool-carry:{project}"],
-        timeout=30,
-        cwd=trusted_root,
-    )
-    run_log = opened.get("path") if isinstance(opened, dict) else None
-    if not isinstance(run_log, str) or not run_log:
-        raise RuntimeError("gate-live open returned no run path")
-    gate_env = dict(env)
-    gate_env["GATE_LIVE_RUN"] = run_log
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            proc = subprocess.Popen(["just", "gate", project], cwd=worktree, env=gate_env,
-                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-        except OSError as error:
-            try:
-                code, _, _ = runner(["node", gate_live, "close", "--run", run_log,
-                                     "--outcome", "failed"], timeout=30, cwd=trusted_root)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                code = 1
-            settled = code == 0 and _gate_run_closed(run_log)
-            return 1, "", _one_line(error), None, run_log, settled, False, None
+    # Decision 4: every exception at all before the gate process exists (the open's own timeout,
+    # the launch check's, the capture files', the environment's, Popen's) is GateNeverStarted,
+    # named by its class, never retention.
+    try:
+        code, out, err = runner(
+            ["node", gate_live, "open", "--sha", commit, "--target", f"held-tool-carry:{project}"],
+            timeout=30,
+            cwd=trusted_root,
+        )
+    except Exception as error:
+        raise GateNeverStarted(f"gate-live open failed: {_raised(error)}") from error
+    if code != 0:
+        raise GateNeverStarted(f"gate-live open failed: {_one_line(err) or f'exit {code}'}")
+    run_log = _gate_live_run_path(out)
+    if run_log is None:
+        raise GateNeverStarted("gate-live open returned no run path")
+    try:
+        why = launch_check() if launch_check else None
+    except Exception as error:
+        why = f"launch check failed: {_raised(error)}"
+    if why is None and time.monotonic() >= deadline:
+        why = "carry deadline reached before launch"
+    if why:
+        raise GateNeverStarted(why + _close_unstarted(gate_live, trusted_root, run_log, runner))
+    captured = contextlib.ExitStack()
+    stage = "gate environment unusable"
+    try:
+        gate_env = dict(env)
+        gate_env["GATE_LIVE_RUN"] = run_log
+        stage = "gate output capture failed"
+        out = captured.enter_context(tempfile.TemporaryFile())
+        err = captured.enter_context(tempfile.TemporaryFile())
+        stage = "gate process did not start"
+        proc = subprocess.Popen(["just", "gate", project], cwd=worktree, env=gate_env,
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+    except Exception as error:
+        captured.close()
+        raise GateNeverStarted(f"{stage}: {_raised(error)}"
+                               + _close_unstarted(gate_live, trusted_root, run_log, runner)) from error
+    with captured:
         stopped = None
         stop_error = ""
         while proc.poll() is None and stopped is None:
@@ -1441,7 +2212,8 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
     try:
         # The full output, not `--misses`: under --json, --misses prints only the misses list
         # (epr-cli peer.rs render_intents), and carry also needs `device` to skip its own misses.
-        data = _json_call(runner, [head, "peer", "intents", "--json", "--root", repo], cwd=repo)
+        data = _read_intents(runner, [head, "peer", "intents", "--json", "--root", repo], repo,
+                             lambda text: say(f"held-tool-watch carry: {text}"))
         now = time.time() if args.now is None else args.now
         misses = _eligible_misses(data, now)
         if not misses:
@@ -1457,6 +2229,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
         say(carry_line(misses[0], reason))
         return 0
     sweep_carry_worktrees(repo, args.carry_deadline_s or MAX_CARRY_PASS_S, runner, now, say, pool)
+    exec_root, exec_root_why = _pin_exec_root(repo, runner)
 
     started = time.monotonic()
     for miss in misses:
@@ -1559,6 +2332,16 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, reason, runner)
                 say(carry_line(miss, local))
                 continue
+            # The merge-base decline above is unchanged. E is the second comparison: the candidate's
+            # covered machinery and both checkouts on disk must match it before any recipe runs.
+            remaining = max(1, pass_s - (time.monotonic() - started))
+            gate_env = _carry_gate_env(head)
+            captured, why = exec_root_start(REPO_ROOT, worktree, commit, project, exec_root,
+                                            gate_env, runner, timeout=remaining)
+            if captured is None:
+                decline_once(status_dir, repo, miss, EXEC_ROOT_DECLINE, runner)
+                say(carry_line(miss, f"{EXEC_ROOT_DECLINE}: {exec_root_why or why}"))
+                continue
             # Capacity and local integration are read again at the last safe point before candidate
             # code is authorized to run.
             if carry_stopped(status_dir) or not _parent_alive(args.parent_pid):
@@ -1619,10 +2402,6 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, capacity, runner)
                 say(carry_line(miss, f"{capacity}; gate not started"))
                 return 0
-            gate_env = dict(os.environ)
-            gate_env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
-                             "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried"})
-            gate_env.pop("GATE_EVIDENCE", None)
             deadline = started + pass_s
             holder_check = [0.0]
 
@@ -1654,10 +2433,13 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 failure = f"gate stop/close unconfirmed: {_one_line(err)}"
                 say(carry_line(miss, f"{failure}; claim, worktree, target slot and cargo seat retained"))
                 return 1
+            changed = exec_root_end(captured, runner)
+            if changed:
+                say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
             if commitment and exited_at:
                 record_error = _write_carrier_record(
                     head, repo, commitment, project, computed, commit, code, exited_at,
-                    stopped_reason, runner)
+                    stopped_reason, runner, None if changed else exec_root)
                 if record_error:
                     say(carry_line(miss, f"carrier record write failed: {record_error}"))
             if stopped_reason:
@@ -1676,6 +2458,8 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             say(carry_line(miss, "gate green; its device-head verdict is the only verdict written"))
             return 0
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            if isinstance(error, GateNeverStarted):
+                gate_started = False  # nothing ran, so nothing is retained (decision 4)
             failure = f"setup failed: {_one_line(error)}"
             suffix = ("gate state unconfirmed; claim, worktree, target slot and cargo seat retained"
                       if gate_started else "carry released if claimed, no runner verdict written")
@@ -1698,6 +2482,1467 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             if seat and safe_after_gate:
                 _release_cargo(repo, carry_session, runner)
     return 0
+
+
+# ---------------------------------------------------------------- carry-watch: the grant-bound pass (C1)
+
+# S0: the only inherited variables a carry-watch child sees (the session selectors, berth, Brit and
+# epr overrides and every GIT_* are among those it never sees), plus R7's PYTHONDONTWRITEBYTECODE=1.
+CARRY_WATCH_KEEP = ("HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT")
+CARRY_WATCH_KEEP_PREFIXES = ("XDG_",)
+# R3: the closed set of reasons a declined claim (N2) carries.
+CARRY_DECLINE_REASONS = ("grant", "signer", "declined-by-grant", "expired", "unanswered", "ref", "key",
+                         "governance", "exec-root", "capacity", "yield", "stopped", "raced")
+SHOW_DECLINES = ("grant", "signer", "declined-by-grant")  # N7 reasonCode that declines (P6)
+# N1 refusals (`<code>: <detail>`, exit 2, nothing appended): expired and signer decline with the
+# same reason; signer also stops the watcher, because this device cannot stand for the grant's
+# steward (no roster, unpinned root, no key, or another steward) and no later miss would differ.
+# grant-mismatch is a skip with no decline: a live claim on this device already holds the miss
+# under other terms. Any other code is printed and skipped, never taken as permission to run.
+CLAIM_REFUSAL_DECLINES = ("expired", "signer")
+_REFUSAL_LINE = re.compile(r"^([a-z][a-z0-9-]*): ")
+
+
+def _refusal_code(out, err):
+    """The `<code>` of a native verb's one-line refusal, from stderr first, or None."""
+    for text in (err, out):
+        for line in (text or "").splitlines():
+            match = _REFUSAL_LINE.match(line.strip())
+            if match:
+                return match.group(1)
+    return None
+# R9: gate-recipe-key.mjs closes the nested Just lookup only for this version.
+JUST_CLOSED_VERSIONS = ("1.58.0",)
+ACK_WINDOW_S = 120
+ACK_POLL_S = 5
+EXEC_ROOT_WORKTREE = "exec-root-carry-watch"  # not `carry-*`: the carry sweep never takes it
+# H5: the watcher's own receipts, one per carry worktree it creates, in its status directory (not
+# in the worktree: the gate must find its tree exactly the commit's, and the fresh checkout clean).
+CARRY_RECEIPTS = "held-tool-watch.carry-receipts"
+RECEIPT_WATCHER = "held-tool-watch carry-watch"
+# The native release's answer for a claim that is no longer live (flow/carry.rs write_release).
+RELEASE_ENDED = "is already released, settled, or lapsed"
+POSTED_REF = "refs/held-tool-watch/carry-posted"
+CARRY_PROPOSAL = "carry-proposal@1"
+_DSEQ = re.compile(r"note #(\d+)\b")
+
+
+def carry_watch_env(environ, pycache=None):
+    """S0: the scrubbed environment every carry-watch child is given, explicitly. H6: `pycache`,
+    the private directory this run made empty, is every Python child's bytecode cache prefix, so
+    no `__pycache__` beside a served source is ever read; nothing is written there either."""
+    env = {name: value for name, value in environ.items()
+           if name in CARRY_WATCH_KEEP or name.startswith(CARRY_WATCH_KEEP_PREFIXES)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if pycache:
+        env["PYTHONPYCACHEPREFIX"] = pycache
+    # R12: no Git call of the carrier (or of anything it starts) fetches a missing object lazily
+    # from a promisor remote; a fetch is only ever the explicit one it names.
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def _explicit_env(runner):
+    """Every call gets an explicit environment: the process environment (scrubbed at S0) unless
+    the caller built one from it, adding only the watcher's own variables."""
+    def call(argv, timeout=60, cwd=None, env=None):
+        return runner(argv, timeout=timeout, cwd=cwd, env=dict(os.environ) if env is None else env)
+    return call
+
+
+# The native verbs' argv, each pure. CarryWatchArgvContractTest regenerates the native packet's
+# fixture (elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json) from these builders.
+
+def _granted_claim_argv(intent, project, closure, miss, valid_for, grant, exec_root, root):
+    return ["flow", "intend", "--carry", intent, "--project", project, "--closure", closure,
+            "--miss", miss, "--valid-for", str(valid_for), "--grant", grant, "--exec-root", exec_root,
+            "--json", "--root", root]
+
+
+def _declined_claim_argv(intent, project, closure, miss, grant, reason, root):
+    if reason not in CARRY_DECLINE_REASONS:
+        raise ValueError(f"decline reason outside the closed set: {reason}")
+    return ["flow", "intend", "--carry", intent, "--project", project, "--closure", closure,
+            "--miss", miss, "--grant", grant, "--declined", reason, "--json", "--root", root]
+
+
+def _granted_release_argv(claim, grant, root):
+    return ["flow", "intend", "--release-carry", claim, "--grant", grant, "--json", "--root", root]
+
+
+def _answerer_argv(session, root):
+    return ["flow", "carry", "answerer", "--session", session, "--json", "--root", root]
+
+
+def _carry_observe_argv(measure, grant, subject, root):
+    return ["flow", "carry", "observe", "--measure", measure, "--grant", grant, "--subject", subject,
+            "--json", "--root", root]
+
+
+def _carry_show_argv(miss, project, closure, commit, grant):
+    return ["flow", "carry", "show", "--miss", miss, "--project", project, "--closure", closure,
+            "--commit", commit, "--grant", grant, "--json"]
+
+
+def _peer_intents_argv():
+    return ["peer", "intents", "--json"]
+
+
+def _carry_watch_argv(grant, every):
+    """N9, the supervised entry that execs this subcommand (`epr device supervise` runs bin: only)."""
+    return ["flow", "carry", "watch", "--grant", grant, "--every", str(int(every))]
+
+
+def _verify_grant_argv(grant, root):
+    return ["flow", "carry", "verify-grant", grant, "--json", "--root", root]
+
+
+def _proposal_text(miss, project, commit, closure, grant):
+    """The proposal note fixed with C1-ack: fixed order, single spaces, ASCII."""
+    return (f"{CARRY_PROPOSAL} miss={miss} project={project} commit={commit} closure={closure} "
+            f"grant={grant}")
+
+
+def _carrier_sender(grant):
+    return f"carrier:{grant[:12]}"
+
+
+def _parse_instant(value):
+    try:
+        instant = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return instant.timestamp() if instant.tzinfo is not None else None
+
+
+def _resolve_just(path_value, runner):
+    """(binary, version, None) or (None, version, why): `just`, once, from the scrubbed PATH (R9)."""
+    binary = shutil.which("just", path=path_value)
+    if not binary:
+        return None, None, "just is not on PATH"
+    binary = os.path.realpath(binary)
+    try:
+        code, out, err = runner([binary, "--version"], timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, None, f"just --version failed: {_one_line(error)}"
+    match = re.fullmatch(r"just (\S+)", (out or "").strip())
+    if code != 0 or not match:
+        return None, None, f"just --version unreadable: {_one_line(err or out) or f'exit {code}'}"
+    return binary, match.group(1), None
+
+
+# W3: what the carrier runs, or has berth read, from the checkout that launched it. At the start of
+# every pass, after E is pinned, each must equal E's blob for its path, or the pass does nothing.
+SERVED_PATHS = (("watcher", "genesis/agentic/bin/held-tool-watch"),
+                ("berth", "genesis/agentic/bin/berth"),
+                ("policy", "genesis/agentic/pool-policy.json"))
+BERTH_POLICY_PROBE_LABEL = "berth-policy-probe"
+# berth's own resolution of the policy file it reads (berth resolve_locations, POLICY_FILE), asked
+# of the berth this carrier calls, after that berth's bytes were found equal to E's.
+_BERTH_POLICY_PROBE = ("import runpy, sys\n"
+                       "found = runpy.run_path(sys.argv[1], run_name='berth_policy_probe')\n"
+                       "print(found.get('POLICY_FILE') or '')\n")
+
+
+def _berth_policy_file(runner):
+    code, out, err = runner([sys.executable, "-I", "-c", _BERTH_POLICY_PROBE, berth_bin(),
+                             BERTH_POLICY_PROBE_LABEL], timeout=60)
+    path = (out or "").strip().splitlines()[-1:] if code == 0 else []
+    if not path or not os.path.isabs(path[0]):
+        raise RuntimeError(f"berth's policy file unresolved: {_one_line(err) or f'exit {code}'}")
+    return path[0]
+
+
+# W3: the directories berth puts on its import path from the checkout it lives in (berth:296-299
+# inserts .claude/scripts for _lib.session; its measure emitter berth:1438 inserts .claude/hooks,
+# and _observation inserts .claude/scripts again for _lib.epr_client). Whatever Python can import
+# from them is held to E: every module or package __init__ at their top level (a file there could
+# shadow a later import), and the whole `_lib` package berth and the emitter import (session,
+# deadline, epr_client and the rest). Bytecode caches are not compared: the scrubbed environment
+# sets PYTHONDONTWRITEBYTECODE, and a cache Python accepts is one whose source matched here.
+BERTH_IMPORT_ROOTS = (".claude/scripts", ".claude/hooks")
+BERTH_IMPORT_PACKAGE = ".claude/scripts/_lib/"
+
+
+def _berth_import_path(rel):
+    """Whether a repository path is one berth's import closure holds to E (BERTH_IMPORT_ROOTS)."""
+    for root in BERTH_IMPORT_ROOTS:
+        if not rel.startswith(root + "/"):
+            continue
+        rest = rel[len(root) + 1:].split("/")
+        if "__pycache__" in rest:
+            return False
+        if rel.startswith(BERTH_IMPORT_PACKAGE):
+            return _python_module_stem(rest[-1]) is not None
+        if len(rest) == 1:
+            return _python_module_stem(rest[0]) is not None
+        return (len(rest) == 2 and rest[0].isidentifier()
+                and _python_module_stem(rest[1]) == "__init__")
+    return False
+
+
+def _disk_blob_id(path, width):
+    """The Git blob ID of one path as checked out (a symlink by its target text), or None."""
+    if os.path.islink(path):
+        return _git_blob_id(os.fsencode(os.readlink(path)), width)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return _git_blob_id(f.read(), width)
+
+
+def berth_import_difference(berth_root, rows):
+    """W3: the first path of berth's import closure whose bytes under `berth_root` differ from E's
+    `rows` (present on one side only counts), or None."""
+    def listing(path):
+        try:
+            return sorted(os.listdir(path))
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
+    on_disk = set()
+    for root in BERTH_IMPORT_ROOTS:
+        for name in listing(os.path.join(berth_root, root)):
+            full = os.path.join(berth_root, root, name)
+            if name != "__pycache__" and os.path.isdir(full):
+                # A package at the top level, followed through a link as Python follows it.
+                on_disk.update(f"{root}/{name}/{sub}" for sub in listing(full)
+                               if _berth_import_path(f"{root}/{name}/{sub}"))
+            elif _berth_import_path(f"{root}/{name}"):
+                on_disk.add(f"{root}/{name}")
+    package = os.path.join(berth_root, BERTH_IMPORT_PACKAGE)
+    for directory, dirs, files in os.walk(package, followlinks=False):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(directory, d))]:
+            rel = os.path.relpath(os.path.join(directory, name), berth_root).replace(os.sep, "/")
+            if _berth_import_path(rel) or os.path.islink(os.path.join(directory, name)):
+                on_disk.add(rel)  # a linked entry in _lib is compared whatever its name
+    expected = {rel for rel in rows if _berth_import_path(rel)}
+    for rel in sorted(on_disk | expected):
+        row = rows.get(rel)
+        full = os.path.join(berth_root, rel)
+        try:
+            found = _disk_blob_id(full, len(row[2]) if row else 40)
+        except OSError:
+            return f"{full} (unreadable)"
+        if not row or row[1] != "blob" or found != row[2]:
+            return full
+    return None
+
+
+def served_blobs(repo, exec_root, runner):
+    """W3: ({role: blob ID}, None) when the watcher, its berth, berth's import closure and berth's
+    policy file equal E's blobs, else (None, the first differing served path). berth's own code
+    first runs (the policy probe) only after its bytes and its import closure were found equal."""
+    rows = _tree_rows(repo, exec_root, runner, [rel for _, rel in SERVED_PATHS] + list(BERTH_IMPORT_ROOTS))
+    ids = {}
+    for role, rel in SERVED_PATHS:
+        if role == "watcher":
+            path = os.path.realpath(__file__)
+        elif role == "berth":
+            path = os.path.realpath(berth_bin())
+        else:
+            # berth's REPO_ROOT: bin/berth -> genesis/agentic -> genesis -> the checkout.
+            berth_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.realpath(berth_bin())))))
+            differs = berth_import_difference(berth_root, rows)
+            if differs:
+                return None, differs
+            ids["imports"] = hashlib.sha256("".join(
+                f"{rel}\0{rows[rel][2]}\0" for rel in sorted(rows) if _berth_import_path(rel)
+            ).encode()).hexdigest()[:16]
+            path = os.path.realpath(_berth_policy_file(runner))
+        row = rows.get(rel)
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return None, f"{path} (unreadable)"
+        if not row or row[1] != "blob" or _git_blob_id(data, len(row[2])) != row[2]:
+            return None, path
+        ids[role] = row[2]
+    return ids, None
+
+
+def _grant_holder_kind(repo, runner):
+    """S2/P2: whether berth lists the `grant` holder kind."""
+    try:
+        data = _json_call(runner, [berth_bin(), "capabilities", "--json"], cwd=repo)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    kinds = data.get("holder_kinds") if isinstance(data, dict) else None
+    return isinstance(kinds, list) and "grant" in kinds
+
+
+class WatcherSignalled(BaseException):
+    """SIGTERM or SIGINT outside a running gate: the pass unwinds through its own cleanup (W7).
+    A BaseException, so no handler for a failed call mistakes it for one."""
+
+
+class CarryWatch:
+    """One grant-bound carrier on this device: S0 to S3 once, then one pass per --every seconds,
+    each considering at most one sibling miss (P1 to P18 of the C1 cut)."""
+
+    def __init__(self, args, runner, gate_runner, say=print):
+        self.args = args
+        self.grant = args.grant
+        self.repo = os.path.realpath(args.repo_root or main_checkout(REPO_ROOT))
+        self.status_dir = os.path.dirname(args.stasis_root or stasis_root())
+        self.runner = runner
+        self.gate_runner = gate_runner or run_carried_gate
+        self.say = say
+        # P1's environment switches are read before S0 scrubs them away.
+        self.env_off = (os.environ.get("HELD_TOOL_WATCH") == "off"
+                        or os.environ.get("HELD_TOOL_CARRY") == "off")
+        self.head = None
+        self.bound = None
+        self.exec_root = None
+        self.trusted = os.path.join(self.repo, ".worktrees", EXEC_ROOT_WORKTREE)
+        self.trusted_commit = None
+        self.trusted_stale = True
+        self.trusted_install = None
+        self.declined = set()
+        self.pool = None
+        self.launch_expired = False  # W1: the launch check found the grant lapsed
+        # H2, H7: a granted claim this watcher could not confirm released fails the pass.
+        self.unreleased = False
+        # H5: the run every receipt names.
+        self.run_id = f"{os.getpid()}-{os.urandom(6).hex()}"
+        self.served = None  # W3: the served files' blob IDs this pass, as the pass line prints them
+        # W7: a signal outside the gate unwinds the pass; under the gate it stops the gate.
+        self.signalled = None
+        self.protected = False
+
+    # ------------------------------------------------------------ small reads
+
+    def line(self, text):
+        self.say(f"held-tool-watch carry-watch: {text}")
+
+    def off(self):
+        """P1: the device's off switches, read every pass."""
+        return (self.env_off or stopped(self.status_dir)
+                or os.path.exists(os.path.join(self.status_dir, CARRY_STOP_FILE)))
+
+    def now(self):
+        return time.time() if self.args.now is None else self.args.now
+
+    def epr(self, argv, timeout=60):
+        return self.runner([self.head] + argv, timeout=timeout, cwd=self.repo)
+
+    def verify_grant(self):
+        """P4/P8/P15: (verified bound, None) or (None, `expired` | `grant`)."""
+        try:
+            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.repo))
+            data = json.loads(out)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            return None, "grant"
+        if not isinstance(data, dict):
+            return None, "grant"
+        bound = data.get("verifiedBound")
+        if code == 0 and data.get("status") == "verified" and isinstance(bound, dict):
+            until = _parse_instant(bound.get("validUntil"))
+            if until is not None and isinstance(bound.get("projects"), list):
+                return dict(bound, until=until), None
+        failed = [check.get("check") for check in data.get("checks") or []
+                  if isinstance(check, dict) and not check.get("passed")]
+        return None, "expired" if failed == ["grant has not expired"] else "grant"
+
+    def intents(self):
+        return _read_intents(self.runner, [self.head] + _peer_intents_argv(), self.repo, self.line)
+
+    def covered_misses(self, data, bound):
+        """P5: sibling misses this grant covers, waitUntil ahead, not carried, not declined for G."""
+        rows = []
+        for miss in _eligible_misses(data, self.now()):
+            declined = miss.get("declined") or []
+            if any(isinstance(row, dict) and row.get("grant") == self.grant for row in declined):
+                continue
+            if self._decline_key(miss) in self.declined or self._ledger_has(miss):
+                continue
+            if miss.get("project") not in bound["projects"]:
+                continue
+            rows.append(miss)
+        return rows
+
+    @staticmethod
+    def valid(miss):
+        project, commit = miss.get("project"), miss.get("commit")
+        closure, p90 = miss.get("closure"), miss.get("p90S")
+        return bool(isinstance(project, str) and _PROJECT.match(project)
+                    and isinstance(commit, str) and _OID.match(commit)
+                    and isinstance(closure, str) and _CLOSURE.match(closure)
+                    and isinstance(miss.get("event"), str) and _CID.match(miss["event"])
+                    and isinstance(miss.get("intent"), str) and _CID.match(miss["intent"])
+                    and isinstance(p90, int) and not isinstance(p90, bool) and p90 >= 0)
+
+    # ------------------------------------------------------------ the record of a decline (N2, R3)
+
+    def _decline_key(self, miss):
+        return hashlib.sha256(f"{miss.get('event')}\0{self.grant}".encode()).hexdigest()
+
+    def _ledger_has(self, miss):
+        key = self._decline_key(miss)
+        try:
+            with open(os.path.join(self.status_dir, DECLINE_LEDGER)) as f:
+                return any(json.loads(line).get("key") == key for line in f if line.strip())
+        except (OSError, ValueError):
+            return False
+
+    def decline(self, miss, reason, detail=""):
+        """One declined claim (N2) for the miss under this grant; the local ledger is only its
+        cache, written once the claim is."""
+        argv = _declined_claim_argv(miss["intent"], miss["project"], miss["closure"], miss["event"],
+                                    self.grant, reason, self.repo)
+        try:
+            code, _, err = self.epr(argv)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            code, err = 1, str(error)
+        suffix = f": {_one_line(detail)}" if detail else ""
+        if code == 0:
+            key = self._decline_key(miss)
+            self.declined.add(key)
+            try:
+                os.makedirs(self.status_dir, exist_ok=True)
+                with open(os.path.join(self.status_dir, DECLINE_LEDGER), "a") as f:
+                    f.write(json.dumps({"key": key, "at": rfc3339(time.time()), "reason": reason,
+                                        "grant": self.grant}, sort_keys=True) + "\n")
+            except OSError:
+                pass
+            self.say(carry_line(miss, f"declined {reason}{suffix}"))
+        else:
+            self.say(carry_line(miss, f"declined {reason}{suffix}; the declined claim was not written: "
+                                      f"{_one_line(err) or f'exit {code}'}"))
+        return "declined"
+
+    def observe(self, measure, subject):
+        try:
+            code, _, err = self.epr(_carry_observe_argv(measure, self.grant, subject, self.repo))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            code, err = 1, str(error)
+        if code != 0:
+            self.line(f"{measure} not observed: {_one_line(err) or f'exit {code}'}")
+
+    # ------------------------------------------------------------ R6, R8: checkouts
+
+    def _checkout_env(self):
+        env = dict(os.environ)
+        env.update({"GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1"})
+        return env
+
+    def _add_worktree(self, path, commit):
+        """A clean detached worktree with hooks, LFS and filters off; why it failed, or None."""
+        checkout = [
+            "git", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null",
+            "-c", "core.fsmonitor=false", "-c", "filter.lfs.smudge=",
+            "-c", "filter.lfs.clean=", "-c", "filter.lfs.process=",
+            "-c", "filter.lfs.required=false", "-C", self.repo, "worktree", "add", "--detach",
+            path, commit,
+        ]
+        env = self._checkout_env()
+        code, _, err = self.runner(checkout, timeout=300, env=env)
+        if code != 0:
+            return f"detached worktree setup failed: {_one_line(err) or f'exit {code}'}"
+        code, out, err = self.runner(["git", "-c", "core.fsmonitor=false", "-C", path, "status",
+                                      "--porcelain", "--untracked-files=all"], timeout=120, env=env)
+        if code != 0 or out.strip():
+            return f"fresh worktree is not clean: {_one_line(err or out) or f'exit {code}'}"
+        return None
+
+    def _install(self, path, pnpmfile):
+        """R8: the worktree's own dependencies from its commit's lockfile, lifecycle scripts off.
+        W6: when E has no `.pnpmfile.cjs`, pnpm is told to ignore any pnpmfile."""
+        pnpm = shutil.which("pnpm", path=os.environ.get("PATH"))
+        if not pnpm:
+            return "pnpm is not on PATH"
+        argv = [pnpm, "install", "--frozen-lockfile", "--ignore-scripts", "--prefer-offline"]
+        if not pnpmfile:
+            argv.append("--ignore-pnpmfile")
+        try:
+            code, out, err = self.runner(argv, timeout=1800, cwd=path)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return f"dependency install failed: {_one_line(error)}"
+        if code != 0:
+            return f"dependency install failed: {_one_line((err or out)[-400:]) or f'exit {code}'}"
+        return None
+
+    def _remove_trusted(self):
+        if os.path.lexists(self.trusted):
+            self.runner(["git", "-C", self.repo, "worktree", "remove", "--force", self.trusted],
+                        timeout=300)
+            if os.path.lexists(self.trusted):
+                shutil.rmtree(self.trusted)
+        self.trusted_commit = None
+
+    def refresh_trusted(self, exec_root):
+        """P3 (R6): a fresh detached worktree at E, made between passes and installed by its own
+        lockfile; why it is unusable, or None. A failed install is kept and declines at R8."""
+        if self.trusted_commit == exec_root and not self.trusted_stale and os.path.isdir(self.trusted):
+            return None
+        self._remove_trusted()
+        os.makedirs(os.path.dirname(self.trusted), exist_ok=True)
+        why = self._add_worktree(self.trusted, exec_root)
+        if why:
+            return why
+        self.trusted_commit = exec_root
+        self.trusted_stale = False
+        try:
+            rows = _tree_rows(self.repo, exec_root, self.runner)
+            declared, globs = self.install_declaration(exec_root)
+            differs = install_inputs_on_disk_difference(self.trusted, rows, declared, globs)
+            if differs:
+                self.trusted_install = f"install input on disk is not E's blob: {differs}"
+            else:
+                self.trusted_install = self._install(self.trusted, ".pnpmfile.cjs" in rows)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError,
+                TypeError) as error:
+            self.trusted_install = f"install inputs unreadable: {_one_line(error)}"
+        return None
+
+    def install_declaration(self, exec_root):
+        """E's declared install inputs (bootstrap inventory layout list, lockfile, workspace file)
+        and its workspace globs."""
+        node = json.loads(_blob_text(self.repo, exec_root, BOOTSTRAP_INVENTORY, self.runner))["lookup"]["node"]
+        declared = set(node["layoutFiles"]) | {node["lockfile"], "pnpm-workspace.yaml"}
+        globs = _workspace_globs(_blob_text(self.repo, exec_root, "pnpm-workspace.yaml", self.runner))
+        return declared, globs
+
+    # ------------------------------------------------------------ P7: the proposal and its answer
+
+    def seek_answer(self, miss):
+        """(session, dseq) of the first eligible `carry-ack #<dseq>` within ACK_WINDOW_S, or None.
+        W2: no clock orders a reply. The proposal and its ack are both this device's records, so an
+        ack counts only when its device record number is greater than the proposal's; and the
+        window is read before a reply is accepted, never after."""
+        try:
+            status = moored_status(runner=self.runner)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            self.say(carry_line(miss, f"moorings unreadable: {_one_line(error)}"))
+            return None
+        text = _proposal_text(miss["event"], miss["project"], miss["commit"], miss["closure"], self.grant)
+        sent = {}
+        for session in moored_sessions(data=status):
+            if not isinstance(session, str) or not _TOKEN.match(session):
+                continue
+            try:
+                code, _, err = self.runner([berth_bin(), "say", "--session", _carrier_sender(self.grant),
+                                            "--to", session, text], timeout=30, cwd=self.repo)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                continue
+            match = _DSEQ.search(err or "")
+            if code == 0 and match:
+                sent[session] = int(match.group(1))
+        if not sent:
+            return None
+        eligible = {}
+        deadline = time.time() + ACK_WINDOW_S
+        while True:
+            if time.time() >= deadline:
+                return None
+            replies = []
+            for session, dseq in sent.items():
+                if eligible.get(session) is False:
+                    continue
+                try:
+                    notes = berth_json(["said", "--session", session, "--json"], self.runner)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    continue
+                for note in notes if isinstance(notes, list) else []:
+                    order = note.get("dseq") if isinstance(note, dict) else None
+                    if (isinstance(note, dict) and note.get("text") == f"carry-ack #{dseq}"
+                            and note.get("session") in (None, session) and not note.get("to")
+                            and isinstance(order, int) and not isinstance(order, bool)
+                            and order > dseq):
+                        replies.append((order, session, dseq))
+            for _, session, dseq in sorted(replies):
+                if session not in eligible:
+                    eligible[session] = self._answerer_eligible(session)
+                if eligible[session]:
+                    if time.time() >= deadline:
+                        return None
+                    return session, dseq
+            time.sleep(max(0.0, min(ACK_POLL_S, deadline - time.time())))
+
+    def _answerer_eligible(self, session):
+        """N5: only an eligible session's reply counts."""
+        try:
+            code, out, _ = self.epr(_answerer_argv(session, self.repo))
+            answer = json.loads(out) if code in (0, 1) else {}
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            return False
+        return (code == 0 and isinstance(answer, dict) and answer.get("eligible") is True
+                and answer.get("session") == session)
+
+    # ------------------------------------------------------------ one pass
+
+    def foreign_holder(self):
+        """P15's holders: a local landing, a cargo holder other than this grant, an interactive gate."""
+        return (_dev_integration_holder(self.repo, self.runner)
+                or _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
+                or _interactive_gate_holder(self.repo, self.now()))
+
+    def stop_word(self, last_check):
+        """The running gate's stop reason, or None. A grant that expires while the gate runs does
+        not stop it (R2): the seat's TTL bounds it, so its record is still written."""
+        if self.off():
+            return "carry switched off"
+        if self.signalled:
+            return f"watcher received {self.signalled}"
+        if time.monotonic() - last_check[0] >= 1:
+            last_check[0] = time.monotonic()
+            # The phrases _carrier_stop_kind reads as `yield`.
+            holder = _dev_integration_holder(self.repo, self.runner)
+            if holder:
+                return f"local landing started ({holder})"
+            holder = _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
+            if holder:
+                return f"local cargo started ({holder})"
+            holder = _interactive_gate_holder(self.repo, self.now())
+            if holder:
+                return f"interactive gate started ({holder})"
+        return None
+
+    def run_pass(self):
+        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained' or 'signer'."""
+        if self.off():  # P1
+            self.line("switched off; exiting")
+            return "exit"
+        exec_root, why = _pin_exec_root(self.repo, self.runner)  # P3
+        if exec_root is None:
+            self.line(f"no execution root this pass: {why}")
+            return "idle"
+        # W3: equality, not relocation; nothing else of this pass runs while any differs.
+        try:
+            served, why = served_blobs(self.repo, exec_root, self.runner)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            served, why = None, f"unreadable ({_one_line(error)})"
+        if served is None:
+            self.line(f"served checkout differs from exec root: {why}; cure: update the served "
+                      f"checkout to E={exec_root} (fast-forward it to origin/dev)")
+            return "idle"
+        self.served = served
+        if not _grant_holder_kind(self.repo, self.runner):  # P2
+            self.line("berth lists no grant holder kind; pass ends")
+            return "idle"
+        why = self.refresh_trusted(exec_root)
+        if why:
+            self.trusted_stale = True
+            self.line(f"no trusted checkout at E={exec_root} this pass: {why}")
+            return "idle"
+        self.exec_root = exec_root
+        self.line(f"pass E={exec_root} trusted={self.trusted} served watcher={self.served['watcher']} "
+                  f"berth={self.served['berth']} imports={self.served['imports']} "
+                  f"policy={self.served['policy']}"
+                  + (f" install-refused: {_one_line(self.trusted_install)}" if self.trusted_install else ""))
+        bound, kind = self.verify_grant()  # P4
+        if bound is None:
+            if kind == "expired" and self.bound is not None:
+                try:
+                    waiting = self.covered_misses(self.intents(), self.bound)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    waiting = []
+                if waiting:
+                    self.observe("carry-grant-expired@1", self.grant)
+            self.line(f"grant not verified ({kind}); no miss chosen")
+            return "idle"
+        self.bound = bound
+        try:  # P5
+            misses = [miss for miss in self.covered_misses(self.intents(), bound) if self.valid(miss)]
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.line(f"intents unreadable: {_one_line(error)}")
+            return "failed"
+        if not misses:
+            self.line("no covered sibling miss with a future waitUntil")
+            return "idle"
+        outcome = self.carry(misses[0], bound)
+        if self.unreleased and outcome != "retained":
+            self.line("a granted claim of this pass is not confirmed released (above); exiting non-zero")
+            return "unreleased"
+        return outcome
+
+    def carry(self, miss, bound):
+        project, commit, closure, p90 = miss["project"], miss["commit"], miss["closure"], miss["p90S"]
+        # P6: the device's own inspection of the exact tuple against the signed grant.
+        try:
+            code, out, _ = self.epr(_carry_show_argv(miss["event"], project, closure, commit, self.grant))
+            shown = json.loads(out)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            shown, code = {}, None
+        if not isinstance(shown, dict):
+            shown = {}
+        if code != 0 or shown.get("status") != "proposed":
+            reason = shown.get("reasonCode")
+            if reason in SHOW_DECLINES:
+                return self.decline(miss, reason, shown.get("reason") or "")
+            detail = f": {_one_line(shown.get('reason'))}" if shown.get("reason") else ""
+            self.say(carry_line(miss, f"skipped: carry show {reason or 'unreadable'}{detail}"))
+            return "skipped"
+        if p90 > bound["until"] - self.now():
+            return self.decline(miss, "expired", f"p90 {p90}s exceeds the grant's remaining time")
+        answer = self.seek_answer(miss)  # P7
+        if answer is None:
+            self.observe("carry-unanswered@1", miss["event"])
+            return self.decline(miss, "unanswered")
+        self.say(carry_line(miss, f"acknowledged by {answer[0][:8]} (note #{answer[1]})"))
+        bound, kind = self.verify_grant()  # P8
+        if bound is None:
+            return self.decline(miss, kind)
+        # N1 refuses (never clamps) a claim that would outlive the grant: the TTL is held to the
+        # grant's remaining time here, as well as to the miss's waitUntil.
+        valid_for = min(MAX_CARRY_VALID_S, max(600, p90 * 3), int(miss["waitUntil"] - self.now()),
+                        int(bound["until"] - self.now()))
+        if valid_for <= 0:
+            self.say(carry_line(miss, "skipped: waitUntil passed before the claim"))
+            return "skipped"
+        pass_s = self.args.carry_deadline_s or min(MAX_CARRY_PASS_S, p90 * 3 + 600)
+        # P9. H7: the claim's obligation (`state`) exists before the claim call, and a signal that
+        # arrives while the claim is written and its answer assigned is noted while both complete,
+        # so a claim it made is released below, never left behind. `claim`: the granted claim
+        # cleanup releases, unless a verdict settled the miss; `until`: the valid_until its own
+        # receipt returned, which the launch re-read must find (W1). The native decline
+        # (flow/carry.rs write_decline) ends a same-grant live claim in its own batch; the release
+        # cleanup then asks for answers "already released", which counts as released (H2).
+        state = {"seat": False, "worktree": None, "settled": True, "modules": {}, "claim": None,
+                 "until": None}
+
+        def claim_argv(seconds):
+            return _granted_claim_argv(miss["intent"], project, closure, miss["event"], seconds,
+                                       self.grant, self.exec_root, self.repo)
+        try:
+            self.protected = True
+            try:
+                try:
+                    code, out, err = self.epr(claim_argv(valid_for))
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    code, out, err = None, "", str(error)
+                state["claim"], state["until"] = _claim_receipt(out) if code == 0 else (None, None)
+            finally:
+                self.protected = False
+            if state["claim"] is None and code in (None, 0):
+                # H7: a call that timed out, raised, or answered without a readable receipt may
+                # have persisted a claim; the native record is read for it once.
+                return self.recover_claim(miss, claim_argv, self.now() + valid_for, state,
+                                          _one_line(err or out) or "no receipt")
+            if state["claim"] is None:
+                refusal = _refusal_code(out, err)
+                detail = _one_line(err or out) or f"exit {code}"
+                if refusal in CLAIM_REFUSAL_DECLINES:
+                    self.decline(miss, refusal, f"granted claim refused: {detail}")
+                    if refusal == "signer":
+                        self.line("granted claim refused signer: this device cannot stand for the grant's "
+                                  "steward; the watcher stops")
+                        return "signer"
+                    return "declined"
+                if refusal == "grant-mismatch":
+                    self.say(carry_line(miss, f"skipped: a live claim on this device holds the miss under "
+                                              f"other terms: {detail}"))
+                    return "skipped"
+                self.say(carry_line(miss, f"skipped: granted claim refused ({refusal or 'no code'}): {detail}"))
+                return "skipped"
+            if self.signalled:
+                raise WatcherSignalled(self.signalled)
+            return self.after_claim(miss, state["claim"], pass_s, time.monotonic(), state)
+        except WatcherSignalled as signalled:
+            if state["settled"]:
+                self.protected = True
+                self.decline(miss, "stopped", f"watcher received {signalled} before the gate")
+            raise
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            if state["settled"]:
+                return self.decline(miss, "stopped", f"carry setup failed: {error}")
+            self.say(carry_line(miss, f"carry failed: {_one_line(error)}; gate state unconfirmed, "
+                                      f"claim, worktree, modules, seat and the trusted checkout retained"))
+            return "retained"
+        finally:
+            self.protected = True  # a signal during cleanup is noted, never half-cleans
+            try:
+                if state["settled"]:
+                    self.cleanup(miss, state)
+            finally:
+                self.protected = False
+
+    def release_claim(self, miss, state):
+        """H2: the granted claim's release. The obligation (`state["claim"]`) is cleared only once
+        the native verb confirms it: a success, or its answer that the claim is no longer live
+        (RELEASE_ENDED). A failure or timeout is retried once; a second prints when the claim lapses
+        on its own and fails the pass. True when released (or there is none)."""
+        commitment = state.get("claim")
+        if not commitment:
+            return True
+        detail = ""
+        for _attempt in range(2):
+            try:
+                code, out, err = self.epr(_granted_release_argv(commitment, self.grant, self.repo))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                code, out, err = None, "", str(error)
+            if code == 0 or (code is not None and _release_already_ended(out, err)):
+                state["claim"] = None
+                return True
+            detail = _one_line(err or out) or f"exit {code}"
+        self.claim_may_stay(miss, commitment, state.get("until"),
+                            f"granted claim release failed twice: {detail}")
+        return False
+
+    def claim_may_stay(self, miss, commitment, until, why, may=False):
+        """H2, H7: the one line for a granted claim of this watcher's that is not confirmed
+        released; the pass then fails (`unreleased`) and the watcher exits non-zero."""
+        self.unreleased = True
+        when = rfc3339(until) if isinstance(until, (int, float)) and not isinstance(until, bool) \
+            else "its valid_until"
+        # The claim and its lapse come first, so a long cause cannot cut them from the line.
+        self.say(carry_line(miss, f"claim {commitment or '(commitment unknown)'} "
+                                  f"{'may stay' if may else 'stays'} live until {when}; "
+                                  f"it lapses on its own ({why})"))
+
+    def recover_claim(self, miss, claim_argv, requested_until, state, detail):
+        """H7: a claim call that timed out, raised or answered without a readable receipt may
+        have persisted a claim. This device's live claim on the miss is read once from the native
+        record (the intents feed's `carriedBy`). When one is listed, the same-terms claim is asked
+        again for its commitment (flow/carry.rs write_carry returns this device's live claim on the
+        miss unchanged, `appended: false`, to a request under the same grant, runner and
+        execution root), which cleanup then releases. When the record cannot be read, or the
+        commitment is not returned, the line says until when the claim may stay live. 'failed'."""
+        self.say(carry_line(miss, f"granted claim unconfirmed: {detail}"))
+        try:
+            untils = self.live_claim_untils(miss)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            self.claim_may_stay(miss, None, requested_until,
+                                f"claim unreadable after the call: {_one_line(error)}", may=True)
+            return "failed"
+        if not untils:
+            self.say(carry_line(miss, "no claim of this device is listed on the miss; none was made"))
+            return "failed"
+        until = max(untils)
+        self.protected = True
+        try:
+            try:
+                code, out, err = self.epr(claim_argv(max(1, int(until - self.now()))))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                code, out, err = None, "", str(error)
+            state["claim"], state["until"] = _claim_receipt(out) if code == 0 else (None, None)
+        finally:
+            self.protected = False
+        if state["claim"] is None:
+            self.claim_may_stay(miss, None, until, "a claim of this device is listed on the miss but "
+                                f"its commitment was not returned: {_one_line(err or out) or f'exit {code}'}",
+                                may=True)
+        else:
+            self.say(carry_line(miss, f"claim {state['claim']} found in the native record; released below"))
+        return "failed"
+
+    # ------------------------------------------------------------ H5: the watcher's own receipts
+
+    def _receipt_path(self, worktree):
+        return os.path.join(self.status_dir, CARRY_RECEIPTS, os.path.basename(worktree) + ".json")
+
+    def write_receipt(self, state, retained=None):
+        """H5: the watcher's own receipt for the carry worktree it creates, written before each
+        creation (the worktree, each module registration) and before the gate: it names the
+        watcher, this run, the worktree, the module registrations, and whether a gate may still
+        use them (`retained`). None, or why it could not be written (then nothing is created)."""
+        path = self._receipt_path(state["worktree"])
+        body = {"watcher": RECEIPT_WATCHER, "run": self.run_id, "pid": os.getpid(), "grant": self.grant,
+                "worktree": state["worktree"],
+                "modules": sorted(module["admin"] for module in state["modules"].values()),
+                "retained": (not state["settled"]) if retained is None else retained}
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                json.dump(body, f, sort_keys=True)
+                f.write("\n")
+            os.replace(path + ".tmp", path)
+        except OSError as error:
+            with contextlib.suppress(OSError):
+                os.remove(path + ".tmp")
+            return f"carry receipt unwritable: {_one_line(error)}"
+        return None
+
+    def close_receipt(self, state, retained=False):
+        """H5, at cleanup: the receipt goes once nothing it names remains; otherwise it stays,
+        rewritten, so the next watcher start finishes the removal (or keeps a retained run's)."""
+        worktree = state.get("worktree")
+        if not worktree:
+            return
+        left = os.path.lexists(worktree) or any(os.path.lexists(module["admin"])
+                                                for module in state["modules"].values())
+        if left:
+            self.write_receipt(state, retained=retained or not state["settled"])
+            return
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self._receipt_path(worktree))
+
+    def cleanup(self, miss, state):
+        """P18: each materialised module's registration, the candidate worktree, the seat by grant
+        and pid, then the granted claim (unless a verdict settled the miss)."""
+        worktree = state["worktree"]
+        for path, module in sorted(state.get("modules", {}).items()):
+            why = self._remove_module(module)
+            if why:
+                self.say(carry_line(miss, f"module {path} cleanup failed: {why}"))
+        kept = False
+        if worktree and os.path.exists(worktree):
+            try:
+                if _carry_paths_in_use(worktree, self.pool):
+                    kept = True
+                    self.say(carry_line(miss, "carry worktree retained: a process still names it"))
+                else:
+                    _remove_carry_worktree(self.repo, worktree, self.runner, self.pool)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                self.say(carry_line(miss, f"carry worktree cleanup failed: {_one_line(error)}"))
+        self.close_receipt(state, retained=kept)
+        if state["seat"]:
+            try:
+                self.runner([berth_bin(), "release", "cargo", "--grant", self.grant, "--pid",
+                             str(os.getpid())], timeout=30, cwd=self.repo)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                self.say(carry_line(miss, f"cargo seat release failed: {_one_line(error)}"))
+        self.release_claim(miss, state)
+
+    def after_claim(self, miss, commitment, pass_s, started, state):
+        project, commit, closure = miss["project"], miss["commit"], miss["closure"]
+        repo, runner = self.repo, self.runner
+
+        def remaining():
+            return max(1, pass_s - (time.monotonic() - started))
+
+        # P10 (R2): capacity, then the seat as the grant holder, once, for the pass, not renewed.
+        self.pool = cargo_pool_root()
+        if self.pool is None:
+            return self.decline(miss, "capacity", "no cargo pool")
+        # The capacity probes are trusted code too (R6): E's checkout, never the main checkout's.
+        capacity = _capacity_refusal(self.trusted, self.pool, runner)
+        if capacity:
+            return self.decline(miss, "capacity", capacity)
+        # W7: the seat's release is owed from before the call (a release of a seat never taken
+        # is harmless), and a signal during the call is noted while the call completes.
+        state["seat"] = True
+        self.protected = True
+        try:
+            code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
+                                     str(os.getpid()), "--ttl", str(max(1, int(pass_s))), "--note",
+                                     f"carry-watch {project}"], timeout=60, cwd=repo)
+        finally:
+            self.protected = False
+        if code != 0:
+            state["seat"] = False
+            return self.decline(miss, "capacity", f"cargo seat refused: {_one_line(err or out)}")
+        if self.signalled:
+            raise WatcherSignalled(self.signalled)
+        # P11: the exact commit and the posted branch; the commit must be reachable from it.
+        ref = miss.get("gitRef")
+        if (not isinstance(ref, str) or not ref or ref.startswith("-") or ":" in ref
+                or any(c.isspace() for c in ref)):
+            return self.decline(miss, "ref", "the miss names no posted branch")
+        code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin", commit], timeout=300)
+        if code != 0:
+            return self.decline(miss, "ref", f"commit not fetchable: {err}")
+        code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin", f"+{ref}:{POSTED_REF}"],
+                              timeout=300)
+        if code != 0:
+            return self.decline(miss, "ref", f"posted branch not fetchable: {err}")
+        code, _, err = runner(["git", "-C", repo, "merge-base", "--is-ancestor", commit, POSTED_REF],
+                              timeout=120)
+        if code != 0:
+            why = "not reachable from the posted branch" if code == 1 else f"ancestry unreadable: {err}"
+            return self.decline(miss, "ref", why)
+        # R12, W6: before anything of the candidate is checked out, trusted code compares its
+        # commit with E by blob: .gitmodules (governance), then every install input (exec-root).
+        try:
+            exec_rows = _tree_rows(repo, self.exec_root, runner)
+            candidate_rows = _tree_rows(repo, commit, runner)
+            if exec_rows.get(".gitmodules") != candidate_rows.get(".gitmodules"):
+                return self.decline(miss, "governance", ".gitmodules differs from the execution root")
+            attributes = checkout_attributes_difference(exec_rows, candidate_rows)
+            if attributes:
+                return self.decline(miss, "exec-root", f"{attributes} differs from the execution root; "
+                                                       f"no checkout is made under other attributes")
+            declared, globs = self.install_declaration(self.exec_root)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+            return self.decline(miss, "exec-root", f"install inputs unreadable: {_one_line(error)}")
+        differs = install_input_difference(exec_rows, candidate_rows, declared, globs)
+        if differs:
+            return self.decline(miss, "exec-root", f"install input differs from the execution root: {differs}")
+        # P12: a clean detached worktree; the closure recomputed with E's worktree as trusted code.
+        worktree = os.path.join(repo, ".worktrees", f"carry-{commit[:12]}-{project}")
+        if os.path.lexists(worktree):
+            # H5: a path this run did not create is never taken, and so never removed by it.
+            return self.decline(miss, "exec-root", f"carry worktree {worktree} already exists")
+        state["worktree"] = worktree
+        why = self.write_receipt(state)
+        if why:
+            state["worktree"] = None
+            return self.decline(miss, "exec-root", why)
+        why = self._add_worktree(worktree, commit)
+        if why:
+            return self.decline(miss, "key", why)
+        try:
+            computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining())
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "key", f"closure unavailable: {error}")
+        if computed != closure:
+            return self.decline(miss, "key", f"announced {closure[:12]}, computed {computed[:12]}")
+        # P13: the existing merge-base governance decline, from trusted code.
+        try:
+            governance = candidate_governance_change(self.trusted, worktree, project, self._checkout_env(),
+                                                     runner, timeout=remaining())
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "governance", f"read failed: {error}")
+        if governance["changed"]:
+            return self.decline(miss, "governance", (governance.get("paths") or [governance.get("why")])[0])
+        # R12: each submodule the gate's preflight requires, from this device's module store.
+        decline = self.materialise_modules(worktree, exec_rows, candidate_rows, state)
+        if decline:
+            return self.decline(miss, *decline)
+        # R8, then P14: both worktrees installed by trusted code, then X2's start check.
+        gate_env = _carry_gate_env(self.head)
+        gate_env.update({"GATE_CARRY_GRANT": self.grant, "GATE_CARRY_COMMITMENT": commitment})
+        if self.trusted_install:
+            self.trusted_stale = True
+            return self.decline(miss, "exec-root", f"trusted checkout: {self.trusted_install}")
+        # W6: what pnpm will read is, on disk, the blob the commit holds, before pnpm runs.
+        try:
+            differs = install_inputs_on_disk_difference(worktree, candidate_rows, declared, globs)
+        except (OSError, ValueError) as error:
+            differs = f"unreadable ({_one_line(error)})"
+        if differs:
+            return self.decline(miss, "exec-root", f"candidate checkout: install input on disk is not "
+                                                   f"the commit's blob: {differs}")
+        why = self._install(worktree, ".pnpmfile.cjs" in exec_rows)
+        if why:
+            return self.decline(miss, "exec-root", f"candidate checkout: {why}")
+        captured, why = exec_root_start(self.trusted, worktree, commit, project, self.exec_root,
+                                        gate_env, runner, timeout=remaining(), modules=state["modules"])
+        if captured is None:
+            self.trusted_stale = True
+            return self.decline(miss, "exec-root", why)
+        self.say(carry_line(miss, f"execution-root start check passed (E={self.exec_root})"))
+        # P15: the launch boundary.
+        if self.off():
+            return self.decline(miss, "stopped", "switched off before the gate")
+        bound, kind = self.verify_grant()
+        if bound is None:
+            return self.decline(miss, kind, "at the launch boundary")
+        holder = self.foreign_holder()
+        if holder:
+            return self.decline(miss, "yield", f"held by {holder}")
+        # P16: the gate, under the grant and the claim. The trusted checkout is replaced next pass.
+        # From here a signal stops the gate the normal way instead of unwinding the pass (W7).
+        self.protected = True
+        if self.signalled:
+            return self.decline(miss, "stopped", f"watcher received {self.signalled} before the gate")
+        self.trusted_stale = True
+        # H5: from here a gate may use the worktree, so its receipt says retained until it settles.
+        why = self.write_receipt(state, retained=True)
+        if why:
+            return self.decline(miss, "exec-root", why)
+        state["settled"] = False
+        last_check = [float("-inf")]  # the first stop check reads the holders at once
+        try:
+            (code, _, err, stopped_reason, _run_log, settled, verdict, exited_at) = self.gate_runner(
+                self.trusted, worktree, commit, project, gate_env, started + pass_s,
+                lambda: self.stop_word(last_check), runner=runner,
+                launch_check=lambda: self.launch_refusal(miss, started + pass_s, state["until"]))
+        except GateNeverStarted as error:
+            # Decision 4: nothing ran, so nothing is retained; the claim is released (cleanup).
+            # W1: a grant found lapsed at the launch check is the one case recorded, as a decline
+            # `expired` under the grant; every other failure records nothing.
+            state["settled"] = True
+            if self.launch_expired:
+                self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
+                return self.decline(miss, "expired", "the grant lapsed at the launch boundary")
+            # H2: the release is cleanup's, the one place the claim's obligation is discharged.
+            self.say(carry_line(miss, f"gate never started: {_one_line(error)}; the claim is released "
+                                      f"at cleanup"))
+            return "failed"
+        state["settled"] = settled
+        if not settled:
+            self.say(carry_line(miss, f"gate stop or close unconfirmed: {_one_line(err)}; claim, "
+                                      f"worktree, modules, seat and the trusted checkout retained"))
+            return "retained"
+        # P17: X2's end check chooses the machinery; the record names the grant.
+        changed = exec_root_end(captured, runner)
+        if changed:
+            self.say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
+        else:
+            self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
+        if exited_at:
+            record_error = _write_carrier_record(
+                self.head, repo, commitment, project, computed, commit, code, exited_at,
+                stopped_reason, runner, None if changed else self.exec_root, grant=self.grant,
+                trusted_root=self.trusted)
+            if record_error:
+                self.say(carry_line(miss, f"carrier record write failed: {record_error}"))
+        if stopped_reason:
+            return self.decline(miss, "stopped", stopped_reason)
+        if not verdict:
+            self.release_claim(miss, state)
+            self.say(carry_line(miss, f"gate exited {code} with no gate verdict; claim released"))
+            return "failed"
+        state["claim"] = None  # the verdict settles the miss; the claim is not released
+        self.say(carry_line(miss, f"gate exited {code}; its device-head verdict stands"))
+        return "carried"
+
+    # ------------------------------------------------------------ R12: the preflight's submodules
+
+    def materialise_modules(self, worktree, exec_rows, candidate_rows, state):
+        """R12: check out each attested submodule's candidate pin from this device's own module
+        store, as a detached worktree of that store (no fetch, hooks, filters, LFS or recursion).
+        Names and paths are E's. None, or the (reason, detail) of a decline."""
+        try:
+            declared = gitmodules_paths(_blob_text(self.repo, self.exec_root, ".gitmodules", self.runner))
+            required = attested_paths(_blob_text(self.repo, self.exec_root, ATTESTED_LIST, self.runner),
+                                      set(declared))
+            modules_root = os.path.realpath(os.path.join(common_git_dir(self.repo), "modules"))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return "exec-root", f"submodule declaration unreadable at E: {_one_line(error)}"
+        for path in required:
+            row = candidate_rows.get(path)
+            if exec_rows.get(path, ("",))[0] != "160000" or not row or tuple(row[:2]) != ("160000", "commit"):
+                return "governance", f"{path} is not a submodule pin at both E and the candidate"
+            # R12: only E's own pins are materialised, and none is until every pin is E's. Nothing
+            # earlier declines a moved pin for being moved (governanceChangeAt, gate-evidence.mjs
+            # :737, reads a pin move against the merge base and only through the manifests), so it
+            # is declined here, before any module checkout: the module content is then E's.
+            if tuple(row) != tuple(exec_rows[path]):
+                return "governance", (f"{path}: the candidate moves the attested pin from E's "
+                                      f"{exec_rows[path][2][:12]} to {row[2][:12]}")
+        for path in required:
+            name = declared[path]
+            oid = candidate_rows[path][2]
+            store = os.path.realpath(os.path.join(modules_root, name))
+            if not _path_is_within(store, modules_root) or not os.path.isdir(store):
+                return "ref", f"{path}: this device holds no module store for {name}"
+            code, _, _ = self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "cat-file", "-e",
+                                      f"{oid}^{{commit}}"], timeout=60, env=_git_read_env())
+            if code != 0:
+                return "ref", f"{path}: pin {oid[:12]} is not in this device's module store"
+            full = os.path.join(worktree, path)
+            # The registration the add will make (<store>/worktrees/<basename>) is learned before
+            # the add, and refused if taken, so the name is exactly that one; both are recorded
+            # before the call, so cleanup removes whatever an interrupted add leaves.
+            admin = os.path.join(store, "worktrees", os.path.basename(full))
+            if os.path.lexists(admin):
+                return "exec-root", f"{path}: registration {admin} already exists in the module store"
+            module = {"oid": oid, "store": store, "full": full, "admin": admin, "gitfile": None}
+            state["modules"][path] = module
+            why = self.write_receipt(state)  # H5: the receipt names the registration before the add
+            if why:
+                return "exec-root", f"{path}: {why}"
+            code, _, err = self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "add",
+                                        "--detach", full, oid], timeout=600, env=_git_read_env())
+            if code != 0:
+                return "exec-root", f"{path}: module checkout failed: {_one_line(err) or f'exit {code}'}"
+            try:
+                with open(os.path.join(full, ".git")) as f:
+                    module["gitfile"] = f.read()
+            except OSError as error:
+                return "exec-root", f"{path}: module link unreadable: {_one_line(error)}"
+            marker = module["gitfile"].strip()
+            linked = os.path.realpath(marker[8:]) if marker.startswith("gitdir: ") else ""
+            if linked != os.path.realpath(admin):
+                return "exec-root", f"{path}: module link names another registration than {admin}"
+        return None
+
+    def _remove_module(self, module):
+        """Remove one materialised module and its registration in the store; why not, or None."""
+        full, store, admin = module["full"], module["store"], module.get("admin")
+        try:
+            self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "remove", "--force",
+                         full], timeout=300, env=_git_read_env())
+            if os.path.isdir(full) and not os.path.islink(full):
+                shutil.rmtree(full)
+            # A half-made registration is locked ("initializing") and prune keeps it; this one is
+            # the carrier's own (its name was free before the add), so it is removed directly.
+            if admin and os.path.lexists(admin) and os.path.dirname(admin) == os.path.join(store, "worktrees"):
+                shutil.rmtree(admin)
+            if admin and os.path.lexists(admin):
+                self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "prune"],
+                            timeout=120, env=_git_read_env())
+            if module.get("admin") and os.path.lexists(module["admin"]):
+                return f"registration {module['admin']} remains"
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return _one_line(error)
+        return None
+
+    def prune_carry_residue(self):
+        """R12, H5: at watcher start, under the carry lock. Nothing is selected by name or by a
+        process scan. (a) A leftover carry worktree is removed only when this watcher's own receipt
+        (CARRY_RECEIPTS, written before the watcher created it, naming the watcher and the run)
+        names it and the run did not retain it; the module registrations the receipt names go with
+        it. (b) A module-store registration is pruned only when the path its `gitdir` names no
+        longer exists, Git's own prunable condition (a locked one is kept, as Git keeps it). The
+        lines to print."""
+        lines = []
+        receipts = os.path.join(self.status_dir, CARRY_RECEIPTS)
+        try:
+            names = sorted(os.listdir(receipts))
+        except (FileNotFoundError, NotADirectoryError):
+            names = []
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(receipts, name)
+            try:
+                with open(path) as f:
+                    body = json.load(f)
+            except (OSError, ValueError) as error:
+                lines.append(f"carry receipt {path} unreadable ({_one_line(error)}); nothing removed")
+                continue
+            expected = os.path.join(self.repo, ".worktrees", name[:-len(".json")])
+            if (not isinstance(body, dict) or body.get("watcher") != RECEIPT_WATCHER
+                    or body.get("worktree") != expected or not isinstance(body.get("modules"), list)):
+                lines.append(f"carry receipt {path} is not this watcher's for {expected}; nothing removed")
+                continue
+            run = body.get("run")
+            if body.get("retained") is not False:
+                lines.append(f"carry worktree {expected} of run {run} is retained; kept")
+                continue
+            why = self._remove_receipted(expected, body["modules"])
+            if why:
+                lines.append(f"leftover carry worktree {expected} of run {run} not removed: {why}")
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+            lines.append(f"leftover carry worktree {expected} of run {run} removed")
+        for admin in self.prune_module_registrations():
+            lines.append(f"module registration whose work tree no longer exists pruned: {admin}")
+        return lines
+
+    def _remove_receipted(self, worktree, admins):
+        """H5 (a): the worktree a receipt names, its module registrations (each only while it
+        points into that worktree, or at nothing readable: a half-made add), and the superproject
+        registration that points into it once its directory is gone. Why not, or None."""
+        try:
+            modules_root = os.path.realpath(os.path.join(common_git_dir(self.repo), "modules"))
+            worktrees_root = os.path.join(common_git_dir(self.repo), "worktrees")
+        except (OSError, RuntimeError) as error:
+            return f"git directory unreadable: {_one_line(error)}"
+        inside = os.path.realpath(worktree) + os.sep
+        for admin in admins:
+            if (not isinstance(admin, str) or os.path.basename(os.path.dirname(admin)) != "worktrees"
+                    or not _path_is_within(os.path.realpath(os.path.dirname(admin)), modules_root)):
+                return f"the receipt names a registration outside the module stores: {admin}"
+            if not os.path.lexists(admin):
+                continue
+            target = _gitdir_target(admin)
+            if target is not None and not os.path.realpath(target).startswith(inside):
+                continue  # no longer this run's registration
+            shutil.rmtree(admin, ignore_errors=True)
+        try:
+            if os.path.lexists(worktree):
+                _remove_carry_worktree(self.repo, worktree, self.runner, None)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            return _one_line(error)
+        try:
+            registrations = sorted(os.listdir(worktrees_root))
+        except (FileNotFoundError, NotADirectoryError):
+            registrations = []
+        for name in registrations:
+            admin = os.path.join(worktrees_root, name)
+            target = _gitdir_target(admin)
+            if (target is not None and os.path.realpath(target).startswith(inside)
+                    and not os.path.lexists(target)):
+                shutil.rmtree(admin, ignore_errors=True)
+        left = [admin for admin in admins if isinstance(admin, str) and os.path.lexists(admin)
+                and (_gitdir_target(admin) is None
+                     or os.path.realpath(_gitdir_target(admin)).startswith(inside))]
+        if os.path.lexists(worktree) or left:
+            return "still present: " + ", ".join(([worktree] if os.path.lexists(worktree) else []) + left)
+        return None
+
+    def prune_module_registrations(self):
+        """H5 (b): every module-store worktree registration whose `gitdir` names a path that no
+        longer exists, unless it is locked. The stores are walked by their declared nesting only (a
+        store's own `modules/`), never through objects. The registrations removed."""
+        try:
+            modules_root = os.path.join(common_git_dir(self.repo), "modules")
+        except (OSError, RuntimeError):
+            return []
+        removed = []
+
+        def visit(directory, depth):
+            if depth > 8 or os.path.islink(directory) or not os.path.isdir(directory):
+                return
+            registrations = os.path.join(directory, "worktrees")
+            if os.path.isfile(os.path.join(directory, "HEAD")) and os.path.isdir(registrations):
+                for name in sorted(os.listdir(registrations)):
+                    admin = os.path.join(registrations, name)
+                    if os.path.islink(admin) or os.path.lexists(os.path.join(admin, "locked")):
+                        continue
+                    target = _gitdir_target(admin)
+                    if target is None or os.path.lexists(target):
+                        continue
+                    shutil.rmtree(admin, ignore_errors=True)
+                    removed.append(admin)
+            nested = directory if not os.path.isfile(os.path.join(directory, "HEAD")) else os.path.join(directory, "modules")
+            if os.path.isdir(nested):
+                for name in sorted(os.listdir(nested)):
+                    if name not in ("objects", "refs", "worktrees", "logs", "hooks", "info"):
+                        visit(os.path.join(nested, name), depth + 1)
+
+        visit(modules_root, 0)
+        return removed
+
+    # ------------------------------------------------------------ W1: the launch boundary, again
+
+    def seat_held(self):
+        """This watcher's own cargo seat (grant and pid) is live; an empty list is not a pass."""
+        rows = _json_call(self.runner, [berth_bin(), "who", "cargo"], cwd=self.repo)
+        rows = [rows] if isinstance(rows, dict) else rows
+        for row in rows if isinstance(rows, list) else []:
+            if (isinstance(row, dict) and row.get("holder") == f"grant:{self.grant}"
+                    and row.get("pid") == os.getpid()):
+                expires = row.get("expires_at")
+                return expires is None or (isinstance(expires, (int, float)) and expires > self.now())
+        return False
+
+    def live_claim_untils(self, miss):
+        """W1: when each of this device's live claims on the miss lapses, read again from the
+        native record (the intents feed's `carriedBy`, which lists only unreleased, unlapsed
+        claims: epr-cli peer.rs carried_by over flow/carry.rs live_carries); empty when it holds
+        none."""
+        data = self.intents()
+        if not isinstance(data, dict):
+            raise RuntimeError("intents feed unreadable")
+        me = data.get("device") or "local"
+        untils = []
+        for row in data.get("misses") or []:
+            if not isinstance(row, dict) or any(row.get(key) != miss.get(key) for key in
+                                                ("event", "intent", "project", "closure")):
+                continue
+            for carry in row.get("carriedBy") or []:
+                if not isinstance(carry, dict) or carry.get("device") != me:
+                    continue
+                instant = _parse_instant(carry.get("until"))
+                if instant is not None:
+                    untils.append(instant)
+        return untils
+
+    def launch_refusal(self, miss, deadline, until=None):
+        """W1, immediately before the gate process starts, in an order that lets nothing age: the
+        seat is still this watcher's; this device's claim on the miss is live in the native record,
+        is the one this watcher made (H3: its `until` equals the valid_until this watcher's own
+        claim returned) and has at least the gate's p90 left; the grant is valid; the pass deadline
+        has not passed. The first that fails, or None. A grant found expired here is flagged
+        (launch_expired). The grant the claim was made under is checked natively at record time."""
+        self.launch_expired = False
+        try:
+            held = self.seat_held()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return f"cargo seat unreadable at launch: {_one_line(error)}"
+        if not held:
+            return "the cargo seat is no longer held by this watcher"
+        try:
+            untils = self.live_claim_untils(miss)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            return f"claim unreadable at launch: {_one_line(error)}"
+        if not untils:
+            return "this device holds no live claim on the miss"
+        if until is None or not any(round(listed) == until for listed in untils):
+            return (f"this device's live claim on the miss is not the one this watcher made "
+                    f"(its claim returned valid_until {until if until is not None else 'none'})")
+        if until - self.now() < miss["p90S"]:
+            return "the claim has less than the gate's p90 left"
+        bound, kind = self.verify_grant()
+        if bound is None:
+            self.launch_expired = kind == "expired"
+            return f"grant not verified at launch ({kind})"
+        if time.monotonic() >= deadline:
+            return "carry deadline reached before launch"
+        return None
+
+
+def cmd_carry_watch(args, runner=run_command, gate_runner=None):
+    """S0 to S3, then passes. Exit 0 after --passes or an off switch, 3 when another carrier holds
+    the carry lock, 1 when a start condition fails (each names its cure)."""
+    if not isinstance(args.grant, str) or not _CID.match(args.grant):
+        print("held-tool-watch carry-watch: --grant needs the grant Commitment's CID")
+        return 1
+    watch = CarryWatch(args, None, gate_runner)
+    # H6: a private, empty bytecode prefix for this run's Python children, removed when it ends.
+    pycache = tempfile.mkdtemp(prefix="held-tool-watch-pycache-")
+    try:
+        return _carry_watch_run(args, watch, runner, pycache)
+    finally:
+        shutil.rmtree(pycache, ignore_errors=True)
+
+
+def _carry_watch_run(args, watch, runner, pycache):
+    # S0: from here every child gets the scrubbed environment, explicitly.
+    scrubbed = carry_watch_env(os.environ, pycache)
+    os.environ.clear()
+    os.environ.update(scrubbed)
+    # W7: the carrier's own calls each lead their own process group, stopped whole on a signal.
+    watch.runner = _explicit_env(run_command_grouped if runner is run_command else runner)
+    os.makedirs(watch.status_dir, exist_ok=True)
+    with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine:  # S1
+        if not mine:
+            watch.line("another carrier holds the carry lock; exiting")
+            return 3
+        for line in watch.prune_carry_residue():  # R12, H5: receipts and Git's prunable condition
+            watch.line(line)
+        just, version, why = _resolve_just(os.environ.get("PATH"), watch.runner)  # R9
+        if just is None or version not in JUST_CLOSED_VERSIONS:
+            watch.line(f"just {version or '?'} at {just or '-'} is not one the recipe reader closes"
+                       f"{f' ({why})' if why else ''}; cure: put just {JUST_CLOSED_VERSIONS[-1]} "
+                       f"first on PATH")
+            return 1
+        just_dir = os.path.dirname(just)
+        os.environ["PATH"] = os.pathsep.join(
+            [just_dir] + [part for part in os.environ.get("PATH", "").split(os.pathsep)
+                          if part and part != just_dir])
+        # S2 is asked each pass (P2), after E is pinned and berth's bytes and imports equal E's
+        # (W3): no berth code runs before that comparison. `just` (R9, above) and the device-head
+        # epr (S3, below) are device-tool trust, not repository blobs: the start line prints the
+        # absolute path each resolved to. So is the LOCATION of berth's store and policy file:
+        # berth reads it from the device's epr layout on each call (berth _layout_from_epr), and
+        # only the policy file's bytes are held to E (served_blobs).
+        watch.head, why = device_head_epr(args.bin_store or native_bin_store(watch.runner))  # S3
+        if watch.head is None:
+            watch.line(f"no device-head epr — {why}")
+            return 1
+        watch.line(f"start grant={args.grant} just={version} ({just}) epr={watch.head} pid={os.getpid()}")
+        passes = 0
+        outcome = None
+
+        def on_signal(signum, _frame):
+            # W7: under a running gate (or its settling) the signal is a stop word the supervision
+            # loop reads, so the gate is stopped through gate-live and settles the normal way;
+            # anywhere else it unwinds the pass through its own cleanup.
+            name = signal.Signals(signum).name
+            first = watch.signalled is None
+            watch.signalled = watch.signalled or name
+            if first and not watch.protected:
+                raise WatcherSignalled(name)
+
+        previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+        try:
+            while True:
+                outcome = watch.run_pass()
+                passes += 1
+                if (outcome in ("exit", "retained", "signer", "unreleased") or watch.signalled
+                        or (args.passes and passes >= args.passes)):
+                    break
+                time.sleep(args.every)
+        except WatcherSignalled:
+            pass
+        finally:
+            watch.protected = True
+            try:
+                if outcome == "retained":
+                    # W7 (b): the retained gate may still use E's checkout; it stays.
+                    watch.line(f"trusted checkout retained: a retained gate uses {watch.trusted}")
+                else:
+                    try:
+                        watch._remove_trusted()
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                        watch.line(f"trusted checkout removal failed: {_one_line(error)}")
+            finally:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
+        if watch.signalled:
+            watch.line(f"received {watch.signalled}; exiting")
+            return 128 + int(getattr(signal, watch.signalled))
+        return 1 if outcome in ("signer", "unreleased") else 0
 
 
 # ---------------------------------------------------------------- announcing, once, from the record
@@ -1950,6 +4195,12 @@ def file_lock(path, wait_s):
         os.close(fd)
 
 
+def carry_lock_held(status_dir):
+    """Whether another process holds CARRY_LOCK (a carry-watch for its whole life, or a carry pass)."""
+    with file_lock(os.path.join(status_dir, CARRY_LOCK), 0) as mine:
+        return not mine
+
+
 # ---------------------------------------------------------------- CLI
 
 def sensed(args, runner=None, budget=None, data=None):
@@ -2071,7 +4322,9 @@ def cmd_run(args, runner=run_command):
                              (f", next pass in {int(carry_wait)} s: {tail}" if code != 0 else ""))
                         state["carry"] = now_state
             if carry_job is None and now >= carry_due:
-                if carry_on:
+                # A carry-watch holds CARRY_LOCK for its life: it is the device's carrier, and no
+                # session-launched carry child starts beside it (C1 cut).
+                if carry_on and not carry_lock_held(status_dir):
                     carry_job = start_async_pass([sys.executable, script, "carry", *carry_args])
                 else:
                     carry_due = now + args.carry_every
@@ -2145,6 +4398,16 @@ def parser():
                            default=float(os.environ.get("HELD_TOOL_CARRY_EVERY_S", DEFAULT_CARRY_EVERY_S)))
             s.add_argument("--passes", type=int, default=0)
         s.set_defaults(run=run)
+    s = sub.add_parser("carry-watch")
+    s.add_argument("--grant", required=True)
+    s.add_argument("--every", type=float, default=60)
+    s.add_argument("--passes", type=int, default=0)
+    s.add_argument("--repo-root")
+    s.add_argument("--bin-store")
+    s.add_argument("--stasis-root")
+    s.add_argument("--carry-deadline-s", type=float)
+    s.add_argument("--now", type=float)
+    s.set_defaults(run=cmd_carry_watch)
     return p
 
 
