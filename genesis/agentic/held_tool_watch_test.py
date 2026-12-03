@@ -2085,7 +2085,11 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertGreater(self.calls.index(seat), claim_at)
         self.assertEqual(seat["argv"][3:9], ["--grant", GRANT, "--pid", str(os.getpid()), "--ttl", "900"])
         self.assertEqual(self.seats()[-1][1:], ["release", "cargo", "--grant", GRANT, "--pid", str(os.getpid())])
-        # R6: the closure and the start check run from E's private worktree, never the main checkout.
+        # R6: the closure, the capacity probes and the start check run from E's private worktree,
+        # never the main checkout.
+        probes = [c["argv"][0] for c in self.calls if c["argv"][0].endswith(("/ram-guard", "/cargo-pool"))]
+        self.assertEqual(probes, [f"{trusted}/genesis/agentic/bin/ram-guard",
+                                  f"{trusted}/genesis/agentic/bin/cargo-pool"])
         [start_check] = self.exec_root_calls()
         self.assertEqual(start_check["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], trusted)
         [gate] = self.gates()

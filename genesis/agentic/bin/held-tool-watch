@@ -2609,7 +2609,8 @@ class CarryWatch:
         self.pool = cargo_pool_root()
         if self.pool is None:
             return self.decline(miss, "capacity", "no cargo pool")
-        capacity = _capacity_refusal(repo, self.pool, runner)
+        # The capacity probes are trusted code too (R6): E's checkout, never the main checkout's.
+        capacity = _capacity_refusal(self.trusted, self.pool, runner)
         if capacity:
             return self.decline(miss, "capacity", capacity)
         code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
