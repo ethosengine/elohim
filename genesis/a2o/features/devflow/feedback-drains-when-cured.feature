@@ -209,3 +209,8 @@ Feature: A felt problem is named, answered, drained and remembered
     Then device A's feedback store holds one record for each of the two sessions, under the claim "epr/recorder-unavailable:timeout" and from the release its note names
     And the two gap notes are gone
     And the status line for the feedback recorder says the recorder is well
+
+  Scenario: A later command recovers a refusal queued while the recorder was busy
+    Given Brit queued a refused command in Matthew's workspace while EPR was busy
+    When Matthew runs another command and then retries the deferred drain
+    Then the workspace holds the original refusal once and its queue is empty

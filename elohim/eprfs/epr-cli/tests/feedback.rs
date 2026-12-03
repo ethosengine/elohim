@@ -1083,3 +1083,100 @@ fn trailing_option_requires_value_and_names_the_option() {
             .contains(&format!("option requires value: {option}")));
     }
 }
+
+#[test]
+fn deferred_refusal_survives_concurrent_recorders_and_restart() {
+    let root = fixture();
+    let foreign = fixture();
+    let state = tempfile::tempdir().unwrap();
+    let queue = state.path().join("brit/feedback-deferred");
+    std::fs::create_dir_all(&queue).unwrap();
+    let queued = queue.join("0123456789abcdef0123456789abcdef.json");
+    let other = queue.join("1123456789abcdef0123456789abcdef.json");
+    let bad = queue.join("2123456789abcdef0123456789abcdef.json");
+    let observation = |root: &std::path::Path| {
+        json!({
+            "v":1, "at":"2026-12-03T12:00:00Z", "producer":"brit", "operation":"parse",
+            "outcome":"refused", "invocation":"original-command", "elapsed_ms":38, "root":root,
+            "claim":"brit/unknown-command", "emitter":"unrecorded:0.3.20+3fbe2577"
+        })
+        .to_string()
+    };
+    let bytes = observation(&root.path().canonicalize().unwrap());
+    std::fs::write(&queued, &bytes).unwrap();
+    std::fs::write(&other, observation(&foreign.path().canonicalize().unwrap())).unwrap();
+    std::fs::write(&bad, b"{").unwrap();
+    let recorder = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_epr"))
+            .arg("feedback")
+            .args(args)
+            .arg("--root")
+            .arg(root.path())
+            .arg("--json")
+            .env("XDG_STATE_HOME", state.path())
+            .env("EPR_SESSION_LAZY", "1")
+            .env_remove("EPR_FEEDBACK_CLAIM")
+            .env_remove("EPR_FEEDBACK_CEILING_MS")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    // A policy refusal cannot acknowledge the queued record.
+    let policy_path = root.path().join(".epr-meta/feedback-policy.json");
+    let original_policy = std::fs::read(&policy_path).unwrap();
+    let mut disabled: Value = serde_json::from_slice(&original_policy).unwrap();
+    disabled["automaticCapture"] = json!(false);
+    std::fs::write(&policy_path, disabled.to_string()).unwrap();
+    assert!(!recorder(&["drain-deferred"])
+        .wait_with_output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(std::fs::read_to_string(&queued).unwrap(), bytes);
+    std::fs::write(&policy_path, original_policy).unwrap();
+    let capture = |invocation| {
+        recorder(&[
+            "capture",
+            "--producer",
+            "brit",
+            "--operation",
+            "status",
+            "--outcome",
+            "passed",
+            "--invocation",
+            invocation,
+        ])
+    };
+    let first = capture("first");
+    let second = capture("second");
+    value(first.wait_with_output().unwrap());
+    value(second.wait_with_output().unwrap());
+    assert!(!queued.exists());
+    let before = value(run(root.path(), &["list"], None));
+    let records = before["experiences"].as_array().unwrap();
+    assert_eq!(records.len(), 3);
+    let refusal = records
+        .iter()
+        .map(|r| &r["occurrence"])
+        .find(|r| r["outcome"] == "refused")
+        .unwrap();
+    assert_eq!(refusal["subject"], "brit/unknown-command");
+    assert_eq!(refusal["source"]["run"], "original-command");
+    assert_eq!(refusal["observedAt"], "2026-12-03T12:00:00Z");
+    assert_eq!(refusal["detail"]["emitter"], "unrecorded:0.3.20+3fbe2577");
+    assert_eq!(refusal["durationMs"], 38);
+    assert!(!before.to_string().contains(root.path().to_str().unwrap()));
+    // Reopen the exact durable state at the commit-before-unlink boundary.
+    std::fs::write(&queued, bytes).unwrap();
+    let replay = value(recorder(&["drain-deferred"]).wait_with_output().unwrap());
+    assert_eq!(replay["drained"], 1);
+    assert!(!queued.exists());
+    assert!(other.exists());
+    assert!(bad.exists());
+    assert_eq!(
+        value(recorder(&["drain-deferred"]).wait_with_output().unwrap())["drained"],
+        0
+    );
+    assert_eq!(value(run(root.path(), &["list"], None)), before);
+}

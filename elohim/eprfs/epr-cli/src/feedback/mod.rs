@@ -3,6 +3,7 @@
 
 mod capacity;
 mod claim;
+mod deferred;
 mod genesis;
 pub mod judge;
 mod qualify;
@@ -26,7 +27,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INPUT_LIMIT: u64 = 2 * 1024 * 1024;
-const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|capture|drain-spool|record|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> [--root DIR] [--json]
+const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|capture|drain-deferred|drain-spool|record|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> [--root DIR] [--json]
   qualify --brit PATH          Qualify this recorder and an explicit Brit in an isolated store
   qualify --recorder-only      Check initial recorder arrival; never qualifies the tool pair
   capacity                     Effective policy, file accounting, eligibility and waiting reasons
@@ -38,6 +39,7 @@ const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|captur
                                Structured automatic capture; no arguments or diagnostics.
                                With EPR_FEEDBACK_CLAIM=<producer>/<name>[:<param>] one session's
                                reports of one claim and outcome are one record
+  drain-deferred               Replay queued Brit captures for this feedback root
   drain-spool [--dir DIR]      Record and remove Brit's capture-gap notes (default spool:
                                $XDG_STATE_HOME or ~/.local/state, then brit/feedback-spool)
   record [--protect]           Deliberately author a Feedback JSON atom on stdin
@@ -67,6 +69,7 @@ pub fn run(args: &[String]) -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    let started = std::time::Instant::now();
     let command = &args[0];
     let (options, machine) = options(&args[1..])?;
     // `--dir` names the spool `drain-spool` reads; every other verb refuses it as before.
@@ -130,8 +133,15 @@ pub fn run(args: &[String]) -> Result<()> {
                 Some(claim) => claim::capture(&claim, &options, &policy)?,
                 None => capture(&options, &policy)?,
             };
-            json!({"cid":store.append(Feedback::Occurrence(record), false)?.to_string()})
+            let cid = store.append(Feedback::Occurrence(record), false)?;
+            // A queued capture has its own acknowledgement. Keep the direct capture's
+            // response and exit status even if that independent replay must be retried.
+            if deferred::drain(&root, &store, &policy, started).is_err() {
+                eprintln!("deferred feedback pending; retry with epr feedback drain-deferred");
+            }
+            json!({"cid":cid.to_string()})
         }
+        "drain-deferred" => deferred::drain(&root, &store, &policy, started)?,
         "drain-spool" => {
             let dir = match options.get("dir") {
                 Some(dir) => PathBuf::from(dir),
@@ -425,9 +435,46 @@ fn capture(options: &BTreeMap<String, String>, policy: &Policy) -> Result<Occurr
         return Err("automatic producer requires a registered adapter".into());
     }
     let operation = required(options, "operation")?;
+    if !structured_operation(operation) {
+        return Err("unknown structured operation".into());
+    }
+    let outcome: Outcome = serde_json::from_value(json!(required(options, "outcome")?))?;
+    let invocation = options.get("invocation").cloned().unwrap_or_else(|| {
+        format!(
+            "{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        )
+    });
+    if !valid_invocation(&invocation) {
+        return Err("invocation must be an opaque alphanumeric token".into());
+    }
+    Ok(Occurrence {
+        source: Source {
+            producer: producer.into(),
+            run: invocation,
+            item: if producer == "brit-guard" {
+                format!("{operation}:{}", required(options, "outcome")?)
+            } else {
+                operation.into()
+            },
+        },
+        observed_at: now(),
+        participant: policy.participant.clone(),
+        subject: format!("{producer}:{operation}"),
+        outcome,
+        count: 1,
+        duration_ms: options.get("elapsed-ms").map(|s| s.parse()).transpose()?,
+        impact: None,
+        message: None,
+        detail: Value::Null,
+    })
+}
+
+fn structured_operation(operation: &str) -> bool {
     // Adapter sends parser-owned names, never the raw first argument. This closed floor also
     // stops a mismatched adapter accidentally storing a path/URL/secret in an operation field.
-    if ![
+    [
         "status",
         "log",
         "help",
@@ -459,42 +506,12 @@ fn capture(options: &BTreeMap<String, String>, policy: &Policy) -> Result<Occurr
         "other",
     ]
     .contains(&operation)
-    {
-        return Err("unknown structured operation".into());
-    }
-    let outcome: Outcome = serde_json::from_value(json!(required(options, "outcome")?))?;
-    let invocation = options.get("invocation").cloned().unwrap_or_else(|| {
-        format!(
-            "{}-{}",
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        )
-    });
-    if invocation.len() > 128
-        || !invocation
+}
+
+fn valid_invocation(invocation: &str) -> bool {
+    !invocation.is_empty()
+        && invocation.len() <= 128
+        && invocation
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        return Err("invocation must be an opaque alphanumeric token".into());
-    }
-    Ok(Occurrence {
-        source: Source {
-            producer: producer.into(),
-            run: invocation,
-            item: if producer == "brit-guard" {
-                format!("{operation}:{}", required(options, "outcome")?)
-            } else {
-                operation.into()
-            },
-        },
-        observed_at: now(),
-        participant: policy.participant.clone(),
-        subject: format!("{producer}:{operation}"),
-        outcome,
-        count: 1,
-        duration_ms: options.get("elapsed-ms").map(|s| s.parse()).transpose()?,
-        impact: None,
-        message: None,
-        detail: Value::Null,
-    })
 }

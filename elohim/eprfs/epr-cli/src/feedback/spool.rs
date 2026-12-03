@@ -128,7 +128,7 @@ pub(crate) fn scan(dir: &Path) -> std::io::Result<Scan> {
 
 /// Read one note without following a symbolic link and without blocking on a FIFO: the handle
 /// must be a regular file of at most [`FILE_BYTES`]. Returns the bytes and the file's identity.
-fn read_bounded(path: &Path) -> Option<(Vec<u8>, (u64, u64))> {
+pub(super) fn read_bounded(path: &Path) -> Option<(Vec<u8>, (u64, u64))> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -146,14 +146,18 @@ fn read_bounded(path: &Path) -> Option<(Vec<u8>, (u64, u64))> {
 /// Remove the note only when the path still names the file that was read. `Ok(false)` leaves
 /// it in place: it was replaced (or became a link) after the read.
 fn remove_if_unchanged(gap: &Gap) -> std::io::Result<bool> {
-    match std::fs::symlink_metadata(&gap.path) {
-        Ok(now) if now.is_file() && (now.dev(), now.ino()) == gap.identity => {}
+    unlink_same(&gap.path, gap.identity)
+}
+
+pub(super) fn unlink_same(path: &Path, identity: (u64, u64)) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(now) if now.is_file() && (now.dev(), now.ino()) == identity => {}
         Ok(_) => return Ok(false),
         // Another drain removed it after holding the same record.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
     }
-    match std::fs::remove_file(&gap.path) {
+    match std::fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error),
