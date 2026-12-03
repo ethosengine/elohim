@@ -44,7 +44,7 @@ use crate::actor::{
     channel_standing, steward_lineage, ActorError, ChannelStanding, StewardLineage,
 };
 use crate::device_key::{self, DeviceKey};
-use crate::flow::carry::{live_carries, LiveCarry};
+use crate::flow::carry::{live_carries, own_declines, LiveCarry};
 use crate::flow::intend::{
     own_state, parse_joined_closures, unix_slot_ms, INTENT_TAG, KINDS, LANDING_MEASURE,
 };
@@ -2536,6 +2536,16 @@ struct OpenMissOutput {
     #[serde(flatten)]
     miss: OpenMiss,
     carried_by: Vec<CarriedBy>,
+    /// This device's own declines of this miss, one per grant it was declined under.
+    declined: Vec<DeclinedBy>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeclinedBy {
+    grant: String,
+    reason: String,
+    at: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -2674,6 +2684,14 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
         .into_iter()
         .map(|miss| OpenMissOutput {
             carried_by: carried_by(&miss, &carries, me.as_deref()),
+            declined: own_declines(&records, &miss.event, &miss.project, &miss.closure)
+                .into_iter()
+                .map(|decline| DeclinedBy {
+                    grant: decline.grant,
+                    reason: decline.reason,
+                    at: wait_until_iso(decline.at),
+                })
+                .collect(),
             miss,
         })
         .collect();

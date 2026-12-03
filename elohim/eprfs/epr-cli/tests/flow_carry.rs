@@ -3,14 +3,29 @@
 //! and a device standing alone always decides to run.
 #![cfg(feature = "peer")]
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use chrono::{DateTime, TimeDelta, Utc};
 use elohim_epr_rea::{
-    AgentRef, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
+    AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
     SidecarFlowStore,
 };
+use serde_json::{json, Value};
 use tempfile::TempDir;
+
+#[path = "support/artifact_elf.rs"]
+#[allow(
+    dead_code,
+    reason = "this suite uses only the shared ETXTBSY retry, wait_for_stub, from the support module"
+)]
+mod support;
+use support::wait_for_stub;
+
+#[path = "support/carry_local.rs"]
+mod carry_local;
+use carry_local::{Local, CLOSURE, COMMIT, EXEC_ROOT, MATTHEW, MISS_REF, PROJECT, SESSION};
 
 const CHANGE: &str = "I0123456789abcdef0123456789abcdef01234567";
 const TREE: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -441,4 +456,954 @@ fn a_device_standing_alone_decides_to_run_in_both_roles() {
         "steward",
     ]);
     assert!(!bad.status.success());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The grant-bound watcher's native verbs (C1 cut, packet C1-native)
+// ---------------------------------------------------------------------------------------------
+
+fn an_hour() -> DateTime<Utc> {
+    Utc::now() + TimeDelta::hours(1)
+}
+
+fn env_slot<'a>(slots: &'a [String], key: &str) -> Option<&'a str> {
+    let prefix = format!("env:{key}=");
+    slots.iter().find_map(|slot| slot.strip_prefix(&prefix))
+}
+
+fn prefixed<'a>(slots: &'a [String], prefix: &str) -> Option<&'a str> {
+    slots.iter().find_map(|slot| slot.strip_prefix(prefix))
+}
+
+fn event_of(f: &Local, cid: &Value) -> FlowEvent {
+    let cid = cid.as_str().expect("a record CID");
+    f.records()
+        .into_iter()
+        .find_map(|(id, record)| match record {
+            FlowRecord::Event(event) if id.to_string() == cid => Some(event),
+            _ => None,
+        })
+        .expect("the event is in the store")
+}
+
+fn commitment_of(f: &Local, cid: &Value) -> Commitment {
+    let cid = cid.as_str().expect("a record CID");
+    f.records()
+        .into_iter()
+        .find_map(|(id, record)| match record {
+            FlowRecord::Commitment(commitment) if id.to_string() == cid => Some(commitment),
+            _ => None,
+        })
+        .expect("the commitment is in the store")
+}
+
+/// The runner arm (ruling R4): no actor claim and no source, the steward of record in the
+/// steward slot, and that steward as provider.
+fn assert_runner_attributed(slots: &[String], provider: &str) {
+    assert!(
+        !slots
+            .iter()
+            .any(|slot| slot.starts_with("actor-claim:") || slot.starts_with("source:")),
+        "{slots:?}"
+    );
+    let steward = prefixed(slots, "steward:").expect("the steward of record answers for the act");
+    assert_eq!(provider, steward, "{slots:?}");
+}
+
+/// One closed refusal: exit 2, exactly one error line, led by its code, and nothing appended.
+fn assert_refused(f: &Local, before: usize, out: (i32, Value, String), code: &str) {
+    assert_eq!(out.0, 2, "{code}: {}", out.2);
+    let lines: Vec<&str> = out
+        .2
+        .lines()
+        .filter(|line| line.contains("invalid arguments"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{}", out.2);
+    assert!(
+        lines[0].contains(&format!("invalid arguments: {code}: ")),
+        "{code}: {}",
+        out.2
+    );
+    assert_eq!(
+        f.records().len(),
+        before,
+        "{code}: a refusal appends nothing"
+    );
+}
+
+fn miss_row<'a>(intents: &'a Value, miss: &str) -> &'a Value {
+    intents["misses"]
+        .as_array()
+        .expect("peer intents lists misses")
+        .iter()
+        .find(|row| row["event"] == miss)
+        .unwrap_or_else(|| panic!("miss {miss} is listed: {intents:#}"))
+}
+
+#[test]
+fn a_granted_claim_names_grant_runner_and_exec_root_and_leaves_the_actor_empty() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+
+    let (code, receipt, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(receipt["appended"], true);
+    assert_eq!(receipt["grant"], grant.as_str());
+    assert!(receipt.get("declined").is_none(), "{receipt:#}");
+
+    let event = event_of(&f, &receipt["event"]);
+    let slots = &event.classified_as;
+    assert_eq!(slots[0], "dev-landing:carry");
+    assert_eq!(env_slot(slots, "grant"), Some(grant.as_str()));
+    assert_eq!(env_slot(slots, "runner"), Some(f.did.as_str()));
+    assert_eq!(env_slot(slots, "exec_root"), Some(EXEC_ROOT));
+    assert_runner_attributed(slots, &event.provider.0);
+
+    let commitment = commitment_of(&f, &receipt["commitment"]);
+    assert_eq!(commitment.state, CommitmentState::Active);
+    assert_runner_attributed(
+        &commitment.resource_spec.classified_as,
+        &commitment.provider.0,
+    );
+
+    // A replay while the claim holds names the same grant and appends nothing.
+    let (code, replay, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(replay["appended"], false);
+    assert_eq!(replay["commitment"], receipt["commitment"]);
+    assert_eq!(replay["grant"], grant.as_str());
+
+    // --exec-root is required beside --grant, must name a commit, and means nothing without it.
+    let (other_intent, other_miss) = f.post_miss(PROJECT, "refs/heads/self/other");
+    let (intent_text, miss_text, root) = (
+        other_intent.to_string(),
+        other_miss.to_string(),
+        f.root_text(),
+    );
+    let base = [
+        "flow",
+        "intend",
+        "--carry",
+        &intent_text,
+        "--project",
+        PROJECT,
+        "--closure",
+        CLOSURE,
+        "--miss",
+        &miss_text,
+        "--valid-for",
+        "600",
+        "--json",
+        "--root",
+        &root,
+    ];
+    let before = f.records().len();
+    for extra in [
+        vec!["--grant", grant.as_str()],
+        vec!["--grant", grant.as_str(), "--exec-root", "ABC"],
+        vec!["--exec-root", EXEC_ROOT],
+    ] {
+        let mut args = base.to_vec();
+        args.extend(extra);
+        let (code, _, stderr) = f.run(&args);
+        assert_eq!(code, 2, "{args:?}: {stderr}");
+        assert!(stderr.contains("exec-root"), "{stderr}");
+    }
+    assert_eq!(f.records().len(), before);
+}
+
+#[test]
+fn a_granted_claim_ignores_an_inherited_session_env_and_runtime_ancestor() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let root = f.root_text();
+    let claim_args = |intent: &str, miss: &str, granted: bool| {
+        let mut args: Vec<String> = [
+            "flow",
+            "intend",
+            "--carry",
+            intent,
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--miss",
+            miss,
+            "--valid-for",
+            "600",
+            "--json",
+            "--root",
+            &root,
+        ]
+        .map(str::to_string)
+        .to_vec();
+        if granted {
+            args.extend(["--grant", &grant, "--exec-root", EXEC_ROOT].map(str::to_string));
+        }
+        args
+    };
+    let inherited = |args: &[String]| {
+        let out = f
+            .command(&[])
+            .args(args)
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("ELOHIM_SESSION_ID", SESSION)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+
+    // The same inherited session attributes an ungranted claim to its claimed actor ...
+    let (intent, miss) = f.post_miss(PROJECT, "refs/heads/self/ungranted");
+    let ungranted = inherited(&claim_args(&intent.to_string(), &miss.to_string(), false));
+    let slots = event_of(&f, &ungranted["event"]).classified_as;
+    assert!(
+        slots.iter().any(|slot| slot.starts_with("actor-claim:")),
+        "the contrast: a session-attributed claim carries its actor claim: {slots:?}"
+    );
+
+    // ... and is ignored by a granted one, which is the runner's act.
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let args = claim_args(&intent.to_string(), &miss.to_string(), true);
+    let granted = inherited(&args);
+    let event = event_of(&f, &granted["event"]);
+    assert_runner_attributed(&event.classified_as, &event.provider.0);
+    assert_eq!(
+        env_slot(&event.classified_as, "runner"),
+        Some(f.did.as_str())
+    );
+
+    // Naming a session or an actor beside --grant is refused before anything is written.
+    let before = f.records().len();
+    for extra in [["--session", SESSION], ["--as", MATTHEW]] {
+        let mut refused = args.clone();
+        refused.extend(extra.map(str::to_string));
+        let refs: Vec<&str> = refused.iter().map(String::as_str).collect();
+        let (code, _, stderr) = f.run(&refs);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(stderr.contains("refused beside --grant"), "{stderr}");
+    }
+    assert_eq!(f.records().len(), before);
+}
+
+#[test]
+fn a_granted_claim_refuses_expired_revoked_voided_or_foreign_runner_grants() {
+    // Expired: the grant ends while its miss is still open.
+    let f = Local::new();
+    let (_, grant) = f.grant(Utc::now() + TimeDelta::seconds(3));
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    let before = f.records().len();
+    assert_refused(
+        &f,
+        before,
+        f.claim(&intent, &miss, PROJECT, &grant),
+        "expired",
+    );
+
+    // Revoked: the steward revoked the grant clause.
+    let f = Local::new();
+    let (clause, grant) = f.grant_unbound(an_hour());
+    f.revoke(&clause);
+    f.bind_envelope();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let before = f.records().len();
+    assert_refused(
+        &f,
+        before,
+        f.claim(&intent, &miss, PROJECT, &grant),
+        "revoked",
+    );
+
+    // Voided: a verifier recorded a void on the grant Commitment.
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.append(carry_local::event(
+        grant.parse().unwrap(),
+        vec![
+            "dev-landing:grant".into(),
+            "reason:grant".into(),
+            "measure:dev-landing@1".into(),
+            "env:void=validUntil matches".into(),
+            "env:voided_by=verifier-session".into(),
+            format!("env:runner={}", f.did),
+        ],
+    ));
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let before = f.records().len();
+    assert_refused(
+        &f,
+        before,
+        f.claim(&intent, &miss, PROJECT, &grant),
+        "grant-unverified",
+    );
+
+    // Foreign runner: the grant names this device, and another device key presents it.
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let other = f.tools.path().join("other-device.seed");
+    elohim_epr_cli::device_key::DeviceKey::load_or_generate(&other).unwrap();
+    let (intent, miss, root) = (intent.to_string(), miss.to_string(), f.root_text());
+    let before = f.records().len();
+    let out = f
+        .command(&[
+            "flow",
+            "intend",
+            "--carry",
+            &intent,
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--miss",
+            &miss,
+            "--valid-for",
+            "600",
+            "--grant",
+            &grant,
+            "--exec-root",
+            EXEC_ROOT,
+            "--json",
+            "--root",
+            &root,
+        ])
+        .env(elohim_epr_cli::device_key::DEVICE_KEY_ENV, &other)
+        .output()
+        .unwrap();
+    assert_refused(
+        &f,
+        before,
+        (
+            out.status.code().unwrap_or(-1),
+            Value::Null,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ),
+        "runner-mismatch",
+    );
+}
+
+#[test]
+fn a_granted_claim_refuses_a_project_or_branch_outside_the_grant() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss("other", MISS_REF);
+    let before = f.records().len();
+    assert_refused(
+        &f,
+        before,
+        f.claim(&intent, &miss, "other", &grant),
+        "project-outside-grant",
+    );
+    for branch in ["refs/heads/feature/x", "refs/heads/main", "refs/heads/dev"] {
+        let (intent, miss) = f.post_miss(PROJECT, branch);
+        let before = f.records().len();
+        assert_refused(
+            &f,
+            before,
+            f.claim(&intent, &miss, PROJECT, &grant),
+            "ref-outside-grant",
+        );
+    }
+}
+
+#[test]
+fn a_declined_claim_lapses_at_its_own_time_and_is_never_live() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let from = u64::try_from(Utc::now().timestamp()).unwrap();
+    let receipt = f.decline(&intent, &miss, &grant, "unanswered");
+    let to = u64::try_from(Utc::now().timestamp()).unwrap();
+    assert_eq!(receipt["appended"], true);
+    assert_eq!(receipt["declined"], "unanswered");
+    assert_eq!(receipt["grant"], grant.as_str());
+    let valid_until = receipt["validUntil"].as_u64().unwrap();
+    assert!((from..=to).contains(&valid_until), "{receipt:#}");
+
+    let event = event_of(&f, &receipt["event"]);
+    let slots = &event.classified_as;
+    assert_eq!(slots[0], "dev-landing:carry");
+    assert_eq!(env_slot(slots, "declined"), Some("unanswered"));
+    assert_eq!(
+        env_slot(slots, "valid_until"),
+        Some(valid_until.to_string().as_str())
+    );
+    assert_eq!(env_slot(slots, "runner"), Some(f.did.as_str()));
+    assert_eq!(env_slot(slots, "exec_root"), None);
+    assert_runner_attributed(slots, &event.provider.0);
+    let commitment = commitment_of(&f, &receipt["commitment"]);
+    assert_eq!(commitment.state, CommitmentState::Revoked);
+    assert_eq!(
+        commitment.resource_spec.classified_as[0],
+        "dev-landing:carry-declined"
+    );
+    assert_eq!(commitment.valid_from, commitment.valid_until);
+
+    // No reader counts it as holding the miss.
+    let intents = f.intents();
+    assert_eq!(
+        miss_row(&intents, &miss.to_string())["carriedBy"],
+        json!([])
+    );
+
+    // A decline holds nothing: a granted claim on the same miss is a fresh claim, not a replay.
+    let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(claim["appended"], true);
+    assert_ne!(claim["commitment"], receipt["commitment"]);
+
+    // A decline names no bound and no execution root, and an unknown reason is refused.
+    let (intent_text, miss_text, root) = (intent.to_string(), miss.to_string(), f.root_text());
+    let before = f.records().len();
+    for extra in [
+        vec!["--declined", "unanswered", "--valid-for", "60"],
+        vec!["--declined", "unanswered", "--exec-root", EXEC_ROOT],
+        vec!["--declined", "bored"],
+    ] {
+        let mut args = vec![
+            "flow",
+            "intend",
+            "--carry",
+            &intent_text,
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--miss",
+            &miss_text,
+            "--grant",
+            &grant,
+            "--json",
+            "--root",
+            &root,
+        ];
+        args.extend(extra);
+        let (code, _, stderr) = f.run(&args);
+        assert_eq!(code, 2, "{args:?}: {stderr}");
+    }
+    assert_eq!(f.records().len(), before);
+}
+
+/// A `gate-verdict@1` this device recorded for eprfs at the fixture commit, naming no grant.
+fn ordinary_verdict(f: &Local) {
+    f.append(carry_local::event(
+        elohim_epr_rea::atom_cid(&"an ordinary verdict".to_string()).unwrap(),
+        vec![
+            "run:observation".into(),
+            ".".into(),
+            "reason:verdict".into(),
+            "measure:gate-verdict@1".into(),
+            "value:1".into(),
+            format!("env:project={PROJECT}"),
+            format!("env:closure={CLOSURE}"),
+            format!("env:commit={COMMIT}"),
+            "env:success=true".into(),
+            "env:seconds=12".into(),
+            "env:attestationId=bafyattestation".into(),
+            "env:agentId=agent-key".into(),
+            "env:observedAt=2026-11-28T10:00:00Z".into(),
+        ],
+    ));
+}
+
+fn admit_own(f: &Local) -> Value {
+    let root = f.root_text();
+    let (code, answer, stderr) = f.run(&[
+        "flow",
+        "carry",
+        "admit-verdict",
+        "--project",
+        PROJECT,
+        "--closure",
+        CLOSURE,
+        "--commit",
+        COMMIT,
+        "--own",
+        "--root",
+        &root,
+        "--json",
+    ]);
+    assert!(code == 0 || code == 1, "{stderr}");
+    answer
+}
+
+#[test]
+fn a_declined_claim_does_not_count_as_a_carry_for_admission() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    f.decline(&intent, &miss, &grant, "unanswered");
+    ordinary_verdict(&f);
+    // Ruling R1: the device declined, then ran the gate for itself.
+    let answer = admit_own(&f);
+    assert_eq!(answer["admit"], true, "{answer:#}");
+    assert_eq!(answer["reason"], "own-device", "{answer:#}");
+
+    // The contrast: an undeclined claim of the same commit makes the verdict a carried one,
+    // which must name its grant. (A verdict settles its miss, so this runs on a second device.)
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, _, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    ordinary_verdict(&f);
+    let answer = admit_own(&f);
+    assert_eq!(answer["admit"], false, "{answer:#}");
+    assert_eq!(answer["reason"], "carried-without-grant", "{answer:#}");
+}
+
+#[test]
+fn a_decline_releases_this_devices_live_claim_in_the_same_batch() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        miss_row(&f.intents(), &miss.to_string())["carriedBy"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let before = f.records().len();
+
+    let declined = f.decline(&intent, &miss, &grant, "capacity");
+    let records = f.records();
+    let batch: Vec<&FlowRecord> = records[before..].iter().map(|(_, record)| record).collect();
+    assert_eq!(
+        batch.len(),
+        3,
+        "release, declined Commitment, declined event"
+    );
+    let FlowRecord::Event(release) = batch[0] else {
+        panic!("the release comes first: {:?}", batch[0]);
+    };
+    assert_eq!(env_slot(&release.classified_as, "release"), Some("1"));
+    assert_eq!(
+        env_slot(&release.classified_as, "commitment"),
+        claim["commitment"].as_str()
+    );
+    assert_eq!(
+        env_slot(&release.classified_as, "grant"),
+        Some(grant.as_str())
+    );
+    assert!(matches!(batch[1], FlowRecord::Commitment(_)));
+    let FlowRecord::Event(decline) = batch[2] else {
+        panic!("the decline comes last: {:?}", batch[2]);
+    };
+    assert_eq!(
+        records[before + 2].0.to_string(),
+        declined["event"].as_str().unwrap()
+    );
+    let dseq = |event: &FlowEvent| -> u64 {
+        env_slot(&event.classified_as, "dseq")
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(dseq(decline), dseq(release) + 1);
+    assert_eq!(
+        miss_row(&f.intents(), &miss.to_string())["carriedBy"],
+        json!([])
+    );
+
+    // The released claim cannot be released again.
+    let (commitment, root) = (claim["commitment"].as_str().unwrap(), f.root_text());
+    let (code, _, _) = f.run(&[
+        "flow",
+        "intend",
+        "--release-carry",
+        commitment,
+        "--grant",
+        &grant,
+        "--json",
+        "--root",
+        &root,
+    ]);
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn a_second_decline_for_one_miss_and_grant_appends_nothing() {
+    let f = Local::new();
+    let (clause, grant) = f.grant(an_hour());
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let first = f.decline(&intent, &miss, &grant, "unanswered");
+    let before = f.records().len();
+    let second = f.decline(&intent, &miss, &grant, "stopped");
+    assert_eq!(second["appended"], false);
+    assert_eq!(second["commitment"], first["commitment"]);
+    assert_eq!(second["event"], first["event"]);
+    assert_eq!(second["declined"], "unanswered", "the first decline stands");
+    assert_eq!(f.records().len(), before);
+
+    // A decline applies no grant check, so any content identifier names its grant, and a
+    // different grant is a different decline.
+    let other = f.decline(&intent, &miss, &clause, "grant");
+    assert_eq!(other["appended"], true);
+    assert_eq!(other["grant"], clause.as_str());
+    let root = f.root_text();
+    let (intent_text, miss_text) = (intent.to_string(), miss.to_string());
+    let (code, _, stderr) = f.run(&[
+        "flow",
+        "intend",
+        "--carry",
+        &intent_text,
+        "--project",
+        PROJECT,
+        "--closure",
+        CLOSURE,
+        "--miss",
+        &miss_text,
+        "--grant",
+        "not-a-cid",
+        "--declined",
+        "grant",
+        "--json",
+        "--root",
+        &root,
+    ]);
+    assert_eq!(code, 2, "{stderr}");
+}
+
+#[test]
+fn peer_intents_lists_this_devices_declines_per_miss() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (_, quiet) = f.post_miss(PROJECT, "refs/heads/self/quiet");
+    let declined = f.decline(&intent, &miss, &grant, "unanswered");
+
+    // A sibling's decline of the same miss is its own business.
+    let mut sibling = event_of(&f, &declined["event"]);
+    for slot in &mut sibling.classified_as {
+        if slot.starts_with("env:grant=") {
+            *slot = format!(
+                "env:grant={}",
+                elohim_epr_rea::atom_cid(&"theirs".to_string()).unwrap()
+            );
+        }
+    }
+    sibling
+        .classified_as
+        .push("via:did:key:z6MkSiblingDeviceThatDeclined".into());
+    f.append(sibling);
+
+    let intents = f.intents();
+    let row = miss_row(&intents, &miss.to_string());
+    let listed = row["declined"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{row:#}");
+    assert_eq!(listed[0]["grant"], grant.as_str());
+    assert_eq!(listed[0]["reason"], "unanswered");
+    let at = DateTime::parse_from_rfc3339(listed[0]["at"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        u64::try_from(at.timestamp()).unwrap(),
+        declined["validUntil"].as_u64().unwrap()
+    );
+    assert_eq!(
+        miss_row(&intents, &quiet.to_string())["declined"],
+        json!([])
+    );
+}
+
+#[test]
+fn answerer_accepts_a_live_claimed_session_and_names_each_refusal() {
+    let f = Local::new();
+    f.grant(an_hour());
+    let root = f.root_text();
+    let answer = |f: &Local, session: &str| {
+        let (code, value, stderr) = f.run(&[
+            "flow",
+            "carry",
+            "answerer",
+            "--session",
+            session,
+            "--json",
+            "--root",
+            &root,
+        ]);
+        assert_eq!(value["session"], session, "{stderr}");
+        (code, value)
+    };
+    let (code, value) = answer(&f, SESSION);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(
+        value,
+        json!({"session": SESSION, "eligible": true, "reason": null})
+    );
+
+    f.envelope(
+        "foreign-session",
+        "did:key:z6MkAnotherDeviceEntirely",
+        false,
+    );
+    f.envelope("closed-session", &f.did, true);
+    f.envelope("unclaimed-session", &f.did, false);
+    for (session, reason) in [
+        ("not a session!", "session-invalid"),
+        ("absent-session", "envelope-absent"),
+        ("foreign-session", "other-device"),
+        ("closed-session", "not-live"),
+        ("unclaimed-session", "no-actor-claim"),
+    ] {
+        let (code, value) = answer(&f, session);
+        assert_eq!(code, 1, "{session}: {value:#}");
+        assert_eq!(value["eligible"], false, "{session}");
+        assert_eq!(value["reason"], reason, "{session}: {value:#}");
+    }
+
+    // A checkout where no session ever claimed an actor has no actor sidecar.
+    let bare = Local::new();
+    bare.bind_envelope();
+    let bare_root = bare.root_text();
+    let (code, value, stderr) = bare.run(&[
+        "flow",
+        "carry",
+        "answerer",
+        "--session",
+        SESSION,
+        "--json",
+        "--root",
+        &bare_root,
+    ]);
+    assert_eq!(code, 1, "{stderr}");
+    assert_eq!(value["reason"], "actor-sidecar-absent");
+
+    let (code, _, _) = f.run(&["flow", "carry", "answerer", "--json", "--root", &root]);
+    assert_eq!(code, 2, "a usage error");
+}
+
+#[test]
+fn carry_observe_is_runner_attributed_once_per_subject_and_feeds_the_headline() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let (_, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (miss, root) = (miss.to_string(), f.root_text());
+    let observe = |measure: &str, subject: &str| {
+        f.run(&[
+            "flow",
+            "carry",
+            "observe",
+            "--measure",
+            measure,
+            "--grant",
+            &grant,
+            "--subject",
+            subject,
+            "--json",
+            "--root",
+            &root,
+        ])
+    };
+
+    let (code, first, stderr) = observe("carry-unanswered@1", &miss);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(first["written"], true);
+    assert_eq!(first["runner"], f.did.as_str());
+    let before = f.records().len();
+    let (code, again, stderr) = observe("carry-unanswered@1", &miss);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["written"], false);
+    assert_eq!(again["record"], first["record"]);
+    assert_eq!(f.records().len(), before);
+
+    let event = event_of(&f, &first["record"]);
+    let slots = &event.classified_as;
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot == "measure:carry-unanswered@1"),
+        "{slots:?}"
+    );
+    assert_eq!(slots[1], miss);
+    assert_eq!(env_slot(slots, "grant"), Some(grant.as_str()));
+    assert_eq!(env_slot(slots, "runner"), Some(f.did.as_str()));
+    assert_runner_attributed(slots, &event.provider.0);
+
+    let (code, expired, stderr) = observe("carry-grant-expired@1", &grant);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(expired["written"], true);
+    let (code, _, _) = observe("dev-landing@1", &miss);
+    assert_eq!(
+        code, 2,
+        "only the two carrier exception measures are written"
+    );
+
+    let out = f
+        .command(&["flow", "report", "--headline", "--root", &root])
+        .output()
+        .unwrap();
+    let headline = String::from_utf8_lossy(&out.stdout);
+    for name in ["carry-unanswered", "carry-grant-expired"] {
+        let line = headline
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("{name} on the headline: {headline}"));
+        assert!(line.contains('1'), "{name}: {line}");
+    }
+}
+
+#[test]
+fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let elsewhere = TempDir::new().unwrap();
+    let watch = |f: &Local| {
+        f.command(&["flow", "carry", "watch", "--grant", &grant, "--every", "60"])
+            .current_dir(elsewhere.path())
+            .env("ELOHIM_SESSION_ID", "s")
+            .env("ELOHIM_SESSION_OWNER_PID", "1")
+            .env("CLAUDE_CODE_SESSION_ID", "s")
+            .env("CLAUDE_SESSION_ID", "s")
+            .env("CODEX_SESSION_ID", "s")
+            .env("CODEX_THREAD_ID", "t")
+            .env("ELOHIM_SHIFT_BERTH_SESSION", "s")
+            .env("EPR_BIN", "/nowhere/epr")
+            .env("BRIT_PIN_BIN", "/nowhere/brit")
+            .env("GIT_DIR", "/nowhere/.git")
+            .env("GIT_INDEX_FILE", "/nowhere/index")
+            .env("HOME", "/home/watcher")
+            .env("PATH", std::env::var("PATH").unwrap())
+            .env("CARGO_HOME", "/cargo")
+            .env("RUSTUP_HOME", "/rustup")
+            .env("CARGO_TARGET_POOL_ROOT", "/pool")
+            .output()
+            .unwrap()
+    };
+    let out = watch(&f);
+    assert_eq!(out.status.code(), Some(2), "no served checkout yet");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("served flow store"));
+
+    f.serve();
+    let out = watch(&f);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        ran["argv"],
+        json!(["carry-watch", "--grant", grant, "--every", "60"])
+    );
+    assert_eq!(
+        ran["cwd"],
+        f.root().canonicalize().unwrap().to_string_lossy().as_ref()
+    );
+    let env = ran["env"].as_object().unwrap();
+    for name in env.keys() {
+        assert!(
+            !(name.starts_with("GIT_")
+                || name.starts_with("ELOHIM_SHIFT_BERTH_")
+                || (name.starts_with("BRIT_") && name.ends_with("_BIN"))),
+            "{name} reached the watcher pass"
+        );
+    }
+    for dropped in [
+        "ELOHIM_SESSION_ID",
+        "ELOHIM_SESSION_OWNER_PID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_SESSION_ID",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "EPR_BIN",
+    ] {
+        assert!(
+            !env.contains_key(dropped),
+            "{dropped} reached the watcher pass"
+        );
+    }
+    for (kept, value) in [
+        ("HOME", "/home/watcher"),
+        ("CARGO_HOME", "/cargo"),
+        ("RUSTUP_HOME", "/rustup"),
+        ("CARGO_TARGET_POOL_ROOT", "/pool"),
+    ] {
+        assert_eq!(env[kept], value, "{kept}");
+    }
+    assert!(env.contains_key("PATH"));
+    assert!(env.contains_key("XDG_CONFIG_HOME"));
+}
+
+#[test]
+fn the_watchers_argv_fixture_parses_under_every_new_flag() {
+    let cases: Value =
+        serde_json::from_str(include_str!("fixtures/carry-watch-argv.json")).unwrap();
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let (second_intent, second_miss) = f.post_miss(PROJECT, "refs/heads/self/second");
+    let (intent, miss, root) = (intent.to_string(), miss.to_string(), f.root_text());
+    let mut claim = String::new();
+    let mut contracts = BTreeSet::new();
+    for case in cases.as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        contracts.insert(case["contract"].as_str().unwrap().to_string());
+        if name == "carrier-record-granted-stopped" {
+            // One carrier record per claim: the stopped run records on a second granted claim.
+            let (code, second, stderr) = f.claim(&second_intent, &second_miss, PROJECT, &grant);
+            assert_eq!(code, 0, "{stderr}");
+            claim = second["commitment"].as_str().unwrap().to_string();
+        }
+        let argv: Vec<String> = case["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| {
+                arg.as_str()
+                    .unwrap()
+                    .replace("@INTENT@", &intent)
+                    .replace("@MISS@", &miss)
+                    .replace("@GRANT@", &grant)
+                    .replace("@CLAIM@", &claim)
+                    .replace("@ROOT@", &root)
+                    .replace("@SESSION@", SESSION)
+            })
+            .collect();
+        let out = f.command(&[]).args(&argv).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let answer: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{name}: one JSON answer: {stderr}"));
+        if name == "carry-show" {
+            // A local posting did not cross from a sibling: a decided refusal, never a usage error.
+            assert_eq!(out.status.code(), Some(1), "{name}: {stderr}");
+            assert!(answer["reasonCode"].is_string(), "{name}: {answer:#}");
+            continue;
+        }
+        assert!(out.status.success(), "{name}: {stderr}");
+        match name {
+            "granted-claim" => {
+                assert_eq!(answer["appended"], true);
+                claim = answer["commitment"].as_str().unwrap().to_string();
+            }
+            "carrier-record-granted" | "carrier-record-granted-stopped" => {
+                assert_eq!(answer["written"], true, "{name}: {answer:#}");
+            }
+            "declined-claim" => assert_eq!(answer["appended"], true),
+            "declined-claim-stopped" => assert_eq!(answer["appended"], false),
+            "answerer" => assert_eq!(answer["eligible"], true),
+            "observe-unanswered" | "observe-grant-expired" => {
+                assert_eq!(answer["written"], true);
+            }
+            "peer-intents" => assert!(answer["misses"].is_array()),
+            "carry-watch" => assert_eq!(answer["argv"][0], "carry-watch"),
+            _ => {}
+        }
+    }
+    let expected: BTreeSet<String> = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N9", "record"]
+        .map(str::to_string)
+        .into();
+    assert_eq!(contracts, expected);
 }
