@@ -95,11 +95,15 @@ test('the real orchestrator gate has a complete committed bootstrap and finite p
     'genesis/agentic/bin/pool-lib.sh', 'genesis/orchestrator/scripts/build-note-epochs.json',
     '.claude/epr-meta/measures.yaml', 'genesis/agentic/pool-policy.json', POLICY,
     'genesis/docs/rust-style-guide.md', 'genesis/orchestrator/build-manifest.json', LK, MODULE,
+    '.claude/hooks/held-tool-ensure.py', '.codex/hooks/held-tool-ensure.py',
+    '.claude/settings.json', '.codex/hooks.json', 'genesis/agentic/bin/held-tool-watch',
   ]) assert.ok(names.has(path), path);
   assert.ok(covered.lookup.node.packages.every(pkg => pkg.integrity.startsWith('sha512-')));
   assert.deepEqual(covered.lookup.node.packages.map(pkg => pkg.entry), ['index.js', 'dist/index.js']);
   assert.ok(covered.inputs.some(([path, mode]) => path === 'elohim/brit' && mode === '160000'));
   assert.equal(covered.lookup.submodules.requiresPinnedManifestRead, true);
+  assert.equal(covered.lookup.python.requiresLiveInterpreterAndSearchPathCheck, true);
+  assert.equal(covered.lookup.python.cargoPreflightSupported, false);
   assert.ok(reads.every(([bin]) => bin === 'git'), 'discovery never invokes a gate or candidate interpreter');
   assert.ok(reads.some(([, args]) => args.includes('ls-tree')));
   t.diagnostic(`${covered.inputs.length} committed inputs, ${reads.length} local Git calls`);
@@ -138,6 +142,12 @@ test('the ark route inventories committed freshness inputs but does not attest t
   const after = bootstrapInventoryAt(root, record(root, 'ark tracked source changed'), options);
   assert.ok(after.digest);
   assert.notEqual(after.digest, before.digest);
+  writeFileSync(join(root, '.family'), 'different-slot\n');
+  const family = bootstrapInventoryAt(root, record(root, 'new Ark family override'), options);
+  assert.equal(family.digest, null);
+  assert.ok(family.paths.includes('.family'));
+  assert.ok(family.unresolved.includes('committed bootstrap Ark family lookup: .family'));
+  rmSync(join(root, '.family'));
   const route = join(root, 'elohim/ark');
   rmSync(route, { recursive: true });
   symlinkSync('/dev/null', route);
@@ -145,6 +155,68 @@ test('the ark route inventories committed freshness inputs but does not attest t
   assert.equal(obstructed.digest, null);
   assert.ok(obstructed.paths.includes('elohim/ark'));
   assert.ok(obstructed.unresolved.includes('committed file obstructs the Ark freshness lookup'));
+});
+
+test('typed Cargo preflight and Python interpreter overrides withhold bootstrap coverage', t => {
+  const { root, commit } = fixture(t);
+  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark' } } };
+  const result = bootstrapInventoryAt(root, commit, {
+    project: cargo, env: { PYTHON: '/override', PYTHONPYCACHEPREFIX: '/override/cache', PYTHONPATH: '/override/path' },
+  });
+  assert.equal(result.digest, null);
+  assert.deepEqual(result.unresolved, [
+    'bootstrap Cargo preflight Python lookup is unsupported',
+    'bootstrap lookup override: PYTHON',
+    'bootstrap lookup override: PYTHONPATH',
+    'bootstrap lookup override: PYTHONPYCACHEPREFIX',
+  ]);
+});
+
+test('committed Python resolver obstructions are reported without running their payloads', t => {
+  const { root, commit } = fixture(t);
+  const options = { project: PROJECT };
+  assert.ok(bootstrapInventoryAt(root, commit, options).digest);
+  for (const [path, symlink] of [
+    ['genesis/agentic/bin/functools.py', false],
+    ['.claude/scripts/_observation/__init__.py', false],
+    ['.claude/scripts/_lib/deadline.abi3.so', false],
+    ['.claude/hooks/_lib', true],
+    ['.codex/hooks/json/__init__.pyc', false],
+    ['sitecustomize.py', false],
+  ]) {
+    const file = join(root, path);
+    mkdirSync(dirname(file), { recursive: true });
+    if (symlink) symlinkSync('/dev/null', file);
+    else writeFileSync(file, `raise Exception('${SIGNAL}')\n`);
+    const candidate = bootstrapInventoryAt(root, record(root, `committed Python lookup at ${path}`), options);
+    assert.equal(candidate.digest, null);
+    assert.ok(candidate.paths.includes(path));
+    assert.ok(candidate.unresolved.includes(`committed bootstrap Python lookup: ${path}`));
+    assert.ok(candidate.unresolved.every(reason => !reason.includes(SIGNAL)));
+    rmSync(file);
+  }
+  const pinned = join(root, 'an_import_candidate');
+  mkdirSync(pinned);
+  git(pinned, 'init', '-q');
+  writeFileSync(join(pinned, '__init__.py'), `raise Exception('${SIGNAL}')\n`);
+  record(pinned, 'import candidate package inside a pin');
+  const candidate = bootstrapInventoryAt(root, record(root, 'pin a module on the Python path'), options);
+  assert.equal(candidate.digest, null);
+  assert.ok(candidate.paths.includes('an_import_candidate/__init__.py'));
+  assert.ok(candidate.unresolved.includes('committed bootstrap Python lookup: an_import_candidate/__init__.py'));
+});
+
+test('edited launcher hook bytes withhold the committed bootstrap scope', t => {
+  const { root, commit } = fixture(t);
+  const options = { project: PROJECT };
+  const original = bootstrapInventoryAt(root, commit, options);
+  assert.ok(original.digest);
+  const path = '.codex/hooks/held-tool-ensure.py';
+  const file = join(root, path);
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nimport another_helper\n`);
+  const candidate = bootstrapInventoryAt(root, record(root, 'change active launcher hook'), options);
+  assert.equal(candidate.digest, null);
+  assert.ok(candidate.unresolved.some(reason => reason.startsWith(`unaudited bootstrap program: ${path}`)));
 });
 
 test('older commits, unreadable blobs, file modes and interpreter injection are refused independently', t => {

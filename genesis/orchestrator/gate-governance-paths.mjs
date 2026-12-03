@@ -77,15 +77,18 @@ export const isManifestPath = path => path === 'build-manifest.json' || path.end
  * Only a store that actually contains the requested commit can supply its bytes.
  */
 export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
+  const { outer = root, visiting = new Set(), entries, blobs, observeTree, prefix = '' } = options;
   const key = `${root}\0${rev}`;
-  if (cache.has(key)) return cache.get(key);
-  const { outer = root, visiting = new Set(), entries, blobs } = options;
+  // An observer needs the entries at each mounted path, even when two paths
+  // resolve to the same object store and commit.
+  if (!observeTree && cache.has(key)) return cache.get(key);
   if (visiting.has(rev)) throw new Error(`recursive module pin at ${rev}`);
   const ancestors = new Set(visiting).add(rev);
   const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
   const read = (bin, args, opts) => spawn(bin, args, { ...opts, env });
   const tree = entries ?? treeEntries(root, rev, env, read);
+  observeTree?.(tree, prefix);
   const local = tree.filter(entry => isManifestPath(entry.path));
   for (const { path, mode, type } of local) {
     if (type !== 'blob' || !['100644', '100755'].includes(mode)) throw new Error(`non-regular manifest: ${path}`);
@@ -102,11 +105,13 @@ export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
     const store = moduleStore(root, path, oid, env, read) ||
       (root !== outer && moduleStore(outer, path, oid, env, read));
     if (!store) throw new Error(`pinned manifests unreadable: ${path} at ${oid}`);
-    for (const row of manifestsAt(store, oid, read, cache, { outer, visiting: ancestors })) {
+    for (const row of manifestsAt(store, oid, read, cache, {
+      outer, visiting: ancestors, observeTree, prefix: `${prefix}${path}/`,
+    })) {
       manifests.push({ ...row, path: `${path}/${row.path}` });
     }
   }
   manifests.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  cache.set(key, manifests);
+  if (!observeTree) cache.set(key, manifests);
   return manifests;
 }

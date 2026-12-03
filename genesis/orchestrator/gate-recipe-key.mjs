@@ -375,6 +375,23 @@ function interpreterOf(recipe, lines, settings) {
  * Every recipe one member's text can run: `{ names, bare }` or a refusal string. A body under a
  * non-POSIX interpreter is not parsed: it refuses when it holds the word `just` at all.
  */
+// Just consumes at most one quiet and one ignore-error modifier, immediately at
+// the start of the raw line. A quoted modifier or one in later shell argv is data.
+const shellLine = line => line.replace(/^(?:@-?|-@?)/, '');
+const asciiShellTrim = line => line.replace(/^[ \t]+|[ \t]+$/g, '');
+
+function closedShellLine(line, reached) {
+  // Keep the broad shell walker for finding inputs. Only a complete, ordinary
+  // raw command can prove it has no other command, redirect or code expansion.
+  if (/[^\t\x20-\x7e]/.test(line)) return false;
+  const command = asciiShellTrim(shellLine(line));
+  if (!command || command.startsWith('#')) return true;
+  if (AUDITED_NODE_LINES.has(command)) return true;
+  const just = /^just[ \t]+([A-Za-z0-9_][\w-]*)(?:[ \t]+[A-Za-z0-9_][\w-]*)*$/.exec(command);
+  if (just) return reached.has(just[1]);
+  return /^(?::|true|false|echo|printf)(?:[ \t]+(?:[\w./:@=+,%-]+|'[^'\\]*'|"[^"\\\x24\x60]*"))*$/.test(command);
+}
+
 function memberInvocations(recipe, ctx, settings) {
   const { lines, interpolations } = renderLines(recipe.body);
   const commands = [...expressionCommands({ ...recipe, body: undefined }), ...expressionCommands(interpolations)];
@@ -397,7 +414,7 @@ function memberInvocations(recipe, ctx, settings) {
   // A linewise recipe runs each logical line (backslash continuations joined) in its own shell,
   // after just strips the `@` and `-` prefixes.
   for (const line of text.replace(/\\\n/g, ' ').split('\n')) {
-    const refused = shellText(line.replace(/^[@-]+/, ''), ctx);
+    const refused = shellText(shellLine(line), ctx);
     if (refused) return refused;
   }
   return null;
@@ -436,7 +453,7 @@ const leavesTree = path => path === '..' || path.startsWith('../');
 // Preserve argv boundaries so an option on one step cannot redirect another step's inputs.
 function programCommands(words, justDir) {
   const [head, script] = words;
-  if (head.value.replace(/^[@-]+/, '') !== 'bash' || !script || script.dynamic ||
+  if (head.value !== 'bash' || !script || script.dynamic ||
       posix.join(justDir, relativeToJustfile(script.value)) !== 'genesis/orchestrator/gate-steps.sh') return [words];
   const wrapper = words.slice(0, 2);
   const commands = [wrapper];
@@ -467,7 +484,7 @@ function traversesParentAfterDirectory(path) {
   return firstDirectory >= 0 && parts.slice(firstDirectory + 1).includes('..');
 }
 
-const interpretsScript = word => /^(?:node|python3?|sh|bash|tsx)$/.test(word.value.replace(/^[@-]+/, ''));
+const interpretsScript = word => /^(?:node|python3?|sh|bash|tsx)$/.test(word.value);
 const startsScript = argv => interpretsScript(argv[0]) && argv[1]?.dynamic === false && !argv[1].value.startsWith('-');
 
 // Locate the program, not a word in its arguments. Literal shell forwarding has the same
@@ -482,7 +499,7 @@ function programScope(words) {
     return { argv: literal ? [script] : [], dir: '.', groovyScript: literal };
   }
   let index = 0;
-  const at = () => index === 0 ? words[0].value.replace(/^[@-]+/, '') : words[index]?.value;
+  const at = () => words[index]?.value;
   if (at() !== 'pnpm' && !words.slice(1).some(w => w.value === 'pnpm')) return { argv: words, dir: '.' };
   while (/^[A-Za-z_]\w*=/.test(at()) || ['command', 'exec', 'env'].includes(at())) {
     index++;
@@ -535,7 +552,7 @@ function namedPackageScripts(lines, justDir) {
   const simple = /^[\w./:-]+$/;
   for (const line of lines.join('\n').replace(/\\\n/g, ' ').split('\n')) {
     let dir = justDir;
-    const segments = line.trim().replace(/^@/, '').split(/\s+&&\s+/);
+    const segments = asciiShellTrim(shellLine(line)).split(/\s+&&\s+/);
     for (const [index, segment] of segments.entries()) {
       const words = segment.trim().split(/\s+/);
       if (words[0] === 'cd') {
@@ -569,6 +586,8 @@ function memberPrograms(dump, reached, justDir) {
   const packages = [];
   const bindings = new Set();
   const unresolved = new Set();
+  let usesRootSubstitution = false;
+  let nestedJust = false;
   const isDirectory = expr => Array.isArray(expr) && expr.length === 2 &&
     expr[0] === 'call' && expr[1] === 'justfile_directory';
   // Just evaluates defaults and dependency arguments before running the shell.
@@ -598,7 +617,7 @@ function memberPrograms(dump, reached, justDir) {
   if (customSetting) unresolved.add(`justfile setting ${customSetting[0]}`);
   for (const name of reached) {
     const member = dump.recipes[name];
-    if ((member.parameters || []).some(param => externalExpression(param.default) || externalExpression(param.value)) ||
+    if ((member.parameters || []).some(param => param.export || externalExpression(param.default) || externalExpression(param.value)) ||
         (member.dependencies || []).some(dep => externalExpression(dep.star) || (dep.arguments || []).some(externalExpression))) {
       unresolved.add(name);
     }
@@ -610,29 +629,32 @@ function memberPrograms(dump, reached, justDir) {
       return SENTINEL;
     }).join(''));
     const text = lines.join('\n');
+    usesRootSubstitution ||= text.includes(JUSTFILE_MARKER);
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
     // An audited dispatcher only applies to a whole line in the ordinary shell,
     // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
+    if (plainShell && lines.some(line => !closedShellLine(line, reached))) unresolved.add(`${name}: unsupported shell syntax`);
     const boundLines = new Set(plainShell && justDir === '.' && !lines.some(line => line.endsWith('\\'))
-      ? lines.filter(line => AUDITED_NODE_LINES.has(line.trim())) : []);
+      ? lines.filter(line => AUDITED_NODE_LINES.has(asciiShellTrim(shellLine(line)))) : []);
     for (const line of boundLines) {
-      const program = AUDITED_NODE_LINES.get(line.trim());
+      const program = AUDITED_NODE_LINES.get(asciiShellTrim(shellLine(line)));
       bindings.add(program);
       paths.add(program);
     }
     if (plainShell) packages.push(...namedPackageScripts(lines, justDir));
     const otherText = lines.filter(line => !boundLines.has(line)).join('\n');
     const joined = otherText.replace(/\\\n/g, ' ');
-    const scripts = plainShell ? joined.split('\n') : [joined];
+    const scripts = plainShell ? joined.split('\n').map(shellLine) : [joined];
     const statements = scripts.flatMap(script => {
       const changesDirectory = /\b(?:cd|pushd|popd)\s/.test(script) || Boolean(dump.settings?.working_directory);
       return simpleCommands(script).map(words => ({ words, changesDirectory }));
     });
     for (const { words, changesDirectory } of statements) {
       const [head] = words;
-      const command = head.value.replace(/^[@-]+/, '');
+      const command = head.value;
+      nestedJust ||= command === 'just';
       // Only simple builtin statements and a literal call to another reached
       // recipe have no unknown executable, substitution or sourced file.
       if (!([':', 'echo', 'printf', 'true', 'false'].includes(command) &&
@@ -673,7 +695,7 @@ function memberPrograms(dump, reached, justDir) {
     }
     if (/`|\$\(|[<>]|\u0001/.test(text)) unresolved.add(name);
   }
-  return { paths: [...paths].sort(), packages, bindings: [...bindings].sort(), unresolved: [...unresolved].sort() };
+  return { paths: [...paths].sort(), packages, bindings: [...bindings].sort(), usesRootSubstitution, nestedJust, unresolved: [...unresolved].sort() };
 }
 
 /**
@@ -984,6 +1006,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null };
   const paths = new Set(closure.programs.paths.map(path => posix.join(dirname(file), path)));
   const unresolved = new Set(closure.programs.unresolved);
+  if (closure.programs.usesRootSubstitution && !/^[\w./-]+$/.test(resolve(root))) unresolved.add('justfile directory needs shell quoting');
   const inputs = new Map();
   const sources = new Map();
   let lookups = [];
@@ -1035,6 +1058,21 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     readPrograms([file]);
     inputs.delete(file);
     if (closure.global.just === sha('null')) missing('just version unavailable');
+    if (closure.programs.nestedJust) {
+      // The manifest-selected launch names a justfile explicitly, but "just child"
+      // searches in the current directory. Only the ordinary 1.58 name lookup
+      // observed here is closed. A unique committed local file prevents ascent.
+      const dir = posix.dirname(file);
+      const revision = dir === '.' ? commit : commit + ':' + dir;
+      const listing = read(root, ['ls-tree', '-z', revision], run);
+      const found = (listing || '').split('\0').map(row => row.slice(row.indexOf('\t') + 1))
+        .filter(name => /^\.?justfile$/iu.test(name)).map(name => posix.join(dir, name));
+      if (found.length !== 1 || found[0] !== file || closure.global.just !== sha(json('just 1.58.0')) ||
+          Object.entries(options.env || process.env).some(([key, value]) => key.startsWith('JUST_') && value)) {
+        unresolved.add('nested Just lookup is ambiguous or unverified');
+        for (const candidate of found) if (candidate !== file) paths.add(candidate);
+      }
+    }
     const packages = new Map();
     for (const [manifest, name] of closure.programs.packages) {
       paths.add(manifest);

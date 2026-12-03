@@ -18,6 +18,11 @@
       "sha256": "e0ccd148c258b91cb6310fd65116c9a8bf299f3534a7e2e9912b9bfd0e56a5ae",
       "site": "berth observation adapter and session reader"
     },
+    ".claude/hooks/held-tool-ensure.py": {
+      "mode": "100644",
+      "sha256": "75de94e1ca486b3cbf213da5f60e4f53293589ed90f1d00d3fcd05c8ab9dffbb",
+      "site": "Claude held-tool launcher hook"
+    },
     ".claude/scripts/_lib/__init__.py": {
       "mode": "100644",
       "sha256": "b0faa443f659a885a7567238520658e29f5f5fe63ebc2336e1c5b0fb805722a1",
@@ -38,6 +43,26 @@
       "sha256": "570d0a220c2652ead84c15881e0b7ab54dacf9e136c5e6bee2ee3f200fc8b8e0",
       "site": "local session reader and deadline adapter"
     },
+    ".claude/settings.json": {
+      "mode": "100644",
+      "sha256": "6158ba73081e1232835184033f6c890b05ab1957aef3c0d1959de8af80ca5956",
+      "site": "Claude held-tool hook registration"
+    },
+    ".codex/hooks.json": {
+      "mode": "100644",
+      "sha256": "b06f3157d7008de0fbb1ae5753f25b39dc0ea5c4ef8e3b93db4ec81e59dead15",
+      "site": "Codex held-tool hook registration"
+    },
+    ".codex/hooks/held-tool-ensure.py": {
+      "mode": "100644",
+      "sha256": "75de94e1ca486b3cbf213da5f60e4f53293589ed90f1d00d3fcd05c8ab9dffbb",
+      "site": "Codex held-tool launcher hook"
+    },
+    ".epr-meta/elohim/packages/hooks/held-tool-ensure.json": {
+      "mode": "100644",
+      "sha256": "1698f8b98b808866bdf29c9ab17d18279cc02de71e42addc94cad5c1f8b76891",
+      "site": "native launcher hook projection source"
+    },
     ".npmrc": {
       "mode": "100644",
       "sha256": "7c962dd46e9536c48dcc9c434cbe7d23f90312b3c7402493abcc5dd96cd91884",
@@ -47,6 +72,11 @@
       "mode": "100755",
       "sha256": "1f8743f0c14929650ed038c0b3bd070d085d911ecd125aa409ab42e99ad70ff6",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
+    },
+    "genesis/agentic/bin/held-tool-watch": {
+      "mode": "100755",
+      "sha256": "40832d691311813d722e8f40e0d27a8043adce6ea9198b3f8a77616112497eca",
+      "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
       "mode": "100644",
@@ -155,7 +185,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "3ec0612472009d38c177c0969ff275928c3524755c51a218b86e1837135ad649",
+      "sha256": "43cf5760a4d44e70f63cfc33069699755cc513db9017fa07ed7bea53fc7d470b",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -195,7 +225,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "c814aa46b08742ec54174b2a1b825bf94e544479f3c586a31b0be85210ab76fd",
+      "sha256": "41be037dfe6ec5060cfaada10f840b003c3a7584ebd081f51f781a683fbc6e6d",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -354,7 +384,9 @@
         "Cargo.toml"
       ],
       "binaryUnderResolvedPool": "debug/ark",
-      "requiresLiveExecutableAndMtimeCheck": true
+      "requiresLiveExecutableAndMtimeCheck": true,
+      "familyOverride": ".family",
+      "poolLayoutCwd": "."
     },
     "node": {
       "lockfile": "pnpm-lock.yaml",
@@ -407,6 +439,55 @@
       "requiresLiveNativeResolution": true,
       "fallback": "genesis/agentic/native-epr-bootstrap.mjs",
       "permitFallbackOnCarriedLaunch": false
+    },
+    "python": {
+      "roots": [
+        {
+          "path": "genesis/agentic/bin",
+          "site": "berth script startup"
+        },
+        {
+          "path": ".claude/scripts",
+          "site": "berth and observation sys.path insertion; epr-client refresh"
+        },
+        {
+          "path": ".claude/hooks",
+          "site": "berth observation sys.path insertion and Claude launcher hook startup"
+        },
+        {
+          "path": ".codex/hooks",
+          "site": "Codex launcher hook startup"
+        },
+        {
+          "path": ".",
+          "site": "epr-client stale-cache inline refresh and Task pool-layout inline lookup"
+        }
+      ],
+      "auditedModules": {
+        "_observation": [
+          ".claude/hooks/_observation.py"
+        ],
+        "_lib": [
+          ".claude/scripts/_lib/__init__.py",
+          ".claude/scripts/_lib/deadline.py",
+          ".claude/scripts/_lib/epr_client.py",
+          ".claude/scripts/_lib/session.py"
+        ]
+      },
+      "candidatePolicy": "Check every importable module file and regular package entry, including extension modules, sourceless bytecode, committed cache files and redirecting prefixes. The top-level gitlinks are also keyed by exact commit.",
+      "requiresLiveInterpreterAndSearchPathCheck": true,
+      "cargoPreflightSupported": false
+    },
+    "launcher": {
+      "programs": [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".claude/hooks/held-tool-ensure.py",
+        ".codex/hooks/held-tool-ensure.py",
+        ".epr-meta/elohim/packages/hooks/held-tool-ensure.json",
+        "genesis/agentic/bin/held-tool-watch"
+      ],
+      "scope": "Committed launcher registrations and program bytes are governance inputs. Process ownership, activation, supervision and handoff require C1/C3 evidence."
     }
   }
 }

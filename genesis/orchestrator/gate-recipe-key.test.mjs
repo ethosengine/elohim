@@ -380,6 +380,51 @@ test('the lander verifies the recorded E against its own dev history and the exa
   assert.match(inquire(base, head, true).detail, /history/);
 });
 
+test('X1 only strips actual Just line modifiers and only closes complete literal shell statements', { skip }, t => {
+  const { repo } = fixtureRepo(t, BASE);
+  const check = (body, heading = 'check:') => {
+    const rev = commitFiles(repo, { justfile: heading + '\n    ' + body + '\n' }, body);
+    return recipeProgramInventoryAt(repo, rev, 'check', { env });
+  };
+  for (const body of ['@echo yes', '-echo yes', '@-echo yes', '-@echo yes', 'echo "literal text"', "printf '%s' ok"]) {
+    assert.ok(check(body).digest, body);
+  }
+  for (const body of [
+    'echo ok && @echo two', '"@echo" two', "'-true'", '@@echo yes', '--echo yes', 'echo ok | -echo two',
+    'echo\u00a0two', 'echo\u2028two', 'echo\u000btwo', 'node elohim/sdk/schemas/scripts/check-dna.mjs\u00a0',
+    'true() { echo alternate; }; true', 'echo literal\\\n    changed', 'echo hi > out', 'echo <(true)', 'just --set x foo',
+  ]) {
+    const result = check(body);
+    assert.equal(result.digest, null, body);
+    assert.ok(result.unresolved.length, body);
+  }
+  assert.equal(check('true', "check $NODE_OPTIONS='--import=./other.mjs':").digest, null);
+});
+
+test('X1 checks the committed directory where a nested Just invocation searches for its recipe', { skip }, t => {
+  const file = 'p/justfile';
+  const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
+  const inventory = commit => recipeProgramInventoryAt(repo, commit, 'start', { env, file });
+  const execute = () => spawnSync(JUST, ['--justfile', 'justfile', 'start'], {
+    cwd: join(repo, 'p'), encoding: 'utf8', env,
+  });
+  assert.equal(execute().status, 0);
+  assert.ok(inventory(base).digest);
+  for (const other of ['Justfile', '.justfile']) {
+    git(repo, ['switch', '-q', '--detach', base]);
+    const candidate = 'p/' + other;
+    const duplicate = commitFiles(repo, { [candidate]: 'helper:\n    @echo alternate\n' }, 'competing Just lookup');
+    const ran = execute();
+    assert.notEqual(ran.status, 0);
+    assert.match(ran.stderr, /multiple candidate justfiles/i);
+    const result = inventory(duplicate);
+    assert.equal(result.digest, null);
+    assert.ok(result.paths.includes(candidate));
+    assert.ok(result.unresolved.some(reason => reason.includes('nested Just lookup')));
+  }
+});
+
 test('X1 inventories reach-drift from its actual declared recipe, script, policy and flat candidate reads', { skip }, t => {
   const root = join(import.meta.dirname, '../..');
   const name = '_gate-reach-drift';

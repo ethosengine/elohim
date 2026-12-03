@@ -33,11 +33,56 @@ const LOOKUP_OVERRIDES = [
   'ARK_BIN', 'BASH_ENV', 'BRIT_BIN', 'BRIT_BUILD_REF', 'BRIT_BUILD_REF_BIN', 'CARGO_TARGET_POOL_POLICY',
   'ELOHIM_SHIFT_BERTH_ADDRESS', 'ELOHIM_SHIFT_BERTH_TOKEN', 'ENV', 'EPR_BIN', 'GATE_LIVE_BERTH_BIN',
   'GATE_ROOT', 'GATE_SLOT_PROC_ROOT', 'GH_BIN', 'JUST_DOTENV_COMMAND', 'JUST_JUSTFILE',
-  'JUST_JUSTFILE_NAME', 'LD_AUDIT', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH', 'PYTHONHOME',
-  'PYTHONPATH', 'REPO_ROOT', 'SHELLOPTS', 'TIMEOUT_BIN',
+  'JUST_JUSTFILE_NAME', 'LD_AUDIT', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH',
+  'REPO_ROOT', 'SHELLOPTS', 'TIMEOUT_BIN',
 ];
+const pythonOverride = name => name.startsWith('PYTHON');
 const configuredLookup = name => LOOKUP_OVERRIDES.includes(name)
-  || name === 'PATH' || name.startsWith('BASH_FUNC_') || name.startsWith('GATE_') || name.startsWith('JUST_');
+  || pythonOverride(name) || name === 'PATH' || name.startsWith('BASH_FUNC_') || name.startsWith('GATE_')
+  || name.startsWith('JUST_');
+const pythonName = /^[\p{ID_Start}_][\p{ID_Continue}]*$/u;
+const pythonModuleFile = name => {
+  const stem = name.split('.')[0];
+  return pythonName.test(stem) && /\.(?:py|pyc|so|pyd)$/.test(name) ? stem : null;
+};
+
+function isPythonLookup(relative, mode) {
+  const [first, second, third] = relative.split('/');
+  if (!second) return pythonModuleFile(first) !== null || (mode === '120000' && pythonName.test(first));
+  if (first === '__pycache__' && !third) return pythonModuleFile(second) !== null;
+  if (!pythonName.test(first)) return false;
+  return (!third && pythonModuleFile(second) === '__init__')
+    || (second === '__pycache__' && third && pythonModuleFile(third) === '__init__');
+}
+
+function inspectPythonTree(entries, prefix, observed, unresolved) {
+  const { roots, auditedModules } = declaration.lookup.python;
+  const allowed = new Set(Object.values(auditedModules).flat());
+  // Bound filesystem lookup by all importable names, so transitive stdlib imports
+  // do not need a version-specific mirror. The approved local package additionally
+  // checks competing suffixes and cache files for the exact audited helper names.
+  const localPackage = '.claude/scripts/_lib';
+  const helperNames = new Set(auditedModules._lib.map(path => pythonModuleFile(posix.basename(path))));
+  for (const { path, mode } of entries) {
+    const absolute = `${prefix}${path}`;
+    if (allowed.has(absolute)) continue; // these modes and bytes are verified below
+    for (const { path: root } of roots) {
+      const base = root === '.' ? '' : `${root}/`;
+      const obstructsRoot = root === absolute || root.startsWith(`${absolute}/`);
+      if (!obstructsRoot && (!absolute.startsWith(base) || !isPythonLookup(absolute.slice(base.length), mode))) continue;
+      observed.add(absolute);
+      unresolved.add(`committed bootstrap Python lookup: ${absolute}`);
+    }
+    if (!absolute.startsWith(`${localPackage}/`)) continue;
+    const relative = absolute.slice(localPackage.length + 1);
+    const [file, next = ''] = relative.split('/');
+    const helper = file === '__pycache__' ? pythonModuleFile(next) : (pythonModuleFile(file) || file);
+    if (!(helperNames.has(helper) && isPythonLookup(relative, mode))
+        && !(mode === '120000' && relative === '__pycache__')) continue;
+    observed.add(absolute);
+    unresolved.add(`committed bootstrap Python lookup: ${absolute}`);
+  }
+}
 
 function blobId(bytes, width) {
   const body = Buffer.from(bytes);
@@ -76,8 +121,12 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
   if (project?.run && !['root-just', 'just'].includes(project.run.kind)) {
     unresolved.add('bootstrap dispatch supports typed local recipes only');
   }
+  if (project?.run?.cargo) unresolved.add('bootstrap Cargo preflight Python lookup is unsupported');
   for (const name of LOOKUP_OVERRIDES) {
     if (env[name]) unresolved.add(`bootstrap lookup override: ${name}`);
+  }
+  for (const name of Object.keys(env)) {
+    if (env[name] && pythonOverride(name)) unresolved.add(`bootstrap lookup override: ${name}`);
   }
   if (Object.keys(env).some(name => name.startsWith('BASH_FUNC_'))) {
     unresolved.add('bootstrap lookup override: exported shell function');
@@ -121,6 +170,10 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
     ]);
     const ark = declaration.lookup.ark;
     for (const [path, entry] of tree) {
+      if (path === ark.familyOverride || path.startsWith(`${ark.familyOverride}/`)) {
+        observed.add(path);
+        unresolved.add(`committed bootstrap Ark family lookup: ${path}`);
+      }
       if (path === ark.root || ark.root.startsWith(`${path}/`)) {
         observed.add(path);
         unresolved.add('committed file obstructs the Ark freshness lookup');
@@ -150,7 +203,10 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       else unresolved.add(`unreadable bootstrap blob: ${path}`);
     }
     const source = path => texts.get(path) ?? null;
-    manifestsAt(root, commit, read, new Map(), { entries: [...tree.values()], blobs });
+    manifestsAt(root, commit, read, new Map(), {
+      entries: [...tree.values()], blobs,
+      observeTree: (entries, prefix) => inspectPythonTree(entries, prefix, observed, unresolved),
+    });
     if (source(DECLARATION) !== declarationText || inputs.get(DECLARATION)?.[1] !== '100644') {
       unresolved.add('committed bootstrap declaration differs from the trusted declaration');
     }
