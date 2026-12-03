@@ -13,7 +13,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
-import { SIBLING_REUSE_GOVERNANCE_PATHS, siblingGovernanceChange } from './gate-evidence.mjs';
+import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { gitEnv, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
@@ -988,3 +990,137 @@ for (const reuse of [false, true]) {
     }
   });
 }
+
+// ---------------------------------------------------------------- X2: the carrier's execution root
+
+// The committed repository the X2 checks read: the real bootstrap (as gate-bootstrap-inventory.test
+// copies it) and the real schema-dna gate with its checker, declarations and lookup data.
+function execRootFixture(t) {
+  const source = join(import.meta.dirname, '../..');
+  const root = mkdtempSync(join(tmpdir(), 'gate-exec-root-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, ['init', '-q', '-b', 'dev']);
+  const declared = JSON.parse(readFileSync(join(source, 'genesis/orchestrator/gate-bootstrap-inventory.json'), 'utf8'));
+  const head = git(source, ['rev-parse', 'HEAD']);
+  const files = new Map();
+  for (const row of treeEntries(source, head, gitEnv())) {
+    if (row.type !== 'blob') continue;
+    const dna = row.path.startsWith('elohim/sdk/schemas/v1/enums/') ||
+      /^elohim\/sdk\/domains\/(?:imagodei|lamad|infrastructure|mishpat)\/manifest(?:\.json|\/(?:attestations|governance-actions)\.json)$/.test(row.path) ||
+      row.path.startsWith('elohim/holochain/dna/elohim/zomes/content_store_integrity/src/');
+    if (dna || isSiblingGovernancePath(row.path) || row.path.split('/').at(-1) === 'build-manifest.json' ||
+        row.path.startsWith('elohim/ark/')) files.set(row.path, row.mode);
+  }
+  for (const [path, { mode }] of Object.entries(declared.programs)) files.set(path, mode);
+  for (const path of [...Object.keys(declared.data), 'justfile', 'package.json', 'elohim/sdk/schemas/scripts/check-dna.mjs']) {
+    if (!files.has(path)) files.set(path, '100644');
+  }
+  for (const [path, mode] of files) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), readFileSync(join(source, path)));
+    chmodSync(join(root, path), mode === '100755' ? 0o755 : 0o644);
+  }
+  const module = join(root, 'elohim/brit');
+  mkdirSync(module, { recursive: true });
+  git(module, ['init', '-q']);
+  commitFiles(module, { 'build-manifest.json': '{"pipeline":"fixture-brit"}\n' }, 'pinned module manifest');
+  const base = commitFiles(root, {}, 'real bootstrap and schema-dna gate');
+  return { root, base };
+}
+
+const DNA_DIR = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
+
+test('X2 the reader returns the schema-dna lookup inventory its paths, inputs and digest leave out', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const project = { name: 'schema-dna', dir: '.', steps: ['schema-dna'], run: { kind: 'root-just', recipe: '_gate-schema-dna' } };
+  const read = recipeProgramInventoryAt(root, base, '_gate-schema-dna', { env, project });
+  assert.match(read.digest, /^[a-f0-9]{64}$/, JSON.stringify(read.unresolved));
+  assert.deepEqual(read.paths, ['elohim/holochain/dna/build-manifest.json', 'elohim/sdk/schemas/scripts/check-dna.mjs', 'package.json']);
+  const { selectors, targets, listings } = read.lookupInventory;
+  const blob = path => git(root, ['rev-parse', `${base}:${path}`]);
+  for (const path of [DNA_DIR + 'generated_enums.rs', DNA_DIR + 'generated_attestation_kinds.rs', 'elohim/sdk/domains/lamad/manifest.json']) {
+    assert.deepEqual(selectors.find(row => row.path === path), { path, mode: '100644', oid: blob(path), lookup: 'schema-dna selector' });
+  }
+  assert.ok(selectors.some(row => row.path.startsWith('elohim/sdk/schemas/v1/enums/')));
+  const mirror = targets.find(row => row.path === DNA_DIR + 'lib.rs');
+  assert.equal(mirror.oid, blob(DNA_DIR + 'lib.rs'));
+  assert.ok(mirror.lookup.length && mirror.lookup.every(by => by.endsWith('#_dnaMirror.file')));
+  assert.deepEqual(listings.map(({ path, suffix }) => [path, suffix]), [['elohim/sdk/schemas/v1/enums', '.schema.json']]);
+  assert.ok(!read.inputs.some(([path]) => path === DNA_DIR + 'lib.rs'), 'data stays out of the machinery inputs');
+  const combined = gateMachineryInventoryAt(root, base, '_gate-schema-dna', { env, project });
+  assert.deepEqual(combined.lookupInventory, read.lookupInventory);
+});
+
+test('X2 a clean inventoried candidate gets E\'s machinery rows and its own lookup reads to check on disk', { skip }, t => {
+  const { root, base: E } = execRootFixture(t);
+  git(root, ['switch', '-qc', 'candidate']);
+  const enumFile = readdirSync(join(root, 'elohim/sdk/schemas/v1/enums')).find(name => name.endsWith('.schema.json'));
+  const candidate = commitFiles(root, { [DNA_DIR + 'lib.rs']: 'candidate Rust data\n' }, 'candidate data only');
+  const answer = execRootExpectation({ root, execRoot: E, commit: candidate, project: 'schema-dna', env });
+  assert.equal(answer.ok, true, answer.why);
+  assert.equal(answer.execRoot, E);
+  assert.equal(answer.mergeBase, E);
+  assert.deepEqual(answer.candidate.rows, answer.trusted.rows, 'both checkouts are held to E\'s machinery');
+  assert.ok(answer.trusted.rows.some(([path, mode]) => path === 'elohim/brit' && mode === '160000'));
+  assert.ok(answer.trusted.rows.some(([path]) => path === 'elohim/sdk/schemas/scripts/check-dna.mjs'));
+  const lib = role => answer[role].targets.find(row => row.path === DNA_DIR + 'lib.rs');
+  assert.equal(lib('trusted').oid, git(root, ['rev-parse', `${E}:${DNA_DIR}lib.rs`]));
+  assert.equal(lib('candidate').oid, git(root, ['rev-parse', `${candidate}:${DNA_DIR}lib.rs`]));
+  assert.ok(answer.candidate.listings[0].names.includes(enumFile));
+  assert.deepEqual(answer.trusted.lookups.node.packages.map(pkg => pkg.name), ['picomatch', 'yaml']);
+  assert.ok(answer.trusted.lookups.python.roots.includes('.'));
+  assert.equal(answer.trusted.lookups.ark.familyOverride, '.family');
+});
+
+test('X2 a candidate whose covered machinery differs from E is refused before any recipe runs', { skip }, t => {
+  const { root, base: older } = execRootFixture(t);
+  const E = commitFiles(root, { '.ci-ignore': readFileSync(join(root, '.ci-ignore'), 'utf8') + 'newer/**\n' }, 'newer machinery on dev');
+  git(root, ['switch', '-qc', 'candidate', older]);
+  const candidate = commitFiles(root, { [DNA_DIR + 'lib.rs']: 'candidate Rust data\n' }, 'based on the older dev');
+  assert.equal(governanceChangeAt({ root, base: older, head: candidate, env, spawn: spawnSync,
+    project: { dir: '.', run: { kind: 'root-just', recipe: '_gate-schema-dna' } } }).changed, false,
+  'the ordinary merge-base decline would let it through');
+  const answer = execRootExpectation({ root, execRoot: E, commit: candidate, project: 'schema-dna', env });
+  assert.equal(answer.ok, false);
+  assert.match(answer.why, /governance-class change: \.ci-ignore/);
+  git(root, ['switch', '-qc', 'runner-edit', E]);
+  const edited = commitFiles(root, { 'genesis/orchestrator/gate-runner.mjs':
+    readFileSync(join(root, 'genesis/orchestrator/gate-runner.mjs'), 'utf8') + '\n// edited\n' }, 'runner edit');
+  assert.match(execRootExpectation({ root, execRoot: E, commit: edited, project: 'schema-dna', env }).why,
+    /governance-class change: genesis\/orchestrator\/gate-runner\.mjs/);
+});
+
+test('X2 a candidate matching E but differing from its own merge base still declines', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const ignore = readFileSync(join(root, '.ci-ignore'), 'utf8') + 'newer/**\n';
+  const E = commitFiles(root, { '.ci-ignore': ignore }, 'newer machinery on dev');
+  git(root, ['switch', '-qc', 'mimic', base]);
+  commitFiles(root, { [DNA_DIR + 'lib.rs']: 'sibling history\n' }, 'candidate-only history');
+  const mimic = commitFiles(root, { '.ci-ignore': ignore }, 'the same machinery edit as E');
+  const project = { dir: '.', run: { kind: 'root-just', recipe: '_gate-schema-dna' } };
+  assert.equal(governanceChangeAt({ root, base: E, head: mimic, env, spawn: spawnSync, project }).changed, false,
+    'against E alone the candidate reads equal');
+  const answer = execRootExpectation({ root, execRoot: E, commit: mimic, project: 'schema-dna', env });
+  assert.equal(answer.ok, false);
+  assert.match(answer.why, /governance-class change: \.ci-ignore/);
+  assert.deepEqual(answer.paths, ['.ci-ignore']);
+});
+
+test('X2 an unresolved lookup or an incomplete gate inventory never yields an execution-root expectation', { skip }, t => {
+  const { root, base: E } = execRootFixture(t);
+  const override = execRootExpectation({ root, execRoot: E, commit: E, project: 'schema-dna', env: { ...env, NODE_OPTIONS: '--import=./x.mjs' } });
+  assert.equal(override.ok, false);
+  assert.match(override.why, /execution-root coverage incomplete: bootstrap lookup override: NODE_OPTIONS/);
+  const cargo = execRootExpectation({ root, execRoot: E, commit: E, project: 'manifest-hygiene', env });
+  assert.equal(cargo.ok, false);
+  assert.match(cargo.why, /execution-root coverage incomplete/);
+  const ref = 'elohim/sdk/domains/lamad/manifest.json';
+  git(root, ['switch', '-qc', 'unreviewed-lookup', E]);
+  const bad = commitFiles(root, { [ref]: '{"attestations":{"$ref":"./manifest/unreviewed.json"}}' }, 'unreviewed locator');
+  const unresolved = execRootExpectation({ root, execRoot: E, commit: bad, project: 'schema-dna', env });
+  assert.equal(unresolved.ok, false);
+  assert.match(unresolved.why, /coverage incomplete: unsupported schema-dna \$ref/);
+  for (const [execRoot, commit] of [['e'.repeat(40), E], [E, 'HEAD'], [E, '0'.repeat(40)]]) {
+    assert.equal(execRootExpectation({ root, execRoot, commit, project: 'schema-dna', env }).ok, false);
+  }
+});
