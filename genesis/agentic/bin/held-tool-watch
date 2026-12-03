@@ -471,24 +471,37 @@ _CID = re.compile(r"^baf[a-z2-7]{20,}$")
 PASS_GRACE_S = 0.5
 
 
-def run_command(argv, timeout=60, cwd=None, env=None):
+def run_command(argv, timeout=60, cwd=None, env=None, group=False):
     """(returncode, stdout, stderr) of one call inside a pass. EPR_BIN is dropped from the inherited
     environment so the named binary runs; an explicit environment (the carry gate's device-head
-    EPR_BIN) is preserved. The child stays in the pass's process group; on its own timeout only that
-    child is killed, through its unreaped Popen (its pid cannot have been reused), and TimeoutExpired
-    is raised. Anything it started is in the pass's group and ends with the pass (run_pass)."""
+    EPR_BIN) is preserved. By default the child stays in the pass's process group; on its own
+    timeout only that child is killed, through its unreaped Popen (its pid cannot have been reused),
+    and TimeoutExpired is raised. Anything it started is in the pass's group and ends with the pass
+    (run_pass). With `group` (the carrier's calls, W7) the child leads its own process group, and a
+    timeout or a signal stops that whole group before the child is reaped, so a killed pnpm or git
+    leaves no descendant behind."""
     env = dict(env) if env is not None else {k: v for k, v in os.environ.items() if k != "EPR_BIN"}
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, env=env, cwd=cwd)
+                            text=True, env=env, cwd=cwd, **({"process_group": 0} if group else {}))
     try:
         out, err = proc.communicate(timeout=timeout)
     except BaseException:
         # Its own timeout, or a signal the carrier turned into an exception (W7): the child never
-        # outlives the call that started it.
+        # outlives the call that started it. Unreaped, its pid names its group still.
+        if group:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         proc.kill()
         proc.wait()
         raise
     return proc.returncode, out, err
+
+
+def run_command_grouped(argv, timeout=60, cwd=None, env=None):
+    """run_command with the child in its own process group (W7): the carrier's runner."""
+    return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True)
 
 
 def _exited(pid):
@@ -1325,7 +1338,8 @@ BOOTSTRAP_INVENTORY = "genesis/orchestrator/gate-bootstrap-inventory.json"
 
 def _git_read_env():
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    env.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1"})
+    env.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1",
+                "GIT_NO_LAZY_FETCH": "1"})
     return env
 
 
@@ -1390,19 +1404,57 @@ def _workspace_member(directory, globs):
                                 for glob in globs if glob.startswith("!"))
 
 
-def install_input_difference(exec_rows, candidate_rows, declared, globs):
-    """W6: the first install input whose blob differs between E and the candidate commit (absent in
-    both, or equal, passes), or None. Inputs: the declared layout list and lockfile, every
+def _install_input(path, declared, globs):
+    """W6: whether a tree path is an install input: the declared layout list and lockfile, every
     `.npmrc` and `.pnpmfile.cjs` at any level, every workspace package's package.json, and the
     patches pnpm applies at install."""
-    def is_input(path):
-        name = os.path.basename(path)
-        if path in declared or name in INSTALL_INPUT_NAMES or path.startswith(INSTALL_INPUT_PREFIXES):
-            return True
-        return name == "package.json" and _workspace_member(os.path.dirname(path), globs)
+    name = os.path.basename(path)
+    if path in declared or name in INSTALL_INPUT_NAMES or path.startswith(INSTALL_INPUT_PREFIXES):
+        return True
+    return name == "package.json" and _workspace_member(os.path.dirname(path), globs)
 
+
+def install_input_difference(exec_rows, candidate_rows, declared, globs):
+    """W6: the first install input whose blob differs between E and the candidate commit (absent in
+    both, or equal, passes), or None."""
     for path in sorted(set(exec_rows) | set(candidate_rows)):
-        if is_input(path) and exec_rows.get(path) != candidate_rows.get(path):
+        if _install_input(path, declared, globs) and exec_rows.get(path) != candidate_rows.get(path):
+            return path
+    return None
+
+
+def checkout_attributes_difference(exec_rows, candidate_rows):
+    """W6, R12: the first `.gitattributes` (at any level) the candidate commit adds, removes or
+    changes against E, or None. Attributes select filter drivers for checkout, so a candidate that
+    changes one never gets a worktree: the worktree is made only under E's attributes."""
+    for path in sorted(set(exec_rows) | set(candidate_rows)):
+        if os.path.basename(path) == ".gitattributes" and exec_rows.get(path) != candidate_rows.get(path):
+            return path
+    return None
+
+
+def install_inputs_on_disk_difference(checkout, rows, declared, globs):
+    """W6: before pnpm runs in a checkout, the first install input of its commit whose bytes on
+    disk are not that commit's blob (a regular file by content and executable bit, a symlink by
+    its target text), or None. A path the commit does not hold is not an input here; the fresh
+    worktree's status check already found nothing untracked."""
+    for path in sorted(rows):
+        if not _install_input(path, declared, globs):
+            continue
+        mode, kind, oid = rows[path]
+        full = os.path.join(checkout, path)
+        try:
+            info = os.lstat(full)
+            if kind != "blob":
+                return path
+            if mode == "120000":
+                same = stat.S_ISLNK(info.st_mode) and _disk_blob_id(full, len(oid)) == oid
+            else:
+                same = (stat.S_ISREG(info.st_mode) and _disk_blob_id(full, len(oid)) == oid
+                        and bool(info.st_mode & 0o100) == (mode == "100755"))
+        except OSError:
+            return path
+        if not same:
             return path
     return None
 
@@ -2001,24 +2053,40 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
     GateNeverStarted when no gate process was started. `launch_check` is asked immediately before
     the process starts (after the run log opens); a reason it returns starts nothing."""
     gate_live = os.path.join(trusted_root, "genesis", "orchestrator", "gate-live.mjs")
-    code, out, err = runner(
-        ["node", gate_live, "open", "--sha", commit, "--target", f"held-tool-carry:{project}"],
-        timeout=30,
-        cwd=trusted_root,
-    )
+    # Decision 4: every failure before the gate process exists (the open's own timeout or OSError
+    # included, the launch check's error, the capture files) is GateNeverStarted, never retention.
+    try:
+        code, out, err = runner(
+            ["node", gate_live, "open", "--sha", commit, "--target", f"held-tool-carry:{project}"],
+            timeout=30,
+            cwd=trusted_root,
+        )
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        raise GateNeverStarted(f"gate-live open failed: {_one_line(error)}") from error
     if code != 0:
         raise GateNeverStarted(f"gate-live open failed: {_one_line(err) or f'exit {code}'}")
     run_log = _gate_live_run_path(out)
     if run_log is None:
         raise GateNeverStarted("gate-live open returned no run path")
-    why = launch_check() if launch_check else None
+    try:
+        why = launch_check() if launch_check else None
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        why = f"launch check failed: {_one_line(error)}"
     if why is None and time.monotonic() >= deadline:
         why = "carry deadline reached before launch"
     if why:
         raise GateNeverStarted(why + _close_unstarted(gate_live, trusted_root, run_log, runner))
     gate_env = dict(env)
     gate_env["GATE_LIVE_RUN"] = run_log
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    try:
+        captured = contextlib.ExitStack()
+        out = captured.enter_context(tempfile.TemporaryFile())
+        err = captured.enter_context(tempfile.TemporaryFile())
+    except OSError as error:
+        captured.close()
+        raise GateNeverStarted(f"gate output capture failed: {_one_line(error)}"
+                               + _close_unstarted(gate_live, trusted_root, run_log, runner)) from error
+    with captured:
         try:
             proc = subprocess.Popen(["just", "gate", project], cwd=worktree, env=gate_env,
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
@@ -2426,6 +2494,9 @@ def carry_watch_env(environ):
     env = {name: value for name, value in environ.items()
            if name in CARRY_WATCH_KEEP or name.startswith(CARRY_WATCH_KEEP_PREFIXES)}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # R12: no Git call of the carrier (or of anything it starts) fetches a missing object lazily
+    # from a promisor remote; a fetch is only ever the explicit one it names.
+    env["GIT_NO_LAZY_FETCH"] = "1"
     return env
 
 
@@ -2540,10 +2611,88 @@ def _berth_policy_file(runner):
     return path[0]
 
 
+# W3: the directories berth puts on its import path from the checkout it lives in (berth:296-299
+# inserts .claude/scripts for _lib.session; its measure emitter berth:1438 inserts .claude/hooks,
+# and _observation inserts .claude/scripts again for _lib.epr_client). Whatever Python can import
+# from them is held to E: every module or package __init__ at their top level (a file there could
+# shadow a later import), and the whole `_lib` package berth and the emitter import (session,
+# deadline, epr_client and the rest). Bytecode caches are not compared: the scrubbed environment
+# sets PYTHONDONTWRITEBYTECODE, and a cache Python accepts is one whose source matched here.
+BERTH_IMPORT_ROOTS = (".claude/scripts", ".claude/hooks")
+BERTH_IMPORT_PACKAGE = ".claude/scripts/_lib/"
+
+
+def _berth_import_path(rel):
+    """Whether a repository path is one berth's import closure holds to E (BERTH_IMPORT_ROOTS)."""
+    for root in BERTH_IMPORT_ROOTS:
+        if not rel.startswith(root + "/"):
+            continue
+        rest = rel[len(root) + 1:].split("/")
+        if "__pycache__" in rest:
+            return False
+        if rel.startswith(BERTH_IMPORT_PACKAGE):
+            return _python_module_stem(rest[-1]) is not None
+        if len(rest) == 1:
+            return _python_module_stem(rest[0]) is not None
+        return (len(rest) == 2 and rest[0].isidentifier()
+                and _python_module_stem(rest[1]) == "__init__")
+    return False
+
+
+def _disk_blob_id(path, width):
+    """The Git blob ID of one path as checked out (a symlink by its target text), or None."""
+    if os.path.islink(path):
+        return _git_blob_id(os.fsencode(os.readlink(path)), width)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return _git_blob_id(f.read(), width)
+
+
+def berth_import_difference(berth_root, rows):
+    """W3: the first path of berth's import closure whose bytes under `berth_root` differ from E's
+    `rows` (present on one side only counts), or None."""
+    def listing(path):
+        try:
+            return sorted(os.listdir(path))
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
+    on_disk = set()
+    for root in BERTH_IMPORT_ROOTS:
+        for name in listing(os.path.join(berth_root, root)):
+            full = os.path.join(berth_root, root, name)
+            if name != "__pycache__" and os.path.isdir(full):
+                # A package at the top level, followed through a link as Python follows it.
+                on_disk.update(f"{root}/{name}/{sub}" for sub in listing(full)
+                               if _berth_import_path(f"{root}/{name}/{sub}"))
+            elif _berth_import_path(f"{root}/{name}"):
+                on_disk.add(f"{root}/{name}")
+    package = os.path.join(berth_root, BERTH_IMPORT_PACKAGE)
+    for directory, dirs, files in os.walk(package, followlinks=False):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(directory, d))]:
+            rel = os.path.relpath(os.path.join(directory, name), berth_root).replace(os.sep, "/")
+            if _berth_import_path(rel) or os.path.islink(os.path.join(directory, name)):
+                on_disk.add(rel)  # a linked entry in _lib is compared whatever its name
+    expected = {rel for rel in rows if _berth_import_path(rel)}
+    for rel in sorted(on_disk | expected):
+        row = rows.get(rel)
+        full = os.path.join(berth_root, rel)
+        try:
+            found = _disk_blob_id(full, len(row[2]) if row else 40)
+        except OSError:
+            return f"{full} (unreadable)"
+        if not row or row[1] != "blob" or found != row[2]:
+            return full
+    return None
+
+
 def served_blobs(repo, exec_root, runner):
-    """W3: ({role: blob ID}, None) when the watcher, its berth and berth's policy file equal E's
-    blobs, else (None, the first differing served path)."""
-    rows = _tree_rows(repo, exec_root, runner, [rel for _, rel in SERVED_PATHS])
+    """W3: ({role: blob ID}, None) when the watcher, its berth, berth's import closure and berth's
+    policy file equal E's blobs, else (None, the first differing served path). berth's own code
+    first runs (the policy probe) only after its bytes and its import closure were found equal."""
+    rows = _tree_rows(repo, exec_root, runner, [rel for _, rel in SERVED_PATHS] + list(BERTH_IMPORT_ROOTS))
     ids = {}
     for role, rel in SERVED_PATHS:
         if role == "watcher":
@@ -2551,6 +2700,15 @@ def served_blobs(repo, exec_root, runner):
         elif role == "berth":
             path = os.path.realpath(berth_bin())
         else:
+            # berth's REPO_ROOT: bin/berth -> genesis/agentic -> genesis -> the checkout.
+            berth_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.realpath(berth_bin())))))
+            differs = berth_import_difference(berth_root, rows)
+            if differs:
+                return None, differs
+            ids["imports"] = hashlib.sha256("".join(
+                f"{rel}\0{rows[rel][2]}\0" for rel in sorted(rows) if _berth_import_path(rel)
+            ).encode()).hexdigest()[:16]
             path = os.path.realpath(_berth_policy_file(runner))
         row = rows.get(rel)
         try:
@@ -2603,7 +2761,7 @@ class CarryWatch:
         self.trusted_install = None
         self.declined = set()
         self.pool = None
-        self.claim_until = None  # W1: when this pass's claim lapses, by the clock it was asked at
+        self.launch_expired = False  # W1: the launch check found the grant lapsed
         self.served = None  # W3: the served files' blob IDs this pass, as the pass line prints them
         # W7: a signal outside the gate unwinds the pass; under the gate it stops the gate.
         self.signalled = None
@@ -2722,7 +2880,7 @@ class CarryWatch:
 
     def _checkout_env(self):
         env = dict(os.environ)
-        env.update({"GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1"})
+        env.update({"GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1"})
         return env
 
     def _add_worktree(self, path, commit):
@@ -2782,11 +2940,25 @@ class CarryWatch:
         self.trusted_commit = exec_root
         self.trusted_stale = False
         try:
-            pnpmfile = ".pnpmfile.cjs" in _tree_rows(self.repo, exec_root, self.runner, [".pnpmfile.cjs"])
-            self.trusted_install = self._install(self.trusted, pnpmfile)
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            rows = _tree_rows(self.repo, exec_root, self.runner)
+            declared, globs = self.install_declaration(exec_root)
+            differs = install_inputs_on_disk_difference(self.trusted, rows, declared, globs)
+            if differs:
+                self.trusted_install = f"install input on disk is not E's blob: {differs}"
+            else:
+                self.trusted_install = self._install(self.trusted, ".pnpmfile.cjs" in rows)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError,
+                TypeError) as error:
             self.trusted_install = f"install inputs unreadable: {_one_line(error)}"
         return None
+
+    def install_declaration(self, exec_root):
+        """E's declared install inputs (bootstrap inventory layout list, lockfile, workspace file)
+        and its workspace globs."""
+        node = json.loads(_blob_text(self.repo, exec_root, BOOTSTRAP_INVENTORY, self.runner))["lookup"]["node"]
+        declared = set(node["layoutFiles"]) | {node["lockfile"], "pnpm-workspace.yaml"}
+        globs = _workspace_globs(_blob_text(self.repo, exec_root, "pnpm-workspace.yaml", self.runner))
+        return declared, globs
 
     # ------------------------------------------------------------ P7: the proposal and its answer
 
@@ -2912,7 +3084,8 @@ class CarryWatch:
             return "idle"
         self.exec_root = exec_root
         self.line(f"pass E={exec_root} trusted={self.trusted} served watcher={self.served['watcher']} "
-                  f"berth={self.served['berth']} policy={self.served['policy']}"
+                  f"berth={self.served['berth']} imports={self.served['imports']} "
+                  f"policy={self.served['policy']}"
                   + (f" install-refused: {_one_line(self.trusted_install)}" if self.trusted_install else ""))
         bound, kind = self.verify_grant()  # P4
         if bound is None:
@@ -2970,10 +3143,15 @@ class CarryWatch:
         if valid_for <= 0:
             self.say(carry_line(miss, "skipped: waitUntil passed before the claim"))
             return "skipped"
-        asked = self.now()  # W1: the claim lapses no earlier than this plus its validity
-        code, out, err = self.epr(_granted_claim_argv(  # P9
-            miss["intent"], project, closure, miss["event"], valid_for, self.grant, self.exec_root,
-            self.repo))
+        # P9. W7: a signal that arrives while the claim is being written is noted and the call
+        # completes, so its answer is known: a claim it made is released below, never left behind.
+        self.protected = True
+        try:
+            code, out, err = self.epr(_granted_claim_argv(
+                miss["intent"], project, closure, miss["event"], valid_for, self.grant, self.exec_root,
+                self.repo))
+        finally:
+            self.protected = False
         commitment = _claim_commitment(out) if code == 0 else None
         if commitment is None:
             refusal = _refusal_code(out, err) if code != 0 else None
@@ -2991,10 +3169,14 @@ class CarryWatch:
                 return "skipped"
             self.say(carry_line(miss, f"skipped: granted claim refused ({refusal or 'no code'}): {detail}"))
             return "skipped"
-        self.claim_until = asked + valid_for
         pass_s = self.args.carry_deadline_s or min(MAX_CARRY_PASS_S, p90 * 3 + 600)
-        state = {"seat": False, "worktree": None, "settled": True, "modules": {}}
+        # `claim`: the granted claim cleanup releases, unless a verdict settled the miss. A
+        # declined claim (N2) never releases it (flow/carry.rs live_carries skips a declined
+        # claim and counts only a release), so every settled exit releases it here.
+        state = {"seat": False, "worktree": None, "settled": True, "modules": {}, "claim": commitment}
         try:
+            if self.signalled:
+                raise WatcherSignalled(self.signalled)
             return self.after_claim(miss, commitment, pass_s, time.monotonic(), state)
         except WatcherSignalled as signalled:
             if state["settled"]:
@@ -3015,9 +3197,22 @@ class CarryWatch:
             finally:
                 self.protected = False
 
+    def release_claim(self, miss, state):
+        """The granted claim's release, once; True when it was released (or there is none)."""
+        commitment, state["claim"] = state.get("claim"), None
+        if not commitment:
+            return True
+        try:
+            code, _, err = self.epr(_granted_release_argv(commitment, self.grant, self.repo))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            code, err = 1, str(error)
+        if code != 0:
+            self.say(carry_line(miss, f"granted claim release failed: {_one_line(err) or f'exit {code}'}"))
+        return code == 0
+
     def cleanup(self, miss, state):
-        """P18: each materialised module's registration, the candidate worktree, then the seat, by
-        grant and pid."""
+        """P18: each materialised module's registration, the candidate worktree, the seat by grant
+        and pid, then the granted claim (unless a verdict settled the miss)."""
         worktree = state["worktree"]
         for path, module in sorted(state.get("modules", {}).items()):
             why = self._remove_module(module)
@@ -3037,6 +3232,7 @@ class CarryWatch:
                              str(os.getpid())], timeout=30, cwd=self.repo)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 self.say(carry_line(miss, f"cargo seat release failed: {_one_line(error)}"))
+        self.release_claim(miss, state)
 
     def after_claim(self, miss, commitment, pass_s, started, state):
         project, commit, closure = miss["project"], miss["commit"], miss["closure"]
@@ -3053,12 +3249,21 @@ class CarryWatch:
         capacity = _capacity_refusal(self.trusted, self.pool, runner)
         if capacity:
             return self.decline(miss, "capacity", capacity)
-        code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
-                                 str(os.getpid()), "--ttl", str(max(1, int(pass_s))), "--note",
-                                 f"carry-watch {project}"], timeout=60, cwd=repo)
-        if code != 0:
-            return self.decline(miss, "capacity", f"cargo seat refused: {_one_line(err or out)}")
+        # W7: the seat's release is owed from before the call (a release of a seat never taken
+        # is harmless), and a signal during the call is noted while the call completes.
         state["seat"] = True
+        self.protected = True
+        try:
+            code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
+                                     str(os.getpid()), "--ttl", str(max(1, int(pass_s))), "--note",
+                                     f"carry-watch {project}"], timeout=60, cwd=repo)
+        finally:
+            self.protected = False
+        if code != 0:
+            state["seat"] = False
+            return self.decline(miss, "capacity", f"cargo seat refused: {_one_line(err or out)}")
+        if self.signalled:
+            raise WatcherSignalled(self.signalled)
         # P11: the exact commit and the posted branch; the commit must be reachable from it.
         ref = miss.get("gitRef")
         if (not isinstance(ref, str) or not ref or ref.startswith("-") or ":" in ref
@@ -3083,9 +3288,11 @@ class CarryWatch:
             candidate_rows = _tree_rows(repo, commit, runner)
             if exec_rows.get(".gitmodules") != candidate_rows.get(".gitmodules"):
                 return self.decline(miss, "governance", ".gitmodules differs from the execution root")
-            node = json.loads(_blob_text(repo, self.exec_root, BOOTSTRAP_INVENTORY, runner))["lookup"]["node"]
-            declared = set(node["layoutFiles"]) | {node["lockfile"], "pnpm-workspace.yaml"}
-            globs = _workspace_globs(_blob_text(repo, self.exec_root, "pnpm-workspace.yaml", runner))
+            attributes = checkout_attributes_difference(exec_rows, candidate_rows)
+            if attributes:
+                return self.decline(miss, "exec-root", f"{attributes} differs from the execution root; "
+                                                       f"no checkout is made under other attributes")
+            declared, globs = self.install_declaration(self.exec_root)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
             return self.decline(miss, "exec-root", f"install inputs unreadable: {_one_line(error)}")
         differs = install_input_difference(exec_rows, candidate_rows, declared, globs)
@@ -3121,6 +3328,14 @@ class CarryWatch:
         if self.trusted_install:
             self.trusted_stale = True
             return self.decline(miss, "exec-root", f"trusted checkout: {self.trusted_install}")
+        # W6: what pnpm will read is, on disk, the blob the commit holds, before pnpm runs.
+        try:
+            differs = install_inputs_on_disk_difference(worktree, candidate_rows, declared, globs)
+        except (OSError, ValueError) as error:
+            differs = f"unreadable ({_one_line(error)})"
+        if differs:
+            return self.decline(miss, "exec-root", f"candidate checkout: install input on disk is not "
+                                                   f"the commit's blob: {differs}")
         why = self._install(worktree, ".pnpmfile.cjs" in exec_rows)
         if why:
             return self.decline(miss, "exec-root", f"candidate checkout: {why}")
@@ -3153,11 +3368,14 @@ class CarryWatch:
                 lambda: self.stop_word(last_check), runner=runner,
                 launch_check=lambda: self.launch_refusal(miss, started + pass_s))
         except GateNeverStarted as error:
-            # Decision 4: nothing ran, so nothing is retained and nothing is recorded or declined.
+            # Decision 4: nothing ran, so nothing is retained; the claim is released (cleanup).
+            # W1: a grant found lapsed at the launch check is the one case recorded, as a decline
+            # `expired` under the grant; every other failure records nothing.
             state["settled"] = True
-            code_r, _, err_r = self.epr(_granted_release_argv(commitment, self.grant, repo))
-            released = ("claim released" if code_r == 0
-                        else f"claim release failed: {_one_line(err_r) or f'exit {code_r}'}")
+            if self.launch_expired:
+                self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
+                return self.decline(miss, "expired", "the grant lapsed at the launch boundary")
+            released = "claim released" if self.release_claim(miss, state) else "claim release failed"
             self.say(carry_line(miss, f"gate never started: {_one_line(error)}; {released}"))
             return "failed"
         state["settled"] = settled
@@ -3181,11 +3399,10 @@ class CarryWatch:
         if stopped_reason:
             return self.decline(miss, "stopped", stopped_reason)
         if not verdict:
-            code_r, _, err_r = self.epr(_granted_release_argv(commitment, self.grant, repo))
-            if code_r != 0:
-                self.say(carry_line(miss, f"granted claim release failed: {_one_line(err_r)}"))
+            self.release_claim(miss, state)
             self.say(carry_line(miss, f"gate exited {code} with no gate verdict; claim released"))
             return "failed"
+        state["claim"] = None  # the verdict settles the miss; the claim is not released
         self.say(carry_line(miss, f"gate exited {code}; its device-head verdict stands"))
         return "carried"
 
@@ -3203,11 +3420,19 @@ class CarryWatch:
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return "exec-root", f"submodule declaration unreadable at E: {_one_line(error)}"
         for path in required:
-            name = declared[path]
             row = candidate_rows.get(path)
             if exec_rows.get(path, ("",))[0] != "160000" or not row or tuple(row[:2]) != ("160000", "commit"):
                 return "governance", f"{path} is not a submodule pin at both E and the candidate"
-            oid = row[2]
+            # R12: only E's own pins are materialised, and none is until every pin is E's. Nothing
+            # earlier declines a moved pin for being moved (governanceChangeAt, gate-evidence.mjs
+            # :737, reads a pin move against the merge base and only through the manifests), so it
+            # is declined here, before any module checkout: the module content is then E's.
+            if tuple(row) != tuple(exec_rows[path]):
+                return "governance", (f"{path}: the candidate moves the attested pin from E's "
+                                      f"{exec_rows[path][2][:12]} to {row[2][:12]}")
+        for path in required:
+            name = declared[path]
+            oid = candidate_rows[path][2]
             store = os.path.realpath(os.path.join(modules_root, name))
             if not _path_is_within(store, modules_root) or not os.path.isdir(store):
                 return "ref", f"{path}: this device holds no module store for {name}"
@@ -3216,8 +3441,13 @@ class CarryWatch:
             if code != 0:
                 return "ref", f"{path}: pin {oid[:12]} is not in this device's module store"
             full = os.path.join(worktree, path)
-            # Registered before the call, so cleanup removes whatever a partial add leaves.
-            module = {"oid": oid, "store": store, "full": full, "admin": None, "gitfile": None}
+            # The registration the add will make (<store>/worktrees/<basename>) is learned before
+            # the add, and refused if taken, so the name is exactly that one; both are recorded
+            # before the call, so cleanup removes whatever an interrupted add leaves.
+            admin = os.path.join(store, "worktrees", os.path.basename(full))
+            if os.path.lexists(admin):
+                return "exec-root", f"{path}: registration {admin} already exists in the module store"
+            module = {"oid": oid, "store": store, "full": full, "admin": admin, "gitfile": None}
             state["modules"][path] = module
             code, _, err = self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "add",
                                         "--detach", full, oid], timeout=600, env=_git_read_env())
@@ -3229,21 +3459,24 @@ class CarryWatch:
             except OSError as error:
                 return "exec-root", f"{path}: module link unreadable: {_one_line(error)}"
             marker = module["gitfile"].strip()
-            admin = os.path.realpath(marker[8:]) if marker.startswith("gitdir: ") else ""
-            if not admin or os.path.dirname(admin) != os.path.join(store, "worktrees"):
-                return "exec-root", f"{path}: module link names no registration in its store"
-            module["admin"] = admin
+            linked = os.path.realpath(marker[8:]) if marker.startswith("gitdir: ") else ""
+            if linked != os.path.realpath(admin):
+                return "exec-root", f"{path}: module link names another registration than {admin}"
         return None
 
     def _remove_module(self, module):
         """Remove one materialised module and its registration in the store; why not, or None."""
-        full, store = module["full"], module["store"]
+        full, store, admin = module["full"], module["store"], module.get("admin")
         try:
             self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "remove", "--force",
                          full], timeout=300, env=_git_read_env())
             if os.path.isdir(full) and not os.path.islink(full):
                 shutil.rmtree(full)
-            if module.get("admin") and os.path.lexists(module["admin"]):
+            # A half-made registration is locked ("initializing") and prune keeps it; this one is
+            # the carrier's own (its name was free before the add), so it is removed directly.
+            if admin and os.path.lexists(admin) and os.path.dirname(admin) == os.path.join(store, "worktrees"):
+                shutil.rmtree(admin)
+            if admin and os.path.lexists(admin):
                 self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "prune"],
                             timeout=120, env=_git_read_env())
             if module.get("admin") and os.path.lexists(module["admin"]):
@@ -3251,6 +3484,52 @@ class CarryWatch:
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return _one_line(error)
         return None
+
+    def prune_module_residue(self):
+        """R12 crash residue, at watcher start under the carry lock: every module-store worktree
+        registration whose work tree lies under one of this carrier's carry worktrees
+        (<repo>/.worktrees/carry-*) is removed, unless a process still names that carry worktree
+        (a retained gate). The module stores are walked by their declared nesting only (a store's
+        own `modules/`), never through objects. The paths removed."""
+        carry_root = os.path.realpath(os.path.join(self.repo, ".worktrees"))
+        try:
+            modules_root = os.path.join(common_git_dir(self.repo), "modules")
+        except (OSError, RuntimeError):
+            return []
+        removed = []
+
+        def carry_of(work_tree):
+            rel = os.path.relpath(work_tree, carry_root)
+            first = rel.split(os.sep)[0]
+            if rel.startswith(os.pardir) or not first.startswith("carry-") or first == rel:
+                return None
+            return os.path.join(carry_root, first)
+
+        def visit(directory, depth):
+            if depth > 8 or os.path.islink(directory) or not os.path.isdir(directory):
+                return
+            registrations = os.path.join(directory, "worktrees")
+            if os.path.isfile(os.path.join(directory, "HEAD")) and os.path.isdir(registrations):
+                for name in sorted(os.listdir(registrations)):
+                    admin = os.path.join(registrations, name)
+                    try:
+                        with open(os.path.join(admin, "gitdir")) as f:
+                            work_tree = os.path.dirname(os.path.realpath(f.read().strip()))
+                    except OSError:
+                        continue  # not a registration this carrier can attribute
+                    carry = carry_of(work_tree)
+                    if carry is None or _carry_paths_in_use(carry, self.pool):
+                        continue
+                    shutil.rmtree(admin, ignore_errors=True)
+                    removed.append(admin)
+            nested = directory if not os.path.isfile(os.path.join(directory, "HEAD")) else os.path.join(directory, "modules")
+            if os.path.isdir(nested):
+                for name in sorted(os.listdir(nested)):
+                    if name not in ("objects", "refs", "worktrees", "logs", "hooks", "info"):
+                        visit(os.path.join(nested, name), depth + 1)
+
+        visit(modules_root, 0)
+        return removed
 
     # ------------------------------------------------------------ W1: the launch boundary, again
 
@@ -3265,21 +3544,51 @@ class CarryWatch:
                 return expires is None or (isinstance(expires, (int, float)) and expires > self.now())
         return False
 
+    def live_claim_until(self, miss):
+        """W1: when this device's own live claim on the miss lapses, read again from the native
+        record (the intents feed's `carriedBy`, which lists only unreleased, unlapsed claims:
+        epr-cli peer.rs carried_by over flow/carry.rs live_carries), or None when it holds none."""
+        data = self.intents()
+        if not isinstance(data, dict):
+            raise RuntimeError("intents feed unreadable")
+        me = data.get("device") or "local"
+        until = None
+        for row in data.get("misses") or []:
+            if not isinstance(row, dict) or any(row.get(key) != miss.get(key) for key in
+                                                ("event", "intent", "project", "closure")):
+                continue
+            for carry in row.get("carriedBy") or []:
+                if not isinstance(carry, dict) or carry.get("device") != me:
+                    continue
+                instant = _parse_instant(carry.get("until"))
+                if instant is not None:
+                    until = instant if until is None else max(until, instant)
+        return until
+
     def launch_refusal(self, miss, deadline):
-        """W1, immediately before the gate process starts, in this order: the grant is valid; the
-        claim has at least the gate's p90 left; the seat is still this watcher's; the pass deadline
-        has not passed. The first that fails, or None."""
-        bound, kind = self.verify_grant()
-        if bound is None:
-            return f"grant not verified at launch ({kind})"
-        if self.claim_until is None or self.claim_until - self.now() < miss["p90S"]:
-            return "the claim has less than the gate's p90 left"
+        """W1, immediately before the gate process starts, in an order that lets nothing age: the
+        seat is still this watcher's; this device's claim on the miss is live in the native record
+        with at least the gate's p90 left; the grant is valid; the pass deadline has not passed.
+        The first that fails, or None. A grant found expired here is flagged (launch_expired)."""
+        self.launch_expired = False
         try:
             held = self.seat_held()
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return f"cargo seat unreadable at launch: {_one_line(error)}"
         if not held:
             return "the cargo seat is no longer held by this watcher"
+        try:
+            until = self.live_claim_until(miss)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            return f"claim unreadable at launch: {_one_line(error)}"
+        if until is None:
+            return "this device holds no live claim on the miss"
+        if until - self.now() < miss["p90S"]:
+            return "the claim has less than the gate's p90 left"
+        bound, kind = self.verify_grant()
+        if bound is None:
+            self.launch_expired = kind == "expired"
+            return f"grant not verified at launch ({kind})"
         if time.monotonic() >= deadline:
             return "carry deadline reached before launch"
         return None
@@ -3296,12 +3605,15 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
     scrubbed = carry_watch_env(os.environ)
     os.environ.clear()
     os.environ.update(scrubbed)
-    watch.runner = _explicit_env(runner)
+    # W7: the carrier's own calls each lead their own process group, stopped whole on a signal.
+    watch.runner = _explicit_env(run_command_grouped if runner is run_command else runner)
     os.makedirs(watch.status_dir, exist_ok=True)
     with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine:  # S1
         if not mine:
             watch.line("another carrier holds the carry lock; exiting")
             return 3
+        for admin in watch.prune_module_residue():  # R12: a crashed carrier's registrations
+            watch.line(f"module registration left by an earlier carrier removed: {admin}")
         just, version, why = _resolve_just(os.environ.get("PATH"), watch.runner)  # R9
         if just is None or version not in JUST_CLOSED_VERSIONS:
             watch.line(f"just {version or '?'} at {just or '-'} is not one the recipe reader closes"
@@ -3312,10 +3624,12 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
         os.environ["PATH"] = os.pathsep.join(
             [just_dir] + [part for part in os.environ.get("PATH", "").split(os.pathsep)
                           if part and part != just_dir])
-        if not _grant_holder_kind(watch.repo, watch.runner):  # S2
-            watch.line("berth capabilities lists no grant holder kind; cure: run a berth that "
-                       "holds leases for a grant (9d3448579 or later)")
-            return 1
+        # S2 is asked each pass (P2), after E is pinned and berth's bytes and imports equal E's
+        # (W3): no berth code runs before that comparison. `just` (R9, above) and the device-head
+        # epr (S3, below) are device-tool trust, not repository blobs: the start line prints the
+        # absolute path each resolved to. So is the LOCATION of berth's store and policy file:
+        # berth reads it from the device's epr layout on each call (berth _layout_from_epr), and
+        # only the policy file's bytes are held to E (served_blobs).
         watch.head, why = device_head_epr(args.bin_store or native_bin_store(watch.runner))  # S3
         if watch.head is None:
             watch.line(f"no device-head epr — {why}")

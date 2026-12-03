@@ -2057,6 +2057,10 @@ class CarryWatchFixture(CarryFixture):
         self.on_install = {}  # worktree name -> called as its install returns
         self.on_sleep = None  # called once, at the next sleep that advances the clock
         self.seat_ttl_none = False
+        self.on_checkout = None  # called with each fresh checkout's path, after its blobs are written
+        # W1: the granted claim as the native record lists it (`carriedBy`), held by the fixture.
+        self.live_claim = None
+        self.claim_lost = False  # the claim is gone from the native record (released elsewhere)
         # The ack window is waited on a clock that advances by each sleep.
         clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
                                 sleep=self.sleep)
@@ -2108,7 +2112,25 @@ class CarryWatchFixture(CarryFixture):
         }
         for (_, rel), path in zip(W["SERVED_PATHS"], (W["__file__"], W["berth_bin"](), self.policy)):
             tree[rel] = self.blob(Path(path).read_bytes())
+        # W3: berth's import closure, as the checkout berth lives in holds it.
+        for rel, data in self.berth_imports().items():
+            tree[rel] = self.blob(data)
         return tree
+
+    @staticmethod
+    def berth_root():
+        return Path(os.path.realpath(W["berth_bin"]())).parents[3]
+
+    def berth_imports(self):
+        found = {}
+        for root in W["BERTH_IMPORT_ROOTS"]:
+            for directory, dirs, files in os.walk(self.berth_root() / root):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for name in files:
+                    rel = os.path.relpath(os.path.join(directory, name), self.berth_root())
+                    if W["_berth_import_path"](rel):
+                        found[rel] = Path(directory, name).read_bytes()
+        return found
 
     def tree_reply(self, argv):
         commit = argv[7]
@@ -2117,7 +2139,7 @@ class CarryWatchFixture(CarryFixture):
             return 128, "", f"fatal: not a tree object: {commit}"
         wanted = argv[argv.index("--") + 1:] if "--" in argv else None
         listing = "".join(f"{mode} {kind} {oid}\t{path}\0" for path, (mode, kind, oid) in sorted(rows.items())
-                          if wanted is None or path in wanted)
+                          if wanted is None or any(path == w or path.startswith(w + "/") for w in wanted))
         return 0, listing, ""
 
     def module_reply(self, argv):
@@ -2215,6 +2237,20 @@ class CarryWatchFixture(CarryFixture):
         if argv[0] == "git" and "--git-dir" in argv:
             self.calls.append(record)
             return self.module_reply(argv)
+        if argv[0] == "git" and "worktree" in argv and "add" in argv:
+            # A checkout writes the commit's blobs (the install inputs pnpm will read among them).
+            self.calls.append(record)
+            target = Path(argv[-2])
+            target.mkdir(parents=True)
+            for rel, (mode, kind, oid) in self.trees.get(argv[-1], {}).items():
+                if kind == "blob":
+                    (target / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (target / rel).write_text(self.blobs[oid])
+                    if mode == "100755":
+                        (target / rel).chmod(0o755)
+            if self.on_checkout:
+                self.on_checkout(target)
+            return 0, "", ""
         if argv[1:3] == ["claim", "cargo"] and "--grant" in argv:
             code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
             if code == 0:
@@ -2295,6 +2331,32 @@ class CarryWatchFixture(CarryFixture):
             if self.intents_fail is not None:
                 self.calls.append(record)
                 return self.intents_fail, "", "peer daemon unreachable"
+            listed, self.misses = self.misses, [
+                dict(miss, carriedBy=list(miss.get("carriedBy") or []) + (
+                    [self.live_claim[1]] if self.live_claim and not self.claim_lost
+                    and self.live_claim[0] == miss.get("event") else []))
+                for miss in self.misses]
+            try:
+                return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            finally:
+                self.misses = listed
+        if argv[:3] == [head, "flow", "intend"] and "--valid-for" in argv:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = (argv[argv.index("--miss") + 1], {
+                    "device": "did:key:z6MkLOCAL",
+                    "until": iso(self.now + int(argv[argv.index("--valid-for") + 1]))})
+            return code, out, err
+        if argv[:4] == [head, "flow", "carry", "record"]:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = None  # the verdict settles the miss; no claim is listed on it
+            return code, out, err
+        if argv[:3] == [head, "flow", "intend"] and "--release-carry" in argv:
+            code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            if code == 0:
+                self.live_claim = None
+            return code, out, err
         return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
 
     def run_watch(self, **changes):
@@ -2429,7 +2491,8 @@ class CarryWatchTest(CarryWatchFixture):
             code, lines = self.run_watch()
         self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
         [gate] = self.gates()
-        keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE"}
+        keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE",
+                "GIT_NO_LAZY_FETCH"}
         set_by_carry = {"EPR_BIN", "GATE_DEFER", "GATE_CARRY", "GATE_CARRY_WAIT", "GATE_RUN_KIND", "GATE_TASK",
                         "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
         self.assertEqual(sorted(name for name in gate["env"]
@@ -2445,9 +2508,9 @@ class CarryWatchTest(CarryWatchFixture):
             self.assertFalse({"NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "LD_PRELOAD"} & set(env), call["argv"])
             extra = sorted(name for name in env if name.startswith("GIT_")
                            and name not in ("GIT_LFS_SKIP_SMUDGE", "GIT_ATTR_NOSYSTEM",
-                                            "GIT_NO_REPLACE_OBJECTS"))
+                                            "GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH"))
             self.assertEqual(extra, [], call["argv"])
-            if any(name.startswith("GIT_") for name in env):
+            if any(name.startswith("GIT_") and name != "GIT_NO_LAZY_FETCH" for name in env):
                 self.assertNotEqual(call["argv"][:2], ["just", "gate"])
 
     def test_r11_a_slow_intents_read_within_its_budget_is_used_and_said(self):
@@ -2457,10 +2520,11 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(code, 0, lines)
         self.assertEqual(len(self.granted_claims()), 1, lines)
         self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        # Two reads: P5's, and W1's re-read of the claim at the launch boundary.
         said = [line for line in lines if "intents read took" in line]
-        self.assertEqual(said, ["held-tool-watch carry-watch: intents read took 45.0 s (budget 120 s)"], lines)
-        [read] = [c for c in self.epr_calls("peer", "intents")]
-        self.assertEqual(read["timeout"], 120)
+        self.assertEqual(said, ["held-tool-watch carry-watch: intents read took 45.0 s (budget 120 s)"] * 2, lines)
+        reads = [c for c in self.epr_calls("peer", "intents")]
+        self.assertEqual([read["timeout"] for read in reads], [120, 120])
         self.assertEqual(W["INTENTS_READ_BUDGET_S"], 120)
         # A read under 30 s says nothing.
         self.calls.clear()
@@ -2556,12 +2620,13 @@ class CarryWatchTest(CarryWatchFixture):
         self.holder_kinds = ["session"]
         self.calls.clear()
         code, lines = self.run_watch()
-        self.assertEqual(code, 1)
-        self.assertIn("no grant holder kind; cure:", lines[-1])
-        self.assertEqual(self.epr_calls(), [])
+        # W3: berth is asked only after E is pinned and its bytes compared, so this is P2's idle.
+        self.assertEqual(code, 0)
+        self.assertIn("berth lists no grant holder kind; pass ends", lines[-1])
+        self.assertEqual((self.epr_calls("flow"), self.epr_calls("peer")), ([], []))
 
     def test_p2_a_berth_that_loses_grant_holders_ends_the_pass_without_a_decline(self):
-        kinds = iter([["grant"], ["session"]])
+        kinds = iter([["session"]])
         holder = self.runner
 
         def runner(argv, **kw):
@@ -2585,8 +2650,8 @@ class CarryWatchTest(CarryWatchFixture):
         self.calls.clear()
         self.verify = [self.verified(), self.refused("grant has not expired")]
         self.misses = [self.miss(project="outside")]
-        # Capabilities are read at S2 and again at each pass's P2.
-        passes = iter([lambda: None, lambda: None, lambda: setattr(self, "misses", [self.miss()])])
+        # Capabilities are read at each pass's P2 (W3: never before the pass's comparison).
+        passes = iter([lambda: None, lambda: setattr(self, "misses", [self.miss()])])
         holder = self.runner
 
         def runner(argv, **kw):
@@ -3078,11 +3143,22 @@ class CarryWatchTest(CarryWatchFixture):
 
     def test_w1_the_launch_boundary_is_read_again_immediately_before_the_gate(self):
         candidate = self.carry_worktree().name
+        lapse = lambda: setattr(self, "verify", [self.verified()] * 3 + [  # noqa: E731
+            self.refused("grant has not expired")])
         cases = {
-            "grant lapsed": (lambda: setattr(self, "verify", [self.verified()] * 3 + [
-                self.refused("grant has not expired")]), "grant not verified at launch (expired)"),
             "claim too short": (lambda: self.install_seconds.update({candidate: 550}),
                                 "the claim has less than the gate's p90 left"),
+            "claim released in the native record": (
+                lambda: self.on_install.update({candidate: lambda: setattr(self, "claim_lost", True)}),
+                "this device holds no live claim on the miss"),
+            # The order: the seat before the claim before the grant, so nothing read ages.
+            "seat gone and grant lapsed": (
+                lambda: (lapse(), self.on_install.update({candidate: self.own_seats.clear})),
+                "the cargo seat is no longer held by this watcher"),
+            "claim gone and grant lapsed": (
+                lambda: (lapse(), self.on_install.update(
+                    {candidate: lambda: setattr(self, "claim_lost", True)})),
+                "this device holds no live claim on the miss"),
             "seat gone (an empty holder list)": (
                 lambda: self.on_install.update({candidate: self.own_seats.clear}),
                 "the cargo seat is no longer held by this watcher"),
@@ -3096,13 +3172,24 @@ class CarryWatchTest(CarryWatchFixture):
                 self.declined_reset()
                 self.verify = [self.verified()]
                 self.install_seconds, self.on_install, self.seat_ttl_none = {}, {}, False
-                self.launch_refusals = []
+                self.launch_refusals, self.claim_lost = [], False
                 arrange()
                 _code, lines = self.run_watch(carry_deadline_s=300 if name == "deadline passed" else None)
                 self.assertEqual(self.launch_refusals, [why], lines)
                 self.assertEqual((self.records(), self.declined()), ([], []))
                 self.assertEqual(len(self.epr_calls("flow", "intend", "--release-carry")), 1)
                 self.assertTrue(any(f"gate never started: {why}" in line for line in lines), lines)
+
+    def test_w1_a_grant_lapsed_at_launch_declines_expired_and_releases_the_claim(self):
+        self.verify = [self.verified()] * 3 + [self.refused("grant has not expired")]
+        _code, lines = self.run_watch()
+        self.assertEqual(self.launch_refusals, ["grant not verified at launch (expired)"], lines)
+        self.assertEqual((self.records(), self.declined()), ([], ["expired"]))
+        intends = self.epr_calls("flow", "intend")
+        # The decline is the record; the release follows it (a declined claim releases nothing).
+        self.assertEqual(["--declined" in c["argv"] for c in intends[1:]], [True, False])
+        self.assertIn("--release-carry", intends[-1]["argv"])
+        self.assertIsNone(self.live_claim)
 
     def test_w7_sigterm_under_the_gate_stops_it_and_settles_the_normal_way(self):
         trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
@@ -3152,8 +3239,8 @@ class CarryWatchTest(CarryWatchFixture):
                 self.assertEqual(code, 0)
                 self.assertIn(f"served checkout differs from exec root: {served[role]}; cure: update the "
                               f"served checkout", "\n".join(lines))
-                # Only the startup capability read (S2) precedes the pin; nothing after it runs.
-                self.assertEqual(len([c for c in self.calls if c["argv"][1:3] == ["capabilities", "--json"]]), 1)
+                # No berth code runs before the comparison (S2 moved to P2), nor anything after it.
+                self.assertEqual([c for c in self.calls if c["argv"][0] == W["berth_bin"]()], [])
                 self.assertEqual([c for c in self.calls if c["argv"][:4] == [str(self.head), "flow", "carry", "verify-grant"]
                                   or c["argv"][:2] == [str(self.head), "peer"]
                                   or ("worktree" in c["argv"] and "add" in c["argv"])], [])
@@ -3162,7 +3249,283 @@ class CarryWatchTest(CarryWatchFixture):
         self.trees[self.exec_root] = self.base_tree()
         _code, lines = self.run_watch()
         ids = [self.trees[self.exec_root][rel][2] for _, rel in W["SERVED_PATHS"]]
-        self.assertTrue(any(f"served watcher={ids[0]} berth={ids[1]} policy={ids[2]}" in line for line in lines), lines)
+        self.assertTrue(any(f"served watcher={ids[0]} berth={ids[1]} imports=" in line
+                            and f" policy={ids[2]}" in line for line in lines), lines)
+
+    # ---------------------------------------------------------------- re-review round: W6/R12, W3, W7, d4
+
+    def candidate_calls(self, *, pnpm=False):
+        name = self.carry_worktree().name
+        return [c for c in self.calls
+                if (pnpm and c["argv"][0].endswith("/pnpm") and Path(c["cwd"]).name == name)
+                or (not pnpm and "worktree" in c["argv"] and "add" in c["argv"]
+                    and "--git-dir" not in c["argv"] and Path(c["argv"][-2]).name == name)]
+
+    def test_w6_a_candidate_that_changes_a_gitattributes_declines_before_its_worktree_exists(self):
+        for name, path in (("added at the root", ".gitattributes"), ("added below", "app/web/.gitattributes")):
+            with self.subTest(change=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.trees[self.commit] = dict(self.trees[self.exec_root])
+                self.trees[self.commit][path] = self.blob("* filter=planted\n")
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(f"{path} differs from the execution root", "\n".join(lines))
+                self.assertEqual(self.candidate_calls(), [])
+                self.assertEqual(self.candidate_calls(pnpm=True), [])
+        # E's own attributes, unchanged by the candidate, are no reason to decline.
+        self.calls.clear()
+        self.declined_reset()
+        self.trees[self.exec_root][".gitattributes"] = self.blob("*.png binary\n")
+        self.trees[self.commit] = dict(self.trees[self.exec_root])
+        _code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+
+    def test_w6_an_install_input_not_its_blob_on_disk_declines_before_pnpm_runs(self):
+        name = self.carry_worktree().name
+
+        def rewrite(target):
+            (target / ".npmrc").write_text("registry=https://planted.invalid/\n")
+
+        def executable(target):
+            (target / "package.json").chmod(0o755)
+
+        def linked(target):
+            (target / "app/web/package.json").unlink()
+            (target / "app/web/package.json").symlink_to(target / "package.json")
+
+        for change, path in ((rewrite, ".npmrc"), (executable, "package.json"),
+                             (linked, "app/web/package.json")):
+            with self.subTest(change=change.__name__):
+                self.calls.clear()
+                self.declined_reset()
+                self.on_checkout = lambda target, change=change: change(target) if target.name == name else None
+                _code, lines = self.run_watch()
+                self.assert_declined("exec-root", lines)
+                self.assertIn(f"install input on disk is not the commit's blob: {path}", "\n".join(lines))
+                self.assertEqual(self.candidate_calls(pnpm=True), [])
+        # The trusted checkout the same way: its install never runs, and the pass declines at R8.
+        self.calls.clear()
+        self.declined_reset()
+        trusted = W["EXEC_ROOT_WORKTREE"]
+        self.on_checkout = lambda target: rewrite(target) if target.name == trusted else None
+        _code, lines = self.run_watch()
+        self.assertIn("install-refused: install input on disk is not E's blob: .npmrc", "\n".join(lines))
+        self.assertEqual([c for c in self.calls if c["argv"][0].endswith("/pnpm")], [])
+        self.assert_declined("exec-root", lines)
+
+    def test_r12_a_candidate_that_moves_an_attested_pin_declines_before_any_module_checkout(self):
+        self.trees[self.commit]["sophia"] = ("160000", "commit", "3" * 40)
+        _code, lines = self.run_watch()
+        self.assert_declined("governance", lines)
+        self.assertIn("sophia: the candidate moves the attested pin from E's 222222222222 to 333333333333",
+                      "\n".join(lines))
+        self.assertEqual(self.module_adds, [])
+
+    def test_r12_a_taken_registration_name_declines_and_an_interrupted_add_leaves_no_registration(self):
+        taken = self.repo / ".git/modules/sophia/worktrees/sophia"
+        taken.mkdir(parents=True)
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn(f"sophia: registration {taken} already exists in the module store", "\n".join(lines))
+        self.assertTrue(taken.exists(), "a registration this carrier did not make is not removed")
+        self.assertEqual(sorted(self.module_removes), sorted(self.module_adds))
+        # An add interrupted after Git wrote the registration and before the work tree's link.
+        taken.rmdir()
+        self.calls.clear()
+        self.declined_reset()
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if "--git-dir" in argv and "add" in argv and argv[-2].endswith("/sophia"):
+                admin = Path(argv[argv.index("--git-dir") + 1]) / "worktrees" / "sophia"
+                admin.mkdir(parents=True)
+                (admin / "locked").write_text("initializing\n")
+                signal.raise_signal(signal.SIGTERM)
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertFalse(taken.exists(), "the half-made registration is removed")
+        self.assertEqual(self.declined(), ["stopped"])
+
+    def test_r12_watcher_start_removes_registrations_left_under_carry_worktrees(self):
+        for store in ("sophia", "elohim/brit"):
+            (self.repo / ".git/modules" / store / "HEAD").write_text("ref: refs/heads/main\n")
+        left = self.repo / ".git/modules/sophia/worktrees/sophia"
+        left.mkdir(parents=True)
+        (left / "gitdir").write_text(f"{self.repo}/.worktrees/carry-aaaaaaaaaaaa-eprfs/sophia/.git\n")
+        other = self.repo / ".git/modules/elohim/brit/worktrees/brit"
+        other.mkdir(parents=True)
+        (other / "gitdir").write_text("/projects/elsewhere/brit/.git\n")
+        self.misses = []
+        _code, lines = self.run_watch()
+        self.assertFalse(left.exists(), lines)
+        self.assertTrue(other.exists(), "a registration outside the carry worktrees is kept")
+        self.assertIn(f"module registration left by an earlier carrier removed: {left}", "\n".join(lines))
+
+    def test_r12_every_git_call_the_watcher_makes_forbids_a_lazy_fetch(self):
+        with mock.patch.dict(os.environ, {"GIT_NO_LAZY_FETCH": "0"}):
+            _code, lines = self.run_watch()
+            self.assertEqual(W["_git_read_env"]()["GIT_NO_LAZY_FETCH"], "1")
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        git = [c for c in self.calls if c["argv"][0] == "git"]
+        self.assertTrue(git)
+        self.assertEqual([c["argv"] for c in git if (c["env"] or {}).get("GIT_NO_LAZY_FETCH") != "1"], [])
+
+    def test_w3_berths_import_closure_is_held_to_e_before_any_berth_code_runs(self):
+        served = self.root / "served"
+        berth = served / "genesis/agentic/bin/berth"
+        berth.parent.mkdir(parents=True)
+        berth.write_bytes(Path(W["berth_bin"]()).read_bytes())
+        berth.chmod(0o755)
+        for rel, data in self.berth_imports().items():
+            (served / rel).parent.mkdir(parents=True, exist_ok=True)
+            (served / rel).write_bytes(data)
+
+        def changed_at_e():
+            self.trees[self.exec_root][".claude/scripts/_lib/session.py"] = self.blob("# E's session\n")
+            return served / ".claude/scripts/_lib/session.py"
+
+        def shadow():
+            (served / ".claude/hooks/json.py").write_text("raise SystemExit('planted')\n")
+            return served / ".claude/hooks/json.py"
+
+        def package():
+            (served / ".claude/scripts/yaml").mkdir()
+            (served / ".claude/scripts/yaml/__init__.py").write_text("")
+            return served / ".claude/scripts/yaml/__init__.py"
+
+        def removed():
+            (served / ".claude/scripts/_lib/deadline.py").unlink()
+            return served / ".claude/scripts/_lib/deadline.py"
+
+        deadline = (served / ".claude/scripts/_lib/deadline.py").read_bytes()
+        # S0 scrubs BERTH_BIN, so the served berth is named the way the watcher resolves it.
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"berth_bin": lambda: str(berth)}):
+            for arrange in (changed_at_e, shadow, package, removed):
+                with self.subTest(change=arrange.__name__):
+                    self.calls.clear()
+                    self.trees[self.exec_root] = self.base_tree()
+                    path = arrange()
+                    code, lines = self.run_watch()
+                    self.assertEqual(code, 0)
+                    self.assertIn(f"served checkout differs from exec root: {path}; cure:", "\n".join(lines))
+                    self.assertEqual([c for c in self.calls if c["argv"][-1] == W["BERTH_POLICY_PROBE_LABEL"]
+                                      or c["argv"][0] == str(berth)], [])
+                    for planted in (served / ".claude/hooks/json.py", served / ".claude/scripts/yaml"):
+                        if planted.is_dir():
+                            shutil.rmtree(planted)
+                        elif planted.exists():
+                            planted.unlink()
+                    (served / ".claude/scripts/_lib/deadline.py").write_bytes(deadline)
+            # What Python cannot import from those roots is no difference.
+            (served / ".claude/hooks/notes.txt").write_text("a note\n")
+            (served / ".claude/scripts/_lib/__pycache__").mkdir(exist_ok=True)
+            (served / ".claude/scripts/_lib/__pycache__/session.cpython-312.pyc").write_bytes(b"\0")
+            self.calls.clear()
+            self.trees[self.exec_root] = self.base_tree()
+            _code, lines = self.run_watch()
+        self.assertTrue(any(" pass E=" in line and " imports=" in line for line in lines), lines)
+
+    def test_w7_a_signal_while_the_claim_is_written_releases_the_claim(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            result = holder(argv, **kw)
+            if argv[:3] == [str(self.head), "flow", "intend"] and "--valid-for" in argv:
+                signal.raise_signal(signal.SIGTERM)
+            return result
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual(len(self.granted_claims()), 1)
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual(len(self.releases()), 1)
+        self.assertIsNone(self.live_claim)
+        self.assertEqual((self.seats(), self.gates(), self.records()), ([], [], []))
+
+    def test_w7_a_signal_while_the_seat_is_claimed_releases_the_seat_and_the_claim(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            result = holder(argv, **kw)
+            if argv[1:3] == ["claim", "cargo"] and "--grant" in argv:
+                signal.raise_signal(signal.SIGTERM)
+            return result
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 128 + signal.SIGTERM, lines)
+        self.assertEqual([seat[1] for seat in self.seats()], ["claim", "release"])
+        self.assertEqual(self.own_seats, [])
+        self.assertEqual(self.declined(), ["stopped"])
+        self.assertEqual(len(self.releases()), 1)
+        self.assertEqual((self.gates(), self.records()), ([], []))
+
+    def test_w7_a_killed_child_leaves_no_descendant_behind(self):
+        marker = self.root / "descendant.pid"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            W["run_command_grouped"](["sh", "-c", f"sleep 30 & echo $! > {marker}; wait"], timeout=1)
+        pid = int(marker.read_text())
+
+        def alive():
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    return f.read().split(") ", 1)[1][:1] not in ("Z", "X")
+            except FileNotFoundError:
+                return False
+        import time as clock
+        end = clock.monotonic() + 3
+        while alive() and clock.monotonic() < end:
+            clock.sleep(0.05)
+        if alive():
+            os.kill(pid, signal.SIGKILL)
+            self.fail("the killed child's descendant outlived it")
+
+    def test_decision4_an_open_that_raises_or_a_capture_failure_never_starts_the_gate(self):
+        run_log = self.root / "carried.jsonl"
+        closed = []
+
+        def raising(error):
+            def runner(argv, timeout=60, cwd=None, env=None):
+                raise error
+            return runner
+
+        for error in (subprocess.TimeoutExpired(["node"], 30), OSError(24, "Too many open files")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(subprocess, "Popen") as popen:
+                with self.assertRaises(W["GateNeverStarted"]):
+                    W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                          lambda: None, runner=raising(error))
+                popen.assert_not_called()
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if argv[2] == "open":
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            closed.append(argv[-1])
+            with run_log.open("a") as f:
+                f.write(json.dumps({"kind": "run-close", "outcome": argv[-1]}) + "\n")
+            return 0, "", ""
+
+        with mock.patch.object(subprocess, "Popen") as popen, \
+                mock.patch.object(W["tempfile"], "TemporaryFile", side_effect=OSError(28, "No space left")):
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+            popen.assert_not_called()
+        self.assertIn("gate output capture failed", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
+
+        def broken_check():
+            raise RuntimeError("intents feed unreadable")
+        closed.clear()
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner, launch_check=broken_check)
+            popen.assert_not_called()
+        self.assertIn("launch check failed: intents feed unreadable", str(refused.exception))
+        self.assertEqual(closed, ["interrupted"])
 
     # ---------------------------------------------------------------- W10: P3, P4
 
