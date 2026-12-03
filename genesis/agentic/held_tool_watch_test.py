@@ -8,6 +8,7 @@ import json
 import os
 import runpy
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -1942,6 +1943,8 @@ class CarryWatchFixture(CarryFixture):
         self.install = {}
         self.observed = []
         self.misses = [self.miss()]
+        self.intents_seconds = 0  # how long the intents read takes on the fixture clock
+        self.intents_fail = None  # an exit code the intents read fails with
         self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
         # The ack window is waited on a clock that advances by each sleep.
         clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
@@ -2032,6 +2035,14 @@ class CarryWatchFixture(CarryFixture):
         if argv[:2] == [head, "peer"]:
             # As the native verb (N4) prints: no --root, and this device's declines per miss.
             self.assertNotIn("--root", argv)
+            if self.intents_seconds > timeout:
+                # As run_command does when a child outlives its budget.
+                self.calls.append(record)
+                raise subprocess.TimeoutExpired(argv, timeout)
+            self.sleep(self.intents_seconds)
+            if self.intents_fail is not None:
+                self.calls.append(record)
+                return self.intents_fail, "", "peer daemon unreachable"
         return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
 
     def run_watch(self, **changes):
@@ -2166,6 +2177,37 @@ class CarryWatchTest(CarryWatchFixture):
             self.assertEqual(extra, [], call["argv"])
             if any(name.startswith("GIT_") for name in env):
                 self.assertNotEqual(call["argv"][:2], ["just", "gate"])
+
+    def test_r11_a_slow_intents_read_within_its_budget_is_used_and_said(self):
+        # 45 s: past _json_call's default 30 s, which would have timed out and seen no miss.
+        self.intents_seconds = 45
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len(self.granted_claims()), 1, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        said = [line for line in lines if "intents read took" in line]
+        self.assertEqual(said, ["held-tool-watch carry-watch: intents read took 45.0 s (budget 120 s)"], lines)
+        [read] = [c for c in self.epr_calls("peer", "intents")]
+        self.assertEqual(read["timeout"], 120)
+        self.assertEqual(W["INTENTS_READ_BUDGET_S"], 120)
+        # A read under 30 s says nothing.
+        self.calls.clear()
+        self.intents_seconds = 29
+        _code, lines = self.run_watch()
+        self.assertFalse([line for line in lines if "intents read took" in line], lines)
+
+    def test_r11_a_failed_or_timed_out_intents_read_is_a_pass_line_never_a_decline_or_claim(self):
+        for seconds, fail, expect in ((0, 1, "exit 1: peer daemon unreachable"), (121, None, "timed out")):
+            with self.subTest(seconds=seconds, fail=fail):
+                self.calls.clear()
+                self.intents_seconds, self.intents_fail = seconds, fail
+                code, lines = self.run_watch()
+                self.assertEqual(code, 0, lines)
+                unreadable = [line for line in lines if "intents unreadable" in line]
+                self.assertEqual(len(unreadable), 1, lines)
+                self.assertIn(expect, unreadable[0])
+                self.assertEqual(self.epr_calls("flow", "intend"), [])
+                self.assertEqual((self.proposals(), self.seats(), self.gates(), self.records()), ([], [], [], []))
 
     def test_p1_an_off_switch_exits_before_any_pass(self):
         for switch in ("env", "stop-file", "carry-off"):

@@ -942,6 +942,24 @@ def _json_call(runner, argv, *, timeout=30, cwd=None, env=None):
         raise RuntimeError("invalid JSON") from error
 
 
+# R11: the miss feed's read budget. `epr peer intents` was measured at about 23.5 s on an idle
+# carrier device (4.6 to 5.0 s on another), so _json_call's default 30 s would pass under a running
+# gate and leave every pass without misses. A read slower than INTENTS_READ_SAY_S is said with its
+# duration; a failed read is a pass line only, never a decline or a claim.
+INTENTS_READ_BUDGET_S = 120
+INTENTS_READ_SAY_S = 30
+
+
+def _read_intents(runner, argv, cwd, say):
+    started = time.monotonic()
+    try:
+        return _json_call(runner, argv, timeout=INTENTS_READ_BUDGET_S, cwd=cwd)
+    finally:
+        took = time.monotonic() - started
+        if took > INTENTS_READ_SAY_S:
+            say(f"intents read took {took:.1f} s (budget {INTENTS_READ_BUDGET_S} s)")
+
+
 def _remove_carry_worktree(repo, path, runner=run_command, pool=None):
     """Remove one validated carry worktree and only its exact linked-worktree cargo slots."""
     parent = os.path.realpath(os.path.join(repo, ".worktrees"))
@@ -1805,7 +1823,8 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
     try:
         # The full output, not `--misses`: under --json, --misses prints only the misses list
         # (epr-cli peer.rs render_intents), and carry also needs `device` to skip its own misses.
-        data = _json_call(runner, [head, "peer", "intents", "--json", "--root", repo], cwd=repo)
+        data = _read_intents(runner, [head, "peer", "intents", "--json", "--root", repo], repo,
+                             lambda text: say(f"held-tool-watch carry: {text}"))
         now = time.time() if args.now is None else args.now
         misses = _eligible_misses(data, now)
         if not misses:
@@ -2261,7 +2280,7 @@ class CarryWatch:
         return None, "expired" if failed == ["grant has not expired"] else "grant"
 
     def intents(self):
-        return _json_call(self.runner, [self.head] + _peer_intents_argv(), cwd=self.repo)
+        return _read_intents(self.runner, [self.head] + _peer_intents_argv(), self.repo, self.line)
 
     def covered_misses(self, data, bound):
         """P5: sibling misses this grant covers, waitUntil ahead, not carried, not declined for G."""
