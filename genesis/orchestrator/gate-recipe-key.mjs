@@ -905,7 +905,7 @@ function addLiteralChildPrograms(text, dir, paths) {
   }
 }
 
-function reachLookupError(root, commit, read, run, sources, recipe, project) {
+function reachLookupError(root, commit, read, run, sources, recipe, project, listings = []) {
   if (sha(sources.get(REACH_PROGRAM) || '') !== REACH_SHA256) return 'unreviewed program lookups: ' + REACH_PROGRAM;
   const config = JSON.parse(sources.get('genesis/build-manifest.json') || 'null')?.gate?.projects?.['reach-drift'];
   const declared = config?.inputs?.sources;
@@ -922,13 +922,16 @@ function reachLookupError(root, commit, read, run, sources, recipe, project) {
   for (const dir of REACH_DIRS) {
     const children = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
     if (children === null) return 'unreadable data directory ' + dir;
+    const names = [];
     for (const row of children.split('\0').filter(Boolean)) {
       const tab = row.indexOf('\t');
       if (!row.slice(tab + 1).endsWith('.json')) continue;
       const blob = /^(?:100644|100755) blob ([0-9a-f]+)$/.exec(row.slice(0, tab));
       if (!blob) return 'non-regular data lookup ' + dir + '/' + row.slice(tab + 1);
       ids.push(blob[1]);
+      names.push(row.slice(tab + 1));
     }
+    listings.push({ path: dir, suffix: '.json', names: names.sort(), lookup: 'reach-drift data directory' });
   }
   if (ids.length) {
     const r = run('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
@@ -959,20 +962,25 @@ function schemaDnaLookups({ root, commit, read, run, sources, recipe, project, r
   const listing = read(root, ['ls-tree', '-z', commit + ':' + DNA_ENUMS], run);
   if (listing === null) throw new Error('unreadable schema-dna enum directory');
   const enums = [];
+  const names = [];
   for (const row of listing.split('\0').filter(Boolean)) {
     const name = row.slice(row.indexOf('\t') + 1);
     if (!name.endsWith('.schema.json')) continue;
     if (!/^(?:100644|100755) blob /.test(row) || !/^[\w.-]+$/.test(name)) throw new Error('unsupported schema-dna enum entry: ' + name);
     enums.push(DNA_ENUMS + '/' + name);
+    names.push(name);
   }
   const manifests = DNA_DOMAINS.map(domain => 'elohim/sdk/domains/' + domain + '/manifest.json');
-  readData([...enums, ...manifests, DNA_RUST + 'generated_enums.rs', DNA_RUST + 'generated_attestation_kinds.rs']);
-  const targets = new Set();
+  const selectors = [...enums, ...manifests, DNA_RUST + 'generated_enums.rs', DNA_RUST + 'generated_attestation_kinds.rs'];
+  readData(selectors);
+  // Each target names every selector field that resolved it, for the execution-root disk checks.
+  const targets = new Map();
+  const resolved = (target, by) => targets.set(target, [...(targets.get(target) || []), by]);
   for (const file of enums) {
     const mirror = JSON.parse(sources.get(file))._dnaMirror;
     if (!mirror) continue;
     if (mirror.file !== DNA_RUST + 'lib.rs') throw new Error('unsupported schema-dna _dnaMirror locator in ' + file);
-    targets.add(mirror.file);
+    resolved(mirror.file, file + '#_dnaMirror.file');
   }
   for (const file of manifests) {
     const domain = JSON.parse(sources.get(file));
@@ -980,11 +988,16 @@ function schemaDnaLookups({ root, commit, read, run, sources, recipe, project, r
       const ref = domain[field]?.$ref;
       if (!ref) continue;
       if (ref !== './manifest/' + field + '.json') throw new Error('unsupported schema-dna $ref for ' + file + '#' + field);
-      targets.add(posix.join(dirname(file), ref));
+      resolved(posix.join(dirname(file), ref), file + '#' + field + '.$ref');
     }
   }
-  if (targets.size) readData([...targets]);
-  return [...targets].sort();
+  if (targets.size) readData([...targets.keys()]);
+  return {
+    targets: [...targets.keys()].sort(),
+    resolvedBy: targets,
+    selectors,
+    listing: { path: DNA_ENUMS, suffix: '.schema.json', names: names.sort(), lookup: 'schema-dna enum directory' },
+  };
 }
 
 /** Repository programs named by a manifest-selected recipe at a commit. A partial
@@ -999,16 +1012,22 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const run = (bin, args, opts) => execute(bin, args, bin === 'git' ? { ...opts, env: immutableEnv } : opts);
   const oid = gitRead(root, ['rev-parse', '--verify', '--end-of-options', String(commit) + '^{commit}'], run)?.trim();
   if (!oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) {
-    return { paths: [], inputs: [], unresolved: ['recipe commit unavailable'], unavailable: 'recipe commit unavailable', digest: null };
+    return { paths: [], inputs: [], unresolved: ['recipe commit unavailable'], unavailable: 'recipe commit unavailable', digest: null,
+      lookupInventory: { selectors: [], listings: [], targets: [] } };
   }
   commit = oid;
   const closure = recipeClosureAt(root, commit, recipe, { ...options, run, fresh: true });
-  if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null };
+  if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null,
+    lookupInventory: { selectors: [], listings: [], targets: [] } };
   const paths = new Set(closure.programs.paths.map(path => posix.join(dirname(file), path)));
   const unresolved = new Set(closure.programs.unresolved);
   if (closure.programs.usesRootSubstitution && !/^[\w./-]+$/.test(resolve(root))) unresolved.add('justfile directory needs shell quoting');
   const inputs = new Map();
   const sources = new Map();
+  // Candidate data read by an audited lookup: never machinery inputs, but the
+  // execution-root disk checks need each entry the lookup read or resolved.
+  const dataEntries = new Map();
+  const lookupInventory = { selectors: [], listings: [], targets: [] };
   let lookups = [];
   let unavailable = null;
   const missing = why => { unavailable ||= why; unresolved.add(why); };
@@ -1048,6 +1067,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         } else missing('unreadable or non-regular program ' + path);
       } else {
         if (!data) inputs.set(path, entry);
+        else dataEntries.set(path, entry);
         sources.set(path, text);
       }
     }
@@ -1140,12 +1160,20 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         }
       }
     }
+    const described = path => {
+      const [, mode, oid] = dataEntries.get(path) || [];
+      return { path, mode: mode || null, oid: oid || null };
+    };
     if (dna) {
-      lookups = schemaDnaLookups({ root, commit, read, run, sources, recipe, project: options.project,
+      const found = schemaDnaLookups({ root, commit, read, run, sources, recipe, project: options.project,
         readData: names => readPrograms(names, root, commit, '', true) });
+      lookups = found.targets;
+      lookupInventory.selectors.push(...found.selectors.map(path => ({ ...described(path), lookup: 'schema-dna selector' })));
+      lookupInventory.listings.push(found.listing);
+      lookupInventory.targets.push(...lookups.map(path => ({ ...described(path), lookup: found.resolvedBy.get(path).sort() })));
     }
     if (reach) {
-      const why = reachLookupError(root, commit, read, run, sources, recipe, options.project);
+      const why = reachLookupError(root, commit, read, run, sources, recipe, options.project, lookupInventory.listings);
       if (why) unresolved.add(why);
     }
   } catch (error) { missing(String(error.message).split('\n')[0]); }
@@ -1156,8 +1184,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     }
   }
   const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  for (const group of Object.values(lookupInventory)) group.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return { paths: [...paths].sort(), inputs: rows, unresolved: [...unresolved].sort(), unavailable,
-    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }) })) };
+    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }) })),
+    lookupInventory };
 }
 
 /** The row-141 diagnostic and the lander consume the same committed machinery inventory. */
@@ -1174,7 +1204,7 @@ export function gateMachineryInventoryAt(root, commit, recipe, options = {}) {
   }
   const inputs = paths.filter(path => rows.has(path)).map(path => rows.get(path));
   return { paths, inputs, unresolved: [...unresolved].sort(), unavailable: programs.unavailable || bootstrap.unavailable,
-    programs, bootstrap, digest: unresolved.size || programs.unavailable || bootstrap.unavailable || !programs.digest || !bootstrap.digest ? null : sha(json([programs.digest, bootstrap.digest])) };
+    programs, bootstrap, lookupInventory: programs.lookupInventory, digest: unresolved.size || programs.unavailable || bootstrap.unavailable || !programs.digest || !bootstrap.digest ? null : sha(json([programs.digest, bootstrap.digest])) };
 }
 
 /** Recipe names in the root justfile at `commit`, from the same bounded `just --dump` reader. */
