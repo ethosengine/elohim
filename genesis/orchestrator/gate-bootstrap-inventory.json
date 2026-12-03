@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "8d1fa268a836cd4a92f8125fcf2cc8d29a5cbddb0cfae1f692000eefb1eabaf5",
+      "sha256": "9b77e1ddda0b9ae27ff43816042f9f5a7579ae6eb218881079f9aec0f91c60bd",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "be59b54d6e678538e384c7b2771a15e6170c1953f56804a654e94cf31fc10513",
+      "sha256": "225822219b2e05728b2a0290b4777bbc446bed0cdf71d026935b9cc7a61393de",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -394,7 +394,8 @@
         ".npmrc",
         "pnpm-workspace.yaml",
         "package.json",
-        "genesis/orchestrator/package.json"
+        "genesis/orchestrator/package.json",
+        ".pnpmfile.cjs"
       ],
       "store": "node_modules/.pnpm",
       "packages": [
