@@ -1616,6 +1616,20 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
         return _one_line(error)
 
 
+# The pool's pressure verdict, from the same pool-lib functions `cargo-pool status` prints it with
+# (its `Volume: … status=<ok|warn|critical>` line), without the per-family disk walk after it: on
+# this device that walk ran past five minutes (`timeout 300 cargo-pool status`, exit 124), so the
+# old 30 s probe could never admit a carry. $1 is the checkout whose pool-lib.sh is read.
+_POOL_PRESSURE_PROGRAM = (
+    'source "$1/genesis/agentic/bin/pool-lib.sh" && pool_init && '
+    'printf "status=%s\\n" "$(disk_status_for_pct "$(disk_pct_used)")"')
+POOL_PRESSURE_LABEL = "cargo-pool-pressure"
+
+
+def _pool_pressure_argv(checkout):
+    return ["bash", "-c", _POOL_PRESSURE_PROGRAM, POOL_PRESSURE_LABEL, checkout]
+
+
 def _capacity_refusal(repo, pool, runner):
     ram = os.path.join(repo, "genesis", "agentic", "bin", "ram-guard")
     code, out, err = runner([ram, "status", "--brief"], timeout=30, cwd=repo)
@@ -1628,10 +1642,9 @@ def _capacity_refusal(repo, pool, runner):
         room = {}
     if room.get("verdict") != "admit":
         return f"cargo seats refused: {_one_line(room.get('reason') or err or out) or f'exit {code}'}"
-    cargo_pool = os.path.join(repo, "genesis", "agentic", "bin", "cargo-pool")
     env = dict(os.environ)
     env["CARGO_TARGET_POOL_ROOT"] = pool
-    code, out, err = runner([cargo_pool, "status"], timeout=30, cwd=repo, env=env)
+    code, out, err = runner(_pool_pressure_argv(repo), timeout=30, cwd=repo, env=env)
     if code != 0 or not re.search(r"\bstatus=ok\b", out):
         return f"cargo pool pressure refused: {_one_line(err or out) or f'exit {code}'}"
     return None

@@ -644,7 +644,7 @@ class CarryFixture(Fixture, NoStateDir):
             return 128, "", "not a module checkout"
         if argv[0].endswith("ram-guard"):
             return (0, "RAM-GUARD  OK\n", "") if self.capacity["ram"] == "ok" else (3, "RAM-GUARD  HARD\n", "")
-        if argv[0].endswith("cargo-pool"):
+        if argv[:2] == ["bash", "-c"] and argv[3] == W["POOL_PRESSURE_LABEL"]:
             return (0, "Volume: fixture (status=ok)\n", "") if self.capacity["pool"] == "ok" else (3, "Volume: fixture (status=hard)\n", "")
         if "cat-file" in argv:
             return 0, "", ""
@@ -1919,6 +1919,22 @@ class TrustedNodeEvalTest(HeldToolTestCase):
         self.assertNotEqual(bare[0], 0, "a bare --eval still fails: the label is what makes it work")
 
 
+class PoolPressureTest(HeldToolTestCase):
+    def test_the_pressure_probe_prints_cargo_pool_status_verdict_without_the_family_walk(self):
+        # Real bash, real pool-lib.sh: `cargo-pool status` walked every family for over five minutes
+        # on the rehearsal device, so the probe reads only the verdict that command prints.
+        with tempfile.TemporaryDirectory() as pool:
+            env = dict(os.environ, CARGO_TARGET_POOL_ROOT=pool, POOL_PARENT_REPO=pool)
+            code, out, err = W["run_command"](W["_pool_pressure_argv"](W["REPO_ROOT"]), timeout=30,
+                                              cwd=W["REPO_ROOT"], env=env)
+            self.assertEqual(code, 0, err)
+            pct = int(subprocess.run(["df", "-P", pool], capture_output=True, text=True, check=True)
+                      .stdout.splitlines()[1].split()[4].rstrip("%"))
+            verdict = "critical" if pct >= 90 else "warn" if pct >= 80 else "ok"
+            self.assertEqual(out, f"status={verdict}\n")
+            self.assertTrue(os.path.isdir(os.path.join(pool, "family")))
+
+
 class CarryWatchFixture(CarryFixture):
     """`carry-watch` on the carry fixture, extended with replies for the grant-bound verbs."""
 
@@ -2098,9 +2114,9 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.seats()[-1][1:], ["release", "cargo", "--grant", GRANT, "--pid", str(os.getpid())])
         # R6: the closure, the capacity probes and the start check run from E's private worktree,
         # never the main checkout.
-        probes = [c["argv"][0] for c in self.calls if c["argv"][0].endswith(("/ram-guard", "/cargo-pool"))]
-        self.assertEqual(probes, [f"{trusted}/genesis/agentic/bin/ram-guard",
-                                  f"{trusted}/genesis/agentic/bin/cargo-pool"])
+        probes = [c["argv"][0] if c["argv"][0].endswith("/ram-guard") else c["argv"][4] for c in self.calls
+                  if c["argv"][0].endswith("/ram-guard") or c["argv"][3:4] == [W["POOL_PRESSURE_LABEL"]]]
+        self.assertEqual(probes, [f"{trusted}/genesis/agentic/bin/ram-guard", trusted])
         [start_check] = self.exec_root_calls()
         self.assertEqual(start_check["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], trusted)
         [gate] = self.gates()
