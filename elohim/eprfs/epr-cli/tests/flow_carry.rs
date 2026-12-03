@@ -1273,6 +1273,10 @@ fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
             .env("BRIT_PIN_BIN", "/nowhere/brit")
             .env("GIT_DIR", "/nowhere/.git")
             .env("GIT_INDEX_FILE", "/nowhere/index")
+            .env("PYTHONPATH", "/nowhere/python")
+            .env("NODE_OPTIONS", "--require /nowhere/hook.js")
+            .env("JUST_UNSTABLE", "1")
+            .env("CARRY_WATCH_UNDECLARED", "1")
             .env("HOME", "/home/watcher")
             .env("PATH", std::env::var("PATH").unwrap())
             .env("CARGO_HOME", "/cargo")
@@ -1301,16 +1305,35 @@ fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
         ran["cwd"],
         f.root().canonicalize().unwrap().to_string_lossy().as_ref()
     );
+    // Ruling R10: a keep list. Only the declared names reach the pass, plus the bytecode switch
+    // the exec sets; `LC_CTYPE` is the one name Python may add itself (PEP 538 locale coercion).
     let env = ran["env"].as_object().unwrap();
     for name in env.keys() {
         assert!(
-            !(name.starts_with("GIT_")
-                || name.starts_with("ELOHIM_SHIFT_BERTH_")
-                || (name.starts_with("BRIT_") && name.ends_with("_BIN"))),
+            [
+                "HOME",
+                "PATH",
+                "CARGO_HOME",
+                "RUSTUP_HOME",
+                "CARGO_TARGET_POOL_ROOT",
+                "PYTHONDONTWRITEBYTECODE",
+                "LC_CTYPE",
+            ]
+            .contains(&name.as_str())
+                || name.starts_with("XDG_"),
             "{name} reached the watcher pass"
         );
     }
+    assert_eq!(env["PYTHONDONTWRITEBYTECODE"], "1");
     for dropped in [
+        "PYTHONPATH",
+        "NODE_OPTIONS",
+        "JUST_UNSTABLE",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "BRIT_PIN_BIN",
+        "ELOHIM_SHIFT_BERTH_SESSION",
+        "CARRY_WATCH_UNDECLARED",
         "ELOHIM_SESSION_ID",
         "ELOHIM_SESSION_OWNER_PID",
         "CLAUDE_CODE_SESSION_ID",
@@ -1333,7 +1356,10 @@ fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
         assert_eq!(env[kept], value, "{kept}");
     }
     assert!(env.contains_key("PATH"));
-    assert!(env.contains_key("XDG_CONFIG_HOME"));
+    assert_eq!(
+        env["XDG_CONFIG_HOME"],
+        f.tools.path().join("config").to_string_lossy().as_ref()
+    );
 }
 
 #[test]

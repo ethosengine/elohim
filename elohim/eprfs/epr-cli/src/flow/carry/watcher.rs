@@ -202,26 +202,23 @@ fn own_observation(records: &[(Cid, FlowRecord)], measure: &str, subject: &str) 
     })
 }
 
-/// Variables the watcher pass never inherits (the watcher packet's step S0): a session's identity,
-/// a shift's berth, a pinned tool binary, and every Git variable. Everything else passes.
-pub(crate) fn scrubbed(name: &str) -> bool {
-    const EXACT: [&str; 7] = [
-        "ELOHIM_SESSION_ID",
-        "ELOHIM_SESSION_OWNER_PID",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_SESSION_ID",
-        "CODEX_SESSION_ID",
-        "CODEX_THREAD_ID",
-        "EPR_BIN",
+/// The only variables the watcher pass inherits (ruling R10 of the C1 cut): a keep list, never a
+/// drop list, so no undeclared lookup input (`NODE_OPTIONS`, `PYTHONPATH`, `JUST_*`, a pinned tool
+/// binary, a session's identity, any `GIT_*`) reaches the gate the pass runs. Python reads its own
+/// variables before the pass could scrub them, so the scrub happens here, before the exec.
+pub(crate) fn kept(name: &str) -> bool {
+    const EXACT: [&str; 5] = [
+        "HOME",
+        "PATH",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "CARGO_TARGET_POOL_ROOT",
     ];
-    EXACT.contains(&name)
-        || name.starts_with("ELOHIM_SHIFT_BERTH_")
-        || name.starts_with("GIT_")
-        || (name.starts_with("BRIT_") && name.ends_with("_BIN"))
+    EXACT.contains(&name) || name.starts_with("XDG_")
 }
 
 /// `epr flow carry watch`: exec the watcher pass from the checkout this device's peer serves, with
-/// the scrubbed environment. It exists so `epr device supervise`, which runs only `bin:` programs,
+/// only the kept environment. It exists so `epr device supervise`, which runs only `bin:` programs,
 /// can keep the Python pass alive.
 pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
     value_flags(args, &["--grant", "--every"], WATCH_USAGE)?;
@@ -251,11 +248,13 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
     if let Some(every) = every {
         command.args(["--every", &every.to_string()]);
     }
-    for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(scrubbed) {
-            command.env_remove(&name);
+    command.env_clear();
+    for (name, value) in std::env::vars_os() {
+        if name.to_str().is_some_and(kept) {
+            command.env(&name, value);
         }
     }
+    command.env("PYTHONDONTWRITEBYTECODE", "1");
     exec(command)
 }
 
