@@ -9,6 +9,7 @@ use std::process::Command;
 
 use chrono::{DateTime, Utc};
 use cid::Cid;
+use elohim_epr_cli::actor::witness;
 use elohim_epr_cli::device_key::{DeviceKey, DEVICE_KEY_ENV};
 use elohim_epr_rea::{
     atom_cid, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
@@ -318,7 +319,25 @@ impl Local {
     pub fn grant(&self, until: DateTime<Utc>) -> (String, String) {
         let recorded = self.grant_unbound(until);
         self.bind_envelope();
+        self.stand(MATTHEW);
         recorded
+    }
+
+    /// Stand this device on `human`'s roster and pin that roster's root, so its pinned-roster
+    /// steward is `human` (review N-B2): a witness row, then `actor current --device`.
+    pub fn stand(&self, human: &str) {
+        witness(
+            self.root(),
+            human,
+            "agent:orchestrator@claude-opus-5-5",
+            "s1",
+            "operator of this stewarded device; present in this session",
+            false,
+            &DeviceKey::load(&self.key_file).unwrap(),
+        )
+        .unwrap();
+        let root = self.root_text();
+        self.ok(&["actor", "current", "--device", "--root", &root, "--json"]);
     }
 
     /// Record the grant but leave the session's envelope unbound, so further clauses (a

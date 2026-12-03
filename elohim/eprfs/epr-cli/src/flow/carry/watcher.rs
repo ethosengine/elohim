@@ -137,6 +137,7 @@ pub(in crate::flow) fn run_observe(args: &[String]) -> FlowResult<ExitCode> {
     }
     let grant = grant_cid(&need(&rest, "--grant", OBSERVE_USAGE)?)?.to_string();
     let subject = need(&rest, "--subject", OBSERVE_USAGE)?;
+    super::grant::require_observed_grant(&opts.root, &grant)?;
     let runner = super::grant::current_device().map_err(FlowError::InvalidArguments)?;
     let records = super::grant::read_records(&opts.root)?;
     let mut observed = Observed {
@@ -232,15 +233,15 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
         })
         .transpose()?;
     let root = served_root()?;
-    let script = root.join("genesis/agentic/bin/held-tool-watch");
-    if !script.is_file() {
-        return Err(FlowError::Unavailable(format!(
-            "the served checkout {} has no {}",
-            root.display(),
-            script.display()
-        )));
-    }
-    let mut command = std::process::Command::new("python3");
+    let script = watcher_script(&root)?;
+    let python = resolve_python()?;
+    eprintln!(
+        "carry watch: exec {} {} carry-watch --grant {grant} in {}",
+        python.display(),
+        script.display(),
+        root.display()
+    );
+    let mut command = std::process::Command::new(&python);
     command
         .arg(&script)
         .args(["carry-watch", "--grant", &grant])
@@ -256,6 +257,82 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
     }
     command.env("PYTHONDONTWRITEBYTECODE", "1");
     exec(command)
+}
+
+/// The watcher pass in the served checkout `root` (review N-B7): `root` is absolute, and the
+/// script is a regular file, not a symlink, whose canonical path lies under the canonical root.
+/// Each refusal names which of these failed.
+fn watcher_script(root: &std::path::Path) -> FlowResult<std::path::PathBuf> {
+    const SCRIPT: &str = "genesis/agentic/bin/held-tool-watch";
+    if !root.is_absolute() {
+        return Err(FlowError::Unavailable(format!(
+            "the served checkout `{}` is not an absolute path",
+            root.display()
+        )));
+    }
+    let script = root.join(SCRIPT);
+    let metadata = std::fs::symlink_metadata(&script).map_err(|error| {
+        FlowError::Unavailable(format!(
+            "the served checkout {} has no {SCRIPT}: {error}",
+            root.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() {
+        return Err(FlowError::Unavailable(format!(
+            "{} is a symlink; the watcher pass must be a regular file in the served checkout",
+            script.display()
+        )));
+    }
+    if !metadata.is_file() {
+        return Err(FlowError::Unavailable(format!(
+            "{} is not a regular file",
+            script.display()
+        )));
+    }
+    let canonical_root = root.canonicalize().map_err(|error| {
+        FlowError::Unavailable(format!(
+            "the served checkout {} does not resolve: {error}",
+            root.display()
+        ))
+    })?;
+    let canonical = script.canonicalize().map_err(|error| {
+        FlowError::Unavailable(format!("{} does not resolve: {error}", script.display()))
+    })?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err(FlowError::Unavailable(format!(
+            "{} resolves to {}, outside the served checkout {}",
+            script.display(),
+            canonical.display(),
+            canonical_root.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+/// `python3`, resolved once to an absolute path from the PATH the pass keeps. That PATH is the
+/// device's declared toolchain and stays trusted (review N-B7); resolving it here only fixes which
+/// interpreter runs, names it in the start line, and skips any relative PATH entry.
+fn resolve_python() -> FlowResult<std::path::PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("python3"))
+        .find(|candidate| is_executable(candidate))
+        .ok_or_else(|| {
+            FlowError::Unavailable("no python3 on an absolute entry of PATH".to_string())
+        })
+}
+
+#[cfg(unix)]
+fn is_executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &std::path::Path) -> bool {
+    path.is_file()
 }
 
 #[cfg(feature = "peer")]

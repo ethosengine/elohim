@@ -360,6 +360,35 @@ impl VerifiedGrantBound {
         }
     }
 
+    /// Whether the grant's runner is `me` and its steward is `steward`, the steward this device
+    /// stands for on its pinned roster ([`pinned_steward`]). `carry show` and a granted claim
+    /// make this one comparison (review N-B2).
+    pub(super) fn signed_for(&self, me: &str, steward: &str) -> bool {
+        self.runner == me && self.steward == steward
+    }
+
+    /// Refuse `expired` when a claim valid until `valid_until` (unix seconds) would outlive the
+    /// grant. The claim is refused, never clamped (review N-B2).
+    pub(super) fn require_until(&self, valid_until: u64) -> FlowResult<()> {
+        let until = DateTime::parse_from_rfc3339(&self.valid_until)
+            .map_err(|_| refused("grant-unverified", "the grant's validUntil does not parse"))?;
+        if i64::try_from(valid_until).map_or(true, |claimed| claimed > until.timestamp()) {
+            return Err(refused(
+                "expired",
+                format!(
+                    "a claim valid until {} would outlive the grant, which ends at {}",
+                    DateTime::<Utc>::from_timestamp(
+                        i64::try_from(valid_until).unwrap_or(i64::MAX),
+                        0
+                    )
+                    .map_or_else(|| valid_until.to_string(), |at| at.to_rfc3339()),
+                    self.valid_until
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuse `ref-outside-grant` when the grant does not cover the miss's posted ref.
     pub(super) fn require_ref(&self, git_ref: &str) -> FlowResult<()> {
         if self.covers_ref(git_ref) {
@@ -433,7 +462,74 @@ pub(super) fn acting_bound(
             format!("the grant ended at {}", bound.valid_until),
         ));
     }
+    let key_file = device_key::resolve_path()
+        .map_err(|error| refused("signer", format!("this device's key: {error}")))?;
+    let (_, steward) =
+        pinned_steward(root, runner, &key_file).map_err(|why| refused("signer", why))?;
+    if !bound.signed_for(runner, &steward) {
+        return Err(refused(
+            "signer",
+            format!(
+                "the verified grant's steward {} differs from {steward}, whom this device stands for on its pinned roster",
+                bound.steward
+            ),
+        ));
+    }
     Ok(bound)
+}
+
+/// The steward this device (`me`, keyed by `key_file`) stands for on its roster in the checkout at
+/// `root`, refused unless that roster's chain root is the root this device pinned. A granting
+/// session's own human claim is not enough: `carry show` and a granted claim both read the steward
+/// here and compare it with [`VerifiedGrantBound::signed_for`] (review N-B2).
+pub(super) fn pinned_steward(
+    root: &Path,
+    me: &str,
+    key_file: &Path,
+) -> Result<(actor::StewardLineage, String), String> {
+    let lineage = actor::steward_lineage(root, None, me, key_file)
+        .map_err(|e| format!("cannot establish this device's roster standing: {e}"))?;
+    if device_key::read_root_pin(key_file, &lineage.handle)
+        .map_err(|e| e.to_string())?
+        .as_deref()
+        != Some(&lineage.chain_root)
+    {
+        return Err("the steward's roster root is unpinned or unreadable".into());
+    }
+    let steward = format!("human:{}", lineage.handle);
+    Ok((lineage, steward))
+}
+
+/// The grant a carrier exception observation names (review N-B6): a carry-grant Commitment in
+/// this fold whose verified grantsCarry clause names this device as its runner. It may have
+/// expired or been revoked, since `carry-grant-expired@1` reports exactly that; it may not be
+/// absent, of another kind, or another device's.
+pub(super) fn require_observed_grant(root: &Path, grant: &str) -> FlowResult<()> {
+    let result = verify_grant(root, VerifyTarget::Commitment(grant))?;
+    for name in [
+        "commitment exists",
+        "commitment is carry-grant@1",
+        "clause is grantsCarry",
+        "clause runner matches commitment runner",
+        "clause runner is this device",
+    ] {
+        match result.checks.iter().find(|check| check.check == name) {
+            Some(check) if check.passed => {}
+            Some(check) => {
+                return Err(refused(
+                    "grant-unverified",
+                    format!("`{name}` failed for {grant}: {}", check.detail),
+                ))
+            }
+            None => {
+                return Err(refused(
+                    "grant-unverified",
+                    format!("`{name}` was not checked for {grant}"),
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 impl VerifiedGrantBound {

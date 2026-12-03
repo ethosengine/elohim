@@ -213,7 +213,7 @@ fn inspector() -> Result<Inspector, String> {
 
 #[cfg(feature = "peer")]
 fn inspector() -> Result<Inspector, String> {
-    use crate::{actor, device_key, peer};
+    use crate::{device_key, peer};
     use eprfs_peer::HeadTable;
 
     let peer_dir = peer::peer_dir().map_err(|e| e.to_string())?;
@@ -235,16 +235,7 @@ fn inspector() -> Result<Inspector, String> {
     let key = device_key::DeviceKey::inspect(&key_file)
         .map_err(|e| format!("cannot inspect this device key: {e}"))?;
     let me = key.did_key();
-    let lineage = actor::steward_lineage(&root, None, &me, &key_file)
-        .map_err(|e| format!("cannot establish this device's roster standing: {e}"))?;
-    if device_key::read_root_pin(&key_file, &lineage.handle)
-        .map_err(|e| e.to_string())?
-        .as_deref()
-        != Some(&lineage.chain_root)
-    {
-        return Err("the steward's roster root is unpinned or unreadable".into());
-    }
-    let steward = format!("human:{}", lineage.handle);
+    let (lineage, steward) = super::grant::pinned_steward(&root, &me, &key_file)?;
     let device = peer::Device {
         key,
         lineage,
@@ -288,7 +279,7 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), Refusal>> {
             "the exact grant has no current verified bound",
         )));
     };
-    if bound.runner != me || bound.steward != steward {
+    if !bound.signed_for(&me, &steward) {
         return Ok(Err(refusal(
             "signer",
             "the verified grant runner or steward differs from the pinned roster",
@@ -308,10 +299,21 @@ fn inspect(result: &mut Inspection<'_>) -> FlowResult<Result<(), Refusal>> {
             && row.commit == selection.commit
     });
     let Some(miss) = matches.next() else {
-        if let Some(posting) = records
+        let posting = records
             .iter()
-            .find(|(cid, _)| cid.to_string() == selection.miss)
-        {
+            .find(|(cid, _)| cid.to_string() == selection.miss);
+        // A posting the fold holds but did not admit is a signer refusal, which the pass stops
+        // on and records; `settled` would let it skip silently (review N-B8).
+        if let Some((_, elohim_epr_rea::FlowRecord::Event(event))) = posting {
+            if crate::flow::via_device(event).is_some_and(|writer| writer == me || !admits(writer))
+            {
+                return Ok(Err(refusal(
+                    "signer",
+                    "the miss did not cross from an admitted sibling of the grant's steward",
+                )));
+            }
+        }
+        if let Some(posting) = posting {
             let old = misses::open_misses(std::slice::from_ref(posting), &*admits, Some(&me));
             if let Some(current) = old
                 .iter()

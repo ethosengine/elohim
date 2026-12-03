@@ -455,7 +455,8 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
         bound.require_ref(&open.git_ref)?;
     }
 
-    // A replay first: this device's own live claim on the same miss is the answer, unchanged.
+    // A replay first: this device's own live claim on the same miss is the answer, unchanged,
+    // but only when it was made under the same grant, runner and execution root (review N-B1).
     let live = live_carries(&records, request.admits, request.me, now_s);
     if let Some(own) = live.iter().find(|carry| {
         carry.carrier.is_none()
@@ -463,6 +464,21 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
             && carry.project == request.project
             && carry.closure == request.closure
     }) {
+        let held = granted_terms(&records, &own.event);
+        let asked = request
+            .granted
+            .as_ref()
+            .map(|granted| (granted.grant, granted.runner, granted.exec_root));
+        if held != asked {
+            return Err(FlowError::InvalidArguments(format!(
+                "grant-mismatch: this device's live claim {} on {}={} was made {}, not {}; it is not replayed",
+                own.commitment,
+                request.project,
+                request.closure,
+                describe_terms(held),
+                describe_terms(asked)
+            )));
+        }
         return Ok(receipt_from_live(root, own, &records, false));
     }
     if let CarryDecision::AlreadyCarried {
@@ -499,6 +515,9 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
     let valid_until = now_s.checked_add(request.valid_for_s).ok_or_else(|| {
         FlowError::InvalidArguments("--valid-for overflows the clock".to_string())
     })?;
+    if let Some(bound) = &bound {
+        bound.require_until(valid_until)?;
+    }
     let commitment = Commitment {
         action: ReaVerb::Produce,
         provider: AgentRef(provider.clone()),
@@ -571,6 +590,36 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
 /// The runner arm of attribution (ruling R4 of the C1 cut): no actor and no session, the device's
 /// steward of record in the steward slot, and a provider that is that steward (else the runner),
 /// never the commit author. Session variables and process ancestry are never consulted.
+/// The grant, runner and execution root a claim's crossing event `event` names, all three or none.
+/// A claim that names only some of them reads as named, so it never equals a request.
+fn granted_terms<'r>(
+    records: &'r [(Cid, FlowRecord)],
+    event: &str,
+) -> Option<(&'r str, &'r str, &'r str)> {
+    let event = records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Event(found) if cid.to_string() == event => Some(found),
+        _ => None,
+    })?;
+    let env = |key: &str| intend::slot(&event.classified_as, &format!("{ENV_SLOT_PREFIX}{key}="));
+    match (env("grant"), env("runner"), env("exec_root")) {
+        (None, None, None) => None,
+        (grant, runner, exec_root) => Some((
+            grant.unwrap_or("<none>"),
+            runner.unwrap_or("<none>"),
+            exec_root.unwrap_or("<none>"),
+        )),
+    }
+}
+
+fn describe_terms(terms: Option<(&str, &str, &str)>) -> String {
+    terms.map_or_else(
+        || "without a grant".to_string(),
+        |(grant, runner, exec_root)| {
+            format!("under grant {grant} by runner {runner} at exec root {exec_root}")
+        },
+    )
+}
+
 fn runner_attribution(
     root: &Path,
     runner: &str,
@@ -730,7 +779,9 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
     let mut dseq = intend::next_dseq(&records);
     let at = intend::unix_seconds_millis();
     let mut batch = Vec::with_capacity(3);
-    // This device's live claim on the miss ends in the same batch, before the decline.
+    // This device's live claim on the miss ends in the same batch, before the decline. Only a claim
+    // made under this same grant: a decline under another grant, or of a claim made without one,
+    // does not release it and is refused (review N-B4).
     if let Some(held) = live_carries(&records, request.admits, request.me, now_s)
         .iter()
         .find(|carry| {
@@ -740,6 +791,15 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
                 && carry.closure == request.closure
         })
     {
+        let held_grant = granted_terms(&records, &held.event).map(|(grant, _, _)| grant);
+        if held_grant != Some(request.grant.grant) {
+            return Err(FlowError::InvalidArguments(format!(
+                "grant-mismatch: this device's live claim {} on this miss was made {}; a decline under grant {} does not release it",
+                held.commitment,
+                held_grant.map_or_else(|| "without a grant".to_string(), |grant| format!("under grant {grant}")),
+                request.grant.grant
+            )));
+        }
         batch.push(release_record(
             &records,
             held,
@@ -889,18 +949,22 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
             "carry commitment {commitment} is already released, settled, or lapsed"
         )));
     };
-    if let Some(granted) = &request.grant {
-        let claimed = claims
-            .iter()
-            .find(|candidate| candidate.event.to_string() == claim.event)
-            .and_then(|candidate| candidate.grant.as_deref());
-        if claimed != Some(granted.grant) {
-            return Err(FlowError::InvalidArguments(format!(
-                "grant-mismatch: carry commitment {commitment} was claimed under {}, not grant {}",
-                claimed.unwrap_or("no grant"),
-                granted.grant
-            )));
-        }
+    // A granted claim is released only with its own grant, and an ungranted one only without
+    // a grant (review N-B4).
+    let claimed = claims
+        .iter()
+        .find(|candidate| candidate.event.to_string() == claim.event)
+        .and_then(|candidate| candidate.grant.as_deref());
+    let named = request.grant.as_ref().map(|granted| granted.grant);
+    if claimed != named {
+        return Err(FlowError::InvalidArguments(format!(
+            "grant-mismatch: carry commitment {commitment} was claimed under {}, not {}",
+            claimed.map_or_else(|| "no grant".to_string(), |grant| format!("grant {grant}")),
+            named.map_or_else(
+                || "without a grant".to_string(),
+                |grant| format!("grant {grant}")
+            )
+        )));
     }
     // The local landing probe is part of the same liveness reading as a carry decision. Calling it
     // here makes a release refuse if the miss settled between the live fold above and this append.

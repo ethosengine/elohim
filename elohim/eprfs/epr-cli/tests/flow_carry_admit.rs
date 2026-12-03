@@ -2839,8 +2839,9 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
             Some("did:key:unknown"),
             deadline,
             None,
-            "no open folded miss",
-            "settled",
+            // A posting the fold holds but did not admit stops the pass (review N-B8).
+            "did not cross",
+            "signer",
         ),
     ] {
         let id = post(branch, signer, wait, extra);
