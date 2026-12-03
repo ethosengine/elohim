@@ -4004,7 +4004,7 @@ The ethosengine device's image ships `just 1.59.0`. Five `gate-recipe-key` tests
 
 Two cures are open and undecided. (a) Pin `just` as device toolchain in the image or devfile, with a `just status device` line that names the cure on a mismatch. (b) Audit `just 1.59.0` and widen the set of versions the reader closes. Until one is chosen, the watcher packet refuses to start on a version the reader does not close (ruling R9 of the C1 cut).
 
-## Row 179 — `epr peer intents` spawns one ancestry check per commit (OPEN; owner: shem orchestrator session of 2026-12-03 until reassigned; steward of record human:matthew)
+## Row 179 — `epr peer intents` spawns one ancestry check per commit (OPEN; owner: ethosengine session 8c6bb834 (Opus 5.5), claimed 2026-12-03; steward of record human:matthew)
 
 Found 2026-12-03 by the ethosengine session 8c6bb834 during the unattended gate carry work (same plan, station C1). One run of `epr peer intents` (with or without `--misses`) spawns one `git merge-base --is-ancestor <sha> refs/remotes/origin/main` per commit, one after another. On ethosengine that was 234 spawns at about 105 ms each: six idle runs measured between 23356 and 23963 ms. On shem, with the same head `epr` and the same `origin/main` (b64e5f89), two idle runs measured 4.62 s and 5.00 s.
 
@@ -4013,3 +4013,5 @@ ethosengine's clone is shallow (`.git/shallow` since 2026-11-26, one boundary at
 Consequences. berth's miss watch gives the call 10 s (`genesis/agentic/bin/berth`, the `timeout=10` call that prints `misses not watched: epr peer intents timed out after 10 s`), so on ethosengine that line prints every cycle and sessions there are not told of sibling misses. shem printed the same line once on 2026-12-03 under load. The carry watcher gave the read 30 s; ruling R11 of the C1 watcher packet raises that to 120 s, so the unattended proof does not depend on the query being fast.
 
 Three cures are open and undecided. (a) In code, one batched ancestry query in place of one spawn per commit, which holds whatever the clone's shape. (b) On the device, unshallowing ethosengine's clone, a network fetch that changes the clone for every worktree and is the steward's decision. (c) A `just status device` line that names a shallow clone or a stale commit-graph.
+
+Claimed 2026-12-03 by ethosengine session 8c6bb834 (Opus 5.5), cure (a), on branch `carry/intents-batch`. The cure is in review: two Codex review rounds have run and one fix was outstanding when this was written. The row stays open until the cure lands on dev.
