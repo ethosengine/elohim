@@ -1,0 +1,244 @@
+[
+  {
+    "name": "granted-claim",
+    "contract": "N1",
+    "argv": [
+      "flow",
+      "intend",
+      "--carry",
+      "@INTENT@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--miss",
+      "@MISS@",
+      "--valid-for",
+      "600",
+      "--grant",
+      "@GRANT@",
+      "--exec-root",
+      "1123456789abcdef0123456789abcdef01234567",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "carrier-record-granted",
+    "contract": "record",
+    "argv": [
+      "flow",
+      "carry",
+      "record",
+      "@CLAIM@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--commit",
+      "0123456789abcdef0123456789abcdef01234567",
+      "--machinery",
+      "exec-root",
+      "--exec-root-commit",
+      "1123456789abcdef0123456789abcdef01234567",
+      "--exit-status",
+      "0",
+      "--exited-at",
+      "2026-01-02T03:05:00Z",
+      "--inputs-hash",
+      "abcdef",
+      "--built-at",
+      "2026-01-02T03:04:00Z",
+      "--agent-id",
+      "agent-key",
+      "--grant",
+      "@GRANT@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "carrier-record-granted-stopped",
+    "contract": "record",
+    "argv": [
+      "flow",
+      "carry",
+      "record",
+      "@CLAIM@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--commit",
+      "0123456789abcdef0123456789abcdef01234567",
+      "--machinery",
+      "candidate",
+      "--exit-status",
+      "-15",
+      "--exited-at",
+      "2026-01-02T03:06:00Z",
+      "--stopped",
+      "deadline",
+      "--grant",
+      "@GRANT@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "granted-release",
+    "contract": "N3",
+    "argv": [
+      "flow",
+      "intend",
+      "--release-carry",
+      "@CLAIM@",
+      "--grant",
+      "@GRANT@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "declined-claim",
+    "contract": "N2",
+    "argv": [
+      "flow",
+      "intend",
+      "--carry",
+      "@INTENT@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--miss",
+      "@MISS@",
+      "--grant",
+      "@GRANT@",
+      "--declined",
+      "unanswered",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "declined-claim-stopped",
+    "contract": "N2",
+    "argv": [
+      "flow",
+      "intend",
+      "--carry",
+      "@INTENT@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--miss",
+      "@MISS@",
+      "--grant",
+      "@GRANT@",
+      "--declined",
+      "stopped",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "answerer",
+    "contract": "N5",
+    "argv": [
+      "flow",
+      "carry",
+      "answerer",
+      "--session",
+      "@SESSION@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "observe-unanswered",
+    "contract": "N6",
+    "argv": [
+      "flow",
+      "carry",
+      "observe",
+      "--measure",
+      "carry-unanswered@1",
+      "--grant",
+      "@GRANT@",
+      "--subject",
+      "@MISS@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "observe-grant-expired",
+    "contract": "N6",
+    "argv": [
+      "flow",
+      "carry",
+      "observe",
+      "--measure",
+      "carry-grant-expired@1",
+      "--grant",
+      "@GRANT@",
+      "--subject",
+      "@GRANT@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
+    "name": "carry-show",
+    "contract": "N7",
+    "argv": [
+      "flow",
+      "carry",
+      "show",
+      "--miss",
+      "@MISS@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--commit",
+      "0123456789abcdef0123456789abcdef01234567",
+      "--grant",
+      "@GRANT@",
+      "--json"
+    ]
+  },
+  {
+    "name": "peer-intents",
+    "contract": "N4",
+    "argv": [
+      "peer",
+      "intents",
+      "--json"
+    ]
+  },
+  {
+    "name": "carry-watch",
+    "contract": "N9",
+    "argv": [
+      "flow",
+      "carry",
+      "watch",
+      "--grant",
+      "@GRANT@",
+      "--every",
+      "60"
+    ]
+  }
+]
