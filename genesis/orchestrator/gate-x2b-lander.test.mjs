@@ -28,11 +28,13 @@ function x2bGit(cwd, args, { input, env = X2B_ENV } = {}) {
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
-const x2bSkip = (() => {
+// Not a skip: the orchestrator-tree half reads only the exit status, so a skip would sit under a
+// green gate. A device without the pinned base or a working just fails, naming what is missing.
+const x2bMissing = (() => {
   const r = x2bSpawn('git', ['cat-file', '-e', `${X2B_BASE}^{commit}`], { cwd: X2B_SOURCE, env: X2B_BASE_ENV });
-  if (r.status !== 0) return `pinned base ${X2B_BASE.slice(0, 9)} is not in this device's object store`;
+  if (r.status !== 0) return `pinned base ${X2B_BASE.slice(0, 9)} is not in this device's object store (fetch origin dev)`;
   if (x2bSpawn('just', ['--version']).status !== 0) return 'just is not installed';
-  return false;
+  return null;
 })();
 
 function x2bLander(t, { modules = true } = {}) {
@@ -113,7 +115,8 @@ function x2bLand(root, { verdict, execRoot }) {
   return { decision, admission };
 }
 
-test('X2b (1): a carried schema-dna verdict whose E is in the lander\'s dev history and whose machinery matches is ADMITTED', { skip: x2bSkip }, t => {
+test('X2b (1): a carried schema-dna verdict whose E is in the lander\'s dev history and whose machinery matches is ADMITTED', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
   const { root, e: X2B_E } = x2bLander(t);
   const verdict = x2bCommit(root, X2B_E, { 'genesis/docs/x2b-fixture-note.md': 'an ordinary candidate edit\n' }, 'candidate');
   const { decision, admission } = x2bLand(root, { verdict, execRoot: X2B_E });
@@ -124,7 +127,8 @@ test('X2b (1): a carried schema-dna verdict whose E is in the lander\'s dev hist
   assert.equal(decision.row.commit, verdict);
 });
 
-test('X2b (2): a carried verdict whose covered machinery changed from E is refused, naming the file', { skip: x2bSkip }, t => {
+test('X2b (2): a carried verdict whose covered machinery changed from E is refused, naming the file', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
   const { root, e: X2B_E } = x2bLander(t);
   const checker = x2bGit(root, ['show', `${X2B_E}:${X2B_CHECKER}`]);
   const verdict = x2bCommit(root, X2B_E, { [X2B_CHECKER]: checker + '\n// the carrier ran a different checker\n' }, 'changed machinery');
@@ -135,7 +139,8 @@ test('X2b (2): a carried verdict whose covered machinery changed from E is refus
   assert.deepEqual(decision, { reuse: false, why: 'sibling green not admitted (exec-root-unverified)' });
 });
 
-test('X2b (3): unreadable or unresolved machinery is refused', { skip: x2bSkip }, async t => {
+test('X2b (3): unreadable or unresolved machinery is refused', async t => {
+  assert.equal(x2bMissing, null, x2bMissing);
   await t.test('a submodule pin the lander cannot read', t2 => {
     const { root, e: X2B_E } = x2bLander(t2, { modules: false });
     const verdict = x2bCommit(root, X2B_E, { 'genesis/docs/x2b-fixture-note.md': 'ordinary\n' }, 'candidate');
@@ -157,7 +162,8 @@ test('X2b (3): unreadable or unresolved machinery is refused', { skip: x2bSkip }
   });
 });
 
-test('X2b (4): an E outside the lander\'s own dev history is refused', { skip: x2bSkip }, t => {
+test('X2b (4): an E outside the lander\'s own dev history is refused', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
   const { root, e: X2B_E } = x2bLander(t);
   const carrierOnly = x2bCommit(root, X2B_E, { 'genesis/docs/x2b-carrier-dev.md': 'the carrier fetched a dev the lander never saw\n' }, 'carrier-side dev');
   const verdict = x2bCommit(root, carrierOnly, { 'genesis/docs/x2b-fixture-note.md': 'ordinary\n' }, 'candidate');
