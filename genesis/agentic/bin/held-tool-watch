@@ -1722,18 +1722,27 @@ def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner):
     return _gate_run_closed(run_log), last
 
 
+def _gate_live_run_path(out):
+    """The run log `gate-live.mjs open` names: it prints the path alone on one line (not JSON)."""
+    lines = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    if len(lines) != 1 or not os.path.isabs(lines[0]) or not lines[0].endswith(".jsonl"):
+        return None
+    return lines[0]
+
+
 def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, stop_reason,
                      runner=run_command):
     """Run the authorized gate; return only after its gate-live record proves it closed."""
     gate_live = os.path.join(trusted_root, "genesis", "orchestrator", "gate-live.mjs")
-    opened = _json_call(
-        runner,
+    code, out, err = runner(
         ["node", gate_live, "open", "--sha", commit, "--target", f"held-tool-carry:{project}"],
         timeout=30,
         cwd=trusted_root,
     )
-    run_log = opened.get("path") if isinstance(opened, dict) else None
-    if not isinstance(run_log, str) or not run_log:
+    if code != 0:
+        raise RuntimeError(f"gate-live open failed: {_one_line(err) or f'exit {code}'}")
+    run_log = _gate_live_run_path(out)
+    if run_log is None:
         raise RuntimeError("gate-live open returned no run path")
     gate_env = dict(env)
     gate_env["GATE_LIVE_RUN"] = run_log

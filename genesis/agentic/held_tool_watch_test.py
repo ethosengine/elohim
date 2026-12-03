@@ -1708,7 +1708,7 @@ class CarryTest(CarryFixture):
 
     def test_gate_stop_uses_gate_live_now_instead_of_killing_the_wrapper_group(self):
         popens, stop_calls = [], []
-        run_log = self.root / "gate.run"
+        run_log = self.root / "gate.run.jsonl"
 
         class GateProcess:
             def __init__(self):
@@ -1731,7 +1731,7 @@ class CarryTest(CarryFixture):
             self.calls.append({"argv": list(argv), "timeout": timeout, "cwd": str(cwd), "env": env})
             if "open" in argv:
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
-                return 0, json.dumps({"path": str(run_log)}), ""
+                return 0, f"{run_log}\n", ""
             if "stop" in argv:
                 stop_calls.append(list(argv))
                 gate_process.done = True
@@ -1761,7 +1761,7 @@ class CarryTest(CarryFixture):
         self.assertEqual(popens, [["just", "gate", "eprfs"]])
 
     def test_failed_berth_who_check_stops_the_gate_and_failed_stop_retries_three_times(self):
-        run_log = self.root / "gate-retry.run"
+        run_log = self.root / "gate-retry.run.jsonl"
 
         class GateProcess:
             def poll(self):
@@ -1772,7 +1772,7 @@ class CarryTest(CarryFixture):
         def runner(argv, timeout=60, cwd=None, env=None):
             if "open" in argv:
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
-                return 0, json.dumps({"path": str(run_log)}), ""
+                return 0, f"{run_log}\n", ""
             if "stop" in argv:
                 attempts.append(list(argv))
                 return 9, "", "stop transport failed"
@@ -1917,6 +1917,26 @@ class TrustedNodeEvalTest(HeldToolTestCase):
         self.assertEqual((code, out), (0, "imported"), err)
         bare = W["run_command"](argv[:4], timeout=60, cwd=W["REPO_ROOT"])
         self.assertNotEqual(bare[0], 0, "a bare --eval still fails: the label is what makes it work")
+
+
+class GateLiveOpenTest(HeldToolTestCase):
+    def test_the_run_path_is_read_as_real_gate_live_open_prints_it(self):
+        # Real node, real gate-live.mjs: `open` prints the run log's path alone, not JSON. The
+        # rehearsal's gate never started while the watcher parsed it as JSON.
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as root:
+            code, out, err = W["run_command"](
+                ["node", str(Path(W["REPO_ROOT"], "genesis/orchestrator/gate-live.mjs")), "open", "--sha",
+                 "0123456789abcdef0123456789abcdef01234567", "--target", "held-tool-carry:schema-dna",
+                 "--session", "held-tool-test"], timeout=30, cwd=root)
+            self.assertEqual(code, 0, err)
+            path = W["_gate_live_run_path"](out)
+            self.assertIsNotNone(path, out)
+            self.assertTrue(os.path.isfile(path))
+            self.assertTrue(os.path.realpath(path).startswith(os.path.realpath(root)))
+        for refused in ("", '{"path": "/x.jsonl"}', "relative.jsonl", "/a.jsonl\n/b.jsonl", "/not-a-log"):
+            self.assertIsNone(W["_gate_live_run_path"](refused), refused)
 
 
 class PoolPressureTest(HeldToolTestCase):
