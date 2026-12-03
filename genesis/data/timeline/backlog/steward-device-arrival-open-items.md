@@ -4004,7 +4004,7 @@ The ethosengine device's image ships `just 1.59.0`. Five `gate-recipe-key` tests
 
 Two cures are open and undecided. (a) Pin `just` as device toolchain in the image or devfile, with a `just status device` line that names the cure on a mismatch. (b) Audit `just 1.59.0` and widen the set of versions the reader closes. Until one is chosen, the watcher packet refuses to start on a version the reader does not close (ruling R9 of the C1 cut).
 
-## Row 179 — `epr peer intents` spawns one ancestry check per commit (OPEN; owner: shem orchestrator session of 2026-12-03 until reassigned; steward of record human:matthew)
+## Row 179 — `epr peer intents` spawns one ancestry check per commit (OPEN; owner: ethosengine session 8c6bb834 (Opus 5.5), claimed 2026-12-03; steward of record human:matthew)
 
 Found 2026-12-03 by the ethosengine session 8c6bb834 during the unattended gate carry work (same plan, station C1). One run of `epr peer intents` (with or without `--misses`) spawns one `git merge-base --is-ancestor <sha> refs/remotes/origin/main` per commit, one after another. On ethosengine that was 234 spawns at about 105 ms each: six idle runs measured between 23356 and 23963 ms. On shem, with the same head `epr` and the same `origin/main` (b64e5f89), two idle runs measured 4.62 s and 5.00 s.
 
@@ -4015,3 +4015,5 @@ Consequences. berth's miss watch gives the call 10 s (`genesis/agentic/bin/berth
 Three cures are open and undecided. (a) In code, one batched ancestry query in place of one spawn per commit, which holds whatever the clone's shape. (b) On the device, unshallowing ethosengine's clone, a network fetch that changes the clone for every worktree and is the steward's decision. (c) A `just status device` line that names a shallow clone or a stale commit-graph.
 
 Update 2026-12-03, cure (b) taken on ethosengine with the steward's yes: `fetch --unshallow --no-tags` took 2 s, `.git/shallow` is gone, and the commit-graph was rewritten (1070692 bytes). Three runs of `epr peer intents --misses --json` then measured 2281, 2297 and 2393 ms, against about 23.8 s before. Cures (a) and (c) stay open: the query still spawns one ancestry check per commit, and nothing tells a device that its clone is shallow or its commit-graph stale.
+
+Claimed 2026-12-03 by ethosengine session 8c6bb834 (Opus 5.5), cure (a), on branch `carry/intents-batch`. The probe now starts four Git processes whether it reads 1 miss or 60, probes only a full 40 or 64 hex commit id, and treats a record without one as not a miss; the generic `flow note` writer refuses such a commit. Two Codex gpt-6-astra read-only reviews ran, on `408587ff1` and `fb0bf3e11`, and the orchestrator read the last commit, `fe36a4fb2`, against its own ruling. It is merged into `carry/integration` at `ef5364dee`. The row stays open until that branch lands on dev; cure (c) is not started.
