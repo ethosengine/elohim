@@ -49,8 +49,8 @@ use crate::flow::intend::{
     own_state, parse_joined_closures, unix_slot_ms, INTENT_TAG, KINDS, LANDING_MEASURE,
 };
 use crate::flow::misses::{
-    absent_integration_refs, landing_probe, offerable_misses, open_misses, OpenMiss, SettledBy,
-    SettledMiss, INTEGRATION_REFS,
+    absent_integration_refs, landing_probe_with, offerable_misses, open_misses, OpenMiss,
+    SettledBy, SettledMiss, INTEGRATION_REFS,
 };
 use crate::flow::via_device;
 
@@ -2659,10 +2659,11 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             .is_some_and(|allowed| allowed.admits_device(writer))
     };
     let carries = live_carries(&records, &admits, me.as_deref(), now / 1000);
-    let landing = landing_probe(&root);
+    // One read of which integration refs are fetched serves the probe and the report below.
+    let absent = absent_integration_refs(&root);
+    let landing = landing_probe_with(&root, absent.clone());
     let open = open_misses(&records, &admits, me.as_deref());
     // Landing cannot be checked at all only when no integration ref is fetched here.
-    let absent = absent_integration_refs(&root);
     let missing_remote_refs: BTreeSet<String> =
         if !open.is_empty() && absent.len() == INTEGRATION_REFS.len() {
             absent.into_iter().map(str::to_string).collect()

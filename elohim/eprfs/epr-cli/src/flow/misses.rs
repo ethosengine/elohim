@@ -124,8 +124,16 @@ pub(crate) fn git_ref_is_absent(root: &Path, reference: &str) -> bool {
 /// `git cat-file --batch-check` resolves each miss's commit, so a missing commit or a non-commit
 /// stays `Unknown` exactly as `merge-base`'s exit 128 did. Both start on the first uncached call.
 pub(crate) fn landing_probe(root: &Path) -> impl Fn(&OpenMiss) -> Landing + '_ {
+    landing_probe_with(root, absent_integration_refs(root))
+}
+
+/// `landing_probe` for a caller that has already read which integration refs are absent, so the
+/// `show-ref` checks run once per command.
+pub(crate) fn landing_probe_with<'a>(
+    root: &'a Path,
+    absent: Vec<&'static str>,
+) -> impl Fn(&OpenMiss) -> Landing + 'a {
     let cache = RefCell::new(BTreeMap::<String, Landing>::new());
-    let absent = absent_integration_refs(root);
     let present: Vec<&'static str> = INTEGRATION_REFS
         .into_iter()
         .filter(|reference| !absent.contains(reference))
@@ -136,7 +144,9 @@ pub(crate) fn landing_probe(root: &Path) -> impl Fn(&OpenMiss) -> Landing + '_ {
         if let Some(cached) = cache.borrow().get(&miss.commit).copied() {
             return cached;
         }
-        let status = if present.is_empty() {
+        // Only a full object ID reaches Git (ruling, row 179 review): an abbreviation, a ref
+        // name, whitespace or a NUL would be resolved or truncated by the batch, not refused.
+        let status = if present.is_empty() || !is_full_object_id(&miss.commit) {
             Landing::Unknown
         } else {
             match landed.get_or_init(|| landed_commits(root, &present)) {
@@ -163,7 +173,7 @@ fn landed_commits(root: &Path, present: &[&str]) -> Option<BTreeSet<String>> {
     let mut args = vec!["rev-list"];
     args.extend_from_slice(present);
     count_git_spawn();
-    let output = crate::process::build_command("git", &args, root, &[])
+    let output = crate::process::build_command("git", &args, root, &[("GIT_NO_LAZY_FETCH", "1")])
         .output()
         .ok()?;
     if !output.status.success() {
@@ -175,6 +185,11 @@ fn landed_commits(root: &Path, present: &[&str]) -> Option<BTreeSet<String>> {
             .map(str::to_owned)
             .collect(),
     )
+}
+
+/// A full object ID as every miss writer records it (`intend::validate_oid`): 40 or 64 lowercase hex.
+fn is_full_object_id(name: &str) -> bool {
+    matches!(name.len(), 40 | 64) && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// One `git cat-file --batch-check` held open for the probe's life: each query peels a name to its
@@ -192,7 +207,7 @@ impl CommitResolver {
             "git",
             &["cat-file", "--batch-check=%(objectname) %(objecttype)"],
             root,
-            &[],
+            &[("GIT_NO_LAZY_FETCH", "1")],
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -212,8 +227,8 @@ impl CommitResolver {
     }
 
     fn resolve(&mut self, name: &str) -> Option<String> {
-        // A newline would split one query into two and desynchronise every later answer.
-        if name.is_empty() || name.contains(['\n', '\r']) {
+        // Defence in depth: the probe already refuses any name that is not a full object ID.
+        if !is_full_object_id(name) {
             return None;
         }
         let answer = self.query(name);
@@ -1192,10 +1207,40 @@ mod tests {
         GIT_SPAWNS.with(std::cell::Cell::get) - before
     }
 
+    struct Row179 {
+        repo: tempfile::TempDir,
+        dev_tip: String,
+        main_tip: String,
+        /// Full object IDs: every answer must equal the per-commit form's.
+        full: Vec<String>,
+        /// Names a miss writer never records: each is `Unknown` without reaching Git.
+        refused: Vec<String>,
+    }
+
+    impl Row179 {
+        /// Point exactly the named integration refs at their tips and delete the others.
+        fn fetch_only(&self, refs: &[&str]) {
+            for (name, tip) in [("dev", &self.dev_tip), ("main", &self.main_tip)] {
+                let reference = format!("refs/remotes/origin/{name}");
+                if refs.contains(&name) {
+                    git(self.repo.path(), &["update-ref", &reference, tip]);
+                } else {
+                    let _ = crate::process::build_command(
+                        "git",
+                        &["update-ref", "-d", &reference],
+                        self.repo.path(),
+                        &[],
+                    )
+                    .status();
+                }
+            }
+        }
+    }
+
     /// Row 179 fixture: dev and main diverge, a side branch and a dangling commit land on neither,
-    /// and the names include a tree, an unknown ID, an abbreviation, a symbolic name and a name
-    /// that would split a batch query.
-    fn row_179_fixture() -> (tempfile::TempDir, Vec<String>) {
+    /// a tree, a blob and an unknown ID name no landed commit, and the refused names cover an
+    /// abbreviation, a ref name, case, non-hex, whitespace, NUL, a newline and the empty name.
+    fn row_179_fixture() -> Row179 {
         let repo = tempfile::tempdir().expect("repo");
         let root = repo.path();
         git(root, &["init", "-q", "-b", "trunk"]);
@@ -1207,77 +1252,105 @@ mod tests {
         git(root, &["checkout", "-q", "-b", "side", &second]);
         let side = commit_file(root, "side");
         let tree = git(root, &["rev-parse", "HEAD^{tree}"]);
+        let blob = git(root, &["rev-parse", "HEAD:side"]);
         let dangling = git(root, &["commit-tree", &tree, "-m", "dangling"]);
-        git(root, &["update-ref", "refs/remotes/origin/dev", &dev_tip]);
-        git(root, &["update-ref", "refs/remotes/origin/main", &main_tip]);
-        let names = vec![
-            first.clone(),
-            second,
-            dev_tip,
-            main_tip,
-            side.clone(),
-            dangling,
-            tree,
-            "0".repeat(40),
+        let refused = vec![
             first[..12].to_string(),
             "HEAD".to_string(),
+            "refs/remotes/origin/dev".to_string(),
+            first.to_uppercase(),
+            "g".repeat(40),
+            format!("{first} "),
+            format!(" {first}"),
+            format!("{first}\0garbage"),
+            format!("{}\0", &first[..39]),
             format!("{first}\n{side}"),
             String::new(),
         ];
-        (repo, names)
+        let full = vec![
+            first,
+            second,
+            dev_tip.clone(),
+            main_tip.clone(),
+            side,
+            dangling,
+            tree,
+            blob,
+            "0".repeat(40),
+            "0".repeat(64),
+        ];
+        Row179 {
+            repo,
+            dev_tip,
+            main_tip,
+            full,
+            refused,
+        }
+    }
+
+    fn probe_answers(root: &Path, names: &[String]) -> Vec<Landing> {
+        let probe = landing_probe(root);
+        names
+            .iter()
+            .map(|name| {
+                let mut miss = open_miss(None);
+                miss.commit = name.clone();
+                probe(&miss)
+            })
+            .collect()
     }
 
     #[test]
-    fn row_179_batched_probe_answers_exactly_as_the_per_commit_form() {
-        let (repo, names) = row_179_fixture();
-        let root = repo.path();
+    fn row_179_batched_probe_answers_exactly_as_the_per_commit_form_for_every_full_id() {
+        let fixture = row_179_fixture();
+        let root = fixture.repo.path();
         for refs in [&["dev", "main"][..], &["dev"], &["main"], &[]] {
-            for name in ["dev", "main"] {
-                if !refs.contains(&name) {
-                    let _ = crate::process::build_command(
-                        "git",
-                        &["update-ref", "-d", &format!("refs/remotes/origin/{name}")],
-                        root,
-                        &[],
-                    )
-                    .status();
-                }
-            }
-            let probe = landing_probe(root);
-            for name in &names {
-                let mut miss = open_miss(None);
-                miss.commit = name.clone();
+            fixture.fetch_only(refs);
+            let answers = probe_answers(root, &fixture.full);
+            for (name, answer) in fixture.full.iter().zip(answers) {
                 assert_eq!(
-                    probe(&miss),
+                    answer,
                     per_commit_landing(root, name),
                     "refs {refs:?}, commit {name:?}"
                 );
             }
         }
+        // The fixture really exercises each answer.
+        fixture.fetch_only(&["main"]);
+        let answers = probe_answers(root, &fixture.full);
+        assert_eq!(answers[3], Landing::Landed, "main's tip with main only");
+        assert_eq!(answers[2], Landing::NotLanded, "dev's tip with main only");
+        assert_eq!(answers[7], Landing::Unknown, "a blob");
+    }
+
+    #[test]
+    fn row_179_a_name_that_is_not_a_full_object_id_is_unknown_without_reaching_git() {
+        let fixture = row_179_fixture();
+        let root = fixture.repo.path();
+        fixture.fetch_only(&["dev", "main"]);
+        let mut answers = Vec::new();
+        let spawns = spawns_during(|| answers = probe_answers(root, &fixture.refused));
+        assert_eq!(answers, vec![Landing::Unknown; fixture.refused.len()]);
+        // Only the two show-ref checks: neither rev-list nor the batch process is started.
+        assert_eq!(spawns, 2, "{:?}", fixture.refused);
     }
 
     #[test]
     fn row_179_batched_probe_spawns_the_same_git_processes_for_one_miss_or_sixty() {
-        let (repo, names) = row_179_fixture();
-        let root = repo.path();
-        let mut commits = vec![names[0].clone()];
-        let one = spawns_during(|| {
-            let probe = landing_probe(root);
-            let mut miss = open_miss(None);
-            miss.commit = commits[0].clone();
-            probe(&miss);
-        });
+        let fixture = row_179_fixture();
+        let root = fixture.repo.path();
+        fixture.fetch_only(&["dev", "main"]);
+        let mut answers = Vec::new();
+        let one = spawns_during(|| answers = probe_answers(root, &fixture.full[..1]));
+        assert_eq!(answers, vec![Landing::Landed]);
+        let mut commits = fixture.full[..1].to_vec();
         for index in 0..59 {
             commits.push(commit_file(root, &format!("many-{index}")));
         }
-        let sixty = spawns_during(|| {
-            let probe = landing_probe(root);
-            for commit in &commits {
-                let mut miss = open_miss(None);
-                miss.commit = commit.clone();
-                probe(&miss);
-            }
-        });
+        let sixty = spawns_during(|| answers = probe_answers(root, &commits));
+        let mut expected = vec![Landing::Landed];
+        expected.extend(vec![Landing::NotLanded; 59]);
+        assert_eq!(answers, expected);
         // Two `show-ref` checks for the fetched refs, one `rev-list`, one `cat-file --batch-check`.
         assert_eq!((one, sixty), (4, 4));
         let per_commit = spawns_during(|| {
