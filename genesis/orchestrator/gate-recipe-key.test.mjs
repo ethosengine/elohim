@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
@@ -17,7 +17,7 @@ import { SIBLING_REUSE_GOVERNANCE_PATHS, siblingGovernanceChange } from './gate-
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
-  clearRecipeKeyCache, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
+  clearRecipeKeyCache, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -337,7 +337,7 @@ test('the lander verifies the recorded E against its own dev history and the exa
   for (const own of [false, true]) {
     const matched = inquire(base, head, own);
     assert.equal(matched.admit, false);
-    assert.match(matched.detail, /execution root verified in dev history; covered machinery matches, but X1/);
+    assert.match(matched.detail, /execution-root coverage incomplete/);
     assert.match(inquire(head, head, own).detail, /history/, 'the candidate branch does not confer dev membership');
     assert.equal(inquire(base, head, own, { commit: dev }).admit, false);
     assert.equal(inquire(base, head, own, { device: own ? 'did:key:fixture' : null }).admit, false);
@@ -347,7 +347,7 @@ test('the lander verifies the recorded E against its own dev history and the exa
     }
   }
   const ordinary = commit('docs', 'ordinary candidate edit');
-  assert.match(inquire(base, ordinary, true).detail, /covered machinery matches, but X1/, 'ordinary edits do not change the observed machinery');
+  assert.match(inquire(base, ordinary, true).detail, /execution-root coverage incomplete/, 'ordinary edits do not change the observed machinery');
   const changed = commit('.ci-ignore', 'new governance');
   assert.match(inquire(base, changed, true).detail, /governance-class/);
   runGit('switch', '-q', 'dev');
@@ -357,12 +357,12 @@ test('the lander verifies the recorded E against its own dev history and the exa
   runGit('switch', '-q', '-c', 'unresolved-shared', base);
   const dynamic = commit('genesis/orchestrator/fixture-import.mjs', "await import('./renderers/' + process.env.FORMAT + '.mjs');\n");
   runGit('update-ref', 'refs/remotes/origin/dev', dynamic);
-  assert.match(inquire(dynamic, dynamic, true).detail, /X1 has no complete shared runner/, 'a computed import at E=C cannot supply shared coverage');
+  assert.match(inquire(dynamic, dynamic, true).detail, /execution-root coverage incomplete/, 'a computed import at E=C cannot supply shared coverage');
   const dispatcher = commit('genesis/orchestrator/run-local-gate.sh', '#!/bin/sh\nexec "$HELPER"\n');
   runGit('update-ref', 'refs/remotes/origin/dev', dispatcher);
   const restored = commit('genesis/orchestrator/fixture-import.mjs', 'export const version = 1;\n');
   runGit('update-ref', 'refs/remotes/origin/dev', restored);
-  assert.match(inquire(restored, restored, true).detail, /X1 has no complete shared runner/, 'a dynamic shared dispatcher cannot supply coverage');
+  assert.match(inquire(restored, restored, true).detail, /execution-root coverage incomplete/, 'a dynamic shared dispatcher cannot supply coverage');
   runGit('switch', '-q', '-c', 'independent-candidate', base);
   const newerE = commit('.ci-ignore', 'eligible only from the execution root');
   runGit('update-ref', 'refs/remotes/origin/dev', newerE);
@@ -374,9 +374,73 @@ test('the lander verifies the recorded E against its own dev history and the exa
   runGit('rm', '-q', 'genesis/orchestrator/run-local-gate.sh');
   const absent = commit('justfile', 'gate:\n    true\n');
   runGit('update-ref', 'refs/remotes/origin/dev', absent);
-  assert.match(inquire(absent, absent, true).detail, /missing or non-regular.*run-local-gate/);
+  assert.match(inquire(absent, absent, true).detail, /execution-root coverage incomplete/);
+  assert.ok(gateMachineryInventoryAt(root, absent, 'gate', { env }).bootstrap.unresolved.some(why => why.includes('run-local-gate.sh')));
   runGit('update-ref', '-d', 'refs/remotes/origin/dev');
   assert.match(inquire(base, head, true).detail, /history/);
+});
+
+test('X1 inventories reach-drift from its actual declared recipe, script, policy and flat candidate reads', { skip }, t => {
+  const root = join(import.meta.dirname, '../..');
+  const name = '_gate-reach-drift';
+  const program = 'genesis/seeder/scripts/check-reach-drift.mjs';
+  const policy = 'elohim/sdk/schemas/v1/enums/reach.schema.json';
+  const manifest = 'genesis/build-manifest.json';
+  const data = 'genesis/data/lamad/content/one.json';
+  const source = file => readFileSync(join(root, file), 'utf8');
+  const actual = recipeProgramInventoryAt(root, git(root, ['rev-parse', 'HEAD']), name, { env });
+  assert.match(actual.digest, /^[a-f0-9]{64}$/, JSON.stringify(actual.unresolved));
+  assert.deepEqual(actual.paths, [policy, manifest, program]);
+  const { repo, head } = fixtureRepo(t, source('justfile'), { extra: {
+    [program]: source(program), [policy]: source(policy), [manifest]: source(manifest),
+    [data]: '{}', 'genesis/data/lamad/paths/p.json': '{}', 'genesis/data/account-packages/p.json': '{}',
+  } });
+  const inventory = rev => recipeProgramInventoryAt(repo, rev, name, { env });
+  const first = inventory(head);
+  assert.equal(first.digest, actual.digest, 'candidate JSON content is separate from machinery');
+  const added = commitFiles(repo, { 'genesis/data/lamad/content/two.json': '{}' }, 'another flat candidate read');
+  assert.equal(inventory(added).digest, first.digest);
+  const changed = commitFiles(repo, { [policy]: '{"enum":["local"]}' }, 'change policy');
+  assert.ok(inventory(changed).digest);
+  assert.notEqual(inventory(changed).digest, first.digest);
+  symlinkSync('one.json', join(repo, 'genesis/data/lamad/content/link.json'));
+  const linked = commitFiles(repo, {}, 'link in data lookup');
+  assert.equal(inventory(linked).digest, null);
+  assert.match(inventory(linked).unresolved.join(' '), /non-regular data lookup/);
+  git(repo, ['switch', '-qc', 'changed-program', head]);
+  const newProgram = commitFiles(repo, { [program]: source(program) + "\nawait import(process.env.RENDERER);\n" }, 'new unreviewed runtime lookup');
+  assert.equal(inventory(newProgram).digest, null);
+  assert.ok(inventory(newProgram).paths.includes(program));
+  const undeclared = commitFiles(repo, { [program]: source(program), [manifest]: '{}' }, 'no input declaration');
+  assert.match(inventory(undeclared).unresolved.join(' '), /outside the declared manifest inputs/);
+  git(repo, ['rm', '-q', policy]);
+  const absent = commitFiles(repo, { [manifest]: source(manifest) }, 'missing policy');
+  assert.equal(inventory(absent).digest, null);
+  assert.ok(inventory(absent).paths.includes(policy));
+});
+
+test('X1 follows the subdirectory package, literal imports and spawned scripts with partial coverage', { skip }, t => {
+  const recipe = 'gate:\n    cd p && pnpm run check\n    bash tools/verify.sh\n    node tools/worker.mjs\n    echo tools/display.mjs\n';
+  const { repo, head } = fixtureRepo(t, recipe, { extra: {
+    'p/package.json': '{"scripts":{"check":"node scripts/entry.mjs"}}',
+    'p/scripts/entry.mjs': "import './next.mjs';\n",
+    'p/scripts/next.mjs': "export { value } from './missing.mjs';\n",
+    'tools/verify.sh': '#!/bin/sh\nnode tools/check.mjs\n',
+    'tools/check.mjs': 'export const value=1;\n',
+    'tools/display.mjs': 'throw Error();\n',
+    'tools/worker.mjs': "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['tools/child.mjs']);\n",
+    'tools/child.mjs': 'process.exit(0);\n',
+  } });
+  const key = rev => recipeProgramInventoryAt(repo, rev, 'gate', { env });
+  const before = key(head);
+  assert.ok(before.paths.includes('p/scripts/missing.mjs'), JSON.stringify(before));
+  assert.ok(before.unresolved.some(why => why.includes('missing.mjs')));
+  assert.ok(before.paths.includes('tools/check.mjs'));
+  assert.ok(before.paths.includes('tools/child.mjs'));
+  assert.ok(!before.paths.includes('tools/display.mjs'));
+  const supplied = commitFiles(repo, { 'p/scripts/missing.mjs': 'export const value = 1;\n' }, 'supply named import');
+  assert.ok(key(supplied).inputs.some(([path]) => path === 'p/scripts/missing.mjs'));
+  assert.equal(key(supplied).digest, null, 'pnpm and unaudited program internals remain unresolved');
 });
 
 test('X1 an unchanged recipe pulls a changed helper into sibling governance, while a different project stays eligible', { skip }, t => {
@@ -540,7 +604,7 @@ test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }
   assert.deepEqual(before.paths, [script]);
   assert.deepEqual(before.inputs, [[script, '100644', git(repo, ['rev-parse', `${base}:${script}`])]]);
   assert.equal(before.digest, null, 'classpath and script internals are unexamined');
-  assert.ok(before.unresolved.includes('test-baseline-recovery'));
+  assert.ok(before.unresolved.some(reason => reason.startsWith('test-baseline-recovery:')));
   const changed = commitFiles(repo, { [script]: 'println 3\n' }, 'change only the Groovy script');
   assert.notDeepEqual(recipeProgramInventoryAt(repo, changed, 'gate-tree', opts).inputs, before.inputs);
   const governance = recipe => siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe } } });
@@ -595,7 +659,7 @@ test('the shadow line says the recipe file would not have moved the key when onl
   clearRecipeKeyCache();
   const { repo, base, head } = fixtureRepo(t, BASE.replace('echo b', 'echo B'));
   const line = recipeKeyShadow(fixtureProject, { root: repo, commit: head, env, material: pathsMaterial });
-  assert.equal(line, `justfile changed since ${base.slice(0, 9)}, recipe closure unchanged — the recipe file would not have moved this key`);
+  assert.equal(line, `justfile changed since ${base.slice(0, 9)}, recipe closure unchanged — the recipe file would not have moved this key; shared machinery inventory incomplete`);
 });
 
 test('the shadow line names the changed closure member', { skip }, t => {

@@ -831,6 +831,7 @@ class CarryTest(CarryFixture):
                   if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
                   and "siblingGovernanceChange" in c["argv"][3]]
         self.assertEqual(call["cwd"], W["REPO_ROOT"])
+        self.assertEqual(call["env"]["HELD_TOOL_CARRY_PROJECT"], "eprfs")
         self.assertEqual(call["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], W["REPO_ROOT"])
         self.assertNotEqual(call["env"]["HELD_TOOL_CARRY_CANDIDATE_ROOT"], W["REPO_ROOT"])
         self.assertNotIn("GATE_EVIDENCE", call["env"])

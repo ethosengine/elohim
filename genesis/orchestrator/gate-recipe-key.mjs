@@ -95,6 +95,10 @@ import { dirname, join, posix, resolve } from 'path';
 import picomatch from 'picomatch';
 import { resolveBin } from './gate-evidence.mjs';
 import { globCovers, readCovers } from './gate-input-audit.mjs';
+import { literalImportClosure } from './gate-fence-scope.mjs';
+import { bootstrapInventoryAt } from './gate-bootstrap-inventory.mjs';
+import { catBlobs } from './fleet-roll-guard.mjs';
+import { gitEnv, moduleStore } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
 export function recipeKeyMode(env = process.env) {
@@ -407,6 +411,14 @@ function mentionPattern(names) {
   return sorted.length ? new RegExp(`(?<![A-Za-z0-9_-])(?:${sorted.join('|')})(?![A-Za-z0-9_-])`, 'g') : null;
 }
 
+// The audited checker imports only node:fs and node:path. Its three flat JSON walks
+// parse candidate data; the schema enum selects allowed values and is machinery.
+// A source change requires a new review before these lookup declarations can certify it.
+const REACH_PROGRAM = 'genesis/seeder/scripts/check-reach-drift.mjs';
+const REACH_COMMAND = `node ${REACH_PROGRAM}`;
+const REACH_SHA256 = '59736648288b9646e2edcfa19ad93e80cf30cc85a1d6719948c632333cda8fa0';
+const REACH_SCHEMA = 'elohim/sdk/schemas/v1/enums/reach.schema.json';
+const REACH_DIRS = ['genesis/data/account-packages', 'genesis/data/lamad/content', 'genesis/data/lamad/paths'];
 const JUSTFILE_MARKER = '@JUSTFILE@';
 const relativeToJustfile = value => value.startsWith(JUSTFILE_MARKER + '/') ? value.slice(JUSTFILE_MARKER.length + 1) : value;
 const leavesTree = path => path === '..' || path.startsWith('../');
@@ -415,7 +427,6 @@ const leavesTree = path => path === '..' || path.startsWith('../');
 // Preserve argv boundaries so an option on one step cannot redirect another step's inputs.
 function programCommands(words, justDir) {
   const [head, script] = words;
-  if (!words.some(w => w.value === 'pnpm')) return [words];
   if (head.value.replace(/^[@-]+/, '') !== 'bash' || !script || script.dynamic ||
       posix.join(justDir, relativeToJustfile(script.value)) !== 'genesis/orchestrator/gate-steps.sh') return [words];
   const wrapper = words.slice(0, 2);
@@ -508,15 +519,66 @@ function programScope(words) {
 // Record the files named by the recipe members the row-141 walk reached. Shell
 // syntax and program internals outside the supported vocabulary retain an explicit
 // unknown. A partial set can establish a change, never equality of execution roots.
+// Follow literal pnpm script dispatch in a linewise shell. Only a leading,
+// successful cd establishes a different cwd for the remaining commands on that line.
+function namedPackageScripts(lines, justDir) {
+  const found = [];
+  const simple = /^[\w./:-]+$/;
+  for (const line of lines.join('\n').replace(/\\\n/g, ' ').split('\n')) {
+    let dir = justDir;
+    const segments = line.trim().replace(/^@/, '').split(/\s+&&\s+/);
+    for (const [index, segment] of segments.entries()) {
+      const words = segment.trim().split(/\s+/);
+      if (words[0] === 'cd') {
+        if (index || words.length !== 2 || !simple.test(words[1]) || posix.isAbsolute(words[1]) ||
+            traversesParentAfterDirectory(words[1])) break;
+        dir = posix.join(dir, words[1]);
+        if (leavesTree(dir)) break;
+        continue;
+      }
+      if (words[0] !== 'pnpm') break;
+      let packageDir = dir;
+      if (['--dir', '-C'].includes(words[1])) {
+        const target = words[2];
+        if (!target || !simple.test(target) || posix.isAbsolute(target) || traversesParentAfterDirectory(target)) break;
+        packageDir = posix.join(dir, target);
+        if (leavesTree(packageDir)) break;
+        words.splice(1, 2);
+      }
+      // pnpm run explicitly names the script. The three standard lifecycle
+      // entries also appear in this repository without the word "run".
+      const name = words[1] === 'run' ? words[2] : ['test', 'build', 'start'].includes(words[1]) ? words[1] : null;
+      if (!name || !/^[\w:-]+$/.test(name)) continue;
+      found.push([posix.join(packageDir, 'package.json'), name]);
+    }
+  }
+  return found;
+}
+
 function memberPrograms(dump, reached, justDir) {
   const paths = new Set();
+  const packages = [];
+  const bindings = new Set();
   const unresolved = new Set();
   const isDirectory = expr => Array.isArray(expr) && expr.length === 2 &&
     expr[0] === 'call' && expr[1] === 'justfile_directory';
   // Just evaluates defaults and dependency arguments before running the shell.
   // A call such as read() can depend on a file even when every body is literal.
-  const externalExpression = value => value != null && typeof value !== 'string' && !isDirectory(value);
-  if (Object.values(dump.assignments || {}).some(assignment => externalExpression(assignment.value))) {
+  function literalExpression(expr, seen = new Set()) {
+    if (typeof expr === 'string') return expr;
+    if (isDirectory(expr)) return JUSTFILE_MARKER;
+    if (expr?.[0] === 'variable' && expr.length === 2 && !seen.has(expr[1])) {
+      return literalExpression(dump.assignments?.[expr[1]]?.value, new Set([...seen, expr[1]]));
+    }
+    if (expr?.[0] === 'join' && expr.length === 3) {
+      const left = literalExpression(expr[1], seen);
+      const right = literalExpression(expr[2], seen);
+      if (left && right && /^[\w./-]+$/.test(right) && !posix.isAbsolute(right) && !right.split('/').includes('..')) return left + '/' + right;
+    }
+    return null;
+  }
+  const externalExpression = value => value != null && literalExpression(value) === null;
+  if (Object.values(dump.assignments || {}).some(assignment => assignment.export || externalExpression(assignment.value))) {
     unresolved.add('justfile assignment has unresolved inputs');
   }
   // A configured interpreter, working directory or dotenv source can resolve
@@ -534,15 +596,28 @@ function memberPrograms(dump, reached, justDir) {
     const lines = member.body.map(line => line.map(part => {
       if (typeof part === 'string') return part;
       const [expr] = part;
-      if (isDirectory(expr) || (expr?.[0] === 'variable' && isDirectory(dump.assignments?.[expr[1]]?.value))) return JUSTFILE_MARKER;
+      const literal = literalExpression(expr);
+      if (literal?.startsWith(JUSTFILE_MARKER)) return literal;
       return SENTINEL;
     }).join(''));
     const text = lines.join('\n');
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
-    const changesDirectory = /\b(?:cd|pushd|popd)\s/.test(text) || Boolean(dump.settings?.working_directory);
-    for (const words of simpleCommands(text)) {
+    // An audited dispatcher only applies to a whole line in the ordinary shell,
+    // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
+    const boundLines = new Set(plainShell && justDir === '.' && !lines.some(line => line.endsWith('\\')) ? lines.filter(line => line.trim() === REACH_COMMAND) : []);
+    if (boundLines.size) bindings.add(REACH_PROGRAM);
+    if (plainShell) packages.push(...namedPackageScripts(lines, justDir));
+    const otherText = lines.filter(line => !boundLines.has(line)).join('\n');
+    if (boundLines.size) paths.add(REACH_PROGRAM);
+    const joined = otherText.replace(/\\\n/g, ' ');
+    const scripts = plainShell ? joined.split('\n') : [joined];
+    const statements = scripts.flatMap(script => {
+      const changesDirectory = /\b(?:cd|pushd|popd)\s/.test(script) || Boolean(dump.settings?.working_directory);
+      return simpleCommands(script).map(words => ({ words, changesDirectory }));
+    });
+    for (const { words, changesDirectory } of statements) {
       const [head] = words;
       const command = head.value.replace(/^[@-]+/, '');
       // Only simple builtin statements and a literal call to another reached
@@ -550,7 +625,10 @@ function memberPrograms(dump, reached, justDir) {
       if (!([':', 'echo', 'printf', 'true', 'false'].includes(command) &&
             words.every(w => !w.dynamic && !/[<>`]/.test(w.value))) &&
           !(command === 'just' && words.length >= 2 && reached.has(words[1].value) &&
-            words.slice(1).every(w => !w.dynamic && /^[A-Za-z0-9_-]+$/.test(w.value)))) unresolved.add(name);
+            words.slice(1).every(w => !w.dynamic && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(w.value)))) {
+        unresolved.add(`${name}: unresolved command ${command.replaceAll(SENTINEL, '{{…}}')}`);
+      }
+      if ([':', 'echo', 'printf', 'true', 'false'].includes(command)) continue;
       for (const commandWords of programCommands(words, justDir)) {
         const scope = programScope(commandWords);
         if (!scope || (scope.groovyScript && !plainShell)) continue;
@@ -570,7 +648,7 @@ function memberPrograms(dump, reached, justDir) {
                 !(value.includes('/') && (anchored || program.value === value))) continue;
           }
           const path = posix.join(anchored ? '.' : scope.dir, lexical);
-          if (leavesTree(posix.join(justDir, path)) || (scope.dir === '.' && leavesTree(path)) ||
+          if (traversesParentAfterDirectory(lexical) || leavesTree(posix.join(justDir, path)) ||
               (scope.dir !== '.' && !anchored && lexical.split('/').includes('..')) ||
               (!anchored && changesDirectory)) {
             unresolved.add(name);
@@ -582,7 +660,7 @@ function memberPrograms(dump, reached, justDir) {
     }
     if (/`|\$\(|[<>]|\u0001/.test(text)) unresolved.add(name);
   }
-  return { paths: [...paths].sort(), unresolved: [...unresolved].sort() };
+  return { paths: [...paths].sort(), packages, bindings: [...bindings].sort(), unresolved: [...unresolved].sort() };
 }
 
 /**
@@ -766,36 +844,228 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   return result;
 }
 
+function addLiteralShellPrograms(text, dir, paths) {
+  if (text.includes('<<') || /\b(?:cd|pushd|popd)\b/.test(text)) return;
+  for (const line of text.split(/\r?\n/)) {
+    if (!/^\s*(?:exec\s+)?(?:node|python3?|bash|sh|source|\.)\s+/.test(line)) continue;
+    const [words] = simpleCommands(line);
+    const argv = words[0].value === 'exec' ? words.slice(1) : words;
+    const operand = argv[1]?.value === '--test' && argv[0].value === 'node' ? argv[2] : argv[1];
+    if (!operand || operand.dynamic || !/^(?!-)[\w.][\w./-]*\.(?:[cm]?[jt]s|py|sh|bash)$/.test(operand.value) ||
+        traversesParentAfterDirectory(operand.value)) continue;
+    const path = posix.join(dir, operand.value);
+    if (!leavesTree(path)) paths.add(path);
+  }
+}
+
+function addLiteralChildPrograms(text, dir, paths) {
+  // A direct, literal call with an argv array in the inherited cwd. A computed
+  // program or a cwd supplied in options has no inferred child path.
+  if (!/import\s*\{[^}]*\b(?:execFileSync|spawnSync)\b[^}]*\}\s*from\s*['"](?:node:)?child_process['"]/.test(text) ||
+      /\bchdir\b/.test(text)) return;
+  const child = /^\s*(?:(?:const|let)\s+\w+\s*=\s*)?(?:execFileSync|spawnSync)\(\s*(?:process\.execPath|['"](?:node|bash|sh|python3?)['"])\s*,\s*\[\s*(['"])([\w./-]+\.(?:[cm]?[jt]s|py|sh|bash))\1\s*(?:,\s*['"][\w./-]*['"]\s*)*\]\s*\)\s*;?\s*$/gm;
+  for (const match of text.matchAll(child)) {
+    const path = posix.join(dir, match[2]);
+    if (!posix.isAbsolute(match[2]) && !traversesParentAfterDirectory(match[2]) && !leavesTree(path)) paths.add(path);
+  }
+}
+
+function reachLookupError(root, commit, read, run, sources, recipe, project) {
+  if (sha(sources.get(REACH_PROGRAM) || '') !== REACH_SHA256) return 'unreviewed program lookups: ' + REACH_PROGRAM;
+  const config = JSON.parse(sources.get('genesis/build-manifest.json') || 'null')?.gate?.projects?.['reach-drift'];
+  const declared = config?.inputs?.sources;
+  if (config?.run?.recipe !== recipe || config.run.kind !== 'root-just' || config.dir !== '.' ||
+      (project && ((project.name && project.name !== 'reach-drift') || project.dir !== config.dir || json(project.inputs) !== json(config.inputs))) ||
+      !Array.isArray(config.inputs?.buildProcess) || !config.inputs.buildProcess.includes(REACH_PROGRAM) ||
+      !Array.isArray(declared) || !declared.includes(REACH_SCHEMA) ||
+      !REACH_DIRS.every(dir => declared.includes(dir + '/*.json') || declared.includes(dir + '/**'))) {
+    return 'reach-drift data lookup is outside the declared manifest inputs';
+  }
+  // Only direct JSON children can be opened by the audited walks. These data
+  // bytes stay in the candidate's normal key. Indirection cannot certify a read.
+  const ids = [];
+  for (const dir of REACH_DIRS) {
+    const children = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
+    if (children === null) return 'unreadable data directory ' + dir;
+    for (const row of children.split('\0').filter(Boolean)) {
+      const tab = row.indexOf('\t');
+      if (!row.slice(tab + 1).endsWith('.json')) continue;
+      const blob = /^(?:100644|100755) blob ([0-9a-f]+)$/.exec(row.slice(0, tab));
+      if (!blob) return 'non-regular data lookup ' + dir + '/' + row.slice(tab + 1);
+      ids.push(blob[1]);
+    }
+  }
+  if (ids.length) {
+    const r = run('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+      cwd: root, input: ids.join('\n') + '\n', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    });
+    if (r?.status !== 0 || r.stdout !== ids.map(id => id + ' blob\n').join('')) return 'unreadable reach-drift data blob';
+  }
+  return null;
+}
+
+
 /** Repository programs named by a manifest-selected recipe at a commit. A partial
  * inventory can prove a named file changed. Only a complete one has a digest.
  * Unknown executables (including internals of scripts we can name) stay visible.
  */
 export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const { file = 'justfile', spawn = spawnSync } = options;
-  const run = options.run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
-  const closure = recipeClosureAt(root, commit, recipe, { ...options, run });
+  const execute = options.run || bounded(spawn, () => DEFAULT_BUDGET.callMs);
+  const immutableEnv = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1',
+    GIT_GRAFT_FILE: '/dev/null', GIT_ALLOW_PROTOCOL: '' };
+  const run = (bin, args, opts) => execute(bin, args, bin === 'git' ? { ...opts, env: immutableEnv } : opts);
+  const oid = gitRead(root, ['rev-parse', '--verify', '--end-of-options', String(commit) + '^{commit}'], run)?.trim();
+  if (!oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) {
+    return { paths: [], inputs: [], unresolved: ['recipe commit unavailable'], unavailable: 'recipe commit unavailable', digest: null };
+  }
+  commit = oid;
+  const closure = recipeClosureAt(root, commit, recipe, { ...options, run, fresh: true });
   if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null };
-  const paths = closure.programs.paths.map(path => posix.join(dirname(file), path));
-  const unresolved = [...closure.programs.unresolved];
-  const inputs = [];
+  const paths = new Set(closure.programs.paths.map(path => posix.join(dirname(file), path)));
+  const unresolved = new Set(closure.programs.unresolved);
+  const inputs = new Map();
+  const sources = new Map();
   let unavailable = null;
-  if (paths.length) {
-    const read = options.fresh ? gitRead : memoRead;
-    const listing = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...paths], run);
-    const objects = new Map();
-    for (const row of (listing || '').split('\0').filter(Boolean)) {
-      const match = /^(100(?:644|755)) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
-      if (match) objects.set(match[3], [match[1], match[2]]);
+  const missing = why => { unavailable ||= why; unresolved.add(why); };
+  const read = gitRead;
+  const pins = new Map();
+  const pinAt = path => {
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      if (!pins.has(prefix)) {
+        const listing = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', prefix], run);
+        const oid = /^160000 commit ([0-9a-f]+)\t/.exec(listing || '')?.[1];
+        pins.set(prefix, oid ? { oid, store: moduleStore(root, prefix, oid, gitEnv(), run) } : null);
+      }
+      if (pins.get(prefix)) return prefix;
     }
-    for (const path of paths) {
-      if (objects.has(path)) inputs.push([path, ...objects.get(path)]);
-      else {
-        unavailable = `unreadable or non-regular program ${path}`;
-        unresolved.push(unavailable);
+    return null;
+  };
+  function readPrograms(names, cwd = root, rev = commit, prefix = '') {
+    const local = names.map(path => path.slice(prefix.length));
+    const listing = read(cwd, ['ls-tree', '-z', '--full-tree', rev, '--', ...local], run);
+    if (listing === null) throw new Error('program tree unavailable');
+    const regular = new Map();
+    for (const row of listing.split('\0')) {
+      const match = /^(100(?:644|755)) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+      if (match) regular.set(prefix + match[3], [prefix + match[3], match[1], match[2]]);
+    }
+    const blobs = catBlobs(run, cwd, [...regular.values()].map(([, , oid]) => oid));
+    for (const path of names) {
+      const entry = regular.get(path);
+      const text = entry && blobs.get(entry[2]);
+      if (text == null) {
+        const pin = cwd === root && !entry && pinAt(path);
+        if (pin && pins.get(pin).store) {
+          const { oid, store } = pins.get(pin);
+          readPrograms([path], store, oid, pin + '/');
+        } else missing('unreadable or non-regular program ' + path);
+      } else {
+        inputs.set(path, entry);
+        sources.set(path, text);
       }
     }
   }
-  return { paths, inputs, unresolved, unavailable, digest: unresolved.length ? null : sha(json({ recipe: closure.digest, inputs })) };
+  try {
+    // Unrelated recipes stay outside the semantic digest, but the recipe file
+    // itself must be a readable regular file even when it names no programs.
+    readPrograms([file]);
+    inputs.delete(file);
+    if (closure.global.just === sha('null')) missing('just version unavailable');
+    const packages = new Map();
+    for (const [manifest, name] of closure.programs.packages) {
+      paths.add(manifest);
+      if (!packages.has(manifest)) packages.set(manifest, new Set());
+      packages.get(manifest).add(name);
+    }
+    const reach = closure.programs.bindings.includes(REACH_PROGRAM);
+    if (reach) {
+      paths.add('genesis/build-manifest.json');
+      paths.add(REACH_SCHEMA);
+    }
+    const visited = new Set();
+    while (true) {
+      const next = [...paths].filter(path => !visited.has(path));
+      if (!next.length) break;
+      readPrograms(next);
+      for (const path of next) {
+        visited.add(path);
+        const text = sources.get(path);
+        if (text == null) continue;
+        if (!packages.has(path) && path !== REACH_SCHEMA && path !== 'genesis/build-manifest.json' && (!reach || path !== REACH_PROGRAM)) {
+          unresolved.add('unreviewed program lookups: ' + path);
+        }
+        if (packages.has(path)) {
+          const scripts = JSON.parse(text).scripts || {};
+          for (const name of packages.get(path)) {
+            if (typeof scripts[name] !== 'string') unresolved.add('package script unavailable: ' + path + '#' + name);
+            for (const key of ['pre' + name, name, 'post' + name]) {
+              if (typeof scripts[key] === 'string') addLiteralShellPrograms(scripts[key], dirname(path), paths);
+            }
+          }
+        } else if (/\.[cm]?[jt]sx?$/.test(path)) {
+          // Reuse the governance walk, reading each generation in one batch so
+          // a missing child leaves the other import paths observable.
+          const runtime = /\.[cm]?tsx?$/.test(path)
+            ? text.replace(/^[ \t]*(?:import|export)\s+type\s+[^\n;]+\s+from\s*['"][^'"]+['"];?[ \t]*$/gm, '')
+            : text;
+          const imports = literalImportClosure([path], current => current === path ? runtime : '', (from, specifier) => {
+            const target = posix.join(dirname(from), specifier);
+            if (leavesTree(target) || !/^[\w./-]+$/.test(target)) {
+              unresolved.add('unsupported relative import: ' + from + ' ' + specifier);
+              return null;
+            }
+            if (posix.extname(target)) return target;
+            unresolved.add('extensionless import resolution: ' + from + ' ' + specifier);
+            // Node, TS and bundlers have different resolution rules. Only report
+            // tracked alternatives and keep the choice unresolved.
+            const candidates = [target, ...['.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'].map(suffix => target + suffix)];
+            const list = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...candidates], run);
+            for (const row of (list || '').split('\0')) {
+              if (/^(?:100644|100755) blob /.test(row)) paths.add(row.slice(row.indexOf('\t') + 1));
+            }
+            return null;
+          });
+          for (const imported of imports) paths.add(imported);
+          if (closure.programs.paths.includes(posix.relative(dirname(file), path))) addLiteralChildPrograms(text, dirname(file), paths);
+        } else if (/\.(?:ba)?sh$/.test(path) && closure.programs.paths.includes(posix.relative(dirname(file), path))) {
+          addLiteralShellPrograms(text, dirname(file), paths);
+        }
+      }
+    }
+    if (reach) {
+      const why = reachLookupError(root, commit, read, run, sources, recipe, options.project);
+      if (why) unresolved.add(why);
+    }
+  } catch (error) { missing(String(error.message).split('\n')[0]); }
+  for (const [path, pin] of pins) {
+    if (pin) {
+      paths.add(path);
+      inputs.set(path, [path, '160000', pin.oid]);
+    }
+  }
+  const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return { paths: [...paths].sort(), inputs: rows, unresolved: [...unresolved].sort(), unavailable,
+    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows })) };
+}
+
+/** The row-141 diagnostic and the lander consume the same committed machinery inventory. */
+export function gateMachineryInventoryAt(root, commit, recipe, options = {}) {
+  const programs = recipeProgramInventoryAt(root, commit, recipe, options);
+  const bootstrap = bootstrapInventoryAt(root, commit, options);
+  const paths = [...new Set([...programs.paths, ...bootstrap.paths])].sort();
+  const rows = new Map();
+  const unresolved = new Set([...programs.unresolved, ...bootstrap.unresolved]);
+  for (const entry of [...programs.inputs, ...bootstrap.inputs]) {
+    const existing = rows.get(entry[0]);
+    if (existing && (entry[1] !== existing[1] || entry[2] !== existing[2])) unresolved.add('inconsistent machinery input ' + entry[0]);
+    rows.set(entry[0], entry);
+  }
+  const inputs = paths.filter(path => rows.has(path)).map(path => rows.get(path));
+  return { paths, inputs, unresolved: [...unresolved].sort(), unavailable: programs.unavailable || bootstrap.unavailable,
+    programs, bootstrap, digest: unresolved.size || programs.unavailable || bootstrap.unavailable || !programs.digest || !bootstrap.digest ? null : sha(json([programs.digest, bootstrap.digest])) };
 }
 
 /** Recipe names in the root justfile at `commit`, from the same bounded `just --dump` reader. */
@@ -924,16 +1194,17 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     const missing = after.why || before.why;
     if (missing) return `${head}; no recipe closure (${missing}) — the whole-file key stands`;
     if (after.digest !== before.digest) return `${head}, recipe closure changed (${changedMembers(before, after)})`;
-    if ([before, after].some(side => side.programs.paths.length || side.programs.unresolved.length)) {
-      const options = { env, justBin, run };
-      const oldPrograms = recipeProgramInventoryAt(root, since, project.run.recipe, options);
-      const newPrograms = recipeProgramInventoryAt(root, commit, project.run.recipe, options);
-      if (budget.exhausted) return stopped();
-      if (json(oldPrograms.inputs) !== json(newPrograms.inputs)) return `${head}, repository program inputs changed`;
-      if (!oldPrograms.digest || !newPrograms.digest) {
-        return `${head}, recipe text unchanged; program inventory incomplete (${newPrograms.unresolved[0] || oldPrograms.unresolved[0]})`;
-      }
+    const options = { env, justBin, run, project };
+    const oldInventory = gateMachineryInventoryAt(root, since, project.run.recipe, options);
+    const newInventory = gateMachineryInventoryAt(root, commit, project.run.recipe, options);
+    if (budget.exhausted) return stopped();
+    if (json(oldInventory.inputs) !== json(newInventory.inputs)) return `${head}, repository program inputs changed`;
+    if (!oldInventory.programs.digest || !newInventory.programs.digest) {
+      return `${head}, recipe text unchanged; program inventory incomplete (${newInventory.programs.unresolved[0] || oldInventory.programs.unresolved[0]})`;
     }
+    // The line below speaks only about the justfile contribution. Explicitly distinguish a
+    // partial shared inventory from a verified full X1 comparison, even for builtin recipes.
+    const scope = oldInventory.digest && newInventory.digest ? '' : '; shared machinery inventory incomplete';
     if (dirty !== false) return `${head}, recipe closure unchanged; the working tree is dirty or unknown, so no claim about the key is made`;
     const parsed = typeof material === 'string' ? JSON.parse(material) : material;
     const other = recipeOtherHolder(project, parsed, {
@@ -942,7 +1213,7 @@ export function recipeKeyShadow(project, { root, commit, material, dirty = false
     if (budget.exhausted) return stopped();
     if (other.unknown) return `${head}, recipe closure unchanged; whether another piece of the key holds the justfile cannot be told (${other.unknown})`;
     if (other.holder) return `${head}, recipe closure unchanged, but ${other.holder} also holds the justfile — the justfile still moves this key`;
-    return `${head}, recipe closure unchanged — the recipe file would not have moved this key`;
+    return `${head}, recipe closure unchanged — the recipe file would not have moved this key${scope}`;
   } catch (error) {
     return `recipe closure unavailable (${String(error?.message || error).split('\n')[0]})`;
   }

@@ -1,0 +1,412 @@
+{
+  "version": 1,
+  "importRoots": [
+    "genesis/orchestrator/gate-runner.mjs",
+    "genesis/orchestrator/gate-task.mjs",
+    "genesis/orchestrator/gate-tap.mjs",
+    "genesis/orchestrator/enrich-sample.mjs",
+    "genesis/orchestrator/cargo-lint.mjs"
+  ],
+  "programs": {
+    ".cargo/config.toml": {
+      "mode": "100644",
+      "sha256": "480e120cfd2df3c832d977123ea4782006b492d7340e5fd53417fa4433b27eb0",
+      "site": "normal Rust style bootstrap cargo configuration"
+    },
+    ".claude/hooks/_observation.py": {
+      "mode": "100644",
+      "sha256": "e0ccd148c258b91cb6310fd65116c9a8bf299f3534a7e2e9912b9bfd0e56a5ae",
+      "site": "berth observation adapter and session reader"
+    },
+    ".claude/scripts/_lib/__init__.py": {
+      "mode": "100644",
+      "sha256": "b0faa443f659a885a7567238520658e29f5f5fe63ebc2336e1c5b0fb805722a1",
+      "site": "local Python package initializer"
+    },
+    ".claude/scripts/_lib/deadline.py": {
+      "mode": "100644",
+      "sha256": "f21b5ce4065af60aa69d2a8fda87a1b461ed724c94a2b523103fb618e5bafb32",
+      "site": "bounded local subprocess time for device adapters"
+    },
+    ".claude/scripts/_lib/epr_client.py": {
+      "mode": "100644",
+      "sha256": "a2a87571e5f2a0da8d65a6829c0e8fecd32e2bddc766876ccb9a38240f38e7bf",
+      "site": "local device epr selector and deadline adapter"
+    },
+    ".claude/scripts/_lib/session.py": {
+      "mode": "100644",
+      "sha256": "570d0a220c2652ead84c15881e0b7ab54dacf9e136c5e6bee2ee3f200fc8b8e0",
+      "site": "local session reader and deadline adapter"
+    },
+    ".npmrc": {
+      "mode": "100644",
+      "sha256": "7c962dd46e9536c48dcc9c434cbe7d23f90312b3c7402493abcc5dd96cd91884",
+      "site": "pnpm install layout settings"
+    },
+    "genesis/agentic/bin/berth": {
+      "mode": "100755",
+      "sha256": "1f8743f0c14929650ed038c0b3bd070d085d911ecd125aa409ab42e99ad70ff6",
+      "site": "ordinary local session and observation adapters; shift proxy out of scope"
+    },
+    "genesis/agentic/bin/pool-lib.sh": {
+      "mode": "100644",
+      "sha256": "50e5a9ffcc240a54b3592f734d05bdee470cb4a261a873866614c7fe498e38d5",
+      "site": "normal detect_family and slot_path; pool-policy default at 1215"
+    },
+    "genesis/agentic/native-epr-bootstrap.mjs": {
+      "mode": "100644",
+      "sha256": "198ec7038bf80fa306e3a0eb72772a5c7c5b2b20f114ff4cb5e8b90858056054",
+      "site": "legacy local native-epr installation fallback; not part of a carried launch"
+    },
+    "genesis/orchestrator/attested-list.mjs": {
+      "mode": "100644",
+      "sha256": "9eb7ca5f39b09bce2e2134e11ae70ce88ddc52a870597eac13be7340279f6f4e",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/c-baseline.mjs": {
+      "mode": "100644",
+      "sha256": "aa837136f0460d6baa9c38bcf0415d91e521e1daf9c13c233058b07a764e580b",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/cargo-affected.mjs": {
+      "mode": "100644",
+      "sha256": "af014f382752f6277e9f469e7a959d631c47ebd2feb47012147865b7bcff79ce",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/cargo-lint.mjs": {
+      "mode": "100644",
+      "sha256": "70e278429335d8f777aa0c355c2c2628d892fd6603d74593ddde451e163d832a",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/ci-ignore.mjs": {
+      "mode": "100644",
+      "sha256": "4c829771350bf2e32a6e95fa151daf87f433ef4c8245ee009a6365d04a9dd3a0",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/crate-keys.mjs": {
+      "mode": "100644",
+      "sha256": "29366a14204464247bb15fe54f1f0a11317a6f2efb4126f28f680ab8578bfc07",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/device-epr.mjs": {
+      "mode": "100644",
+      "sha256": "99a3074835b1f0f851ec86a6533593845b9001175854e9ef92ccfd143129332e",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/doc-cut-guard.mjs": {
+      "mode": "100644",
+      "sha256": "a249be9285ee9fec7e0e9524420cd5fb1e3e1838ba74e463943446724b484720",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/enrich-sample.mjs": {
+      "mode": "100644",
+      "sha256": "ef9fd689f2388fdf1c17574449a9bedf6e14e8f27feade8f913bcfef07d67cd0",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/file-lock.mjs": {
+      "mode": "100644",
+      "sha256": "0d7af282e2ef006743c2f3f30a83f773ba51c315294c545a3dea5ac410b6ad81",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/fleet-roll-guard.mjs": {
+      "mode": "100644",
+      "sha256": "38a6e2fa4e9e0a3c8964bb159d0066980416ae7b1facb34a5171640e6b67c60c",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-attest.mjs": {
+      "mode": "100644",
+      "sha256": "19089ab056b80d74d3a98e704a5d9f895d2865de7e454888606ee185873edfdd",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-attribution.mjs": {
+      "mode": "100644",
+      "sha256": "c50f838685fc7789f49a89164d571a79457f808c131770cac5758e4f15b5c7c9",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-carry-claim.mjs": {
+      "mode": "100644",
+      "sha256": "57e6744695f8545f8421706c2fc997a066fb4cefb044e8dd025b358bea67a39a",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-cost.mjs": {
+      "mode": "100644",
+      "sha256": "c2f3710351bb1b02d84b54752867344aa5a3dada106cc76b9a2add4edf6f9910",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-cycle.mjs": {
+      "mode": "100644",
+      "sha256": "088c77ea11d2504413dd3bf10906320b5f8e747d32371f5d86a92416122d7a21",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-evidence.mjs": {
+      "mode": "100644",
+      "sha256": "bc45b25a1c10c8521cf8f47f908380bb0d233ff9bc3fb02798892fcbb7185e6f",
+      "site": "local Git objects, native attestations and existing device binaries"
+    },
+    "genesis/orchestrator/gate-failure-lines.mjs": {
+      "mode": "100644",
+      "sha256": "73e51a67e55368fa2c7e9a47f6e091afbf0e0da365aa91196f7d399f0e8b01e3",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-fence-scope.mjs": {
+      "mode": "100644",
+      "sha256": "44f3240a48177de86baee1fca2859209bcb4dcecb273b1707f87aa2abec93529",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-governance-paths.mjs": {
+      "mode": "100644",
+      "sha256": "3ec0612472009d38c177c0969ff275928c3524755c51a218b86e1837135ad649",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-grade.mjs": {
+      "mode": "100644",
+      "sha256": "58af08cddecd5567e0af218926a60dc89042d2e7f19ffc00f302ffe4aea78697",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-grant.mjs": {
+      "mode": "100644",
+      "sha256": "6f274322c141a2b7859ecdf0e9b0bfaf51db1799cb3e4da1a73a25e8e4dc2c2c",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-input-audit.mjs": {
+      "mode": "100644",
+      "sha256": "c68ba76538e80467e6e207e25ff5093d4cf3445c5eae137093f45240701b86e9",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-inputs.mjs": {
+      "mode": "100644",
+      "sha256": "92ccd0556ece3810e007cdd7040e59ba9553febc1f99a89e7046869fff683660",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-live.mjs": {
+      "mode": "100644",
+      "sha256": "0ba5abece9bb8ba97023be91abdc32ed24a0137ba928352f88a7329646893261",
+      "site": "literal live-stop and cost imports, and the default berth path at 859"
+    },
+    "genesis/orchestrator/gate-oracle.mjs": {
+      "mode": "100644",
+      "sha256": "0b7731886ffc0db7ceb3d871b45d5d47ca9716feedec14040be8f643a904be92",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-preflight.mjs": {
+      "mode": "100644",
+      "sha256": "5fd8fa5d81c6d7465a26e56d4259e189cb85311b4dba1508e2cb33046495bc1b",
+      "site": "literal fleet and document imports; registry, attested list and policy data"
+    },
+    "genesis/orchestrator/gate-recipe-key.mjs": {
+      "mode": "100644",
+      "sha256": "679b41efe8aef30ed6865ceaff1874293213071cdc1fd6c6ec8102f627c7f298",
+      "site": "typed recipe handoff; per-recipe programs are independently inventoried"
+    },
+    "genesis/orchestrator/gate-recipe-select.mjs": {
+      "mode": "100644",
+      "sha256": "e899752049da1ba36133c83be2f2bd87b8be36d48662e6188b48408c9d1f7567",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-runner.mjs": {
+      "mode": "100755",
+      "sha256": "60f12b7de2581e9356f83eb8c9e8c185e61b0b129829a1d8a98853f7b58f05ac",
+      "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
+    },
+    "genesis/orchestrator/gate-source-state.mjs": {
+      "mode": "100644",
+      "sha256": "b65c4393125f7a4a89e607a2f36a1af773fc9e1c56dea2689f7b0ab952585274",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-steps.sh": {
+      "mode": "100644",
+      "sha256": "238f26ce10a4815e1e53a3e2712357d635f518a1546f015af040898ac3ad46ef",
+      "site": "executes steps from its caller; recipe operands are independently inventoried"
+    },
+    "genesis/orchestrator/gate-stop.mjs": {
+      "mode": "100644",
+      "sha256": "d4834436795090dd81c971e8269545fa1357070e2cc8cf4fd82436ba8d21997a",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-tap.mjs": {
+      "mode": "100644",
+      "sha256": "5a7e6c001ffc7098546c229ab1dab34fc2ddc3d7c8126806a070b6b5d825424c",
+      "site": "runner-supplied command boundary and gate-live dispatch"
+    },
+    "genesis/orchestrator/gate-task.mjs": {
+      "mode": "100644",
+      "sha256": "122de6c59f8f3d44ca885ec8126e8ba21a7add5cce8fc874282a0f044e504a4e",
+      "site": "bounded ark/direct dispatch, pool source at 78 and own source-view entry"
+    },
+    "genesis/orchestrator/graph-walker.mjs": {
+      "mode": "100644",
+      "sha256": "6a98e82f1333c11c789d16d22a9ca8621750a88537dd3f2c5eb16191b8027b67",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/manifest-utils.mjs": {
+      "mode": "100644",
+      "sha256": "698c074819ca4206d8c5a2bd6cc68072907f43351c02059abb82f8001f5a2c6b",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/package.json": {
+      "mode": "100644",
+      "sha256": "3bbe558b07a02d4306bbca313b5db9c035c7a1ba5a46718b9c4ddefa43e9ca32",
+      "site": "orchestrator yaml importer"
+    },
+    "genesis/orchestrator/pipeline-registry.mjs": {
+      "mode": "100644",
+      "sha256": "f36c73e6ca3fff5d7f47cd95e000f538964f48be4a79dad9d2e57dfbc2271862",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/run-local-gate.sh": {
+      "mode": "100755",
+      "sha256": "78d0b2a52ff9cf20377752c4ad470abb502a05bca108ddfb7efb3b7e3271b4fe",
+      "site": "pool source at 29, trusted tap at 44 and typed just/recipe dispatch at 130"
+    },
+    "genesis/orchestrator/rust-style-build-env.sh": {
+      "mode": "100644",
+      "sha256": "e76fd9094bd2a20562869c572b400817988cbca64d440ddd3d773395bc783cdc",
+      "site": "default local Rust style compiler environment"
+    },
+    "genesis/orchestrator/rust-style.sh": {
+      "mode": "100755",
+      "sha256": "53fe825ac8cf059081ff9e71d59e5711a5bc6bfc396af19f7a249391cc373211",
+      "site": "style build environment, pool policy, native checker and lockfile"
+    },
+    "genesis/orchestrator/rust-style/Cargo.lock": {
+      "mode": "100644",
+      "sha256": "1bc7f1d6cc934415179668eea3ab893dd1957d12e6e1ca60ebc095cd7baad870",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "aa5913fb389f1596b65f239ea4dd8f3e83668bf2b3be51fe59db10dc953bac91",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/scan/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "dc89caa934fbde4c5f5fc12ce2df0b68b11e295c0f126fcc96ecaad9fff1b4f6",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/scan/src/lib.rs": {
+      "mode": "100644",
+      "sha256": "cdc1a5537ef115516a2ed7cb75f9231ad9892c071b549f17a841110b05a28fd6",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/src/discipline.rs": {
+      "mode": "100644",
+      "sha256": "fe31e8a590276b19bb8d238165386475d7e9003180c4c68dd6327facb6847352",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/src/lib.rs": {
+      "mode": "100644",
+      "sha256": "01f0b5028bda56c483277ea564c8cdb0e4392a4764d53a68c6e253fd039d87b5",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/src/main.rs": {
+      "mode": "100644",
+      "sha256": "4c49fae9effe67c6c0bc1e4b14bf3228acb006487cbd4fe74b200b4d7910120d",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/src/repository.rs": {
+      "mode": "100644",
+      "sha256": "3e369bd7d4023ac56a6a785b6cecd0aab8cb74997386e7481d737119d3887d6f",
+      "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/scripts/brit-attest.mjs": {
+      "mode": "100644",
+      "sha256": "c658447a653e4d38a80447a604e17eace84d620be12043dea026f17617032640",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/suite-inventory.mjs": {
+      "mode": "100644",
+      "sha256": "5e8f65eced6edae5b69d17eeca1cb7b9a17712a82f7a825aca0dc10a6a35614b",
+      "site": "bounded suite input policy, pinned submodules and declared package inputs"
+    },
+    "package.json": {
+      "mode": "100644",
+      "sha256": "4d33e0f6a40ee40aa377622b7d9b8814011beca6017b3e5ba2eb721f061de192",
+      "site": "root picomatch importer"
+    },
+    "pnpm-lock.yaml": {
+      "mode": "100644",
+      "sha256": "7ca464b2075e85e5f31f9611bee83e79d238e8a228949fa86c4c7dc4c4112dc0",
+      "site": "audited local Node importer, resolution integrity and dependency closure"
+    },
+    "pnpm-workspace.yaml": {
+      "mode": "100644",
+      "sha256": "318626465de189ec6eb004f801f26cbe04bac7594eaa5f5f5693ddb6248a4a74",
+      "site": "pnpm workspace and package installation settings"
+    }
+  },
+  "data": {
+    ".gitmodules": "superproject submodule path, policy and pin lookup",
+    "genesis/orchestrator/attested-submodules.txt": "preflight attestation registry",
+    "genesis/orchestrator/gate-fence-scope.json": "shadow fence classifier",
+    "genesis/orchestrator/manifests/runtime/workspace-device.manifest.json": "attested runtime registry",
+    "genesis/orchestrator/scripts/build-note-epochs.json": "Brit note verifier supported envelope epochs"
+  },
+  "lookup": {
+    "submodules": {
+      "measure": "superproject gitlink mode and object ID",
+      "manifest": "build-manifest.json",
+      "requiresPinnedManifestRead": true
+    },
+    "ark": {
+      "root": "elohim/ark",
+      "suffixes": [
+        ".rs",
+        "Cargo.toml"
+      ],
+      "binaryUnderResolvedPool": "debug/ark",
+      "requiresLiveExecutableAndMtimeCheck": true
+    },
+    "node": {
+      "lockfile": "pnpm-lock.yaml",
+      "layoutFiles": [
+        ".npmrc",
+        "pnpm-workspace.yaml",
+        "package.json",
+        "genesis/orchestrator/package.json"
+      ],
+      "store": "node_modules/.pnpm",
+      "packages": [
+        {
+          "name": "picomatch",
+          "version": "4.0.4",
+          "importer": ".",
+          "importers": [
+            "genesis/orchestrator/gate-inputs.mjs",
+            "genesis/orchestrator/gate-recipe-key.mjs",
+            "genesis/orchestrator/graph-walker.mjs"
+          ],
+          "integrity": "sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A==",
+          "link": "node_modules/picomatch",
+          "target": ".pnpm/picomatch@4.0.4/node_modules/picomatch",
+          "entry": "index.js",
+          "shadowPaths": [
+            "genesis/orchestrator/node_modules/picomatch",
+            "genesis/node_modules/picomatch"
+          ],
+          "authenticatedClosure": "978ff71ffcd5c4fb5cf4ae5ea137a466b02ef53905cb5395a949bac7e3630e83"
+        },
+        {
+          "name": "yaml",
+          "version": "2.8.3",
+          "importer": "genesis/orchestrator",
+          "importers": [
+            "genesis/orchestrator/gate-cycle.mjs"
+          ],
+          "integrity": "sha512-AvbaCLOO2Otw/lW5bmh9d/WEdcDFdQp2Z2ZUH3pX9U2ihyUY0nvLv7J6TrWowklRGPYbB/IuIMfYgxaCPg5Bpg==",
+          "link": "genesis/orchestrator/node_modules/yaml",
+          "target": "../../../node_modules/.pnpm/yaml@2.8.3/node_modules/yaml",
+          "entry": "dist/index.js",
+          "shadowPaths": [],
+          "authenticatedClosure": "42a2c45b4f6b6c51f393da15dc3e922eb65fe5e13b6a51913eeb2dc5cb382917"
+        }
+      ],
+      "authenticatedPackageClosure": "dea0fadfd44433b608931ca102c5e30a8c93a43820ceb1348dfd5460c7aafa6e"
+    },
+    "deviceEpr": {
+      "native": "trusted device head, or the already available external toolchain epr",
+      "requiresLiveNativeResolution": true,
+      "fallback": "genesis/agentic/native-epr-bootstrap.mjs",
+      "permitFallbackOnCarriedLaunch": false
+    }
+  }
+}

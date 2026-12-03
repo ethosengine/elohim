@@ -1,0 +1,199 @@
+// The gate bootstrap's repository-owned code and control data at a commit.
+// Run this reader from trusted installed code. Its sibling declaration supplies the
+// approved classifications. A change to an audited program needs a new review.
+// This is a committed inventory. Worktree resolver contents and external executables
+// still need the execution-root checks and toolchain controls before anything runs.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+
+import { catBlobs } from './fleet-roll-guard.mjs';
+import { literalImportClosure } from './gate-fence-scope.mjs';
+import { isSiblingGovernancePath, manifestsAt, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
+import { gitEnv, treeEntries } from './suite-inventory.mjs';
+
+const INVENTORY = 'genesis/orchestrator/gate-bootstrap-inventory.mjs';
+const DECLARATION = 'genesis/orchestrator/gate-bootstrap-inventory.json';
+const inventoryText = readFileSync(new URL(import.meta.url), 'utf8');
+const declarationText = readFileSync(new URL('./gate-bootstrap-inventory.json', import.meta.url), 'utf8');
+const declaration = JSON.parse(declarationText);
+const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const REGULAR = new Set(['100644', '100755']);
+const BUFFER_LIMIT = 32 * 1024 * 1024;
+const READ_TIMEOUT = 1500;
+const STYLE_POLICY = '.epr-meta/rust-style-policy.json';
+const POOL_POLICY = 'genesis/agentic/pool-policy.json';
+const byteOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+// These can introduce an interpreter, executable or policy outside the declared
+// repository lookup. Values are never reported. The normal external toolchain
+// comes from the trusted device. PATH and lockfile installation are not certified here.
+const LOOKUP_OVERRIDES = [
+  'ARK_BIN', 'BASH_ENV', 'BRIT_BIN', 'BRIT_BUILD_REF', 'BRIT_BUILD_REF_BIN', 'CARGO_TARGET_POOL_POLICY',
+  'ELOHIM_SHIFT_BERTH_ADDRESS', 'ELOHIM_SHIFT_BERTH_TOKEN', 'ENV', 'EPR_BIN', 'GATE_LIVE_BERTH_BIN',
+  'GATE_ROOT', 'GATE_SLOT_PROC_ROOT', 'GH_BIN', 'JUST_DOTENV_COMMAND', 'JUST_JUSTFILE',
+  'JUST_JUSTFILE_NAME', 'LD_AUDIT', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH', 'PYTHONHOME',
+  'PYTHONPATH', 'REPO_ROOT', 'SHELLOPTS', 'TIMEOUT_BIN',
+];
+const configuredLookup = name => LOOKUP_OVERRIDES.includes(name)
+  || name === 'PATH' || name.startsWith('BASH_FUNC_') || name.startsWith('GATE_') || name.startsWith('JUST_');
+
+function blobId(bytes, width) {
+  const body = Buffer.from(bytes);
+  return createHash(width === 40 ? 'sha1' : 'sha256')
+    .update(`blob ${body.length}\0`).update(body).digest('hex');
+}
+
+/**
+ * Inspect the shared bootstrap for the normal typed local/Task recipe dispatch.
+ * `run` is the caller's bounded local Git runner. `env` describes the requested
+ * execution lookup; it is deliberately not forwarded to Git. A partial result
+ * still names readable committed inputs, but has no digest.
+ */
+export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync, run, project } = {}) {
+  const inputs = new Map();
+  const observed = new Set();
+  const unresolved = new Set();
+  let unavailable = false;
+  const finish = () => {
+    const rows = [...inputs.values()].sort(([a], [b]) => byteOrder(a, b));
+    return {
+      paths: [...new Set([...rows.map(([path]) => path), ...observed])].sort(byteOrder),
+      inputs: rows,
+      unresolved: [...unresolved].sort(byteOrder),
+      unavailable,
+      lookup: structuredClone(declaration.lookup),
+      digest: unresolved.size || unavailable ? null
+        : createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
+    };
+  };
+  if (!FULL_OID.test(commit || '')) {
+    unavailable = true;
+    unresolved.add('bootstrap inventory requires a full commit ID');
+    return finish();
+  }
+  if (project?.run && !['root-just', 'just'].includes(project.run.kind)) {
+    unresolved.add('bootstrap dispatch supports typed local recipes only');
+  }
+  for (const name of LOOKUP_OVERRIDES) {
+    if (env[name]) unresolved.add(`bootstrap lookup override: ${name}`);
+  }
+  if (Object.keys(env).some(name => name.startsWith('BASH_FUNC_'))) {
+    unresolved.add('bootstrap lookup override: exported shell function');
+  }
+  if (env.GATE_SOURCE_VIEW && env.GATE_SOURCE_VIEW !== 'off') {
+    unresolved.add('bootstrap lookup override: GATE_SOURCE_VIEW');
+  }
+  if (env.GATE_ENRICH_SAMPLE === 'on' && env.GATE_RUN_KIND !== 'carried') {
+    unresolved.add('bootstrap lookup override: GATE_ENRICH_SAMPLE');
+  }
+
+  const local = {
+    ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1',
+    GIT_GRAFT_FILE: '/dev/null', GIT_ALLOW_PROTOCOL: '',
+  };
+  const read = (bin, args, options) => (run || spawn)(bin, args, {
+    ...options, env: local, killSignal: 'SIGKILL',
+    maxBuffer: Math.min(options?.maxBuffer ?? BUFFER_LIMIT, BUFFER_LIMIT),
+    timeout: Math.min(options?.timeout ?? READ_TIMEOUT, READ_TIMEOUT),
+  });
+  try {
+    const kind = read('git', ['cat-file', '-t', commit], { cwd: root, encoding: 'utf8' });
+    if (kind?.status !== 0 || String(kind.stdout).trim() !== 'commit') {
+      throw new Error('bootstrap commit unavailable');
+    }
+    const tree = new Map(treeEntries(root, commit, local, read).map(entry => [entry.path, entry]));
+    // pnpm expected entries are installed by trusted tooling. The commit may not
+    // fill any of these resolver locations, including by replacing a parent.
+    const nodeLookup = declaration.lookup.node;
+    const installed = [nodeLookup.store, ...nodeLookup.packages.flatMap(pkg => [pkg.link, ...pkg.shadowPaths])];
+    for (const lookup of installed) {
+      for (const path of tree.keys()) {
+        if (!(path === lookup || path.startsWith(`${lookup}/`) || lookup.startsWith(`${path}/`))) continue;
+        observed.add(path);
+        unresolved.add(`committed bootstrap package lookup: ${lookup}`);
+      }
+    }
+    const selected = new Set([
+      INVENTORY, DECLARATION, ...Object.keys(declaration.programs), ...Object.keys(declaration.data),
+      ...SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*')),
+    ]);
+    const ark = declaration.lookup.ark;
+    for (const [path, entry] of tree) {
+      if (path === ark.root || ark.root.startsWith(`${path}/`)) {
+        observed.add(path);
+        unresolved.add('committed file obstructs the Ark freshness lookup');
+      }
+      if (entry.type === 'commit' && entry.mode === '160000') {
+        inputs.set(path, [path, entry.mode, entry.oid]);
+      } else if (isSiblingGovernancePath(path) || path.split('/').at(-1) === 'build-manifest.json'
+          || (path.startsWith(`${ark.root}/`) && ark.suffixes.some(suffix => path.endsWith(suffix)))) {
+        selected.add(path);
+      }
+    }
+    for (const path of selected) {
+      const entry = tree.get(path);
+      if (!entry || entry.type !== 'blob' || !REGULAR.has(entry.mode)) {
+        observed.add(path);
+        unresolved.add(`missing or non-regular bootstrap input: ${path}`);
+        continue;
+      }
+      inputs.set(path, [path, entry.mode, entry.oid]);
+    }
+    const blobs = catBlobs(read, root, [...inputs.values()].filter(([, mode]) => REGULAR.has(mode)).map(([, , oid]) => oid));
+    const texts = new Map();
+    for (const [path, [, mode, oid]] of inputs) {
+      if (!REGULAR.has(mode)) continue;
+      const text = blobs.get(oid);
+      if (typeof text === 'string' && blobId(text, oid.length) === oid) texts.set(path, text);
+      else unresolved.add(`unreadable bootstrap blob: ${path}`);
+    }
+    const source = path => texts.get(path) ?? null;
+    manifestsAt(root, commit, read, new Map(), { entries: [...tree.values()], blobs });
+    if (source(DECLARATION) !== declarationText || inputs.get(DECLARATION)?.[1] !== '100644') {
+      unresolved.add('committed bootstrap declaration differs from the trusted declaration');
+    }
+    if (source(INVENTORY) !== inventoryText || inputs.get(INVENTORY)?.[1] !== '100644') {
+      unresolved.add('committed bootstrap reader differs from the trusted reader');
+    }
+    const discipline = JSON.parse(source(STYLE_POLICY) || 'null')?.discipline;
+    if (!discipline || ['policy', 'guide', 'method'].some(name => !selected.has(discipline[name]?.path))) {
+      unresolved.add('Rust style policy has an undeclared discipline input');
+    }
+    const policy = JSON.parse(source(POOL_POLICY) || 'null');
+    const overrides = policy?.cargo_env_overrides || {};
+    const applicable = project?.name ? [overrides['*'], overrides[project.name]] : Object.values(overrides);
+    const targets = Object.values(policy?.declared_targets || {}).filter(target =>
+      target?.workspaces?.includes(project?.run?.cargo?.workspace));
+    for (const policyEnv of [...applicable, ...targets.map(target => target.env), project?.run?.cargo?.env]) {
+      for (const name of Object.keys(policyEnv || {})) {
+        if (configuredLookup(name)) unresolved.add(`bootstrap lookup override in declared cargo environment: ${name}`);
+      }
+    }
+    for (const [path, { mode, sha256, site }] of Object.entries(declaration.programs)) {
+      const text = source(path);
+      if (text !== null && (inputs.get(path)[1] !== mode ||
+          createHash('sha256').update(text).digest('hex') !== sha256)) {
+        unresolved.add(`unaudited bootstrap program: ${path} (${site})`);
+      }
+    }
+    const resolveImport = (from, specifier) => {
+      const target = posix.normalize(posix.join(posix.dirname(from), specifier));
+      if (!/^[\w./-]+\.(?:m?js)$/.test(target) || target.startsWith('../') || target.startsWith('/')) {
+        unresolved.add(`unsupported bootstrap import in ${from}`);
+        return null;
+      }
+      return target;
+    };
+    for (const path of literalImportClosure(declaration.importRoots, source, resolveImport)) {
+      if (path !== INVENTORY && !Object.hasOwn(declaration.programs, path)) {
+        unresolved.add(`undeclared bootstrap import: ${path}`);
+      }
+    }
+  } catch (error) {
+    unavailable = true;
+    unresolved.add(String(error.message).split('\n')[0]);
+  }
+  return finish();
+}

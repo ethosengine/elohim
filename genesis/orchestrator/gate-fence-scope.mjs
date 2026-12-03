@@ -97,7 +97,7 @@ export function readDestinationFenceScope({
 }
 
 /** Resolve literal relative imports through the caller's read of one revision. */
-export function literalImportClosure(roots, read) {
+export function literalImportClosure(roots, read, resolve = importPath) {
   const imports = new Set();
   const pending = [...roots];
   while (pending.length) {
@@ -107,7 +107,7 @@ export function literalImportClosure(roots, read) {
     const source = read(path);
     if (source === null) throw new Error(`destination import ${path} is unreadable`);
     for (const specifier of relativeImports(source)) {
-      const imported = importPath(path, specifier);
+      const imported = resolve(path, specifier);
       if (imported && !imports.has(imported)) pending.push(imported);
     }
   }

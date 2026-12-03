@@ -26,21 +26,22 @@
 // concurrent update`, `refusing to write`) are expected outcomes, never a gate failure.
 
 import { rawModes } from './gate-grade.mjs';
-import { literalImportClosure } from './gate-fence-scope.mjs';
+import { COMPILER_GATE_INPUTS, EPRFS_PROGRAMS, isManifestPath, isSiblingGovernancePath, manifestsAt } from './gate-governance-paths.mjs';
+export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'path';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
-import { closureDigest, dirtyInView, git, gitEnv, moduleStore, packageClosure, suiteInventory, treeEntries } from './suite-inventory.mjs';
+import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
   readBuildNote, signedFor, unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr } from './device-epr.mjs';
-import { recipeClosureAt, recipeNamesAt, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
+import { gateMachineryInventoryAt, recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
 import { gateTriggerSteps } from './pipeline-registry.mjs';
 import { resolveStep } from './manifest-utils.mjs';
 
@@ -452,17 +453,6 @@ function sortedObject(value) {
   return value;
 }
 
-// Shared compiler runners are execution inputs, never CI dispatch sources. pool-lib.sh is sourced
-// by run-local-gate.sh for every cargo gate and resolves the slot it builds in (row 28).
-export const COMPILER_GATE_INPUTS = [
-  'genesis/orchestrator/cargo-lint.mjs',
-  'genesis/orchestrator/gate-steps.sh',
-  'genesis/agentic/bin/pool-lib.sh',
-];
-
-// _gate-eprfs also invokes these repository programs. Key the recipe that runs them,
-// and use the same paths when checking the working tree and sibling governance.
-const EPRFS_PROGRAMS = ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'];
 function programInputs(project) {
   return project.run?.kind === 'root-just' && project.run.recipe === '_gate-eprfs'
     ? [...COMPILER_GATE_INPUTS, ...EPRFS_PROGRAMS]
@@ -606,91 +596,19 @@ export function ageOf(iso, now = Date.now()) {
   return `${Math.round(s / 86_400)}d ago`;
 }
 
-// D5: "the space never rides what it upgrades". A sibling verdict cannot judge candidate
-// bytes that change the gate, its crossing substrate, admission, or measure vocabulary.
-export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
-  ...COMPILER_GATE_INPUTS,
-  ...EPRFS_PROGRAMS,
-  'genesis/orchestrator/attested-list.mjs',
-  'genesis/orchestrator/file-lock.mjs',
-  'genesis/orchestrator/enrich-sample.mjs',
-  '.epr-meta/rust-style-policy.json',
-  '.epr-meta/rust-style/**',
-  'genesis/docs/rust-style-guide.md',
-  'genesis/orchestrator/run-local-gate.sh',
-  'genesis/orchestrator/rust-style.sh',
-  'genesis/orchestrator/rust-style/**',
-  'genesis/orchestrator/gate-evidence.mjs',
-  'genesis/orchestrator/gate-runner.mjs',
-  'genesis/orchestrator/gate-*.mjs',
-  'genesis/orchestrator/ci-ignore.mjs',
-  'genesis/orchestrator/cargo-affected.mjs',
-  'genesis/orchestrator/crate-keys.mjs',
-  'genesis/orchestrator/device-epr.mjs',
-  'genesis/orchestrator/graph-walker.mjs',
-  'genesis/orchestrator/manifest-utils.mjs',
-  'genesis/orchestrator/pipeline-registry.mjs',
-  'genesis/orchestrator/scripts/brit-attest.mjs',
-  'genesis/orchestrator/fleet-roll-guard.mjs',
-  'genesis/orchestrator/doc-cut-guard.mjs',
-  'genesis/orchestrator/c-baseline.mjs',
-  'genesis/orchestrator/suite-run.mjs',
-  'genesis/orchestrator/suite-reads.json',
-  'genesis/orchestrator/suite-inventory.mjs',
-  'genesis/orchestrator/suite-skips.mjs',
-  'genesis/agentic/bin/held-tool-watch',
-  '.epr-meta/elohim/packages/hooks/held-tool-ensure.json',
-  '.claude/hooks/held-tool-ensure.py',
-  '.codex/hooks/held-tool-ensure.py',
-  'genesis/agentic/pool-policy.json',
-  'elohim/eprfs/eprfs-peer/**',
-  'elohim/eprfs/epr-cli/src/peer.rs',
-  '.claude/epr-meta/measures.yaml',
-  '.ci-ignore',
-]);
-
-export function isSiblingGovernancePath(path) {
-  return SIBLING_REUSE_GOVERNANCE_PATHS.some(rule => {
-    if (rule.endsWith('/**')) return path.startsWith(rule.slice(0, -2));
-    if (rule.includes('*')) {
-      const [before, after] = rule.split('*');
-      return path.startsWith(before) && path.endsWith(after);
-    }
-    return path === rule;
+// Resolve the recipe that the named project actually ran at this revision. The
+// carrier supplies only the public project name; only committed manifests supply paths.
+function projectAt(root, commit, name, spawn) {
+  const projects = manifestsAt(root, commit, spawn, new Map()).flatMap(({ path, content }) => {
+    if (!Object.hasOwn(content?.gate?.projects || {}, name)) return [];
+    const config = content.gate.projects[name];
+    if (!config || typeof config.dir !== 'string' || !/^[\w.][\w./-]*$/.test(config.dir) ||
+        config.dir.split('/').includes('..')) return [null];
+    const steps = gateTriggerSteps(config, content);
+    if (steps.some(step => !Object.hasOwn(content.steps || {}, step))) return [null];
+    return [{ ...config, name, manifestPath: path, pipeline: content.pipeline, steps }];
   });
-}
-
-const MANIFEST_NAME = 'build-manifest.json';
-const isManifestPath = path => path === MANIFEST_NAME || path.endsWith(`/${MANIFEST_NAME}`);
-
-/** Read the manifests at immutable superproject and module commits, including unchanged
- * module consumers of a changed step. A missing object store withholds sibling reuse.
- */
-function manifestsAt(root, rev, spawn, cache, visiting = new Set()) {
-  const key = `${root}\0${rev}`;
-  if (cache.has(key)) return cache.get(key);
-  if (visiting.has(rev)) throw new Error(`recursive module pin at ${rev}`);
-  const ancestors = new Set(visiting).add(rev);
-  const manifests = [];
-  const env = gitEnv();
-  for (const { type, path, oid } of treeEntries(root, rev, env, spawn)) {
-    if (type === 'commit') {
-      const store = moduleStore(root, path, oid, env, spawn);
-      if (!store) throw new Error(`pinned manifests unreadable: ${path} at ${oid}`);
-      for (const row of manifestsAt(store, oid, spawn, cache, ancestors)) {
-        manifests.push({ ...row, path: `${path}/${row.path}` });
-      }
-    } else if (isManifestPath(path)) {
-      const text = git(['cat-file', 'blob', oid], { cwd: root, env, spawn });
-      try {
-        manifests.push({ path, content: JSON.parse(text) });
-      } catch {
-        throw new Error(`${path} is not JSON at ${rev.slice(0, 9)}`);
-      }
-    }
-  }
-  cache.set(key, manifests);
-  return manifests;
+  return projects.length === 1 ? projects[0] : null;
 }
 
 /**
@@ -770,7 +688,7 @@ export function clearSiblingGovernanceCache() {
 }
 
 /** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
-export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync, project = null }) {
+export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync, project = null, projectName = null }) {
   // HEAD is named once, as a commit, and that commit is what every read below uses. The symbolic
   // name would let a per-process cache (gate-recipe-key's memoRead keys its reads on the literal
   // revision) answer for a HEAD that has since moved.
@@ -779,8 +697,16 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
   let base = gitRead(root, ['merge-base', head, 'origin/dev'], spawn)?.trim();
   if (!base) base = gitRead(root, ['merge-base', head, 'dev'], spawn)?.trim();
   if (!base) return { changed: true, why: 'integration merge base unavailable' };
-  const key = JSON.stringify([resolve(root), head, base, project?.dir, project?.run?.kind, project?.run?.recipe]);
+  const key = JSON.stringify([resolve(root), head, base, projectName || project?.name, project?.dir, project?.run?.kind, project?.run?.recipe]);
   if (governanceAnswers.has(key)) return governanceAnswers.get(key);
+  if (projectName) {
+    try {
+      project = projectAt(root, head, projectName, spawn);
+      if (!project) return { changed: true, why: 'candidate gate project absent or ambiguous', paths: [] };
+    } catch (error) {
+      return { changed: true, why: `candidate gate project unreadable: ${error.message}`, paths: [] };
+    }
+  }
   const answer = governanceChangeAt({ root, base, head, env, spawn, project });
   if (!answer.changed || answer.paths?.length) governanceAnswers.set(key, answer);
   return answer;
@@ -825,9 +751,12 @@ function governanceChangeAt({ root, base, head, env, spawn, project }) {
       const change = recipeGovernanceChange(root, base, head, project.run.recipe, options);
       if (change) return change;
     }
-    const snapshots = [base, head].map(commit => recipeProgramInventoryAt(root, commit, project.run.recipe, options));
+    const snapshots = [base, head].map(commit => gateMachineryInventoryAt(root, commit, project.run.recipe, { ...options, project }));
     const named = new Set(snapshots.flatMap(read => read.paths));
-    const reached = changedNames.filter(path => named.has(path));
+    // The comparisons above own the semantics of manifests, module pins and
+    // recipe files. Their unrelated bytes can change independently of this gate.
+    const reached = changedNames.filter(path => named.has(path) && path !== file && path !== 'justfile' &&
+      !isManifestPath(path) && !modes[path].includes('160000'));
     if (reached.length) return { changed: true, why: `gate recipe program changed: ${reached[0]}`, paths: reached };
   }
   if (!changedNames.includes('justfile')) return { changed: false, paths: [] };
@@ -856,36 +785,15 @@ function governanceChangeAt({ root, base, head, env, spawn, project }) {
   return { changed: false, paths: [] };
 }
 
-// The X1 walk names committed machinery inputs but does not yet establish coverage of
-// computed shared-runner imports and spawns. Known inputs can prove a mismatch.
+// The manifest registry is independently read at its immutable pins above. Row 141,
+// the governance fence and this strict comparison use the same machinery inventory.
 function execRootInventory(root, commit, project, env, run) {
-  const entries = new Map(treeEntries(root, commit, env, run).map(entry => [entry.path, entry]));
-  const covered = new Map();
-  const regular = path => {
-    const entry = entries.get(path);
-    if (!entry || !['100644', '100755'].includes(entry.mode)) throw new Error(`missing or non-regular machinery: ${path}`);
-    covered.set(path, [entry.mode, entry.oid]);
-    return entry.oid;
-  };
-  for (const path of SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*'))) regular(path);
-  for (const [path, entry] of entries) {
-    if (entry.type === 'commit') covered.set(path, [entry.mode, entry.oid]);
-    else if (isSiblingGovernancePath(path) || isManifestPath(path)) regular(path);
-  }
-  const read = path => git(['cat-file', 'blob', regular(path)], { cwd: root, env, spawn: run });
-  literalImportClosure(['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs'], read);
   const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
-  const policy = JSON.parse(read('.epr-meta/rust-style-policy.json'));
-  for (const discipline of Object.values(policy.discipline)) regular(discipline.path);
-  regular(file);
-  const inventory = recipeProgramInventoryAt(root, commit, project.run.recipe, { file, env, run, fresh: true });
-  if (!inventory.digest) throw new Error(`execution-root recipe coverage incomplete: ${inventory.unresolved[0] || file}`);
-  for (const path of inventory.paths) regular(path);
-  const blobs = [...new Set([...covered.values()].filter(([mode]) => mode !== '160000').map(([, oid]) => oid))];
-  const types = git(['cat-file', '--batch-check=%(objecttype)'], { cwd: root, env, spawn: run, input: blobs.join('\n') + '\n' });
-  const rows = types.trimEnd().split('\n');
-  if (rows.length !== blobs.length || rows.some(type => type !== 'blob')) throw new Error('covered blob unavailable');
-  return JSON.stringify([inventory.digest, [...covered].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
+  const inventory = gateMachineryInventoryAt(root, commit, project.run.recipe, { file, project, env, run, fresh: true });
+  if (!inventory.digest) {
+    throw new Error(`execution-root coverage incomplete: ${inventory.unresolved[0] || inventory.unavailable || file}`);
+  }
+  return inventory.digest;
 }
 
 /** Independently compare the record's E with its verdict commit, using only local Git
@@ -913,12 +821,9 @@ export function execRootRefusal({ root, base, head, project: name, spawn = spawn
     const mergeBase = gitRead(root, ['merge-base', dev, head], run)?.trim();
     if (!mergeBase || !fullId.test(mergeBase)) return 'verdict has no readable merge base with origin/dev';
 
-    const projects = manifestsAt(root, base, run, new Map()).flatMap(({ content }) =>
-      Object.hasOwn(content?.gate?.projects || {}, name) ? [content.gate.projects[name]] : []);
-    const [project] = projects;
-    if (projects.length !== 1 || !project?.run?.recipe || !['root-just', 'just'].includes(project.run.kind) ||
-        !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(project.run.recipe) || typeof project.dir !== 'string' ||
-        !/^[\w.][\w./-]*$/.test(project.dir) || project.dir.split('/').includes('..')) {
+    const project = projectAt(root, base, name, run);
+    if (!project?.run?.recipe || !['root-just', 'just'].includes(project.run.kind) ||
+        !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(project.run.recipe)) {
       return 'no unique supported gate recipe at the execution root';
     }
     // Matching a later E cannot excuse machinery changes on the verdict's own branch.
@@ -932,7 +837,7 @@ export function execRootRefusal({ root, base, head, project: name, spawn = spawn
     if (!tree || !other) return 'execution-root or verdict tree unavailable';
     const inventory = execRootInventory(root, base, project, env, run);
     if (tree !== other && inventory !== execRootInventory(root, head, project, env, run)) return 'covered machinery differs from the execution root';
-    return 'execution root verified in dev history; covered machinery matches, but X1 has no complete shared runner lookup inventory';
+    return 'committed machinery matches the execution root; carried admission awaits X2b';
   } catch (error) {
     return `execution-root check unavailable: ${String(error.message).split('\n')[0]}`;
   }

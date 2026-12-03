@@ -682,7 +682,7 @@ const candidate = process.env.HELD_TOOL_CARRY_CANDIDATE_ROOT;
 const { siblingGovernanceChange } = await import(
   pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
 );
-process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate })));
+process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate, projectName: process.env.HELD_TOOL_CARRY_PROJECT })));
 """
 
 
@@ -1095,10 +1095,11 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     return key
 
 
-def candidate_governance_change(trusted_root, worktree, checkout_env, runner=run_command,
+def candidate_governance_change(trusted_root, worktree, project, checkout_env, runner=run_command,
                                 timeout=300):
     """Ask trusted gate code whether candidate commit data changes gate governance."""
     env = dict(checkout_env)
+    env["HELD_TOOL_CARRY_PROJECT"] = project
     env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
     env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
     env.pop("GATE_EVIDENCE", None)
@@ -1538,7 +1539,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             remaining = max(1, pass_s - (time.monotonic() - started))
             try:
                 governance = candidate_governance_change(
-                    REPO_ROOT, worktree, checkout_env, runner, timeout=remaining)
+                    REPO_ROOT, worktree, project, checkout_env, runner, timeout=remaining)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 # The household hears a fixed reason (decline_once crosses); the detail, which can
                 # quote a tool's output, stays in this device's own carry line.

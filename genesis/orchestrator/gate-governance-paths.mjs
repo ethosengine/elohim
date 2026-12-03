@@ -1,0 +1,112 @@
+import { catBlobs } from './fleet-roll-guard.mjs';
+import { gitEnv, moduleStore, treeEntries } from './suite-inventory.mjs';
+
+// Shared compiler runners are execution inputs, never CI dispatch sources. pool-lib.sh is sourced
+// by run-local-gate.sh for every cargo gate and resolves the slot it builds in (row 28).
+export const COMPILER_GATE_INPUTS = [
+  'genesis/orchestrator/cargo-lint.mjs',
+  'genesis/orchestrator/gate-steps.sh',
+  'genesis/agentic/bin/pool-lib.sh',
+];
+
+// _gate-eprfs also invokes these repository programs. Key the recipe that runs them,
+// and use the same paths when checking the working tree and sibling governance.
+export const EPRFS_PROGRAMS = ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'];
+
+// D5: "the space never rides what it upgrades". A sibling verdict cannot judge candidate
+// bytes that change the gate, its crossing substrate, admission, or measure vocabulary.
+export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
+  ...COMPILER_GATE_INPUTS,
+  ...EPRFS_PROGRAMS,
+  'genesis/orchestrator/attested-list.mjs',
+  'genesis/orchestrator/file-lock.mjs',
+  'genesis/orchestrator/enrich-sample.mjs',
+  '.epr-meta/rust-style-policy.json',
+  '.epr-meta/rust-style/**',
+  'genesis/docs/rust-style-guide.md',
+  'genesis/orchestrator/run-local-gate.sh',
+  'genesis/orchestrator/rust-style.sh',
+  'genesis/orchestrator/rust-style-build-env.sh',
+  'genesis/orchestrator/rust-style/**',
+  'genesis/orchestrator/gate-bootstrap-inventory.json',
+  'genesis/orchestrator/gate-evidence.mjs',
+  'genesis/orchestrator/gate-runner.mjs',
+  'genesis/orchestrator/gate-*.mjs',
+  'genesis/orchestrator/ci-ignore.mjs',
+  'genesis/orchestrator/cargo-affected.mjs',
+  'genesis/orchestrator/crate-keys.mjs',
+  'genesis/orchestrator/device-epr.mjs',
+  'genesis/orchestrator/graph-walker.mjs',
+  'genesis/orchestrator/manifest-utils.mjs',
+  'genesis/orchestrator/pipeline-registry.mjs',
+  'genesis/orchestrator/scripts/brit-attest.mjs',
+  'genesis/orchestrator/fleet-roll-guard.mjs',
+  'genesis/orchestrator/doc-cut-guard.mjs',
+  'genesis/orchestrator/c-baseline.mjs',
+  'genesis/orchestrator/suite-run.mjs',
+  'genesis/orchestrator/suite-reads.json',
+  'genesis/orchestrator/suite-inventory.mjs',
+  'genesis/orchestrator/suite-skips.mjs',
+  'genesis/agentic/bin/held-tool-watch',
+  '.epr-meta/elohim/packages/hooks/held-tool-ensure.json',
+  '.claude/hooks/held-tool-ensure.py',
+  '.codex/hooks/held-tool-ensure.py',
+  'genesis/agentic/pool-policy.json',
+  'elohim/eprfs/eprfs-peer/**',
+  'elohim/eprfs/epr-cli/src/peer.rs',
+  '.claude/epr-meta/measures.yaml',
+  '.ci-ignore',
+]);
+
+export function isSiblingGovernancePath(path) {
+  return SIBLING_REUSE_GOVERNANCE_PATHS.some(rule => {
+    if (rule.endsWith('/**')) return path.startsWith(rule.slice(0, -2));
+    if (rule.includes('*')) {
+      const [before, after] = rule.split('*');
+      return path.startsWith(before) && path.endsWith(after);
+    }
+    return path === rule;
+  });
+}
+
+export const isManifestPath = path => path === 'build-manifest.json' || path.endsWith('/build-manifest.json');
+
+/** Read the registry at its immutable superproject and module pins, including unchanged
+ * consumers of a changed step. No checkout or fetch. A missing store withholds equality.
+ * A nested pin (e.g. rakia's brit) may already be held under its path in the outer checkout.
+ * Only a store that actually contains the requested commit can supply its bytes.
+ */
+export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
+  const key = `${root}\0${rev}`;
+  if (cache.has(key)) return cache.get(key);
+  const { outer = root, visiting = new Set(), entries, blobs } = options;
+  if (visiting.has(rev)) throw new Error(`recursive module pin at ${rev}`);
+  const ancestors = new Set(visiting).add(rev);
+  const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
+    GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  const read = (bin, args, opts) => spawn(bin, args, { ...opts, env });
+  const tree = entries ?? treeEntries(root, rev, env, read);
+  const local = tree.filter(entry => isManifestPath(entry.path));
+  for (const { path, mode, type } of local) {
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) throw new Error(`non-regular manifest: ${path}`);
+  }
+  const bytes = blobs ?? catBlobs(read, root, local.map(({ oid }) => oid));
+  const manifests = local.map(({ path, oid }) => {
+    const text = bytes.get(oid);
+    if (typeof text !== 'string') throw new Error(`unreadable manifest: ${path}`);
+    try { return { path, content: JSON.parse(text) }; }
+    catch { throw new Error(`${path} is not JSON at ${rev.slice(0, 9)}`); }
+  });
+  for (const { type, path, oid } of tree) {
+    if (type !== 'commit') continue;
+    const store = moduleStore(root, path, oid, env, read) ||
+      (root !== outer && moduleStore(outer, path, oid, env, read));
+    if (!store) throw new Error(`pinned manifests unreadable: ${path} at ${oid}`);
+    for (const row of manifestsAt(store, oid, read, cache, { outer, visiting: ancestors })) {
+      manifests.push({ ...row, path: `${path}/${row.path}` });
+    }
+  }
+  manifests.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  cache.set(key, manifests);
+  return manifests;
+}

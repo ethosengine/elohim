@@ -68,6 +68,8 @@
       {"file": "gate-oracle.test.mjs", "reads": []},
       {"file": "gate-impact.test.mjs", "reads": []},
       {"file": "gate-inputs.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
+      {"file": "gate-machinery-coverage.test.mjs", "tree": "reads every manifest-selected gate recipe and its inputs at the repository commit, including Git object stores and just"},
+      {"file": "gate-bootstrap-inventory.test.mjs", "tree": "copies the production gate bootstrap and its committed inputs into temporary Git histories to check its lookup inventory"},
       {"file": "gate-recipe-key.test.mjs", "tree": "runs just and git over temporary repositories and drives runProject; just is not a probed tool of the view"},
       {"file": "gate-recipe-select.test.mjs", "reads": []},
       {"file": "gate-attest.test.mjs", "reads": []},

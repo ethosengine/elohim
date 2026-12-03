@@ -1804,6 +1804,23 @@ test('X1 compares only the selected project recipe and its reachable helpers whe
   assert.deepEqual(siblingGovernanceChange({ root, project: project('other') }), { changed: false, paths: [] });
 });
 
+test('the carrier resolves its named gate from committed manifests before classifying a recipe program', t => {
+  const program = 'p/check.mjs';
+  const config = { dir: 'p', run: { kind: 'just', recipe: 'verify' }, inputs: { sources: ['p/**'] } };
+  const manifest = JSON.stringify({ pipeline: 'p', steps: {}, gate: { projects: { 'p-check': config } } });
+  const root = justfileGovernanceRepo(t, 'export default 1;', 'export default 2;', program, {
+    'build-manifest.json': manifest,
+    'p/justfile': 'verify:\n    node check.mjs\n',
+  });
+  writeFileSync(join(root, 'build-manifest.json'), '{}');
+  assert.deepEqual(siblingGovernanceChange({ root, projectName: 'p-check' }), {
+    changed: true, why: `gate recipe program changed: ${program}`, paths: [program],
+  });
+  const unknown = siblingGovernanceChange({ root, projectName: 'other' });
+  assert.equal(unknown.changed, true);
+  assert.match(unknown.why, /project absent or ambiguous/);
+});
+
 test('X1 declines an unreadable selected recipe when its own file changes', t => {
   const root = justfileGovernanceRepo(t, JUST_GATE, 'gate:\n    just "$UNKNOWN_RECIPE"\n', 'p/justfile');
   const project = { dir: 'p', run: { kind: 'just', recipe: 'gate' } };

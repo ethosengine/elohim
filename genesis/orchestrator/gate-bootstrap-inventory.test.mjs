@@ -1,0 +1,248 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { bootstrapInventoryAt } from './gate-bootstrap-inventory.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { gitEnv, treeEntries } from './suite-inventory.mjs';
+
+const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
+const MODULE = 'genesis/orchestrator/gate-bootstrap-inventory.mjs';
+const DECLARATION = 'genesis/orchestrator/gate-bootstrap-inventory.json';
+const RUNNER = 'genesis/orchestrator/gate-runner.mjs';
+const STYLE = 'genesis/orchestrator/rust-style-build-env.sh';
+const LK = 'pnpm-lock.yaml';
+const POLICY = '.epr-meta/rust-style-policy.json';
+const SIGNAL = 'ran-candidate-bootstrap';
+const DECLARED = JSON.parse(readFileSync(join(SOURCE, DECLARATION), 'utf8'));
+const PROJECT = JSON.parse(readFileSync(join(SOURCE, 'genesis/orchestrator/build-manifest.json'), 'utf8')).gate.projects.orchestrator;
+
+function git(cwd, ...args) {
+  const result = spawnSync('git', args, {
+    cwd, encoding: 'utf8', env: {
+      ...gitEnv(), GIT_AUTHOR_NAME: 'Bootstrap fixture', GIT_COMMITTER_NAME: 'Bootstrap fixture',
+      GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+    },
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+  return result.stdout.trim();
+}
+
+function record(root, message) {
+  git(root, 'add', '--', '.');
+  git(root, 'commit', '-m', message);
+  return git(root, 'rev-parse', 'HEAD');
+}
+
+function fixture(t, { old = false, nested = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'gate-bootstrap-test-'));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  git(root, 'init', '-q');
+  const head = git(SOURCE, 'rev-parse', 'HEAD');
+  const tracked = treeEntries(SOURCE, head, gitEnv())
+    .filter(row => row.type === 'blob'
+      && (isSiblingGovernancePath(row.path) || row.path.split('/').at(-1) === 'build-manifest.json'
+        || row.path.startsWith('elohim/ark/')));
+  const files = new Map(tracked.map(({ path, mode }) => [path, mode]));
+  for (const [path, { mode }] of Object.entries(DECLARED.programs)) files.set(path, mode);
+  for (const path of Object.keys(DECLARED.data)) if (!files.has(path)) files.set(path, '100644');
+  for (const path of [MODULE, DECLARATION]) {
+    if (old) files.delete(path);
+    else files.set(path, '100644');
+  }
+  for (const [path, mode] of files) {
+    const target = resolve(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(resolve(SOURCE, path)));
+    chmodSync(target, mode === '100755' ? 0o755 : 0o644);
+  }
+  const module = join(root, 'elohim/brit');
+  mkdirSync(module, { recursive: true });
+  git(module, 'init', '-q');
+  writeFileSync(join(module, 'build-manifest.json'), '{"pipeline":"fixture-brit"}\n');
+  if (nested) {
+    const child = join(module, 'nested');
+    mkdirSync(child);
+    git(child, 'init', '-q');
+    writeFileSync(join(child, 'build-manifest.json'), '{"pipeline":"fixture-child"}\n');
+    record(child, 'local nested pinned submodule manifest');
+  }
+  record(module, 'local pinned submodule manifest');
+  const commit = record(root, 'real bootstrap sources and controls');
+  return { root, commit };
+}
+
+test('the real orchestrator gate has a complete committed bootstrap and finite pnpm lookup declaration', t => {
+  const { root, commit } = fixture(t);
+  const reads = [];
+  const capture = (bin, args, options) => {
+    reads.push([bin, args]);
+    return spawnSync(bin, args, { ...options, env: gitEnv() });
+  };
+  const covered = bootstrapInventoryAt(root, commit, { project: PROJECT, env: { GATE_TASK: 'on' }, run: capture });
+  assert.deepEqual(covered.unresolved, []);
+  assert.equal(covered.unavailable, false);
+  assert.match(covered.digest, /^[0-9a-f]{64}$/);
+  const names = new Set(covered.paths);
+  for (const path of [
+    RUNNER, 'genesis/orchestrator/gate-task.mjs', 'genesis/orchestrator/run-local-gate.sh', STYLE,
+    'genesis/orchestrator/gate-tap.mjs', 'genesis/orchestrator/file-lock.mjs',
+    'genesis/orchestrator/attested-list.mjs', 'genesis/orchestrator/enrich-sample.mjs',
+    'genesis/agentic/bin/pool-lib.sh', 'genesis/orchestrator/scripts/build-note-epochs.json',
+    '.claude/epr-meta/measures.yaml', 'genesis/agentic/pool-policy.json', POLICY,
+    'genesis/docs/rust-style-guide.md', 'genesis/orchestrator/build-manifest.json', LK, MODULE,
+  ]) assert.ok(names.has(path), path);
+  assert.ok(covered.lookup.node.packages.every(pkg => pkg.integrity.startsWith('sha512-')));
+  assert.deepEqual(covered.lookup.node.packages.map(pkg => pkg.entry), ['index.js', 'dist/index.js']);
+  assert.ok(covered.inputs.some(([path, mode]) => path === 'elohim/brit' && mode === '160000'));
+  assert.equal(covered.lookup.submodules.requiresPinnedManifestRead, true);
+  assert.ok(reads.every(([bin]) => bin === 'git'), 'discovery never invokes a gate or candidate interpreter');
+  assert.ok(reads.some(([, args]) => args.includes('ls-tree')));
+  t.diagnostic(`${covered.inputs.length} committed inputs, ${reads.length} local Git calls`);
+});
+
+test('unrelated committed bytes are ignored, but a newly computed runner dispatch is unaudited', t => {
+  const { root, commit } = fixture(t);
+  const initial = bootstrapInventoryAt(root, commit, { project: PROJECT });
+  assert.ok(initial.digest);
+  writeFileSync(join(root, 'unrelated.txt'), 'safe extra data\n');
+  const unrelated = record(root, 'unrelated');
+  assert.equal(bootstrapInventoryAt(root, unrelated, { project: PROJECT }).digest, initial.digest);
+  const file = join(root, RUNNER);
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nthrow new Error('${SIGNAL}');\nawait import(process.env.EXTRA_BOOTSTRAP);\n`);
+  const dynamic = record(root, 'new computed runner import');
+  const result = bootstrapInventoryAt(root, dynamic, { project: PROJECT });
+  assert.equal(result.digest, null);
+  assert.ok(result.unresolved.some(reason => reason.includes(`unaudited bootstrap program: ${RUNNER}`)));
+  assert.ok(result.unresolved.every(reason => !reason.includes(SIGNAL)));
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nimport './gate-task';\n`);
+  const extensionless = bootstrapInventoryAt(root, record(root, 'extensionless dispatch'), { project: PROJECT });
+  assert.equal(extensionless.digest, null);
+  assert.ok(extensionless.unresolved.includes(`unsupported bootstrap import in ${RUNNER}`));
+});
+
+test('the ark route inventories committed freshness inputs but does not attest their live mtimes', t => {
+  const { root, commit } = fixture(t);
+  const ark = 'elohim/ark/cli/src/main.rs';
+  const options = { project: PROJECT, env: { GATE_TASK: 'on' } };
+  const before = bootstrapInventoryAt(root, commit, options);
+  assert.ok(before.digest);
+  assert.ok(before.paths.includes(ark));
+  assert.equal(before.lookup.ark.requiresLiveExecutableAndMtimeCheck, true);
+  const file = join(root, ark);
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\n// a new ark input\n`);
+  const after = bootstrapInventoryAt(root, record(root, 'ark tracked source changed'), options);
+  assert.ok(after.digest);
+  assert.notEqual(after.digest, before.digest);
+  const route = join(root, 'elohim/ark');
+  rmSync(route, { recursive: true });
+  symlinkSync('/dev/null', route);
+  const obstructed = bootstrapInventoryAt(root, record(root, 'ark freshness path replaced'), options);
+  assert.equal(obstructed.digest, null);
+  assert.ok(obstructed.paths.includes('elohim/ark'));
+  assert.ok(obstructed.unresolved.includes('committed file obstructs the Ark freshness lookup'));
+});
+
+test('older commits, unreadable blobs, file modes and interpreter injection are refused independently', t => {
+  const old = fixture(t, { old: true });
+  assert.equal(bootstrapInventoryAt(old.root, old.commit, { project: PROJECT }).digest, null);
+
+  const { root, commit } = fixture(t);
+  const clean = bootstrapInventoryAt(root, commit, { project: PROJECT });
+  assert.ok(clean.digest);
+  const override = bootstrapInventoryAt(root, commit, {
+    project: PROJECT,
+    env: { BASH_ENV: 'secret-value', JUST_DOTENV_COMMAND: 'unapproved-command', NODE_OPTIONS: 'private-option' },
+  });
+  assert.equal(override.digest, null);
+  assert.deepEqual(override.unresolved, [
+    'bootstrap lookup override: BASH_ENV',
+    'bootstrap lookup override: JUST_DOTENV_COMMAND',
+    'bootstrap lookup override: NODE_OPTIONS',
+  ]);
+
+  const helper = join(root, STYLE);
+  chmodSync(helper, 0o755);
+  const alteredMode = record(root, 'source helper mode changed');
+  const mode = bootstrapInventoryAt(root, alteredMode, { project: PROJECT });
+  assert.equal(mode.digest, null);
+  assert.ok(mode.unresolved.some(reason => reason.includes(`unaudited bootstrap program: ${STYLE}`)));
+
+  rmSync(helper);
+  symlinkSync('/dev/null', helper);
+  const symlink = record(root, 'source helper became symlink');
+  const unreadable = bootstrapInventoryAt(root, symlink, { project: PROJECT });
+  assert.equal(unreadable.digest, null);
+  assert.ok(unreadable.unresolved.includes(`missing or non-regular bootstrap input: ${STYLE}`));
+
+  const original = git(root, 'rev-parse', `${commit}:${STYLE}`);
+  rmSync(join(root, '.git/objects', original.slice(0, 2), original.slice(2)));
+  const missing = bootstrapInventoryAt(root, commit, { project: PROJECT });
+  assert.equal(missing.digest, null);
+  assert.ok(missing.unresolved.includes(`unreadable bootstrap blob: ${STYLE}`));
+});
+
+test('the historical lock binding is enforced and policy changes cannot introduce an undeclared input', t => {
+  const { root, commit } = fixture(t);
+  assert.ok(bootstrapInventoryAt(root, commit, { project: PROJECT }).digest);
+  const lock = join(root, LK);
+  writeFileSync(lock, readFileSync(lock, 'utf8').replace(DECLARED.lookup.node.packages[0].integrity, 'sha512-forged'));
+  const changedLock = record(root, 'change lock package integrity');
+  const state = bootstrapInventoryAt(root, changedLock, { project: PROJECT });
+  assert.equal(state.digest, null);
+  assert.ok(state.unresolved.some(reason => reason.includes(`unaudited bootstrap program: ${LK}`)));
+
+  const file = join(root, POLICY);
+  const policy = JSON.parse(readFileSync(file));
+  policy.discipline.guide.path = 'not-a-declared-bootstrap-input.md';
+  writeFileSync(file, JSON.stringify(policy));
+  const changedPolicy = record(root, 'change style policy lookup');
+  const result = bootstrapInventoryAt(root, changedPolicy, { project: PROJECT });
+  assert.equal(result.digest, null);
+  assert.ok(result.unresolved.includes('Rust style policy has an undeclared discipline input'));
+
+  const poolFile = join(root, 'genesis/agentic/pool-policy.json');
+  const pool = JSON.parse(readFileSync(poolFile));
+  pool.cargo_env_overrides.orchestrator = { PATH: 'unsafe' };
+  writeFileSync(poolFile, JSON.stringify(pool));
+  const overridden = bootstrapInventoryAt(root, record(root, 'inject a policy lookup'), { project: PROJECT });
+  assert.equal(overridden.digest, null);
+  assert.ok(overridden.unresolved.includes('bootstrap lookup override in declared cargo environment: PATH'));
+});
+
+test('a committed gitlink without its local pinned manifest store withholds bootstrap coverage', t => {
+  const { root, commit } = fixture(t, { nested: true });
+  const options = { project: PROJECT };
+  assert.ok(bootstrapInventoryAt(root, commit, options).digest);
+  rmSync(join(root, 'elohim/brit/nested/.git'), { recursive: true });
+  const unavailable = bootstrapInventoryAt(root, commit, options);
+  assert.equal(unavailable.digest, null);
+  assert.ok(unavailable.unresolved.some(reason => reason.includes('pinned manifests unreadable:') && reason.includes('nested')));
+});
+
+test('committed package shadows, symlink parents and store replacements withhold bootstrap coverage', t => {
+  const { root, commit } = fixture(t);
+  const options = { project: PROJECT };
+  assert.ok(bootstrapInventoryAt(root, commit, options).digest);
+  for (const [path, lookup, symlink] of [
+    ['genesis/orchestrator/node_modules/picomatch/index.js', 'genesis/orchestrator/node_modules/picomatch', false],
+    ['genesis/node_modules', 'genesis/node_modules/picomatch', true],
+    ['node_modules/.pnpm/yaml@2.8.3/node_modules/yaml/dist/index.js', 'node_modules/.pnpm', false],
+  ]) {
+    const file = join(root, path);
+    mkdirSync(dirname(file), { recursive: true });
+    if (symlink) symlinkSync('/dev/null', file);
+    else writeFileSync(file, `throw new Error('${SIGNAL}');\n`);
+    git(root, 'add', '-f', '--', path);
+    const current = record(root, `committed package lookup at ${path}`);
+    const inventory = bootstrapInventoryAt(root, current, options);
+    assert.equal(inventory.digest, null);
+    assert.ok(inventory.paths.includes(path));
+    assert.ok(inventory.unresolved.includes(`committed bootstrap package lookup: ${lookup}`));
+    assert.ok(inventory.unresolved.every(reason => !reason.includes(SIGNAL)));
+  }
+});
