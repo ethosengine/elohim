@@ -1843,6 +1843,19 @@ export const refusalInventory = [
       "Backlog row 170: brit-cli/tests/feedback.rs pins `status --no-write` and `log --unknown-secret-option` in a repository with a commit; an unborn one is pinned only from brit 0.3.19."
     ],
     "reason": "The refused write is git's, into the private temporary qualification fixture, before any feedback is captured; it never reaches the feedback store. The model has no qualification act and no git, and no life's outcome depends on a qualification fixture, as for C10."
+  },
+  {
+    "id": "C13",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/deferred.rs occurrence",
+      "elohim/eprfs/epr-cli/src/feedback/deferred.rs drain",
+      "elohim/eprfs/epr-cli/src/feedback/mod.rs run"
+    ],
+    "status": "NOT MODELLED",
+    "condition": "Directory, entry, canonical-root or append errors stop explicit replay. Malformed, foreign-root and over-budget records stay queued. Unlink can fail after acknowledgement.",
+    "texts": ["deferred feedback pending; retry with epr feedback drain-deferred"],
+    "notes": ["The normal capture has already committed when it reports pending replay. No queue entry is removed after a refused append."],
+    "reason": "The symbolic lives have no Brit deferred directory or concurrent restart. The native regression deferred_refusal_survives_concurrent_recorders_and_restart covers policy refusal, retries and root isolation."
   }
 ];
 // Lexical refusal-site pattern, across the whole file (including helpers/tests).
@@ -1873,6 +1886,7 @@ const refusalSiteCounts = {
   "elohim/epr-rea/src/feedback.rs": 5,
   "elohim/eprfs/epr-cli/src/feedback/capacity.rs": 3,
   "elohim/eprfs/epr-cli/src/feedback/claim.rs": 3,
+  "elohim/eprfs/epr-cli/src/feedback/deferred.rs": 3,
   "elohim/eprfs/epr-cli/src/feedback/genesis.rs": 14,
   "elohim/eprfs/epr-cli/src/feedback/mod.rs": 22,
   "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 30,
