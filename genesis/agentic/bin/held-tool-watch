@@ -688,7 +688,9 @@ process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate, p
 
 # The committed half of the execution-root start check, from the trusted checkout's code. The env it
 # describes is the carried gate's own, except EPR_BIN: the carrier sets that to the device head, the
-# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup.
+# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup. And except
+# PYTHONDONTWRITEBYTECODE=1 (C1 ruling R7): it stops bytecode being written and changes no import
+# resolution; the disk checks refuse any bytecode cache, so the source is what every import reads.
 _EXEC_ROOT_PROGRAM = r"""
 import { pathToFileURL } from 'url';
 const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
@@ -696,7 +698,8 @@ const { execRootExpectation } = await import(
   pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
 );
 const env = Object.fromEntries(Object.entries(process.env)
-  .filter(([name]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN'));
+  .filter(([name, value]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN' &&
+    !(name === 'PYTHONDONTWRITEBYTECODE' && value === '1')));
 process.stdout.write(JSON.stringify(execRootExpectation({
   root: trusted, execRoot: process.env.HELD_TOOL_CARRY_EXEC_ROOT, commit: process.env.HELD_TOOL_CARRY_CANDIDATE_COMMIT,
   project: process.env.HELD_TOOL_CARRY_PROJECT, env,
@@ -1156,26 +1159,65 @@ def _git_blob_id(data, width):
     return digest.hexdigest()
 
 
-def _tree_digest(top):
-    """Every entry under an installed package directory, symlinks by their text, never followed."""
+def _tree_digest(top, store):
+    """Every entry under an installed package directory, by its bytes. A symlink is digested by its
+    text AND by what it resolves to, which must lie inside `store` (the checkout's own package store),
+    so a changed link target or a file changed through a store hardlink shows. Any enumeration or
+    read error raises: a partial walk never yields a digest (X2 review B2)."""
     digest = hashlib.sha256()
-    for here, dirs, files in os.walk(top, followlinks=False):
-        dirs.sort()
-        for name in sorted(dirs + files):
-            path = os.path.join(here, name)
-            rel = os.path.relpath(path, top)
-            info = os.lstat(path)
-            if stat.S_ISLNK(info.st_mode):
-                digest.update(json.dumps(["l", rel, os.readlink(path)]).encode())
-            elif stat.S_ISREG(info.st_mode):
-                with open(path, "rb") as f:
-                    body = hashlib.sha256(f.read()).hexdigest()
-                digest.update(json.dumps(["f", rel, bool(info.st_mode & 0o100), body]).encode())
-            elif stat.S_ISDIR(info.st_mode):
-                digest.update(json.dumps(["d", rel]).encode())
-            else:
-                digest.update(json.dumps(["o", rel]).encode())
+    store = os.path.realpath(store)
+    seen = set()
+
+    def resolved(path, rel):
+        real = os.path.realpath(path)
+        if not _path_is_within(real, store):
+            raise OSError(f"package entry resolves outside the store: {rel}")
+        info = os.stat(real)
+        if stat.S_ISDIR(info.st_mode):
+            if real in seen:
+                digest.update(json.dumps(["seen", rel]).encode())
+                return
+            seen.add(real)
+            digest.update(json.dumps(["d", rel]).encode())
+            for name in sorted(os.listdir(real)):
+                entry(os.path.join(real, name), f"{rel}/{name}" if rel else name)
+        elif stat.S_ISREG(info.st_mode):
+            with open(real, "rb") as f:
+                body = hashlib.sha256(f.read()).hexdigest()
+            digest.update(json.dumps(["f", rel, bool(info.st_mode & 0o100), body]).encode())
+        else:
+            raise OSError(f"package entry is neither a file nor a directory: {rel}")
+
+    def entry(path, rel):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            digest.update(json.dumps(["l", rel, os.readlink(path)]).encode())
+        resolved(path, rel)
+
+    resolved(top, "")
     return digest.hexdigest()
+
+
+_JUSTFILE_NAME = re.compile(r"^\.?justfile$", re.IGNORECASE)
+
+
+def _manifests_on_disk(checkout, skips):
+    """The build-manifest.json files manifest-utils.mjs discoverManifests would read from this
+    checkout: it enters real directories only (never a symlink) and skips `skips` by name, and it
+    reads a regular file only. Any enumeration error raises."""
+    found = []
+
+    def visit(directory, rel):
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name):
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name not in skips:
+                    visit(entry.path, path)
+            elif entry.name == "build-manifest.json" and entry.is_file(follow_symlinks=False):
+                found.append(path)
+
+    visit(checkout, "")
+    return sorted(found)
 
 
 def _python_module_stem(name):
@@ -1296,6 +1338,27 @@ def exec_root_disk_state(checkout, expected, runner=run_command):
         regular(row[0], row[1], row[2], "machinery")
     for row in list(expected["selectors"]) + list(expected["targets"]):
         regular(row.get("path"), row.get("mode"), row.get("oid"), "lookup")
+    # The gate's `just` reads its recipe file live, and a nested `just` searches the same directory
+    # by name: the file must be this checkout's own commit's, and the only justfile there.
+    for row in expected["recipeFiles"]:
+        regular(row.get("path"), row.get("mode"), row.get("oid"), "recipe file")
+        directory = os.path.dirname(row["path"])
+        names = sorted(name for name in os.listdir(os.path.join(checkout, directory))
+                       if _JUSTFILE_NAME.match(name))
+        if names != [os.path.basename(row["path"])]:
+            problems.append(f"recipe file lookup differs: {directory or '.'}")
+    # The registry walk reads every build-manifest.json it finds on disk: exactly the committed set.
+    manifests = {row["path"]: row for row in expected["manifests"]}
+    on_disk = _manifests_on_disk(checkout, set(expected["manifestSkips"]))
+    extra = sorted(set(on_disk) - set(manifests))
+    absent = sorted(set(manifests) - set(on_disk))
+    if extra:
+        problems.append(f"undeclared build manifest: {extra[0]}")
+    if absent:
+        problems.append(f"build manifest missing: {absent[0]}")
+    for path in sorted(set(on_disk) & set(manifests)):
+        row = manifests[path]
+        regular(path, row.get("mode"), row.get("oid"), "build manifest")
     for listing in expected["listings"]:
         try:
             names = sorted(name for name in os.listdir(os.path.join(checkout, listing["path"]))
@@ -1326,7 +1389,7 @@ def exec_root_disk_state(checkout, expected, runner=run_command):
             if version != package["version"] or not stat.S_ISREG(entry.st_mode):
                 problems.append(f"installed package differs: {package['link']}")
                 continue
-            observed[f"package:{package['link']}"] = _tree_digest(real)
+            observed[f"package:{package['link']}"] = _tree_digest(real, store)
         except (OSError, ValueError, AttributeError):
             problems.append(f"installed package unreadable: {package['link']}")
     for path in _python_lookups(checkout, lookups["python"]):
@@ -1486,10 +1549,12 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
 
 
 def _carry_gate_env(head):
-    """The carried gate's environment; the start check describes the same lookup it will run."""
+    """The carried gate's environment; the start check describes the same lookup it will run.
+    GATE_TASK=off runs the gate direct: the placement-Task route resolves and spawns a pool
+    executable by mtime (gate-task.mjs), which no execution-root check reads (X2 review B4)."""
     env = dict(os.environ)
     env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
-                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried"})
+                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried", "GATE_TASK": "off"})
     env.pop("GATE_EVIDENCE", None)
     return env
 

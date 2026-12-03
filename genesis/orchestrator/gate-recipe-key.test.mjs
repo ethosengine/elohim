@@ -1072,6 +1072,34 @@ test('X2 a clean inventoried candidate gets E\'s machinery rows and its own look
   assert.equal(answer.trusted.lookups.ark.familyOverride, '.family');
 });
 
+test('X2 review: each checkout is held to its own commit\'s recipe file and to the committed manifests a registry walk reads', { skip }, t => {
+  const { root, base: E } = execRootFixture(t);
+  git(root, ['switch', '-qc', 'candidate']);
+  const candidate = commitFiles(root, { [DNA_DIR + 'lib.rs']: 'candidate Rust data\n' }, 'candidate data');
+  const answer = execRootExpectation({ root, execRoot: E, commit: candidate, project: 'schema-dna', env });
+  assert.equal(answer.ok, true, answer.why);
+  const recipe = role => answer[role].recipeFiles;
+  assert.deepEqual(recipe('trusted'), [{ path: 'justfile', mode: '100644', oid: git(root, ['rev-parse', `${E}:justfile`]), lookup: 'gate recipe file' }]);
+  assert.deepEqual(recipe('candidate'), [{ path: 'justfile', mode: '100644', oid: git(root, ['rev-parse', `${candidate}:justfile`]), lookup: 'gate recipe file' }]);
+  assert.ok(!answer.trusted.rows.some(([path]) => path === 'justfile'), 'the recipe file stays out of the machinery rows');
+  const committed = id => git(root, ['ls-tree', '-r', '--name-only', id]).split('\n')
+    .filter(path => path.split('/').at(-1) === 'build-manifest.json' && !path.startsWith('local-dev/')).sort();
+  assert.deepEqual(answer.trusted.manifests.map(row => row.path), committed(E));
+  assert.deepEqual(answer.candidate.manifests.map(row => row.path), committed(candidate));
+  assert.ok(answer.candidate.manifests.length > 0);
+  assert.ok(!answer.candidate.manifests.some(row => row.path.startsWith('local-dev/') || row.path.startsWith('elohim/brit/')),
+    'an unchecked-out module pin holds no manifest the walk reads');
+  for (const row of answer.candidate.manifests) assert.equal(row.oid, git(root, ['rev-parse', `${candidate}:${row.path}`]));
+  assert.deepEqual(answer.candidate.manifestSkips, ['.claude', '.git', '.superpowers', '.worktrees', 'local-dev', 'node_modules']);
+  // The new fields never enter a key: the reader's digests are what they were.
+  const project = { name: 'schema-dna', dir: '.', steps: ['schema-dna'], run: { kind: 'root-just', recipe: '_gate-schema-dna' } };
+  const read = recipeProgramInventoryAt(root, E, '_gate-schema-dna', { env, project });
+  const { recipeFiles, ...rest } = read.lookupInventory;
+  assert.deepEqual(Object.keys(rest).sort(), ['listings', 'selectors', 'targets']);
+  assert.equal(recipeFiles.length, 1);
+  assert.ok(!read.inputs.some(([path]) => path === 'justfile'));
+});
+
 test('X2 a candidate whose covered machinery differs from E is refused before any recipe runs', { skip }, t => {
   const { root, base: older } = execRootFixture(t);
   const E = commitFiles(root, { '.ci-ignore': readFileSync(join(root, '.ci-ignore'), 'utf8') + 'newer/**\n' }, 'newer machinery on dev');

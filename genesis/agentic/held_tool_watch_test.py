@@ -28,6 +28,26 @@ def blob_id(data):
     import hashlib
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 T0 = 1_800_000_000.0
+MANIFEST_SKIPS = (".claude", ".git", ".superpowers", ".worktrees", "local-dev", "node_modules")
+_DISK_MANIFESTS = {}
+
+
+def disk_manifests(top):
+    """The build manifests a checkout holds on disk, described as an expectation lists them; walked
+    here (as manifest-utils.mjs discoverManifests walks) so the fixtures do not borrow the code."""
+    top = str(top)
+    if top not in _DISK_MANIFESTS:
+        rows = []
+        for here, dirs, files in os.walk(top):
+            dirs[:] = sorted(d for d in dirs if d not in MANIFEST_SKIPS
+                             and not os.path.islink(os.path.join(here, d)))
+            path = os.path.join(here, "build-manifest.json")
+            if "build-manifest.json" in files and not os.path.islink(path):
+                mode = "100755" if os.stat(path).st_mode & 0o100 else "100644"
+                rows.append({"path": os.path.relpath(path, top), "mode": mode,
+                             "oid": blob_id(Path(path).read_bytes())})
+        _DISK_MANIFESTS[top] = sorted(rows, key=lambda row: row["path"])
+    return _DISK_MANIFESTS[top]
 
 
 def iso(t):
@@ -535,7 +555,8 @@ class CarryFixture(Fixture, NoStateDir):
         self.exec_root = "e" * 40
         self.dev_fetch = 0
         self.exec_root_reply = None
-        self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
+        self.expected = {"trusted": self.expectation(manifests=disk_manifests(W["REPO_ROOT"])),
+                         "candidate": self.expectation()}
         self.during_gate = None
         self.module_heads = {}
         Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](self.now + 7 * 86400) + "\n")
@@ -556,9 +577,11 @@ class CarryFixture(Fixture, NoStateDir):
         return row
 
     @staticmethod
-    def expectation(rows=(), packages=(), python_roots=(), targets=(), listings=()):
+    def expectation(rows=(), packages=(), python_roots=(), targets=(), listings=(), recipe_files=(),
+                    manifests=()):
         return {"rows": [list(row) for row in rows], "selectors": [], "targets": list(targets),
-                "listings": list(listings),
+                "listings": list(listings), "recipeFiles": list(recipe_files),
+                "manifests": list(manifests), "manifestSkips": list(MANIFEST_SKIPS),
                 "lookups": {"node": {"store": "node_modules/.pnpm", "packages": list(packages)},
                             "python": {"roots": list(python_roots),
                                        "audited": [".claude/scripts/_lib/deadline.py"] if python_roots else [],
@@ -973,9 +996,14 @@ class CarryTest(CarryFixture):
         package = {"name": "picomatch", "version": "4.0.4", "link": "node_modules/picomatch",
                    "target": ".pnpm/picomatch@4.0.4/node_modules/picomatch", "entry": "index.js",
                    "shadowPaths": ["genesis/orchestrator/node_modules/picomatch"]}
+        # The recipe file and a build manifest are each checkout's own commit's (X2 review B4).
+        justfile = b"_gate-schema-dna:\n    node elohim/sdk/schemas/scripts/check-dna.mjs\n"
+        manifest = b'{"pipeline": "fixture-dna"}\n'
+        recipe = {"path": "justfile", "mode": "100644", "oid": blob_id(justfile), "lookup": "gate recipe file"}
+        built = {"path": "elohim/holochain/dna/build-manifest.json", "mode": "100644", "oid": blob_id(manifest)}
 
         def populate(top, module_checked_out):
-            for path, body in files.items():
+            for path, body in {**files, "justfile": justfile, built["path"]: manifest}.items():
                 (top / path).parent.mkdir(parents=True, exist_ok=True)
                 (top / path).write_bytes(body)
             (top / target["path"]).parent.mkdir(parents=True, exist_ok=True)
@@ -998,7 +1026,8 @@ class CarryTest(CarryFixture):
         self.trusted = trusted
         expectation = self.expectation(rows=rows, packages=[package],
                                        python_roots=[".claude/scripts", "."],
-                                       targets=[target], listings=[listing])
+                                       targets=[target], listings=[listing],
+                                       recipe_files=[recipe], manifests=[built])
         self.expected = {"trusted": expectation, "candidate": expectation}
         worktree_add = CarryFixture.runner.__get__(self)
 
@@ -1208,6 +1237,172 @@ class CarryTest(CarryFixture):
         code, lines = self.run_carry()
         self.assertEqual((self.gates(), self.records()), ([], []))
         self.assertIn("names other commits", lines[-1])
+
+    # ---------------------------------------------------------------- the X2 review's fixes (C1)
+
+    def x2_run(self, before=None, during=None):
+        """One schema-dna carry over the X2 checkouts; `before` arranges both checkouts after the
+        candidate worktree exists and before the start check, `during` runs inside the gate."""
+        self.calls.clear()
+        self.misses = [self.miss(project="schema-dna")]
+        with self.x2_checkouts():
+            if before:
+                add = self.runner
+
+                def runner(argv, timeout=60, cwd=None, env=None):
+                    result = add(argv, timeout=timeout, cwd=cwd, env=env)
+                    if "worktree" in argv and "add" in argv:
+                        before(self.trusted, Path(argv[-2]))
+                    return result
+                self.runner = runner
+            self.during_gate = during
+            code, lines = self.run_carry()
+        shutil.rmtree(self.trusted)
+        return code, lines
+
+    def assert_declined_at_start(self, lines, why):
+        self.assertEqual(self.gates(), [], lines)
+        self.assertIn("governance change vs exec root", lines[-1])
+        self.assertIn(why, lines[-1])
+
+    def assert_candidate_at_end(self, lines, why):
+        self.assertEqual(len(self.gates()), 1, lines)
+        self.assertEqual(self.machinery(), ("candidate", None))
+        self.assertTrue(any("execution-root end check" in line and why in line for line in lines), lines)
+
+    def test_review_b2_an_unreadable_package_subtree_never_yields_a_digest(self):
+        package = "node_modules/.pnpm/picomatch@4.0.4/node_modules/picomatch"
+        listdir = os.listdir
+
+        def locked(path):
+            if str(path).endswith("/lib"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return listdir(path)
+
+        def subtree(_trusted, candidate):
+            (candidate / package / "lib").mkdir()
+            (candidate / package / "lib/x.js").write_text("1\n")
+
+        with mock.patch.object(os, "listdir", locked):
+            _code, lines = self.x2_run(before=subtree)
+        self.assert_declined_at_start(lines, "installed package unreadable: node_modules/picomatch")
+
+        def lock_during(_trusted, candidate):
+            subtree(None, candidate)
+            os.listdir = locked
+
+        try:
+            _code, lines = self.x2_run(during=lock_during)
+        finally:
+            os.listdir = listdir
+        self.assert_candidate_at_end(lines, "installed package unreadable: node_modules/picomatch")
+
+    def test_review_b4_each_checkouts_recipe_file_is_its_own_commits_at_start_and_end(self):
+        def rewrite(_trusted, candidate):
+            (candidate / "justfile").write_text("export EPR_BIN := '/tmp/other-epr'\n_gate-schema-dna:\n    true\n")
+
+        _code, lines = self.x2_run(before=rewrite)
+        self.assert_declined_at_start(lines, "candidate checkout: recipe file differs: justfile")
+        _code, lines = self.x2_run(during=rewrite)
+        self.assert_candidate_at_end(lines, "candidate checkout: recipe file differs: justfile")
+
+        def trusted_edit(trusted, _candidate):
+            (trusted / "justfile").chmod(0o755)
+
+        _code, lines = self.x2_run(before=trusted_edit)
+        self.assert_declined_at_start(lines, "trusted checkout: recipe file mode differs: justfile")
+
+        def second_justfile(_trusted, candidate):
+            (candidate / ".justfile").write_text("_gate-schema-dna:\n    true\n")
+
+        _code, lines = self.x2_run(before=second_justfile)
+        self.assert_declined_at_start(lines, "candidate checkout: recipe file lookup differs: .")
+        _code, lines = self.x2_run(during=second_justfile)
+        self.assert_candidate_at_end(lines, "recipe file lookup differs")
+
+    def test_review_b4_the_manifests_on_disk_are_exactly_the_committed_set(self):
+        def extra(_trusted, candidate):
+            (candidate / "genesis/planted").mkdir(parents=True, exist_ok=True)
+            (candidate / "genesis/planted/build-manifest.json").write_text('{"pipeline": "planted"}\n')
+
+        def changed(_trusted, candidate):
+            (candidate / "elohim/holochain/dna/build-manifest.json").write_text('{"pipeline": "other"}\n')
+
+        def missing(trusted, _candidate):
+            (trusted / "elohim/holochain/dna/build-manifest.json").unlink()
+
+        def skipped(_trusted, candidate):
+            # The registry walk never enters these, so neither does the check.
+            for name in ("node_modules", ".worktrees", "local-dev"):
+                (candidate / name / "x").mkdir(parents=True, exist_ok=True)
+                (candidate / name / "x/build-manifest.json").write_text("{}\n")
+
+        _code, lines = self.x2_run(before=extra)
+        self.assert_declined_at_start(lines, "candidate checkout: undeclared build manifest: genesis/planted/build-manifest.json")
+        _code, lines = self.x2_run(during=extra)
+        self.assert_candidate_at_end(lines, "undeclared build manifest: genesis/planted/build-manifest.json")
+        _code, lines = self.x2_run(before=changed)
+        self.assert_declined_at_start(lines, "candidate checkout: build manifest differs: elohim/holochain/dna/build-manifest.json")
+        _code, lines = self.x2_run(during=changed)
+        self.assert_candidate_at_end(lines, "build manifest differs")
+        _code, lines = self.x2_run(before=missing)
+        self.assert_declined_at_start(lines, "trusted checkout: build manifest missing: elohim/holochain/dna/build-manifest.json")
+        _code, lines = self.x2_run(during=skipped)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+
+    def test_review_b4_the_carried_gate_runs_direct_never_through_a_placement_task(self):
+        with mock.patch.dict(os.environ, {"GATE_TASK": "on"}):
+            env = W["_carry_gate_env"]("/fixture/epr")
+            self.assertEqual(env["GATE_TASK"], "off")
+            self.run_carry()
+        [gate] = self.gates()
+        self.assertEqual(gate["env"]["GATE_TASK"], "off")
+        [call] = self.exec_root_calls()
+        self.assertEqual(call["env"]["GATE_TASK"], "off", "the start check describes the direct route")
+
+    def test_review_b4_package_bytes_are_read_through_links_inside_the_store(self):
+        store = "node_modules/.pnpm"
+        package = f"{store}/picomatch@4.0.4/node_modules/picomatch"
+        dep = f"{store}/dep@1.0.0/node_modules/dep"
+
+        def linked(_trusted, candidate):
+            (candidate / dep).mkdir(parents=True)
+            (candidate / dep / "index.js").write_text("module.exports = 'dep';\n")
+            (candidate / package / "dep").symlink_to("../../../dep@1.0.0/node_modules/dep")
+
+        def through_link(trusted, candidate):
+            (candidate / dep / "index.js").write_text("module.exports = 'changed';\n")
+
+        def retarget(_trusted, candidate):
+            other = candidate / f"{store}/dep@2.0.0/node_modules/dep"
+            other.mkdir(parents=True)
+            (other / "index.js").write_text("module.exports = 'other';\n")
+            (candidate / dep).rename(candidate / f"{store}/dep-old")
+            (candidate / f"{store}/dep@1.0.0/node_modules/dep").symlink_to("../../dep@2.0.0/node_modules/dep")
+
+        for during in (through_link, retarget):
+            with self.subTest(during=during.__name__):
+                _code, lines = self.x2_run(before=linked, during=during)
+                self.assert_candidate_at_end(lines, "candidate checkout: installed package changed: package:node_modules/picomatch")
+
+        def hardlinked(_trusted, candidate):
+            # pnpm hardlinks package files from its content store outside the checkout.
+            outside = self.root / "pnpm-store-file.js"
+            outside.write_text("module.exports = 1;\n")
+            (candidate / package / "index.js").unlink()
+            os.link(outside, candidate / package / "index.js")
+
+        def through_store(_trusted, _candidate):
+            (self.root / "pnpm-store-file.js").write_text("module.exports = 'store edit';\n")
+
+        _code, lines = self.x2_run(before=hardlinked, during=through_store)
+        self.assert_candidate_at_end(lines, "installed package changed: package:node_modules/picomatch")
+
+        def escapes(_trusted, candidate):
+            (candidate / package / "dep").symlink_to(str(self.root))
+
+        _code, lines = self.x2_run(before=escapes)
+        self.assert_declined_at_start(lines, "candidate checkout: installed package unreadable: node_modules/picomatch")
 
     def test_red_with_or_without_a_verdict_writes_before_any_claim_release(self):
         for verdict in (True, False):

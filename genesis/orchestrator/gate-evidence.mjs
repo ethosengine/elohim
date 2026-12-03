@@ -839,9 +839,41 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
       helpers: [...python.auditedModules._lib].sort() },
     ark: { root: ark.root, familyOverride: ark.familyOverride },
   };
-  const expect = inventory => ({ rows: atE.inputs, selectors: inventory.lookupInventory.selectors,
-    targets: inventory.lookupInventory.targets, listings: inventory.lookupInventory.listings, lookups });
-  return { ok: true, execRoot, commit, mergeBase, trusted: expect(atE), candidate: expect(atC) };
+  // The gate's `just` reads its recipe file live from the checkout, and the registry walk reads every
+  // build-manifest.json it finds on disk: both are held to each checkout's own commit on disk.
+  const recipeFiles = inventory => inventory.lookupInventory.recipeFiles || [];
+  if (!recipeFiles(atE).length || !recipeFiles(atC).length) return refuse('gate recipe file undescribed');
+  const manifests = new Map();
+  for (const id of new Set([execRoot, commit])) {
+    const listed = committedManifestsAt(root, id, spawn);
+    if (!listed) return refuse('committed build manifests unreadable');
+    manifests.set(id, listed);
+  }
+  const expect = (inventory, id) => ({ rows: atE.inputs, selectors: inventory.lookupInventory.selectors,
+    targets: inventory.lookupInventory.targets, listings: inventory.lookupInventory.listings, lookups,
+    recipeFiles: recipeFiles(inventory), manifests: manifests.get(id), manifestSkips: [...MANIFEST_WALK_SKIPS] });
+  return { ok: true, execRoot, commit, mergeBase, trusted: expect(atE, execRoot), candidate: expect(atC, commit) };
+}
+
+// manifest-utils.mjs discoverManifests: the directory names its walk never enters. A checkout's
+// manifests on disk must be exactly the regular committed ones outside these directories.
+const MANIFEST_WALK_SKIPS = Object.freeze(['.claude', '.git', '.superpowers', '.worktrees', 'local-dev', 'node_modules']);
+
+/** The regular `build-manifest.json` blobs committed at `commit` that the registry walk would read
+ * from a checkout of it (module pins are not checked out in a carry worktree), or null. */
+function committedManifestsAt(root, commit, spawn) {
+  const listing = gitRead(root, ['ls-tree', '-r', '-z', '--full-tree', commit], spawn);
+  if (listing === null) return null;
+  const found = [];
+  for (const row of listing.split('\0')) {
+    const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+    if (!match || !isManifestPath(match[4])) continue;
+    const [, mode, type, oid, path] = match;
+    if (path.split('/').slice(0, -1).some(part => MANIFEST_WALK_SKIPS.includes(part))) continue;
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) continue;
+    found.push({ path, mode, oid });
+  }
+  return found.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
 // The manifest registry is independently read at its immutable pins above. Row 141,

@@ -1013,12 +1013,12 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const oid = gitRead(root, ['rev-parse', '--verify', '--end-of-options', String(commit) + '^{commit}'], run)?.trim();
   if (!oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) {
     return { paths: [], inputs: [], unresolved: ['recipe commit unavailable'], unavailable: 'recipe commit unavailable', digest: null,
-      lookupInventory: { selectors: [], listings: [], targets: [] } };
+      lookupInventory: { selectors: [], listings: [], targets: [], recipeFiles: [] } };
   }
   commit = oid;
   const closure = recipeClosureAt(root, commit, recipe, { ...options, run, fresh: true });
   if (closure.why) return { paths: [], inputs: [], unresolved: [closure.why], unavailable: closure.why, digest: null,
-    lookupInventory: { selectors: [], listings: [], targets: [] } };
+    lookupInventory: { selectors: [], listings: [], targets: [], recipeFiles: [] } };
   const paths = new Set(closure.programs.paths.map(path => posix.join(dirname(file), path)));
   const unresolved = new Set(closure.programs.unresolved);
   if (closure.programs.usesRootSubstitution && !/^[\w./-]+$/.test(resolve(root))) unresolved.add('justfile directory needs shell quoting');
@@ -1027,7 +1027,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   // Candidate data read by an audited lookup: never machinery inputs, but the
   // execution-root disk checks need each entry the lookup read or resolved.
   const dataEntries = new Map();
-  const lookupInventory = { selectors: [], listings: [], targets: [] };
+  // recipeFiles: the recipe file the gate's `just` reads live from its checkout. It stays out of the
+  // machinery rows and the digest (its unrelated recipes are not this gate's machinery), but the
+  // execution-root disk checks hold each checkout's file to that checkout's own commit.
+  const lookupInventory = { selectors: [], listings: [], targets: [], recipeFiles: [] };
   let lookups = [];
   let unavailable = null;
   const missing = why => { unavailable ||= why; unresolved.add(why); };
@@ -1076,6 +1079,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     // Unrelated recipes stay outside the semantic digest, but the recipe file
     // itself must be a readable regular file even when it names no programs.
     readPrograms([file]);
+    const recipeEntry = inputs.get(file);
+    if (recipeEntry) lookupInventory.recipeFiles.push({ path: file, mode: recipeEntry[1], oid: recipeEntry[2], lookup: 'gate recipe file' });
     inputs.delete(file);
     if (closure.global.just === sha('null')) missing('just version unavailable');
     if (closure.programs.nestedJust) {
