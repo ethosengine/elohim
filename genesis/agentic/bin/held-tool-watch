@@ -1531,9 +1531,10 @@ def _carrier_attestation(trusted_root, project, commit, runner):
 
 
 def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                         exited_at, attestation, stopped, exec_root=None):
+                         exited_at, attestation, stopped, exec_root=None, grant=None):
     """The real carrier verb argv, kept pure so both implementors can pin its contract.
-    `exec_root` is E only when both execution-root checks passed; otherwise `candidate`."""
+    `exec_root` is E only when both execution-root checks passed; otherwise `candidate`. A granted
+    carrier (carry-watch) names its grant, which `carry record` holds to its claim's (N8)."""
     machinery = ["exec-root", "--exec-root-commit", exec_root] if exec_root else ["candidate"]
     argv = [head, "flow", "carry", "record", commitment, "--project", project,
             "--closure", closure, "--commit", commit, "--machinery", *machinery,
@@ -1544,6 +1545,8 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
                      "--agent-id", attestation["agentId"]])
     if stopped:
         argv.extend(["--stopped", stopped])
+    if grant:
+        argv.extend(["--grant", grant])
     argv.extend(["--json", "--root", repo])
     return argv
 
@@ -1560,7 +1563,8 @@ def _carry_gate_env(head):
 
 
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
-                          exited_at, stopped_reason, runner, exec_root=None):
+                          exited_at, stopped_reason, runner, exec_root=None, grant=None,
+                          trusted_root=None):
     """Best-effort producer call. Its failure is information, never the gate's outcome."""
     try:
         stopped = _carrier_stop_kind(stopped_reason)
@@ -1569,9 +1573,10 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
     # A run the carrier stopped may never have reached its own put, and the note at that commit is the
     # latest put for the step (latest put wins): what it would read is an earlier run's attestation,
     # perhaps a clean one. So a stopped run states no attestation at all (integrator ruling, 2026-11-29).
-    attestation = None if stopped else _carrier_attestation(REPO_ROOT, project, commit, runner)
+    attestation = None if stopped else _carrier_attestation(trusted_root or REPO_ROOT, project, commit,
+                                                             runner)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                                exited_at, attestation, stopped, exec_root)
+                                exited_at, attestation, stopped, exec_root, grant)
     try:
         code, out, err = runner(argv, timeout=30, cwd=repo)
         result = json.loads(out) if code == 0 else None
@@ -2060,6 +2065,700 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
     return 0
 
 
+# ---------------------------------------------------------------- carry-watch: the grant-bound pass (C1)
+
+# S0: the only inherited variables a carry-watch child sees (the session selectors, berth, Brit and
+# epr overrides and every GIT_* are among those it never sees), plus R7's PYTHONDONTWRITEBYTECODE=1.
+CARRY_WATCH_KEEP = ("HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT")
+CARRY_WATCH_KEEP_PREFIXES = ("XDG_",)
+# R3: the closed set of reasons a declined claim (N2) carries.
+CARRY_DECLINE_REASONS = ("grant", "signer", "declined-by-grant", "expired", "unanswered", "ref", "key",
+                         "governance", "exec-root", "capacity", "yield", "stopped", "raced")
+SHOW_DECLINES = ("grant", "signer", "declined-by-grant")  # N7 reasonCode that declines (P6)
+# R9: gate-recipe-key.mjs closes the nested Just lookup only for this version.
+JUST_CLOSED_VERSIONS = ("1.58.0",)
+ACK_WINDOW_S = 120
+ACK_POLL_S = 5
+EXEC_ROOT_WORKTREE = "exec-root-carry-watch"  # not `carry-*`: the carry sweep never takes it
+POSTED_REF = "refs/held-tool-watch/carry-posted"
+CARRY_PROPOSAL = "carry-proposal@1"
+_DSEQ = re.compile(r"note #(\d+)\b")
+
+
+def carry_watch_env(environ):
+    """S0: the scrubbed environment every carry-watch child is given, explicitly."""
+    env = {name: value for name, value in environ.items()
+           if name in CARRY_WATCH_KEEP or name.startswith(CARRY_WATCH_KEEP_PREFIXES)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _explicit_env(runner):
+    """Every call gets an explicit environment: the process environment (scrubbed at S0) unless
+    the caller built one from it, adding only the watcher's own variables."""
+    def call(argv, timeout=60, cwd=None, env=None):
+        return runner(argv, timeout=timeout, cwd=cwd, env=dict(os.environ) if env is None else env)
+    return call
+
+
+# The native verbs' argv, each pure. CarryWatchArgvContractTest regenerates the native packet's
+# fixture (elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json) from these builders.
+
+def _granted_claim_argv(intent, project, closure, miss, valid_for, grant, exec_root, root):
+    return ["flow", "intend", "--carry", intent, "--project", project, "--closure", closure,
+            "--miss", miss, "--valid-for", str(valid_for), "--grant", grant, "--exec-root", exec_root,
+            "--json", "--root", root]
+
+
+def _declined_claim_argv(intent, project, closure, miss, grant, reason, root):
+    if reason not in CARRY_DECLINE_REASONS:
+        raise ValueError(f"decline reason outside the closed set: {reason}")
+    return ["flow", "intend", "--carry", intent, "--project", project, "--closure", closure,
+            "--miss", miss, "--grant", grant, "--declined", reason, "--json", "--root", root]
+
+
+def _granted_release_argv(claim, grant, root):
+    return ["flow", "intend", "--release-carry", claim, "--grant", grant, "--json", "--root", root]
+
+
+def _answerer_argv(session, root):
+    return ["flow", "carry", "answerer", "--session", session, "--json", "--root", root]
+
+
+def _carry_observe_argv(measure, grant, subject, root):
+    return ["flow", "carry", "observe", "--measure", measure, "--grant", grant, "--subject", subject,
+            "--json", "--root", root]
+
+
+def _carry_show_argv(miss, project, closure, commit, grant):
+    return ["flow", "carry", "show", "--miss", miss, "--project", project, "--closure", closure,
+            "--commit", commit, "--grant", grant, "--json"]
+
+
+def _peer_intents_argv():
+    return ["peer", "intents", "--json"]
+
+
+def _carry_watch_argv(grant, every):
+    """N9, the supervised entry that execs this subcommand (`epr device supervise` runs bin: only)."""
+    return ["flow", "carry", "watch", "--grant", grant, "--every", str(int(every))]
+
+
+def _verify_grant_argv(grant, root):
+    return ["flow", "carry", "verify-grant", grant, "--json", "--root", root]
+
+
+def _proposal_text(miss, project, commit, closure, grant):
+    """The proposal note fixed with C1-ack: fixed order, single spaces, ASCII."""
+    return (f"{CARRY_PROPOSAL} miss={miss} project={project} commit={commit} closure={closure} "
+            f"grant={grant}")
+
+
+def _carrier_sender(grant):
+    return f"carrier:{grant[:12]}"
+
+
+def _parse_instant(value):
+    try:
+        instant = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return instant.timestamp() if instant.tzinfo is not None else None
+
+
+def _resolve_just(path_value, runner):
+    """(binary, version, None) or (None, version, why): `just`, once, from the scrubbed PATH (R9)."""
+    binary = shutil.which("just", path=path_value)
+    if not binary:
+        return None, None, "just is not on PATH"
+    binary = os.path.realpath(binary)
+    try:
+        code, out, err = runner([binary, "--version"], timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, None, f"just --version failed: {_one_line(error)}"
+    match = re.fullmatch(r"just (\S+)", (out or "").strip())
+    if code != 0 or not match:
+        return None, None, f"just --version unreadable: {_one_line(err or out) or f'exit {code}'}"
+    return binary, match.group(1), None
+
+
+def _grant_holder_kind(repo, runner):
+    """S2/P2: whether berth lists the `grant` holder kind."""
+    try:
+        data = _json_call(runner, [berth_bin(), "capabilities", "--json"], cwd=repo)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    kinds = data.get("holder_kinds") if isinstance(data, dict) else None
+    return isinstance(kinds, list) and "grant" in kinds
+
+
+class CarryWatch:
+    """One grant-bound carrier on this device: S0 to S3 once, then one pass per --every seconds,
+    each considering at most one sibling miss (P1 to P18 of the C1 cut)."""
+
+    def __init__(self, args, runner, gate_runner, say=print):
+        self.args = args
+        self.grant = args.grant
+        self.repo = os.path.realpath(args.repo_root or main_checkout(REPO_ROOT))
+        self.status_dir = os.path.dirname(args.stasis_root or stasis_root())
+        self.runner = runner
+        self.gate_runner = gate_runner or run_carried_gate
+        self.say = say
+        # P1's environment switches are read before S0 scrubs them away.
+        self.env_off = (os.environ.get("HELD_TOOL_WATCH") == "off"
+                        or os.environ.get("HELD_TOOL_CARRY") == "off")
+        self.head = None
+        self.bound = None
+        self.exec_root = None
+        self.trusted = os.path.join(self.repo, ".worktrees", EXEC_ROOT_WORKTREE)
+        self.trusted_commit = None
+        self.trusted_stale = True
+        self.trusted_install = None
+        self.declined = set()
+        self.pool = None
+
+    # ------------------------------------------------------------ small reads
+
+    def line(self, text):
+        self.say(f"held-tool-watch carry-watch: {text}")
+
+    def off(self):
+        """P1: the device's off switches, read every pass."""
+        return (self.env_off or stopped(self.status_dir)
+                or os.path.exists(os.path.join(self.status_dir, CARRY_STOP_FILE)))
+
+    def now(self):
+        return time.time() if self.args.now is None else self.args.now
+
+    def epr(self, argv, timeout=60):
+        return self.runner([self.head] + argv, timeout=timeout, cwd=self.repo)
+
+    def verify_grant(self):
+        """P4/P8/P15: (verified bound, None) or (None, `expired` | `grant`)."""
+        try:
+            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.repo))
+            data = json.loads(out)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            return None, "grant"
+        if not isinstance(data, dict):
+            return None, "grant"
+        bound = data.get("verifiedBound")
+        if code == 0 and data.get("status") == "verified" and isinstance(bound, dict):
+            until = _parse_instant(bound.get("validUntil"))
+            if until is not None and isinstance(bound.get("projects"), list):
+                return dict(bound, until=until), None
+        failed = [check.get("check") for check in data.get("checks") or []
+                  if isinstance(check, dict) and not check.get("passed")]
+        return None, "expired" if failed == ["grant has not expired"] else "grant"
+
+    def intents(self):
+        return _json_call(self.runner, [self.head] + _peer_intents_argv(), cwd=self.repo)
+
+    def covered_misses(self, data, bound):
+        """P5: sibling misses this grant covers, waitUntil ahead, not carried, not declined for G."""
+        rows = []
+        for miss in _eligible_misses(data, self.now()):
+            declined = miss.get("declined") or []
+            if any(isinstance(row, dict) and row.get("grant") == self.grant for row in declined):
+                continue
+            if self._decline_key(miss) in self.declined or self._ledger_has(miss):
+                continue
+            if miss.get("project") not in bound["projects"]:
+                continue
+            rows.append(miss)
+        return rows
+
+    @staticmethod
+    def valid(miss):
+        project, commit = miss.get("project"), miss.get("commit")
+        closure, p90 = miss.get("closure"), miss.get("p90S")
+        return bool(isinstance(project, str) and _PROJECT.match(project)
+                    and isinstance(commit, str) and _OID.match(commit)
+                    and isinstance(closure, str) and _CLOSURE.match(closure)
+                    and isinstance(miss.get("event"), str) and _CID.match(miss["event"])
+                    and isinstance(miss.get("intent"), str) and _CID.match(miss["intent"])
+                    and isinstance(p90, int) and not isinstance(p90, bool) and p90 >= 0)
+
+    # ------------------------------------------------------------ the record of a decline (N2, R3)
+
+    def _decline_key(self, miss):
+        return hashlib.sha256(f"{miss.get('event')}\0{self.grant}".encode()).hexdigest()
+
+    def _ledger_has(self, miss):
+        key = self._decline_key(miss)
+        try:
+            with open(os.path.join(self.status_dir, DECLINE_LEDGER)) as f:
+                return any(json.loads(line).get("key") == key for line in f if line.strip())
+        except (OSError, ValueError):
+            return False
+
+    def decline(self, miss, reason, detail=""):
+        """One declined claim (N2) for the miss under this grant; the local ledger is only its
+        cache, written once the claim is."""
+        argv = _declined_claim_argv(miss["intent"], miss["project"], miss["closure"], miss["event"],
+                                    self.grant, reason, self.repo)
+        try:
+            code, _, err = self.epr(argv)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            code, err = 1, str(error)
+        suffix = f": {_one_line(detail)}" if detail else ""
+        if code == 0:
+            key = self._decline_key(miss)
+            self.declined.add(key)
+            try:
+                os.makedirs(self.status_dir, exist_ok=True)
+                with open(os.path.join(self.status_dir, DECLINE_LEDGER), "a") as f:
+                    f.write(json.dumps({"key": key, "at": rfc3339(time.time()), "reason": reason,
+                                        "grant": self.grant}, sort_keys=True) + "\n")
+            except OSError:
+                pass
+            self.say(carry_line(miss, f"declined {reason}{suffix}"))
+        else:
+            self.say(carry_line(miss, f"declined {reason}{suffix}; the declined claim was not written: "
+                                      f"{_one_line(err) or f'exit {code}'}"))
+        return "declined"
+
+    def observe(self, measure, subject):
+        try:
+            code, _, err = self.epr(_carry_observe_argv(measure, self.grant, subject, self.repo))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            code, err = 1, str(error)
+        if code != 0:
+            self.line(f"{measure} not observed: {_one_line(err) or f'exit {code}'}")
+
+    # ------------------------------------------------------------ R6, R8: checkouts
+
+    def _checkout_env(self):
+        env = dict(os.environ)
+        env.update({"GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1"})
+        return env
+
+    def _add_worktree(self, path, commit):
+        """A clean detached worktree with hooks, LFS and filters off; why it failed, or None."""
+        checkout = [
+            "git", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null",
+            "-c", "core.fsmonitor=false", "-c", "filter.lfs.smudge=",
+            "-c", "filter.lfs.clean=", "-c", "filter.lfs.process=",
+            "-c", "filter.lfs.required=false", "-C", self.repo, "worktree", "add", "--detach",
+            path, commit,
+        ]
+        env = self._checkout_env()
+        code, _, err = self.runner(checkout, timeout=300, env=env)
+        if code != 0:
+            return f"detached worktree setup failed: {_one_line(err) or f'exit {code}'}"
+        code, out, err = self.runner(["git", "-c", "core.fsmonitor=false", "-C", path, "status",
+                                      "--porcelain", "--untracked-files=all"], timeout=120, env=env)
+        if code != 0 or out.strip():
+            return f"fresh worktree is not clean: {_one_line(err or out) or f'exit {code}'}"
+        return None
+
+    def _install(self, path):
+        """R8: the worktree's own dependencies from its commit's lockfile, lifecycle scripts off."""
+        pnpm = shutil.which("pnpm", path=os.environ.get("PATH"))
+        if not pnpm:
+            return "pnpm is not on PATH"
+        try:
+            code, out, err = self.runner(
+                [pnpm, "install", "--frozen-lockfile", "--ignore-scripts", "--prefer-offline"],
+                timeout=1800, cwd=path)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return f"dependency install failed: {_one_line(error)}"
+        if code != 0:
+            return f"dependency install failed: {_one_line((err or out)[-400:]) or f'exit {code}'}"
+        return None
+
+    def _remove_trusted(self):
+        if os.path.lexists(self.trusted):
+            self.runner(["git", "-C", self.repo, "worktree", "remove", "--force", self.trusted],
+                        timeout=300)
+            if os.path.lexists(self.trusted):
+                shutil.rmtree(self.trusted)
+        self.trusted_commit = None
+
+    def refresh_trusted(self, exec_root):
+        """P3 (R6): a fresh detached worktree at E, made between passes and installed by its own
+        lockfile; why it is unusable, or None. A failed install is kept and declines at R8."""
+        if self.trusted_commit == exec_root and not self.trusted_stale and os.path.isdir(self.trusted):
+            return None
+        self._remove_trusted()
+        os.makedirs(os.path.dirname(self.trusted), exist_ok=True)
+        why = self._add_worktree(self.trusted, exec_root)
+        if why:
+            return why
+        self.trusted_commit = exec_root
+        self.trusted_stale = False
+        self.trusted_install = self._install(self.trusted)
+        return None
+
+    # ------------------------------------------------------------ P7: the proposal and its answer
+
+    def seek_answer(self, miss):
+        """(session, dseq) of the first eligible `carry-ack #<dseq>` within ACK_WINDOW_S, or None."""
+        try:
+            status = moored_status(runner=self.runner)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            self.say(carry_line(miss, f"moorings unreadable: {_one_line(error)}"))
+            return None
+        text = _proposal_text(miss["event"], miss["project"], miss["commit"], miss["closure"], self.grant)
+        sent = {}
+        for session in moored_sessions(data=status):
+            if not isinstance(session, str) or not _TOKEN.match(session):
+                continue
+            try:
+                code, _, err = self.runner([berth_bin(), "say", "--session", _carrier_sender(self.grant),
+                                            "--to", session, text], timeout=30, cwd=self.repo)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                continue
+            match = _DSEQ.search(err or "")
+            if code == 0 and match:
+                sent[session] = (int(match.group(1)), time.time())
+        if not sent:
+            return None
+        eligible = {}
+        deadline = max(at for _, at in sent.values()) + ACK_WINDOW_S
+        while True:
+            replies = []
+            for session, (dseq, at) in sent.items():
+                if eligible.get(session) is False:
+                    continue
+                try:
+                    notes = berth_json(["said", "--session", session, "--json"], self.runner)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    continue
+                for note in notes if isinstance(notes, list) else []:
+                    if (isinstance(note, dict) and note.get("text") == f"carry-ack #{dseq}"
+                            and note.get("session") in (None, session) and not note.get("to")
+                            and isinstance(note.get("at"), (int, float))
+                            and at - 1 <= note["at"] <= at + ACK_WINDOW_S):
+                        replies.append((note["at"], session, dseq))
+            for _, session, dseq in sorted(replies):
+                if session not in eligible:
+                    eligible[session] = self._answerer_eligible(session)
+                if eligible[session]:
+                    return session, dseq
+            if time.time() >= deadline:
+                return None
+            time.sleep(max(0.0, min(ACK_POLL_S, deadline - time.time())))
+
+    def _answerer_eligible(self, session):
+        """N5: only an eligible session's reply counts."""
+        try:
+            code, out, _ = self.epr(_answerer_argv(session, self.repo))
+            answer = json.loads(out) if code in (0, 1) else {}
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            return False
+        return (code == 0 and isinstance(answer, dict) and answer.get("eligible") is True
+                and answer.get("session") == session)
+
+    # ------------------------------------------------------------ one pass
+
+    def foreign_holder(self):
+        """P15's holders: a local landing, a cargo holder other than this grant, an interactive gate."""
+        return (_dev_integration_holder(self.repo, self.runner)
+                or _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
+                or _interactive_gate_holder(self.repo, self.now()))
+
+    def stop_word(self, last_check):
+        """The running gate's stop reason, or None. A grant that expires while the gate runs does
+        not stop it (R2): the seat's TTL bounds it, so its record is still written."""
+        if self.off():
+            return "carry switched off"
+        if time.monotonic() - last_check[0] >= 1:
+            last_check[0] = time.monotonic()
+            # The phrases _carrier_stop_kind reads as `yield`.
+            holder = _dev_integration_holder(self.repo, self.runner)
+            if holder:
+                return f"local landing started ({holder})"
+            holder = _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
+            if holder:
+                return f"local cargo started ({holder})"
+            holder = _interactive_gate_holder(self.repo, self.now())
+            if holder:
+                return f"interactive gate started ({holder})"
+        return None
+
+    def run_pass(self):
+        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed' or 'retained'."""
+        if self.off():  # P1
+            self.line("switched off; exiting")
+            return "exit"
+        if not _grant_holder_kind(self.repo, self.runner):  # P2
+            self.line("berth lists no grant holder kind; pass ends")
+            return "idle"
+        exec_root, why = _pin_exec_root(self.repo, self.runner)  # P3
+        if exec_root is None:
+            self.line(f"no execution root this pass: {why}")
+            return "idle"
+        why = self.refresh_trusted(exec_root)
+        if why:
+            self.trusted_stale = True
+            self.line(f"no trusted checkout at E={exec_root} this pass: {why}")
+            return "idle"
+        self.exec_root = exec_root
+        self.line(f"pass E={exec_root} trusted={self.trusted}"
+                  + (f" install-refused: {_one_line(self.trusted_install)}" if self.trusted_install else ""))
+        bound, kind = self.verify_grant()  # P4
+        if bound is None:
+            if kind == "expired" and self.bound is not None:
+                try:
+                    waiting = self.covered_misses(self.intents(), self.bound)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    waiting = []
+                if waiting:
+                    self.observe("carry-grant-expired@1", self.grant)
+            self.line(f"grant not verified ({kind}); no miss chosen")
+            return "idle"
+        self.bound = bound
+        try:  # P5
+            misses = [miss for miss in self.covered_misses(self.intents(), bound) if self.valid(miss)]
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            self.line(f"intents unreadable: {_one_line(error)}")
+            return "failed"
+        if not misses:
+            self.line("no covered sibling miss with a future waitUntil")
+            return "idle"
+        return self.carry(misses[0], bound)
+
+    def carry(self, miss, bound):
+        project, commit, closure, p90 = miss["project"], miss["commit"], miss["closure"], miss["p90S"]
+        # P6: the device's own inspection of the exact tuple against the signed grant.
+        try:
+            code, out, _ = self.epr(_carry_show_argv(miss["event"], project, closure, commit, self.grant))
+            shown = json.loads(out)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            shown, code = {}, None
+        if not isinstance(shown, dict):
+            shown = {}
+        if code != 0 or shown.get("status") != "proposed":
+            reason = shown.get("reasonCode")
+            if reason in SHOW_DECLINES:
+                return self.decline(miss, reason, shown.get("reason") or "")
+            detail = f": {_one_line(shown.get('reason'))}" if shown.get("reason") else ""
+            self.say(carry_line(miss, f"skipped: carry show {reason or 'unreadable'}{detail}"))
+            return "skipped"
+        if p90 > bound["until"] - self.now():
+            return self.decline(miss, "expired", f"p90 {p90}s exceeds the grant's remaining time")
+        answer = self.seek_answer(miss)  # P7
+        if answer is None:
+            self.observe("carry-unanswered@1", miss["event"])
+            return self.decline(miss, "unanswered")
+        self.say(carry_line(miss, f"acknowledged by {answer[0][:8]} (note #{answer[1]})"))
+        bound, kind = self.verify_grant()  # P8
+        if bound is None:
+            return self.decline(miss, kind)
+        valid_for = min(MAX_CARRY_VALID_S, max(600, p90 * 3), int(miss["waitUntil"] - self.now()))
+        if valid_for <= 0:
+            self.say(carry_line(miss, "skipped: waitUntil passed before the claim"))
+            return "skipped"
+        code, out, err = self.epr(_granted_claim_argv(  # P9
+            miss["intent"], project, closure, miss["event"], valid_for, self.grant, self.exec_root,
+            self.repo))
+        commitment = _claim_commitment(out) if code == 0 else None
+        if commitment is None:
+            self.say(carry_line(miss, f"skipped: granted claim refused: {_one_line(err or out) or f'exit {code}'}"))
+            return "skipped"
+        pass_s = self.args.carry_deadline_s or min(MAX_CARRY_PASS_S, p90 * 3 + 600)
+        state = {"seat": False, "worktree": None, "settled": True}
+        try:
+            return self.after_claim(miss, commitment, pass_s, time.monotonic(), state)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            if state["settled"]:
+                return self.decline(miss, "stopped", f"carry setup failed: {error}")
+            self.say(carry_line(miss, f"carry failed: {_one_line(error)}; gate state unconfirmed, "
+                                      f"claim, worktree and seat retained"))
+            return "retained"
+        finally:
+            if state["settled"]:
+                self.cleanup(miss, state)
+
+    def cleanup(self, miss, state):
+        """P18: the candidate worktree, then the seat, by grant and pid."""
+        worktree = state["worktree"]
+        if worktree and os.path.exists(worktree):
+            try:
+                if _carry_paths_in_use(worktree, self.pool):
+                    self.say(carry_line(miss, "carry worktree retained: a process still names it"))
+                else:
+                    _remove_carry_worktree(self.repo, worktree, self.runner, self.pool)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                self.say(carry_line(miss, f"carry worktree cleanup failed: {_one_line(error)}"))
+        if state["seat"]:
+            try:
+                self.runner([berth_bin(), "release", "cargo", "--grant", self.grant, "--pid",
+                             str(os.getpid())], timeout=30, cwd=self.repo)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                self.say(carry_line(miss, f"cargo seat release failed: {_one_line(error)}"))
+
+    def after_claim(self, miss, commitment, pass_s, started, state):
+        project, commit, closure = miss["project"], miss["commit"], miss["closure"]
+        repo, runner = self.repo, self.runner
+
+        def remaining():
+            return max(1, pass_s - (time.monotonic() - started))
+
+        # P10 (R2): capacity, then the seat as the grant holder, once, for the pass, not renewed.
+        self.pool = cargo_pool_root()
+        if self.pool is None:
+            return self.decline(miss, "capacity", "no cargo pool")
+        capacity = _capacity_refusal(repo, self.pool, runner)
+        if capacity:
+            return self.decline(miss, "capacity", capacity)
+        code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
+                                 str(os.getpid()), "--ttl", str(max(1, int(pass_s))), "--note",
+                                 f"carry-watch {project}"], timeout=60, cwd=repo)
+        if code != 0:
+            return self.decline(miss, "capacity", f"cargo seat refused: {_one_line(err or out)}")
+        state["seat"] = True
+        # P11: the exact commit and the posted branch; the commit must be reachable from it.
+        ref = miss.get("gitRef")
+        if (not isinstance(ref, str) or not ref or ref.startswith("-") or ":" in ref
+                or any(c.isspace() for c in ref)):
+            return self.decline(miss, "ref", "the miss names no posted branch")
+        code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin", commit], timeout=300)
+        if code != 0:
+            return self.decline(miss, "ref", f"commit not fetchable: {err}")
+        code, _, err = runner(["git", "-C", repo, "fetch", "--no-tags", "origin", f"+{ref}:{POSTED_REF}"],
+                              timeout=300)
+        if code != 0:
+            return self.decline(miss, "ref", f"posted branch not fetchable: {err}")
+        code, _, err = runner(["git", "-C", repo, "merge-base", "--is-ancestor", commit, POSTED_REF],
+                              timeout=120)
+        if code != 0:
+            why = "not reachable from the posted branch" if code == 1 else f"ancestry unreadable: {err}"
+            return self.decline(miss, "ref", why)
+        # P12: a clean detached worktree; the closure recomputed with E's worktree as trusted code.
+        worktree = os.path.join(repo, ".worktrees", f"carry-{commit[:12]}-{project}")
+        state["worktree"] = worktree
+        why = self._add_worktree(worktree, commit)
+        if why:
+            return self.decline(miss, "key", why)
+        try:
+            computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining())
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "key", f"closure unavailable: {error}")
+        if computed != closure:
+            return self.decline(miss, "key", f"announced {closure[:12]}, computed {computed[:12]}")
+        # P13: the existing merge-base governance decline, from trusted code.
+        try:
+            governance = candidate_governance_change(self.trusted, worktree, project, self._checkout_env(),
+                                                     runner, timeout=remaining())
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "governance", f"read failed: {error}")
+        if governance["changed"]:
+            return self.decline(miss, "governance", (governance.get("paths") or [governance.get("why")])[0])
+        # R8, then P14: both worktrees installed by trusted code, then X2's start check.
+        gate_env = _carry_gate_env(self.head)
+        gate_env.update({"GATE_CARRY_GRANT": self.grant, "GATE_CARRY_COMMITMENT": commitment})
+        if self.trusted_install:
+            self.trusted_stale = True
+            return self.decline(miss, "exec-root", f"trusted checkout: {self.trusted_install}")
+        why = self._install(worktree)
+        if why:
+            return self.decline(miss, "exec-root", f"candidate checkout: {why}")
+        captured, why = exec_root_start(self.trusted, worktree, commit, project, self.exec_root,
+                                        gate_env, runner, timeout=remaining())
+        if captured is None:
+            self.trusted_stale = True
+            return self.decline(miss, "exec-root", why)
+        self.say(carry_line(miss, f"execution-root start check passed (E={self.exec_root})"))
+        # P15: the launch boundary.
+        if self.off():
+            return self.decline(miss, "stopped", "switched off before the gate")
+        bound, kind = self.verify_grant()
+        if bound is None:
+            return self.decline(miss, kind, "at the launch boundary")
+        holder = self.foreign_holder()
+        if holder:
+            return self.decline(miss, "yield", f"held by {holder}")
+        # P16: the gate, under the grant and the claim. The trusted checkout is replaced next pass.
+        self.trusted_stale = True
+        state["settled"] = False
+        last_check = [float("-inf")]  # the first stop check reads the holders at once
+        (code, _, err, stopped_reason, _run_log, settled, verdict, exited_at) = self.gate_runner(
+            self.trusted, worktree, commit, project, gate_env, started + pass_s,
+            lambda: self.stop_word(last_check), runner=runner)
+        state["settled"] = settled
+        if not settled:
+            self.say(carry_line(miss, f"gate stop or close unconfirmed: {_one_line(err)}; claim, "
+                                      f"worktree and seat retained"))
+            return "retained"
+        # P17: X2's end check chooses the machinery; the record names the grant.
+        changed = exec_root_end(captured, runner)
+        if changed:
+            self.say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
+        else:
+            self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
+        if exited_at:
+            record_error = _write_carrier_record(
+                self.head, repo, commitment, project, computed, commit, code, exited_at,
+                stopped_reason, runner, None if changed else self.exec_root, grant=self.grant,
+                trusted_root=self.trusted)
+            if record_error:
+                self.say(carry_line(miss, f"carrier record write failed: {record_error}"))
+        if stopped_reason:
+            return self.decline(miss, "stopped", stopped_reason)
+        if not verdict:
+            code_r, _, err_r = self.epr(_granted_release_argv(commitment, self.grant, repo))
+            if code_r != 0:
+                self.say(carry_line(miss, f"granted claim release failed: {_one_line(err_r)}"))
+            self.say(carry_line(miss, f"gate exited {code} with no gate verdict; claim released"))
+            return "failed"
+        self.say(carry_line(miss, f"gate exited {code}; its device-head verdict stands"))
+        return "carried"
+
+
+def cmd_carry_watch(args, runner=run_command, gate_runner=None):
+    """S0 to S3, then passes. Exit 0 after --passes or an off switch, 3 when another carrier holds
+    the carry lock, 1 when a start condition fails (each names its cure)."""
+    if not isinstance(args.grant, str) or not _CID.match(args.grant):
+        print("held-tool-watch carry-watch: --grant needs the grant Commitment's CID")
+        return 1
+    watch = CarryWatch(args, None, gate_runner)
+    # S0: from here every child gets the scrubbed environment, explicitly.
+    scrubbed = carry_watch_env(os.environ)
+    os.environ.clear()
+    os.environ.update(scrubbed)
+    watch.runner = _explicit_env(runner)
+    os.makedirs(watch.status_dir, exist_ok=True)
+    with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine:  # S1
+        if not mine:
+            watch.line("another carrier holds the carry lock; exiting")
+            return 3
+        just, version, why = _resolve_just(os.environ.get("PATH"), watch.runner)  # R9
+        if just is None or version not in JUST_CLOSED_VERSIONS:
+            watch.line(f"just {version or '?'} at {just or '-'} is not one the recipe reader closes"
+                       f"{f' ({why})' if why else ''}; cure: put just {JUST_CLOSED_VERSIONS[-1]} "
+                       f"first on PATH")
+            return 1
+        just_dir = os.path.dirname(just)
+        os.environ["PATH"] = os.pathsep.join(
+            [just_dir] + [part for part in os.environ.get("PATH", "").split(os.pathsep)
+                          if part and part != just_dir])
+        if not _grant_holder_kind(watch.repo, watch.runner):  # S2
+            watch.line("berth capabilities lists no grant holder kind; cure: run a berth that "
+                       "holds leases for a grant (9d3448579 or later)")
+            return 1
+        watch.head, why = device_head_epr(args.bin_store or native_bin_store(watch.runner))  # S3
+        if watch.head is None:
+            watch.line(f"no device-head epr — {why}")
+            return 1
+        watch.line(f"start grant={args.grant} just={version} ({just}) epr={watch.head} pid={os.getpid()}")
+        passes = 0
+        try:
+            while True:
+                outcome = watch.run_pass()
+                passes += 1
+                if outcome in ("exit", "retained") or (args.passes and passes >= args.passes):
+                    break
+                time.sleep(args.every)
+        finally:
+            try:
+                watch._remove_trusted()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                watch.line(f"trusted checkout removal failed: {_one_line(error)}")
+        return 0
+
+
 # ---------------------------------------------------------------- announcing, once, from the record
 
 ANNOUNCER = "held-tool-watch"  # the berth sender of every line this watcher says
@@ -2310,6 +3009,12 @@ def file_lock(path, wait_s):
         os.close(fd)
 
 
+def carry_lock_held(status_dir):
+    """Whether another process holds CARRY_LOCK (a carry-watch for its whole life, or a carry pass)."""
+    with file_lock(os.path.join(status_dir, CARRY_LOCK), 0) as mine:
+        return not mine
+
+
 # ---------------------------------------------------------------- CLI
 
 def sensed(args, runner=None, budget=None, data=None):
@@ -2431,7 +3136,9 @@ def cmd_run(args, runner=run_command):
                              (f", next pass in {int(carry_wait)} s: {tail}" if code != 0 else ""))
                         state["carry"] = now_state
             if carry_job is None and now >= carry_due:
-                if carry_on:
+                # A carry-watch holds CARRY_LOCK for its life: it is the device's carrier, and no
+                # session-launched carry child starts beside it (C1 cut).
+                if carry_on and not carry_lock_held(status_dir):
                     carry_job = start_async_pass([sys.executable, script, "carry", *carry_args])
                 else:
                     carry_due = now + args.carry_every
@@ -2505,6 +3212,16 @@ def parser():
                            default=float(os.environ.get("HELD_TOOL_CARRY_EVERY_S", DEFAULT_CARRY_EVERY_S)))
             s.add_argument("--passes", type=int, default=0)
         s.set_defaults(run=run)
+    s = sub.add_parser("carry-watch")
+    s.add_argument("--grant", required=True)
+    s.add_argument("--every", type=float, default=60)
+    s.add_argument("--passes", type=int, default=0)
+    s.add_argument("--repo-root")
+    s.add_argument("--bin-store")
+    s.add_argument("--stasis-root")
+    s.add_argument("--carry-deadline-s", type=float)
+    s.add_argument("--now", type=float)
+    s.set_defaults(run=cmd_carry_watch)
     return p
 
 

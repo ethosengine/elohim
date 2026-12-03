@@ -1859,6 +1859,618 @@ SIBLING = "0123abcd-aaaa-bbbb-cccc-0000000000bb"  # a session moored on a siblin
 DID = "did:key:z6MkTESTdeviceTESTdeviceTESTdeviceTESTdevice"
 
 
+GRANT = "bafyreigrantgrantgrantgrantgrantgrantgrantgrantgrantgrantgrant"
+ANSWERER = "0123abcd-aaaa-bbbb-cccc-0000000000a1"
+OTHER = "0123abcd-aaaa-bbbb-cccc-0000000000b2"
+
+
+class CarryWatchArgvContractTest(HeldToolTestCase):
+    def test_fixture_is_generated_by_the_watchers_argv_builders(self):
+        commit, e = "0123456789abcdef0123456789abcdef01234567", "1123456789abcdef0123456789abcdef01234567"
+        attestation = {"inputsHash": "abcdef", "builtAt": "2026-01-02T03:04:00Z", "agentId": "agent-key"}
+        record = W["_carrier_record_argv"]
+        cases = [
+            ("granted-claim", "N1", W["_granted_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", 600, "@GRANT@", e, "@ROOT@")),
+            ("carrier-record-granted", "record", record(
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, 0, "2026-01-02T03:05:00Z",
+                attestation, None, e, grant="@GRANT@")[1:]),
+            ("carrier-record-granted-stopped", "record", record(
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, -15, "2026-01-02T03:06:00Z",
+                None, "deadline", None, grant="@GRANT@")[1:]),
+            ("granted-release", "N3", W["_granted_release_argv"]("@CLAIM@", "@GRANT@", "@ROOT@")),
+            ("declined-claim", "N2", W["_declined_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "unanswered", "@ROOT@")),
+            ("declined-claim-stopped", "N2", W["_declined_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "stopped", "@ROOT@")),
+            ("answerer", "N5", W["_answerer_argv"]("@SESSION@", "@ROOT@")),
+            ("observe-unanswered", "N6", W["_carry_observe_argv"](
+                "carry-unanswered@1", "@GRANT@", "@MISS@", "@ROOT@")),
+            ("observe-grant-expired", "N6", W["_carry_observe_argv"](
+                "carry-grant-expired@1", "@GRANT@", "@GRANT@", "@ROOT@")),
+            ("carry-show", "N7", W["_carry_show_argv"]("@MISS@", "eprfs", "abcdef", commit, "@GRANT@")),
+            ("peer-intents", "N4", W["_peer_intents_argv"]()),
+            ("carry-watch", "N9", W["_carry_watch_argv"]("@GRANT@", 60)),
+        ]
+        fixture = HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json"
+        expected = json.loads(fixture.read_text())
+        self.assertEqual([(row["name"], row["argv"]) for row in expected],
+                         [(name, argv) for name, _contract, argv in cases])
+        self.assertEqual([row["contract"] for row in expected], [contract for _, contract, _ in cases])
+        # A reason outside R3's closed set is never sent.
+        with self.assertRaises(ValueError):
+            W["_declined_claim_argv"]("@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "busy", "@ROOT@")
+
+
+class CarryWatchFixture(CarryFixture):
+    """`carry-watch` on the carry fixture, extended with replies for the grant-bound verbs."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ("just", "pnpm"):
+            (self.bin / name).write_text("#!/bin/sh\nexit 99\n")
+            (self.bin / name).chmod(0o755)
+        self.just_version = "1.58.0"
+        self.holder_kinds = ["grant", "session"]
+        self.verify = [self.verified()]  # the last reply repeats
+        self.show = {"status": "proposed", "reason": None, "reasonCode": None}
+        self.moorings = [ANSWERER, OTHER]
+        self.dseq = {ANSWERER: 41, OTHER: 42}
+        self.said = {}  # session -> notes; None replies with the ack for that session's own note
+        self.acks = {ANSWERER: True}
+        self.eligible = {ANSWERER: True, OTHER: True}
+        self.posted_fetch = 0
+        self.ancestor = 0
+        self.install = {}
+        self.observed = []
+        self.misses = [self.miss()]
+        self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
+        # The ack window is waited on a clock that advances by each sleep.
+        clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
+                                sleep=self.sleep)
+        patch = mock.patch.dict(W["cmd_carry_watch"].__globals__, {
+            "time": clock, "_carry_paths_in_use": lambda *_args: False})
+        patch.start()
+        self.addCleanup(patch.stop)
+        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                                           "HOME": str(self.root)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.monotonic += seconds
+
+    def verified(self, **changes):
+        bound = {"steward": "human:fixture", "runner": "did:key:z6MkLOCAL", "projects": ["eprfs", "schema-dna"],
+                 "refs": ["refs/heads/self/*"], "validFrom": iso(self.now - 60),
+                 "validUntil": iso(self.now + 86400)}
+        bound.update(changes)
+        return {"status": "verified", "checks": [], "verifiedBound": bound}
+
+    @staticmethod
+    def refused(*checks):
+        return {"status": "failed", "checks": [{"check": check, "passed": False} for check in checks],
+                "verifiedBound": None}
+
+    def args(self, **changes):
+        values = dict(grant=GRANT, every=60, passes=1, repo_root=str(self.repo), bin_store=str(self.store),
+                      stasis_root=str(self.stasis), carry_deadline_s=None, now=None)
+        values.update(changes)
+        return SimpleNamespace(**values)
+
+    def runner(self, argv, timeout=60, cwd=None, env=None):
+        argv = [str(v) for v in argv]
+        head = str(self.head)
+        record = dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
+                      env=dict(env) if env is not None else None)
+        if argv[1:] == ["--version"] and argv[0].endswith("/just"):
+            self.calls.append(record)
+            return 0, f"just {self.just_version}\n", ""
+        if argv[0].endswith("/pnpm"):
+            self.calls.append(record)
+            return self.install.get(Path(cwd).name, 0), "", "install refused" if self.install.get(Path(cwd).name) else ""
+        if argv[1:3] == ["capabilities", "--json"]:
+            self.calls.append(record)
+            return 0, json.dumps({"holder_kinds": self.holder_kinds, "verbs": []}), ""
+        if argv[1:4] == ["status", "--json", "--no-peer"]:
+            self.calls.append(record)
+            return 0, json.dumps({"moorings": [{"session": s} for s in self.moorings]}), ""
+        if len(argv) > 2 and argv[1] == "say" and argv[3].startswith("carrier:"):
+            self.calls.append(record)
+            to = argv[argv.index("--to") + 1]
+            return 0, "", f"berth say: note #{self.dseq[to]} at {iso(self.now)} to {to}\n"
+        if argv[1:2] == ["said"]:
+            self.calls.append(record)
+            session = argv[argv.index("--session") + 1]
+            notes = self.said.get(session)
+            if notes is None and self.acks.get(session):
+                notes = [{"session": session, "to": None, "text": f"carry-ack #{self.dseq[session]}",
+                          "dseq": 900, "at": self.now, "from_device": "did:key:z6MkLOCAL"}]
+            return 0, json.dumps(notes or []), ""
+        if argv[:4] == [head, "flow", "carry", "verify-grant"]:
+            self.calls.append(record)
+            reply = self.verify.pop(0) if len(self.verify) > 1 else self.verify[0]
+            return (0 if reply["status"] == "verified" else 1), json.dumps(reply), ""
+        if argv[:4] == [head, "flow", "carry", "show"]:
+            self.calls.append(record)
+            return (0 if self.show["status"] == "proposed" else 1), json.dumps(self.show), ""
+        if argv[:4] == [head, "flow", "carry", "answerer"]:
+            self.calls.append(record)
+            session = argv[argv.index("--session") + 1]
+            ok = self.eligible.get(session, False)
+            return (0 if ok else 1), json.dumps({"session": session, "eligible": ok,
+                                                 "reason": None if ok else "not-live"}), ""
+        if argv[:4] == [head, "flow", "carry", "observe"]:
+            self.calls.append(record)
+            self.observed.append((argv[argv.index("--measure") + 1], argv[argv.index("--subject") + 1]))
+            return 0, json.dumps({"written": True}), ""
+        if "fetch" in argv and argv[-1].endswith(W["POSTED_REF"]):
+            self.calls.append(record)
+            return self.posted_fetch, "", "posted fetch refused" if self.posted_fetch else ""
+        if "merge-base" in argv and "--is-ancestor" in argv:
+            self.calls.append(record)
+            return self.ancestor, "", "not a commit" if self.ancestor > 1 else ""
+        if argv[:2] == [head, "peer"]:
+            # As the native verb (N4) prints: no --root, and this device's declines per miss.
+            self.assertNotIn("--root", argv)
+        return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+
+    def run_watch(self, **changes):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = W["cmd_carry_watch"](self.args(**changes), runner=self.runner, gate_runner=self.gate)
+        return code, out.getvalue().splitlines()
+
+    def epr_calls(self, *verb):
+        return [c for c in self.calls if c["argv"][:1 + len(verb)] == [str(self.head), *verb]]
+
+    def granted_claims(self):
+        return [c for c in self.epr_calls("flow", "intend") if "--valid-for" in c["argv"]]
+
+    def declined(self):
+        return [c["argv"][c["argv"].index("--declined") + 1] for c in self.epr_calls("flow", "intend")
+                if "--declined" in c["argv"]]
+
+    def proposals(self):
+        return [c for c in self.calls if len(c["argv"]) > 3 and c["argv"][1] == "say"
+                and c["argv"][3].startswith("carrier:")]
+
+    def seats(self):
+        return [c["argv"] for c in self.calls if c["argv"][1:3] in (["claim", "cargo"], ["release", "cargo"])]
+
+
+class CarryWatchTest(CarryWatchFixture):
+    def assert_declined(self, reason, lines):
+        self.assertEqual(self.declined(), [reason], lines)
+        [decline] = [c for c in self.epr_calls("flow", "intend") if "--declined" in c["argv"]]
+        self.assertEqual(decline["argv"][1:], W["_declined_claim_argv"](
+            self.misses[0]["intent"], "eprfs", self.closure, self.misses[0]["event"], GRANT, reason,
+            str(self.repo)))
+        self.assertEqual(self.gates(), [])
+        self.assertEqual(self.records(), [])
+
+    def test_a_clean_pass_claims_under_the_grant_and_records_exec_root_with_the_grant(self):
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        start = [line for line in lines if " start grant=" in line]
+        self.assertEqual(len(start), 1, lines)
+        self.assertIn(f"just=1.58.0 ({self.bin / 'just'})", start[0])
+        trusted = str(self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"])
+        [claim] = self.granted_claims()
+        self.assertEqual(claim["argv"][1:], W["_granted_claim_argv"](
+            self.misses[0]["intent"], "eprfs", self.closure, self.misses[0]["event"], 600, GRANT,
+            self.exec_root, str(self.repo)))
+        # R2: the seat after the claim, as the grant holder, for the pass, then released by grant and pid.
+        claim_at = self.calls.index(claim)
+        seat = next(c for c in self.calls if c["argv"][1:3] == ["claim", "cargo"])
+        self.assertGreater(self.calls.index(seat), claim_at)
+        self.assertEqual(seat["argv"][3:9], ["--grant", GRANT, "--pid", str(os.getpid()), "--ttl", "900"])
+        self.assertEqual(self.seats()[-1][1:], ["release", "cargo", "--grant", GRANT, "--pid", str(os.getpid())])
+        # R6: the closure and the start check run from E's private worktree, never the main checkout.
+        [start_check] = self.exec_root_calls()
+        self.assertEqual(start_check["env"]["HELD_TOOL_CARRY_TRUSTED_ROOT"], trusted)
+        [gate] = self.gates()
+        self.assertEqual((gate["env"]["GATE_CARRY_GRANT"], gate["env"]["GATE_CARRY_COMMITMENT"],
+                          gate["env"]["GATE_TASK"], gate["env"]["GATE_RUN_KIND"]),
+                         (GRANT, self.commitment, "off", "carried"))
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--grant") + 1], GRANT)
+        self.assertEqual(self.declined(), [])
+        # R8: each worktree is installed from its own lockfile with lifecycle scripts off.
+        installs = [c for c in self.calls if c["argv"][0].endswith("/pnpm")]
+        self.assertEqual([Path(c["cwd"]).name for c in installs],
+                         [W["EXEC_ROOT_WORKTREE"], f"carry-{self.commit[:12]}-eprfs"])
+        for call in installs:
+            self.assertEqual(call["argv"][1:], ["install", "--frozen-lockfile", "--ignore-scripts", "--prefer-offline"])
+        self.assertFalse(Path(trusted).exists(), "the trusted checkout goes when the watcher ends")
+
+    def test_every_child_gets_no_session_or_git_variables(self):
+        inherited = {"ELOHIM_SESSION_ID": SESSION, "ELOHIM_SESSION_OWNER_PID": "1",
+                     "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_SESSION_ID": SESSION,
+                     "CODEX_SESSION_ID": SESSION, "CODEX_THREAD_ID": "t", "ELOHIM_SHIFT_BERTH_TOKEN": "x",
+                     "EPR_BIN": "/other/epr", "BRIT_BUILD_REF_BIN": "/other/brit-build-ref",
+                     "BERTH_BIN": "/other/berth", "GIT_DIR": "/elsewhere", "GIT_INDEX_FILE": "/x",
+                     "GIT_LFS_SKIP_SMUDGE": "0", "NODE_OPTIONS": "--require /x.js", "PYTHONPATH": "/x",
+                     "XDG_CONFIG_HOME": str(self.root / "xdg")}
+        with mock.patch.dict(os.environ, inherited):
+            code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+        children = [c for c in self.calls if c["argv"][:2] != ["just", "gate"]]
+        self.assertTrue(children)
+        for call in children + self.gates():
+            env = call["env"]
+            self.assertIsNotNone(env, call["argv"])
+            leaked = sorted(name for name in env if name in inherited and env[name] == inherited[name]
+                            and name != "XDG_CONFIG_HOME")
+            self.assertEqual(leaked, [], call["argv"])
+            self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+            self.assertEqual(env["XDG_CONFIG_HOME"], str(self.root / "xdg"))
+            self.assertTrue(env["PATH"].startswith(f"{self.bin}{os.pathsep}"), "R9: just's directory first")
+        [gate] = self.gates()
+        self.assertEqual(gate["env"]["EPR_BIN"], str(self.head), "the carrier sets the device head itself")
+        # The berth it calls is its own checkout's, never an inherited override.
+        self.assertTrue(all(c["argv"][0] != "/other/berth" for c in self.calls))
+
+    def test_p1_an_off_switch_exits_before_any_pass(self):
+        for switch in ("env", "stop-file", "carry-off"):
+            with self.subTest(switch=switch):
+                self.calls.clear()
+                env = {"HELD_TOOL_CARRY": "off"} if switch == "env" else {}
+                path = self.root / (W["STOP_FILE"] if switch == "stop-file" else W["CARRY_STOP_FILE"])
+                if switch != "env":
+                    path.write_text("off\n")
+                with mock.patch.dict(os.environ, env):
+                    code, lines = self.run_watch(passes=3)
+                path.unlink(missing_ok=True)
+                self.assertEqual(code, 0)
+                self.assertIn("switched off", lines[-1])
+                self.assertEqual((self.granted_claims(), self.proposals(), self.declined()), ([], [], []))
+
+    def test_start_refuses_a_just_the_reader_does_not_close_and_a_berth_without_grant_holders(self):
+        self.just_version = "1.59.0"
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1)
+        self.assertIn("just 1.59.0", lines[-1])
+        self.assertIn("cure: put just 1.58.0 first on PATH", lines[-1])
+        self.just_version = "1.58.0"
+        self.holder_kinds = ["session"]
+        self.calls.clear()
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1)
+        self.assertIn("no grant holder kind; cure:", lines[-1])
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_p2_a_berth_that_loses_grant_holders_ends_the_pass_without_a_decline(self):
+        kinds = iter([["grant"], ["session"]])
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if argv[1:3] == ["capabilities", "--json"]:
+                self.holder_kinds = next(kinds)
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertIn("pass ends", lines[-1])
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+
+    def test_p4_an_unverified_grant_chooses_no_miss_and_an_expiry_with_a_miss_waiting_is_observed(self):
+        self.verify = [self.refused("grant signature verifies")]
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertIn("grant not verified (grant)", lines[-1])
+        self.assertEqual((self.epr_calls("peer"), self.proposals(), self.declined(), self.observed),
+                         ([], [], [], []))
+        # Verified once with nothing covered, then expired while a covered miss waits: one N6.
+        self.calls.clear()
+        self.verify = [self.verified(), self.refused("grant has not expired")]
+        self.misses = [self.miss(project="outside")]
+        # Capabilities are read at S2 and again at each pass's P2.
+        passes = iter([lambda: None, lambda: None, lambda: setattr(self, "misses", [self.miss()])])
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if argv[1:3] == ["capabilities", "--json"]:
+                next(passes)()
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch(passes=2)
+        self.assertEqual(self.observed, [("carry-grant-expired@1", GRANT)])
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+
+    def test_p5_only_a_covered_waiting_uncarried_sibling_miss_is_considered(self):
+        for name, miss in (("outside the grant", self.miss(project="other")),
+                           ("own", self.miss(announcer="did:key:z6MkLOCAL")),
+                           ("waited out", self.miss(waitUntil=self.now - 1)),
+                           ("carried", self.miss(carriedBy=[{"device": "did:key:z6MkX", "until": "x"}]))):
+            with self.subTest(miss=name):
+                self.calls.clear()
+                self.misses = [miss]
+                code, lines = self.run_watch()
+                self.assertIn("no covered sibling miss", lines[-1])
+                self.assertEqual((self.epr_calls("flow", "carry", "show"), self.declined()), ([], []))
+
+    def test_p6_carry_show_reason_codes_decline_or_skip_and_a_long_p90_is_expired(self):
+        for code_name in ("grant", "signer", "declined-by-grant"):
+            with self.subTest(reason=code_name):
+                self.calls.clear()
+                self.declined_reset()
+                self.show = {"status": "refused", "reason": "fixture", "reasonCode": code_name}
+                _code, lines = self.run_watch()
+                self.assert_declined(code_name, lines)
+                self.assertEqual(self.proposals(), [])
+        for code_name in ("settled", "stale", "already-carried", "unreadable", None):
+            with self.subTest(skip=code_name):
+                self.calls.clear()
+                self.declined_reset()
+                self.show = {"status": "refused", "reason": "fixture", "reasonCode": code_name}
+                _code, lines = self.run_watch()
+                self.assertEqual((self.declined(), self.proposals()), ([], []))
+                self.assertIn("skipped: carry show", lines[-1])
+        self.calls.clear()
+        self.declined_reset()
+        self.show = {"status": "proposed"}
+        self.verify = [self.verified(validUntil=iso(self.now + 50))]
+        _code, lines = self.run_watch()
+        self.assert_declined("expired", lines)
+        self.assertEqual(self.proposals(), [])
+
+    def declined_reset(self):
+        Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+
+    def test_p7_unanswered_declines_and_observes_once(self):
+        self.acks = {}
+        code, lines = self.run_watch()
+        self.assertEqual(len(self.proposals()), 2)
+        for call in self.proposals():
+            to = call["argv"][call["argv"].index("--to") + 1]
+            self.assertEqual(call["argv"][1:], ["say", "--session", f"carrier:{GRANT[:12]}", "--to", to,
+                                                W["_proposal_text"](self.misses[0]["event"], "eprfs",
+                                                                    self.commit, self.closure, GRANT)])
+        self.assertEqual(self.observed, [("carry-unanswered@1", self.misses[0]["event"])])
+        self.assert_declined("unanswered", lines)
+        self.assertEqual((self.granted_claims(), self.seats()), ([], []))
+
+    def test_first_accepted_reply_wins(self):
+        self.acks = {ANSWERER: True, OTHER: True}
+        self.said = {OTHER: [{"session": OTHER, "to": None, "text": f"carry-ack #{self.dseq[OTHER]}",
+                              "at": self.now + 1}],
+                     ANSWERER: [{"session": ANSWERER, "to": None, "text": f"carry-ack #{self.dseq[ANSWERER]}",
+                                 "at": self.now + 2}]}
+        code, lines = self.run_watch()
+        self.assertTrue(any(f"acknowledged by {OTHER[:8]} (note #42)" in line for line in lines), lines)
+        self.assertEqual(len(self.granted_claims()), 1)
+        self.assertEqual([c["argv"][c["argv"].index("--session") + 1]
+                          for c in self.epr_calls("flow", "carry", "answerer")], [OTHER])
+
+    def test_late_wrong_dseq_or_ineligible_reply_is_ignored(self):
+        sent = self.now
+        cases = {
+            "late": {"session": ANSWERER, "to": None, "text": "carry-ack #41", "at": sent + 121},
+            "wrong dseq": {"session": ANSWERER, "to": None, "text": "carry-ack #42", "at": sent + 1},
+            "addressed": {"session": ANSWERER, "to": OTHER, "text": "carry-ack #41", "at": sent + 1},
+            "early": {"session": ANSWERER, "to": None, "text": "carry-ack #41", "at": sent - 30},
+        }
+        for name, note in cases.items():
+            with self.subTest(reply=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.now = sent
+                self.acks = {}
+                self.said = {ANSWERER: [note]}
+                _code, lines = self.run_watch()
+                self.assert_declined("unanswered", lines)
+        with self.subTest(reply="ineligible"):
+            self.calls.clear()
+            self.declined_reset()
+            self.said = {}
+            self.acks = {ANSWERER: True}
+            self.eligible = {ANSWERER: False}
+            _code, lines = self.run_watch()
+            self.assert_declined("unanswered", lines)
+            self.assertEqual(len(self.epr_calls("flow", "carry", "answerer")), 1, "asked once per session")
+
+    def test_p8_a_grant_that_fails_after_the_answer_declines_before_the_claim(self):
+        for refusal, reason in ((self.refused("grant has not expired"), "expired"),
+                                (self.refused("no void names the Commitment"), "grant")):
+            with self.subTest(reason=reason):
+                self.calls.clear()
+                self.declined_reset()
+                self.verify = [self.verified(), refusal]
+                _code, lines = self.run_watch()
+                self.assert_declined(reason, lines)
+                self.assertEqual(self.granted_claims(), [])
+
+    def test_p9_a_refused_granted_claim_skips_without_a_decline_or_seat(self):
+        self.claim_replies = [(2, "", "already carried by did:key:z6MkX")]
+        _code, lines = self.run_watch()
+        self.assertIn("skipped: granted claim refused: already carried", lines[-1])
+        self.assertEqual((self.declined(), self.seats(), self.gates()), ([], [], []))
+
+    def test_p10_capacity_or_a_refused_seat_declines_capacity(self):
+        for name in ("ram", "seat"):
+            with self.subTest(refusal=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.capacity = {"ram": "hard" if name == "ram" else "ok", "room": "admit", "pool": "ok"}
+                self.room = {"verdict": "refuse" if name == "seat" else "admit"}
+                _code, lines = self.run_watch()
+                self.assert_declined("capacity", lines)
+                self.assertFalse(any(argv[1] == "release" for argv in self.seats()), "no seat was taken")
+
+    def test_p11_an_unfetchable_or_unreachable_commit_declines_ref(self):
+        for name in ("commit", "posted", "not-ancestor", "unreadable", "no-ref"):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.fetch = 1 if name == "commit" else 0
+                self.posted_fetch = 1 if name == "posted" else 0
+                self.ancestor = {"not-ancestor": 1, "unreadable": 128}.get(name, 0)
+                self.misses = [self.miss(gitRef="" if name == "no-ref" else "refs/heads/self/integration")]
+                _code, lines = self.run_watch()
+                self.assert_declined("ref", lines)
+                self.assertEqual(self.seats()[-1][1], "release", "the seat goes back")
+
+    def test_p12_p13_p14_closure_governance_and_start_check_decline_before_the_gate(self):
+        def closure():
+            self.computed = "c" * 64
+
+        def governance():
+            self.governance = {"changed": True, "why": "x", "paths": [".ci-ignore"]}
+
+        def start():
+            self.exec_root_reply = (0, json.dumps({"ok": False, "why": "covered machinery differs"}), "")
+
+        def install():
+            self.install = {f"carry-{self.commit[:12]}-eprfs": 1}
+
+        def trusted_install():
+            self.install = {W["EXEC_ROOT_WORKTREE"]: 1}
+
+        for arrange, reason in ((closure, "key"), (governance, "governance"), (start, "exec-root"),
+                                (install, "exec-root"), (trusted_install, "exec-root")):
+            with self.subTest(reason=arrange.__name__):
+                self.calls.clear()
+                self.declined_reset()
+                self.computed, self.exec_root_reply, self.install = self.closure, None, {}
+                self.governance = {"changed": False, "paths": []}
+                arrange()
+                _code, lines = self.run_watch()
+                self.assert_declined(reason, lines)
+
+    def test_p15_the_launch_boundary_declines_expired_or_yields(self):
+        self.verify = [self.verified(), self.verified(), self.refused("grant has not expired")]
+        _code, lines = self.run_watch()
+        self.assert_declined("expired", lines)
+        for holder in ("landing", "cargo", "interactive"):
+            with self.subTest(holder=holder):
+                self.calls.clear()
+                self.declined_reset()
+                self.verify = [self.verified()]
+                self.holder = {"holder": "lander"} if holder == "landing" else None
+                self.cargo_holder = {"holder": "builder"} if holder == "cargo" else None
+                runs = self.repo / ".eprfs/status/gate-live/runs"
+                shutil.rmtree(runs, ignore_errors=True)
+                if holder == "interactive":
+                    self.open_live_run("just gate", "interactive-agent")
+                _code, lines = self.run_watch()
+                self.assert_declined("yield", lines)
+
+    def test_own_grant_seat_is_not_a_foreign_cargo_holder(self):
+        self.cargo_holder = [{"holder": f"grant:{GRANT}"}]
+        self.gate_stop = "cargo-own"
+        code, lines = self.run_watch()
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
+        self.assertEqual(self.declined(), [])
+        self.calls.clear()
+        self.declined_reset()
+        self.cargo_holder = [{"holder": f"grant:{GRANT}"}, {"holder": "grant:bafyreiothergrant"}]
+        _code, lines = self.run_watch()
+        self.assert_declined("yield", lines)
+
+    def test_p17_a_stopped_gate_records_stopped_and_declines_stopped(self):
+        self.gate_stop = "landing"
+        code, lines = self.run_watch()
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--stopped") + 1], "yield")
+        self.assertEqual(argv[argv.index("--machinery") + 1], "exec-root", "both checks passed")
+        self.assertEqual(argv[argv.index("--grant") + 1], GRANT)
+        self.assertEqual(self.declined(), ["stopped"])
+        # The record is written before the decline, and the seat goes back last.
+        self.assertLess(self.calls.index(record), next(i for i, c in enumerate(self.calls) if "--declined" in c["argv"]))
+        self.assertEqual(self.seats()[-1][1], "release")
+
+    def test_a_declined_miss_is_not_retried_for_the_same_grant(self):
+        self.acks = {}
+        _code, _lines = self.run_watch()
+        self.assertEqual(self.declined(), ["unanswered"])
+        self.calls.clear()
+        _code, lines = self.run_watch()  # the ledger is the cache of the declined claim
+        self.assertEqual((self.proposals(), self.declined()), ([], []))
+        self.declined_reset()
+        self.calls.clear()
+        self.misses = [self.miss(declined=[{"grant": GRANT, "reason": "unanswered", "at": "x"}])]
+        _code, lines = self.run_watch()  # the native record (N4) alone is enough
+        self.assertEqual((self.proposals(), self.declined()), ([], []))
+        self.calls.clear()
+        self.acks = {ANSWERER: True}
+        self.misses = [self.miss(declined=[{"grant": "bafyreiothergrantothergrantothergrant", "reason": "x",
+                                            "at": "x"}])]
+        _code, lines = self.run_watch()  # another grant's decline does not bind this one
+        self.assertEqual(len(self.granted_claims()), 1)
+
+    def test_one_miss_per_pass_and_no_seat_between_passes(self):
+        second = self.miss(event="bafyreisecondsecondsecondsecondsecondsecondsecondsecond",
+                           intent="bafyreisecondintentsecondintentsecondintentsecondintent",
+                           waitUntil=self.now + 3000)
+        self.misses = [self.miss(), second]
+
+        def carried(_trusted, worktree):
+            # As N4 reads after a claim: the carried miss carries its carrier.
+            self.misses[0]["carriedBy"] = [{"device": "did:key:z6MkLOCAL", "until": "x"}]
+        self.during_gate = carried
+        code, lines = self.run_watch(passes=2)
+        claims = self.granted_claims()
+        self.assertEqual([c["argv"][c["argv"].index("--miss") + 1] for c in claims],
+                         [self.misses[0]["event"], second["event"]])
+        self.assertEqual([argv[1] for argv in self.seats()], ["claim", "release", "claim", "release"])
+        # Between the two passes nothing holds a seat: the first release precedes the second proposal.
+        first_release = next(i for i, c in enumerate(self.calls) if c["argv"][1:3] == ["release", "cargo"])
+        second_proposal = [i for i, c in enumerate(self.calls) if c in self.proposals()][2]
+        self.assertLess(first_release, second_proposal)
+
+    def test_holds_the_carry_lock_so_an_old_carry_pass_starts_nothing(self):
+        seen = {}
+
+        def during(_trusted, _worktree):
+            before = len(self.calls)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                seen["code"] = W["cmd_carry"](CarryFixture.args(self), runner=self.runner, gate_runner=self.gate)
+            seen["calls"] = self.calls[before:]
+        self.during_gate = during
+        code, lines = self.run_watch()
+        self.assertEqual(seen, {"code": 0, "calls": []})
+        self.assertEqual(self.machinery(), ("exec-root", self.exec_root))
+
+    def test_the_two_launch_paths_race_for_one_carry_lock(self):
+        lock = os.path.join(self.root, W["CARRY_LOCK"])
+        with W["file_lock"](lock, 0) as mine:
+            self.assertTrue(mine)
+            code, lines = self.run_watch()
+            self.assertEqual(code, 3)
+            self.assertIn("another carrier holds the carry lock", lines[-1])
+            self.assertEqual(self.calls, [], "it reads nothing and starts nothing")
+        code, _ = self.run_watch()
+        self.assertEqual(code, 0)
+
+    def test_run_loop_spawns_no_carry_child_while_carry_watch_runs(self):
+        started = []
+        fakes = {"start_async_pass": lambda argv: started.append(argv) or {"argv": argv},
+                 "poll_async_pass": lambda job: None,
+                 "run_pass": lambda argv, timeout=None, cancelled=None: (0, "", "")}
+        args = SimpleNamespace(stasis_root=str(self.stasis), sense_after_s=120,
+                               tail_bytes=W["DEFAULT_TAIL_BYTES"], recent_s=W["DEFAULT_RECENT_S"],
+                               max_pass_bytes=W["DEFAULT_PASS_BYTES"], transcripts=None, sessions_json=None,
+                               bin_store=None, repo_root=str(self.repo), carry_deadline_s=None,
+                               carry_seat_wait_s=0, every=60, carry_every=60, passes=1)
+        lock = os.path.join(self.root, W["CARRY_LOCK"])
+        with mock.patch.dict(W["cmd_run"].__globals__, fakes), contextlib.redirect_stderr(io.StringIO()):
+            with W["file_lock"](lock, 0) as mine:
+                self.assertTrue(mine)
+                W["cmd_run"](args)
+            self.assertEqual(started, [])
+            W["cmd_run"](args)
+        self.assertEqual(len(started), 1, "with the lock free the session-launched carry pass starts")
+        self.assertIn("carry", started[0])
+
+
 class AnnounceTest(ObserveFixture):
     """`announce`: the observe pass, then one line per held call per addressee, read for once-ness
     from what a FAKE berth (on BERTH_BIN) recorded. No real journal, berth store or channel is touched."""
