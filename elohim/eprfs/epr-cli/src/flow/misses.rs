@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use super::via_device;
 
-const LANDING_MEASURE: &str = "dev-landing@1";
+pub(crate) const LANDING_MEASURE: &str = "dev-landing@1";
 const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -343,6 +343,15 @@ pub(super) fn open_misses_with(
                 match kind {
                     Some("misses") if seen_events.insert(*cid) => {
                         let env = event_env(event);
+                        // Row 179 review: a record whose commit is not a full object ID is not a
+                        // miss. Our writers refuse one; older binaries or other devices may not,
+                        // and the landing probe could only ever call it Unknown.
+                        if !env
+                            .get("commit")
+                            .is_some_and(|commit| is_full_object_id(commit))
+                        {
+                            continue;
+                        }
                         if let Some(change) = env.get("change") {
                             let key = (announcer.clone(), (*change).to_string());
                             if let Some(prior) = latest_misses.insert(key, intent.clone()) {
@@ -1362,5 +1371,41 @@ mod tests {
             per_commit > 60,
             "the oracle spawns per commit: {per_commit}"
         );
+    }
+
+    #[test]
+    fn row_179_a_misses_record_without_a_full_commit_id_is_not_a_miss() {
+        let well_formed = cid("row-179-well-formed-intent");
+        let mut records = vec![(
+            cid("row-179-well-formed-event"),
+            misses(well_formed, "eprfs=abcdef", None, None, "1", None),
+        )];
+        let malformed = [COMMIT[..12].to_string(), COMMIT.to_uppercase()];
+        for (index, commit) in malformed.iter().enumerate() {
+            let change = format!("I{index}row179");
+            let env = vec![
+                ("change", change.as_str()),
+                ("commit", commit.as_str()),
+                ("ref", GIT_REF),
+                ("miss", "eprfs=abcdef"),
+                ("at", "1"),
+            ];
+            records.push((
+                cid(&format!("row-179-malformed-event-{index}")),
+                event(
+                    LANDING_MEASURE,
+                    "misses",
+                    cid(&format!("row-179-malformed-intent-{index}")),
+                    &env,
+                    None,
+                ),
+            ));
+        }
+
+        let rows = open_misses(&records, &admitted, None);
+
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].intent, well_formed.to_string());
+        assert_eq!(rows[0].commit, COMMIT);
     }
 }

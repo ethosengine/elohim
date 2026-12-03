@@ -874,6 +874,14 @@ fn observe_dated_inner(
         )));
     }
 
+    // Row 179 review: a miss is read only with a full commit ID, so the generic writer refuses
+    // one the dedicated `flow intend --misses` writer would refuse, with the same message.
+    if measure.to_string() == super::misses::LANDING_MEASURE && reason == Some("misses") {
+        if let Some(commit) = env.get("commit") {
+            super::intend::validate_oid(commit, "--commit")?;
+        }
+    }
+
     // A caller-supplied unit wins; otherwise the registry's declared unit is adopted so a fold
     // carries the unit its measure was declared in without every call site restating it.
     let unit = unit
@@ -2382,5 +2390,39 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn row_179_a_misses_observation_refuses_a_commit_that_is_not_a_full_id() {
+        let dir = tempfile::tempdir().expect("root");
+        let measures = dir.path().join("measures.yaml");
+        std::fs::write(
+            &measures,
+            "measures:\n  - id: dev-landing\n    version: 1\n    unit: events\n",
+        )
+        .expect("registry");
+        for commit in ["0123456789ab", "0123456789ABCDEF0123456789ABCDEF01234567"] {
+            let mut env = BTreeMap::new();
+            env.insert("commit".to_string(), commit.to_string());
+            let error = observe(
+                dir.path(),
+                "observation",
+                "dev-landing@1",
+                "Irow179",
+                1.0,
+                None,
+                &env,
+                Some("misses"),
+                &NoteActor::default(),
+                &measures,
+            )
+            .expect_err("a misses observation with a short or uppercase commit is refused");
+            assert!(
+                error.to_string().contains(&format!(
+                    "--commit needs a 40- or 64-hex oid, got `{commit}`"
+                )),
+                "{error}"
+            );
+        }
     }
 }
