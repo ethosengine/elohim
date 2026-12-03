@@ -1961,6 +1961,52 @@ measures:
       ledger stayed still. Past 10 builds of lag one harvest drops the oldest builds for good,
       because the cursor jumps to the newest one seen.
 
+  # ── algedonic-designer firing 2026-12-03 (seed 1847886570; repetition, contradiction,
+  # numbness / 6d). The runtime harvester counts a poll that reached no node as a clean poll:
+  # a session with no route to the fleet advanced every row's clean_poll_streak and deleted a
+  # blocked, backlog-linked finding by "disappearance".
+  - id: runtime-harvest-blind-closures
+    version: 1
+    family: algedonic-sensing
+    unit: rows
+    procedure: >
+      Compare two consecutive states of .claude/data/runtime-cursor.json and
+      .claude/data/runtime-findings.jsonl (HEAD against the working tree after a
+      `.claude/scripts/runtime-harvest.py` run, or two consecutive commits touching both). A poll
+      is BLIND when `poll_index` advanced and `windows` is byte-identical between the two states
+      (runtime-harvest.py `harvest()` appends to a node's window only when `poll_node` returns a
+      sample; an unreachable node appends nothing). For a blind poll, count the ledger rows (by
+      `fp`) whose `clean_poll_streak` rose or which disappeared between the two states, since
+      _lib/runtime_harvest.py `reconcile()` treats every fp absent from the blind poll's empty
+      active set as clean and deletes it at CLOSE_STREAK. Fold that count:
+      `epr flow note --kind observation --measure runtime-harvest-blind-closures@1 --subject .
+      --value <rows> --env closed=<rows deleted> --env poll=<poll_index>`. A poll that stored at
+      least one sample folds 0. When either earlier state cannot be read, fold nothing: the
+      reading is UNMEASURED, never 0.
+    env-sensitivity: [closed, poll]
+    provenance: >
+      Tree read 2026-12-03 in a cloud session with no route to the fleet: the SessionStart
+      `runtime-harvest.py --hook` advanced runtime-cursor.json poll_index 236 -> 237 with
+      `windows` unchanged (the working-tree diff against HEAD 077e8500a is that one line), and in
+      the same run runtime-findings.jsonl moved clean_poll_streak 3->4 (ccce437a2ecf), 0->1
+      (afc100835f7c), 0->1 (2b4761b2eaf6) and DELETED da8bb3bdd7e1 (status blocked, streak 4->5,
+      backlog genesis/data/timeline/backlog/self-heal-alpha-ssr-post-bundle-swap-cold-fetch-stall.md).
+      Reading 4 rows, 1 closed. Corroboration: the deleted row read last_poll 254 while the
+      committed cursor read poll_index 236, so the tracked cursor and ledger already disagree
+      across devices. The harvester-blind self-check (runtime-harvest.py
+      `harvester_blind_finding`) cannot fire here, because it only fires when every window is
+      empty and these windows still hold 8 untimestamped samples per node from earlier polls.
+    default-authority: observation
+    status: active
+    established_by: algedonic-designer-2026-12-03
+    why: >
+      Closure by disappearance is meant to mean "the node stopped reporting the fault". A poll
+      that reached no node cannot see that, yet it counts toward closure. Five sessions without
+      a route to the fleet (cloud routines, a proxy refusal, an outage) close every runtime
+      finding, including blocked ones that carry a backlog pointer. The ledger then reads empty,
+      and empty looks like health. No declared measure reads runtime-findings.jsonl or
+      runtime-cursor.json, and ledger-planes@1 counts ledger files, not their closures.
+
 lenses:
   # The carrying device's steward reads the latest recorded exception at session start.
   # These are event readings: silence after an exception does not clear it.
@@ -3082,3 +3128,30 @@ lenses:
       files a BUDGET_EXHAUSTED finding, and the native-delivery plan's D2 rules that ci-harvest
       findings serve that habit. Read with `epr flow report --bound ci-harvest-cursor-lag-ceiling`
       and on the habit row (the atom's checks: line).
+
+  # ── runtime harvester blind-closure bound (algedonic-designer, 2026-12-03; seed 1847886570) ──
+  - id: runtime-harvest-blind-closures-ceiling
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [runtime-harvest-blind-closures@1]
+    subject: .
+    context: runtime-findings-ledger
+    compare: at-or-above
+    hard: 1
+    concern: ledgers-fold-once
+    retire-when: >
+      when runtime findings reach the fold from the poller by construction (ledgers-fold-once's
+      exit), so no private closure-by-disappearance rule remains to run on a blind poll
+    status: active
+    established_by: algedonic-designer-2026-12-03
+    why: >
+      Hard 1, because the right count is zero: a poll that stored no sample has no evidence that
+      any fault cleared, so every streak it advances is a false clean. No softer line is honest.
+      CLOSE_STREAK = 5 (_lib/runtime_harvest.py) means five blind sessions close every row, and
+      one blind poll is a fifth of that. At mint the reading is 4 rows (1 closed: blocked
+      da8bb3bdd7e1), so 4 >= 1 reads red. The concern is ledgers-fold-once: its atom's refs name
+      .claude/data/runtime-findings.jsonl as one of the planes "each with its own cursor and
+      closure rule", and this is that closure rule failing. Read with
+      `epr flow report --bound runtime-harvest-blind-closures-ceiling` and on the habit row (the
+      atom's checks: line). No headline slot is declared.

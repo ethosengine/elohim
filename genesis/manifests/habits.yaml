@@ -834,6 +834,7 @@ habits:
     checks:
       - "a2o @concern:ledgers-fold-once (genesis/a2o/features/devflow/ledgers-fold-once.feature — four kinds of witness land as four folds on one store and the scoreboard derives from the report; @wip @act:host)"
       - "epr flow report --bound ledger-planes-ceiling@1 (hard 1 over ledger-planes@1: .claude/data/*.jsonl and the berth ledger parsed by a script other than their appender; today 7)"
+      - "epr flow report --bound runtime-harvest-blind-closures-ceiling@1 (hard 1 over runtime-harvest-blind-closures@1: runtime-findings rows advanced or deleted by a poll that stored no sample; 4 at mint 2026-12-03, 1 closed)"
     evidence: >
       DELTA 2026-10-23 (RED preserved; first move landed, feat/workspaces-cooperate-as-devices, unlanded): berth now emits every ledger row as one dev-berth-events@1 fold (subject `.`, reason = kind, env = the row's fields); `python3 -m unittest genesis.agentic.berth_test` 46 ok; a live claim+release cargo on a temp BERTH_DIR landed `reason:claim` and `reason:release` folds in the worktree flows sidecar. The other six planes (harvesters, guards) still keep their own files, so ledger-planes@1 is unchanged.
     evidence-fingerprint: sha256:328d23ae42aaf4a5
