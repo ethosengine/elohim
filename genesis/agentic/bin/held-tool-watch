@@ -3288,9 +3288,10 @@ class CarryWatch:
         self.unreleased = True
         when = rfc3339(until) if isinstance(until, (int, float)) and not isinstance(until, bool) \
             else "its valid_until"
-        self.say(carry_line(miss, f"{why}; claim {commitment or '(commitment unknown)'} "
+        # The claim and its lapse come first, so a long cause cannot cut them from the line.
+        self.say(carry_line(miss, f"claim {commitment or '(commitment unknown)'} "
                                   f"{'may stay' if may else 'stays'} live until {when}; "
-                                  f"it lapses on its own"))
+                                  f"it lapses on its own ({why})"))
 
     def recover_claim(self, miss, claim_argv, requested_until, state, detail):
         """H7: a claim call that timed out, raised or answered without a readable receipt may
@@ -3548,8 +3549,9 @@ class CarryWatch:
             if self.launch_expired:
                 self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
                 return self.decline(miss, "expired", "the grant lapsed at the launch boundary")
-            released = "claim released" if self.release_claim(miss, state) else "claim release failed"
-            self.say(carry_line(miss, f"gate never started: {_one_line(error)}; {released}"))
+            # H2: the release is cleanup's, the one place the claim's obligation is discharged.
+            self.say(carry_line(miss, f"gate never started: {_one_line(error)}; the claim is released "
+                                      f"at cleanup"))
             return "failed"
         state["settled"] = settled
         if not settled:

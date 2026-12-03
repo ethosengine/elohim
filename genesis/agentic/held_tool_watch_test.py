@@ -3693,10 +3693,30 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(code, 1, lines)
         until = int(self.now) + int(self.granted_claims()[0]["argv"][
             self.granted_claims()[0]["argv"].index("--valid-for") + 1])
-        self.assertIn(f"granted claim release failed twice: release refused; claim {self.commitment} stays "
-                      f"live until {W['rfc3339'](until)}; it lapses on its own", "\n".join(lines))
+        self.assertIn(f"claim {self.commitment} stays live until {W['rfc3339'](until)}; it lapses on its own "
+                      f"(granted claim release failed twice: release refused)", "\n".join(lines))
         self.assertEqual(len(self.release_calls()), 2)
         self.assertEqual(len([line for line in lines if " pass E=" in line]), 1, "the watcher stops")
+
+    def test_h2_the_obligation_is_cleared_only_by_a_confirmed_release(self):
+        replies = [(7, "", "release refused"), (None, None, None)]
+        said = []
+
+        def epr(argv, timeout=60):
+            reply = replies.pop(0)
+            if reply[0] is None:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return reply
+        stub = SimpleNamespace(grant=GRANT, repo=str(self.repo), unreleased=False, say=said.append, epr=epr)
+        stub.claim_may_stay = lambda *a, **k: W["CarryWatch"].claim_may_stay(stub, *a, **k)
+        state = {"claim": self.commitment, "until": int(self.now) + 600}
+        self.assertFalse(W["CarryWatch"].release_claim(stub, self.miss(), state))
+        self.assertEqual(state["claim"], self.commitment, "a failed release leaves the obligation owed")
+        self.assertTrue(stub.unreleased)
+        self.assertIn("it lapses on its own", said[-1])
+        replies.append((0, "{}", ""))
+        self.assertTrue(W["CarryWatch"].release_claim(stub, self.miss(), state))
+        self.assertIsNone(state["claim"], "a confirmed release discharges it")
 
     def test_h2_the_native_answer_already_released_counts_as_released(self):
         # The decline ends the claim natively; the release then answers RELEASE_ENDED.
