@@ -651,6 +651,15 @@ _PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _OID = re.compile(r"^[0-9a-f]{40,64}$")
 _CLOSURE = re.compile(r"^[0-9a-f]{64}$")
 
+def _node_eval_argv(program):
+    """`node --eval` for a trusted program, with a label as process.argv[1]. Under --eval node sets
+    no argv[1], and genesis/orchestrator/ci-ignore.mjs (imported by gate-evidence.mjs) resolves
+    process.argv[1] at import time to ask whether it is the main module, which throws on undefined:
+    every trusted program here imports gate-evidence.mjs. The label names no file, so ci-ignore.mjs
+    is never taken for the main module."""
+    return ["node", "--input-type=module", "--eval", program, "held-tool-watch-eval"]
+
+
 _CLOSURE_PROGRAM = r"""
 import { pathToFileURL } from 'url';
 const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
@@ -1108,7 +1117,7 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     with _closure_execution_root() as execution_root:
         env["HELD_TOOL_CARRY_CARGO_HOME"] = cargo_home
         env["HELD_TOOL_CARRY_EXECUTION_ROOT"] = execution_root
-        data = _json_call(runner, ["node", "--input-type=module", "--eval", _CLOSURE_PROGRAM],
+        data = _json_call(runner, _node_eval_argv(_CLOSURE_PROGRAM),
                           timeout=timeout, cwd=trusted_root, env=env)
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, str) or not _CLOSURE.match(key):
@@ -1125,7 +1134,7 @@ def candidate_governance_change(trusted_root, worktree, project, checkout_env, r
     env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
     env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
     env.pop("GATE_EVIDENCE", None)
-    data = _json_call(runner, ["node", "--input-type=module", "--eval", _GOVERNANCE_PROGRAM],
+    data = _json_call(runner, _node_eval_argv(_GOVERNANCE_PROGRAM),
                       timeout=timeout, cwd=trusted_root, env=env)
     if not isinstance(data, dict) or type(data.get("changed")) is not bool:
         raise RuntimeError("unexpected governance answer")
@@ -1412,7 +1421,7 @@ def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, run
     child.update({"HELD_TOOL_CARRY_PROJECT": project, "HELD_TOOL_CARRY_TRUSTED_ROOT": trusted_root,
                   "HELD_TOOL_CARRY_CANDIDATE_COMMIT": commit, "HELD_TOOL_CARRY_EXEC_ROOT": exec_root})
     try:
-        data = _json_call(runner, ["node", "--input-type=module", "--eval", _EXEC_ROOT_PROGRAM],
+        data = _json_call(runner, _node_eval_argv(_EXEC_ROOT_PROGRAM),
                           timeout=timeout, cwd=trusted_root, env=child)
         if not isinstance(data, dict) or type(data.get("ok")) is not bool:
             return None, "unexpected execution-root answer"

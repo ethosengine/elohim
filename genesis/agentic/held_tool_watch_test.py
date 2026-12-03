@@ -1902,6 +1902,22 @@ class CarryWatchArgvContractTest(HeldToolTestCase):
             W["_declined_claim_argv"]("@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "busy", "@ROOT@")
 
 
+class TrustedNodeEvalTest(HeldToolTestCase):
+    def test_a_trusted_eval_program_can_import_the_gate_evidence_chain(self):
+        # Real node, real ci-ignore.mjs: under a bare --eval it throws at import (argv[1] undefined),
+        # which every trusted program reaches through gate-evidence.mjs. The rehearsal found it.
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        target = Path(W["REPO_ROOT"], "genesis/orchestrator/ci-ignore.mjs").as_uri()
+        program = f"await import({json.dumps(target)}); process.stdout.write('imported');"
+        argv = W["_node_eval_argv"](program)
+        self.assertEqual(argv[:4], ["node", "--input-type=module", "--eval", program])
+        code, out, err = W["run_command"](argv, timeout=60, cwd=W["REPO_ROOT"])
+        self.assertEqual((code, out), (0, "imported"), err)
+        bare = W["run_command"](argv[:4], timeout=60, cwd=W["REPO_ROOT"])
+        self.assertNotEqual(bare[0], 0, "a bare --eval still fails: the label is what makes it work")
+
+
 class CarryWatchFixture(CarryFixture):
     """`carry-watch` on the carry fixture, extended with replies for the grant-bound verbs."""
 
