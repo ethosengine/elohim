@@ -310,3 +310,4 @@ This transforms Holochain's architectural constraint into alignment with the Elo
 Any change under `elohim/holochain/dna/`, a document included, selects the local `schema-dna` gate
 (`node elohim/sdk/schemas/scripts/check-dna.mjs`), which verifies that the DNA constants match the
 protocol schema enums. It is one node script and builds nothing.
+Its closure key is the whole commit tree, so every commit is a new closure for it.
