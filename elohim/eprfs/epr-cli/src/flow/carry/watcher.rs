@@ -20,7 +20,12 @@ pub(in crate::flow) const ANSWERER_USAGE: &str =
     "epr flow carry answerer --session S [--json] [--root DIR]";
 pub(in crate::flow) const OBSERVE_USAGE: &str =
     "epr flow carry observe --measure carry-unanswered@1|carry-grant-expired@1 --grant G --subject S [--json] [--root DIR]";
-pub(in crate::flow) const WATCH_USAGE: &str = "epr flow carry watch --grant G [--every SECONDS]";
+pub(in crate::flow) const WATCH_USAGE: &str =
+    "epr flow carry watch --grant G [--every SECONDS] [--code-root DIR]";
+
+/// How a watcher-pass refusal names the checkout it looked in.
+const SERVED_CHECKOUT: &str = "served checkout";
+const CODE_ROOT: &str = "code root";
 
 /// The only measures `carry observe` writes: the carrying device's two exception readings.
 const OBSERVED_MEASURES: [&str; 2] = ["carry-unanswered@1", "carry-grant-expired@1"];
@@ -218,11 +223,16 @@ pub(crate) fn kept(name: &str) -> bool {
     EXACT.contains(&name) || name.starts_with("XDG_")
 }
 
-/// `epr flow carry watch`: exec the watcher pass from the checkout this device's peer serves, with
-/// only the kept environment. It exists so `epr device supervise`, which runs only `bin:` programs,
-/// can keep the Python pass alive.
+/// `epr flow carry watch`: exec the watcher pass with only the kept environment. It exists so
+/// `epr device supervise`, which runs only `bin:` programs, can keep the Python pass alive.
+///
+/// Without `--code-root` the pass is the one in the checkout this device's peer serves, run there.
+/// With `--code-root R` (an absolute path to an existing directory) the pass is R's own, resolved
+/// by the same checks, run in R and told the served store with `--store-root`. The launcher
+/// validates nothing else about R (whether it is a linked worktree, clean or enrolled): the watcher
+/// does that.
 pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
-    value_flags(args, &["--grant", "--every"], WATCH_USAGE)?;
+    value_flags(args, &["--grant", "--every", "--code-root"], WATCH_USAGE)?;
     let grant = grant_cid(&need(args, "--grant", WATCH_USAGE)?)?.to_string();
     let every = take_opt(args, "--every")?
         .map(|raw| match raw.parse::<u64>() {
@@ -232,20 +242,38 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
             ))),
         })
         .transpose()?;
-    let root = served_root()?;
-    let script = watcher_script(&root)?;
+    let code_root = take_opt(args, "--code-root")?
+        .map(code_root_dir)
+        .transpose()?;
+    let store = served_root()?;
+    let (root, place) = match &code_root {
+        Some(code_root) => (code_root, CODE_ROOT),
+        None => (&store, SERVED_CHECKOUT),
+    };
+    let script = watcher_script(root, place)?;
     let python = resolve_python()?;
-    eprintln!(
-        "carry watch: exec {} {} carry-watch --grant {grant} in {}",
-        python.display(),
-        script.display(),
-        root.display()
-    );
     let mut command = std::process::Command::new(&python);
     command
         .arg(&script)
         .args(["carry-watch", "--grant", &grant])
-        .current_dir(&root);
+        .current_dir(root);
+    if code_root.is_some() {
+        eprintln!(
+            "carry watch: exec {} {} carry-watch --grant {grant} --store-root {} in code root {}",
+            python.display(),
+            script.display(),
+            store.display(),
+            root.display()
+        );
+        command.arg("--store-root").arg(&store);
+    } else {
+        eprintln!(
+            "carry watch: exec {} {} carry-watch --grant {grant} in {}",
+            python.display(),
+            script.display(),
+            root.display()
+        );
+    }
     if let Some(every) = every {
         command.args(["--every", &every.to_string()]);
     }
@@ -259,27 +287,43 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
     exec(command)
 }
 
-/// The watcher pass in the served checkout `root` (review N-B7): `root` is absolute, and the
-/// script is a regular file, not a symlink, whose canonical path lies under the canonical root.
-/// Each refusal names which of these failed.
-fn watcher_script(root: &std::path::Path) -> FlowResult<std::path::PathBuf> {
+/// `--code-root`: an absolute path to an existing directory, refused as a usage error otherwise.
+fn code_root_dir(raw: String) -> FlowResult<std::path::PathBuf> {
+    let root = std::path::PathBuf::from(&raw);
+    if !root.is_absolute() {
+        return Err(FlowError::InvalidArguments(format!(
+            "--code-root `{raw}` is not an absolute path\nusage: {WATCH_USAGE}"
+        )));
+    }
+    if !std::fs::metadata(&root).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(FlowError::InvalidArguments(format!(
+            "--code-root `{raw}` is not an existing directory\nusage: {WATCH_USAGE}"
+        )));
+    }
+    Ok(root)
+}
+
+/// The watcher pass in the checkout `root` (review N-B7): `root` is absolute, and the script is a
+/// regular file, not a symlink, whose canonical path lies under the canonical root. Each refusal
+/// names which of these failed, and names `root` as `place` (the served checkout or the code root).
+fn watcher_script(root: &std::path::Path, place: &str) -> FlowResult<std::path::PathBuf> {
     const SCRIPT: &str = "genesis/agentic/bin/held-tool-watch";
     if !root.is_absolute() {
         return Err(FlowError::Unavailable(format!(
-            "the served checkout `{}` is not an absolute path",
+            "the {place} `{}` is not an absolute path",
             root.display()
         )));
     }
     let script = root.join(SCRIPT);
     let metadata = std::fs::symlink_metadata(&script).map_err(|error| {
         FlowError::Unavailable(format!(
-            "the served checkout {} has no {SCRIPT}: {error}",
+            "the {place} {} has no {SCRIPT}: {error}",
             root.display()
         ))
     })?;
     if metadata.file_type().is_symlink() {
         return Err(FlowError::Unavailable(format!(
-            "{} is a symlink; the watcher pass must be a regular file in the served checkout",
+            "{} is a symlink; the watcher pass must be a regular file in the {place}",
             script.display()
         )));
     }
@@ -291,7 +335,7 @@ fn watcher_script(root: &std::path::Path) -> FlowResult<std::path::PathBuf> {
     }
     let canonical_root = root.canonicalize().map_err(|error| {
         FlowError::Unavailable(format!(
-            "the served checkout {} does not resolve: {error}",
+            "the {place} {} does not resolve: {error}",
             root.display()
         ))
     })?;
@@ -300,7 +344,7 @@ fn watcher_script(root: &std::path::Path) -> FlowResult<std::path::PathBuf> {
     })?;
     if !canonical.starts_with(&canonical_root) {
         return Err(FlowError::Unavailable(format!(
-            "{} resolves to {}, outside the served checkout {}",
+            "{} resolves to {}, outside the {place} {}",
             script.display(),
             canonical.display(),
             canonical_root.display()

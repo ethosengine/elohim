@@ -2955,8 +2955,9 @@ fn usage() -> String {
      proposal on this device: exit 0 eligible, 1 not, with one closed reason)\n  \
      | carry observe --measure carry-unanswered@1|carry-grant-expired@1 --grant G --subject S \
      [--json] [--root DIR] (one runner-attributed carrier exception, once per measure and subject)\n  \
-     | carry watch --grant G [--every SECONDS] (exec the served checkout's carry watcher pass with \
-     only HOME, PATH, XDG_*, CARGO_HOME, RUSTUP_HOME and CARGO_TARGET_POOL_ROOT kept)\n  \
+     | carry watch --grant G [--every SECONDS] [--code-root DIR] (exec the served checkout's carry \
+     watcher pass, or DIR's pass run in DIR and told the served store, with only HOME, PATH, \
+     XDG_*, CARGO_HOME, RUSTUP_HOME and CARGO_TARGET_POOL_ROOT kept)\n  \
      | carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n  \
      | carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR] \
      (audits the local Commitment, signed covenant clause, session envelope and runtime, device, \
