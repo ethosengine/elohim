@@ -5584,11 +5584,31 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
                 self.follow_replies = replies
                 code, lines = self.supervised()
                 self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
-                self.assertTrue(any(line.startswith("held-tool-watch carry-watch: device brit head is ")
+                self.assertTrue(any(line.startswith(("held-tool-watch carry-watch: device brit head is ",
+                                                     "held-tool-watch carry-watch: follow brit answered "
+                                                     "unchanged at "))
                                     and line.endswith("during the follow barrier; no carry; exiting 4 to refresh")
                                     for line in lines), lines)
                 self.assertFalse(any(" pass E=" in line for line in lines), lines)
                 self.assertEqual(self.granted_claims(), [])
+
+    def test_f1_unchanged_names_the_starting_head_supervised(self):
+        """The re-check's sequence: Brit is A at the barrier's start; during its follow another
+        session installs B and the answer reads unchanged/head-is-checkout at B. B was never
+        compared with R: no carry, exit 4, and epr is not followed on it."""
+        def replaced(_waiting):
+            self.set_head("brit", CID_BRIT2)
+            return 0, json.dumps({"followed": False, "why": "x", "attempt": {
+                "outcome": "unchanged", "kind": "head-is-checkout", "head": CID_BRIT2}}), ""
+        self.follow_replies = {"brit": replaced}
+        code, lines = self.supervised()
+        self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
+        self.assertIn(f"held-tool-watch carry-watch: follow brit answered unchanged at {CID_BRIT2}, not at "
+                      f"{CID_BRIT}, its head at the barrier's start during the follow barrier; no carry; "
+                      "exiting 4 to refresh", lines)
+        self.assertEqual([f["argv"][3] for f in self.follows], ["brit"])
+        self.assertFalse(any(" pass E=" in line for line in lines), lines)
+        self.assertEqual(self.granted_claims(), [])
 
     def test_f1_brit_change_refreshes_a_pass_supervised(self):
         self.on_sleep = lambda: self.set_head("brit", CID_BRIT2)

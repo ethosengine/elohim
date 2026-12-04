@@ -3710,14 +3710,17 @@ class CarryWatch:
 
         A pass may carry only when, for BOTH tools, the follow's own answer says the device head is
         what R declares: adopted now, or unchanged for a reason that means equal to R
-        (CARRY_FOLLOW_EQUAL); and the store still holds exactly the head each follow established
-        when the barrier ends (a tool not yet followed: the head it held at the barrier's start).
+        (CARRY_FOLLOW_EQUAL). Each tool's head is read at the barrier's start. An unchanged answer
+        must name exactly that starting head (the one its follow compared with R); only a landing
+        moves the expected head, to the head it names; and the store must hold every expected
+        head after each follow.
         None to go on to the passes, with `self.barrier_heads` the pair they are held to; else the
         exit: 4 once anything was adopted or any head moved (a refusal after its head committed is
         a move), 0 when the device does not follow or only observes a tool, or for a refusal no
         restart cures, 1 for any other refusal or an answer it cannot read."""
         self.barrier_heads = None
-        expected = self.heads()  # each tool's head is held to this until its follow establishes one
+        start = self.heads()  # each tool's head at the barrier's start
+        expected = dict(start)  # only a landing moves a tool's expected head
         adopted = False
 
         def moved_line(why):
@@ -3752,6 +3755,9 @@ class CarryWatch:
                 self.line(f"follow {tool} adopted {head} (restart {restart.get('outcome', 'none')}"
                           + (f": {_one_line(restart.get('reason'))}" if restart.get("reason") else "") + ")")
             elif outcome == "unchanged" and head and kind in CARRY_FOLLOW_EQUAL:
+                if head != start[tool]:  # a head its follow never compared with R
+                    return moved_line(f"follow {tool} answered unchanged at {head}, not at {start[tool]}, "
+                                      "its head at the barrier's start")
                 self.line(f"follow {tool} unchanged at {head} ({kind})")
             else:
                 if outcome in ("landed", "unchanged"):  # it says nothing this barrier can hold R to
@@ -3766,7 +3772,8 @@ class CarryWatch:
                 self.line(f"stopped by the follow of {tool}; exiting {stop}"
                           + (" (no restart cures this)" if stop == 0 else ""))
                 return stop
-            expected[tool] = head  # what this follow established, and what the store must keep
+            if outcome == "landed":
+                expected[tool] = head  # what this landing committed, and what the store must keep
             moved = self.heads_moved(expected)
             if moved:
                 return moved_line(moved)
