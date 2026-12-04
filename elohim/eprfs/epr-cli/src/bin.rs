@@ -245,7 +245,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         }
         match arg.as_str() {
             "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"=>{ flags.insert(arg.as_str()); },
-            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
+            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--wait-seconds"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
             "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]; follow takes [--health-repo <main checkout of --repo>] [--restart-after <pid>]".into()),
             _ if arg.starts_with('-')=>return Err(argument(format!("unknown flag {arg}"))),
             _=>positional.push(arg.as_str()),
@@ -256,6 +256,14 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         .ok_or_else(|| argument("missing bin verb"))?;
     if verb == "restart-after" {
         return restart_after(&options);
+    }
+    if let Some(flag) = ["--wait-pid", "--wait-start", "--wait-seconds"]
+        .into_iter()
+        .find(|flag| options.contains_key(flag))
+    {
+        return Err(argument(format!(
+            "{flag} is only valid with bin restart-after"
+        )));
     }
     if verb != "follow" {
         if let Some(flag) = ["--health-repo", "--restart-after"]
@@ -680,8 +688,10 @@ fn deferred_restart(
     }
 }
 
-/// `epr bin restart-after --tool T --repo R --wait-pid P --wait-start TICKS [--cid C]`: the
-/// worker a deferred follow restart starts ([`deferred_restart`]); not a command for a person.
+/// `epr bin restart-after --tool T --repo R --wait-pid P --wait-start TICKS [--cid C]
+/// [--wait-seconds S]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
+/// a command for a person. `--wait-seconds` bounds the wait for P (default
+/// [`crate::device::supervise::DEFERRED_WAIT`]); the follow never passes it.
 fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
     let need = |flag: &str| {
         options
@@ -696,6 +706,10 @@ fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
     };
     let parent =
         u32::try_from(number("--wait-pid")?).map_err(|_| argument("--wait-pid is out of range"))?;
+    let wait = match options.get("--wait-seconds") {
+        Some(_) => std::time::Duration::from_secs(number("--wait-seconds")?),
+        None => crate::device::supervise::DEFERRED_WAIT,
+    };
     use crate::device::supervise::{after_parent_exit, AfterLanding};
     let value = match after_parent_exit(
         Path::new(need("--repo")?),
@@ -704,6 +718,7 @@ fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
         options.get("--cid").copied(),
         parent,
         number("--wait-start")?,
+        wait,
     ) {
         AfterLanding::Untouched => Value::Null,
         AfterLanding::Reported(report) => report.json(),

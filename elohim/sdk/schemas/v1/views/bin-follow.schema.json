@@ -79,39 +79,94 @@
   "$defs": {
     "attempt": {
       "title": "BinFollowAttempt",
-      "description": "This attempt's own terminal outcome, so a caller tells a refusal that still exits zero from nothing to do without reading the private follow record. Optional: an output without it, from an older epr or a follow the device does not declare, still validates. No identifier or time, so the same inputs print the same bytes.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "outcome"
-      ],
-      "properties": {
-        "outcome": {
-          "type": "string",
-          "enum": [
-            "landed",
-            "unchanged",
-            "observed",
-            "refused"
-          ]
+      "description": "This attempt's own terminal outcome, so a caller tells a refusal that still exits zero from nothing to do without reading the private follow record. Optional: an output without it, from an older epr or a follow the device does not declare, still validates. Discriminated by outcome: a landing and an unchanged head name the head they leave, an unchanged head says why it already is the checkout's, and a refusal names its kind. No identifier or time, so the same inputs print the same bytes.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "head"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "landed"
+            },
+            "head": {
+              "type": "string",
+              "description": "The device head this attempt ended on."
+            }
+          }
         },
-        "kind": {
-          "type": "string",
-          "description": "For a refusal, the refusal code its REFUSED line would carry."
-        }
-      },
-      "if": {
-        "properties": {
-          "outcome": {
-            "const": "refused"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "kind",
+            "head"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "unchanged"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "head-is-checkout",
+                "no-source-change",
+                "already-current"
+              ],
+              "description": "Why the device head already is what the checkout declares."
+            },
+            "head": {
+              "type": "string",
+              "description": "The device head this attempt ended on."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "observed"
+            },
+            "head": {
+              "type": "string",
+              "description": "The device head this attempt ended on."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcome",
+            "kind"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "const": "refused"
+            },
+            "kind": {
+              "type": "string",
+              "description": "The refusal code its REFUSED line would carry."
+            },
+            "head": {
+              "type": "string",
+              "description": "The device head this attempt ended on."
+            }
           }
         }
-      },
-      "then": {
-        "required": [
-          "kind"
-        ]
-      }
+      ]
     }
   }
 }

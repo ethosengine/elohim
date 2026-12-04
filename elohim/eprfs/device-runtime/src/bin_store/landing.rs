@@ -3,7 +3,10 @@ use super::{
     PAYLOAD_FORMATS_FIELD, PAYLOAD_FORMATS_PROBE_FIELD,
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Whether this device supervises an `epr peer serve` from the landed release. The caller
 /// derives it from the device's manifest; landing only reads the answer.
@@ -339,43 +342,85 @@ impl Store {
     }
     /// Ask a landing's device questions of `health`, while `repo` keeps selecting, building,
     /// publishing and attesting the bytes. Health (`flow report scope`, `peer serve --check`),
-    /// feedback qualification and its revalidation then run in `health`. Only the main checkout
-    /// of `repo`'s own repository is accepted: the checkout the device already runs from, never
-    /// an arbitrary directory, so no check moves to a place the device does not stand.
+    /// feedback qualification and its revalidation then run in `health`. Only the main worktree
+    /// of a non-bare repository of which `repo` is a linked worktree is accepted, as git itself
+    /// answers it: never a directory taken for a checkout by its name, so no check moves to a
+    /// place the device does not stand.
     pub fn with_health_root(mut self, repo: &Path, health: &Path) -> Result<Self> {
         let refused = |why: String| {
             Refusal::new(
                 "health-root-invalid",
                 format!(
-                    "{} is not the main checkout of {}: {why}",
+                    "{} is not the main worktree of {}: {why}",
                     health.display(),
                     repo.display()
                 ),
             )
         };
-        let common = self
-            .git(
-                repo,
+        let canonical = |path: &Path| {
+            path.canonicalize()
+                .map_err(|error| refused(format!("{}: {error}", path.display())))
+        };
+        // Every answer is git's, through this store's runner and its environment scrub.
+        let ask = |dir: &Path, args: &[&str]| {
+            self.git(dir, args).map_err(|error| {
+                refused(format!(
+                    "git {} in {}: {}",
+                    args.join(" "),
+                    dir.display(),
+                    error.detail
+                ))
+            })
+        };
+        let worktrees = |dir: &Path| -> Result<Vec<PathBuf>> {
+            ask(dir, &["worktree", "list", "--porcelain"])?
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .map(|path| canonical(Path::new(path)))
+                .collect()
+        };
+        let common = |dir: &Path| {
+            let named = ask(
+                dir,
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            )
-            .map_err(|error| refused(error.detail))?;
-        let common = Path::new(&common)
-            .canonicalize()
-            .map_err(|error| refused(format!("{common}: {error}")))?;
-        if common.file_name().and_then(|name| name.to_str()) != Some(".git") {
+            )?;
+            canonical(Path::new(&named))
+        };
+        let main = canonical(health)?;
+        let linked = canonical(repo)?;
+        if ask(&main, &["rev-parse", "--is-bare-repository"])? != "false" {
+            return Err(refused("it is a bare repository".into()));
+        }
+        let top = canonical(Path::new(&ask(&main, &["rev-parse", "--show-toplevel"])?))?;
+        if top != main {
+            return Err(refused(format!("its worktree is {}", top.display())));
+        }
+        if common(&main)? != common(&linked)? {
+            return Err(refused("they are not one repository".into()));
+        }
+        if linked == main {
             return Err(refused(format!(
-                "its repository's common directory {} is not a checkout's .git",
-                common.display()
+                "{} is the main worktree itself, not one linked to it",
+                repo.display()
             )));
         }
-        let main = common.parent().map(Path::to_owned).unwrap_or_default();
-        let named = health
-            .canonicalize()
-            .map_err(|error| refused(error.to_string()))?;
-        if named != main {
-            return Err(refused(format!("its main checkout is {}", main.display())));
+        let listed = worktrees(&linked)?;
+        if listed.first() != Some(&main) {
+            return Err(refused(format!(
+                "the main worktree of {} is {}",
+                repo.display(),
+                listed
+                    .first()
+                    .map_or_else(|| "unnamed".into(), |p| p.display().to_string())
+            )));
         }
-        self.health_root = Some(named);
+        if !worktrees(&main)?.iter().skip(1).any(|path| *path == linked) {
+            return Err(refused(format!(
+                "its worktree list does not name {}",
+                repo.display()
+            )));
+        }
+        self.health_root = Some(main);
         Ok(self)
     }
     /// Where this landing's health, feedback qualification and revalidation run.

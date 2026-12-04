@@ -486,12 +486,21 @@ impl Store {
 }
 
 /// The terminal outcome of one attempt as its own result carries it (`bin-follow` schema,
-/// `attempt`): only what a caller decides on, the outcome and a refusal's kind. No attempt id
-/// or time, so the same inputs print the same bytes.
+/// `attempt`): only what a caller decides on. The outcome; for a refusal its kind, and for
+/// `unchanged` why the head already is the checkout's (`head-is-checkout`, `no-source-change`,
+/// `already-current`); and `head`, the device head the attempt ended on, so a caller can hold
+/// the store to what this follow established. No attempt id or time, so the same inputs print
+/// the same bytes.
 fn attempt_summary(record: &FollowRecord) -> Value {
     let mut summary = serde_json::json!({ "outcome": record.outcome.as_str() });
-    if record.outcome == FollowOutcome::Refused {
+    if matches!(
+        record.outcome,
+        FollowOutcome::Refused | FollowOutcome::Unchanged
+    ) {
         summary["kind"] = Value::from(record.kind.as_deref().unwrap_or("unclassified"));
+    }
+    if let Some(head) = &record.result_cid {
+        summary["head"] = Value::from(head.as_str());
     }
     summary
 }

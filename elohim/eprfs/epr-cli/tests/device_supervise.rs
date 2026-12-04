@@ -82,6 +82,14 @@ impl Fixture {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("EPR_SESSION_LAZY")
+            // EPR_REPO_ROOT overrides --repo; a session's pins would redirect the tools it
+            // names. None of the caller's reaches a story.
+            .env_remove("EPR_REPO_ROOT")
+            .env_remove("EPR_BIN")
+            .env_remove("BRIT_BIN")
+            .env_remove("BRIT_BUILD_REF_BIN")
+            .env_remove("BRIT_BUILD_REF")
+            .env_remove("BRIT_VERIFY_BIN")
             .env_remove("EPR_BIN_TOOLS")
             .env_remove("EPR_STORE")
             .env_remove("BRIT_STORE")
@@ -1903,14 +1911,37 @@ fn without_the_lease_a_follow_lands_and_restarts_nothing() {
 /// while P runs; a worker in its own session waits for P to exit and then restarts as the follow
 /// would have, under the same lease claim and with the same receipt. Without the lease it
 /// restarts nothing and the receipt says so; a release that never comes up is a failed restart
-/// in the receipt. The landing stands each time. P is a real process in its own process group,
-/// and its whole group is killed, as a supervisor stops a watcher.
+/// in the receipt. Two workers behind one P both settle and leave the device on its head; a P
+/// that never exits is not restarted under. The landing stands each time. P is a real process in
+/// its own process group, and its whole group is killed, as a supervisor stops a watcher. The
+/// follow runs from R, a real linked worktree, with S, the fixture's main worktree, as its health
+/// root; this device declares itself a builder, and no caller's pin or repository root applies.
 #[test]
 fn carrier_restart_survives_parent_exit() {
     use std::os::unix::process::CommandExt;
     let lane = lane(None, Some((4_000, 2_000)));
     let fx = &lane.fx;
-    let repo = fx.repo.to_str().unwrap();
+    // A builder by its own declaration (the record `epr device build-role` writes).
+    let role = fx.base.join("config/elohim/device/build-role.json");
+    fs::create_dir_all(role.parent().unwrap()).unwrap();
+    fs::write(
+        &role,
+        json!({"version": 1, "role": "builder", "until": "2099-01-01T00:00:00Z"}).to_string(),
+    )
+    .unwrap();
+    let s = fx.repo.to_str().unwrap();
+    let r_path = fx.base.join("code-root");
+    git_in(
+        &fx.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            r_path.to_str().unwrap(),
+        ],
+    );
+    let r = r_path.to_str().unwrap();
     let (ark, child) = ready_child(fx, "the resident on X");
     let field = |pid: u64, index: usize| -> u64 {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
@@ -1921,24 +1952,27 @@ fn carrier_restart_survives_parent_exit() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
     };
-    let deferred = |tag: &str, prepare: &dyn Fn(&str), ark: u64, child: u64| -> (String, Value) {
-        let (_, cid) = lane.next(tag);
-        prepare(&cid);
-        let mut parent = Command::new("sleep")
+    let parent = || {
+        Command::new("sleep")
             .arg("600")
             .process_group(0)
             .spawn()
-            .unwrap();
-        let pid = parent.id();
+            .unwrap()
+    };
+    // One follow of the next release from R behind `pid`; its worker's pid.
+    let follow_behind = |tag: &str, prepare: &dyn Fn(&str), pid: u32| -> (String, u64) {
+        let (commit, cid) = lane.next(tag);
+        git_in(&r_path, &["checkout", "-q", "--detach", &commit]);
+        prepare(&cid);
         let followed = fx.epr(&[
             "bin",
             "--tool",
             "epr",
             "follow",
             "--repo",
-            repo,
+            r,
             "--health-repo",
-            repo,
+            s,
             "--restart-after",
             &pid.to_string(),
         ]);
@@ -1946,6 +1980,7 @@ fn carrier_restart_survives_parent_exit() {
         assert!(followed.status.success(), "{said}");
         let record: Value = serde_json::from_slice(&followed.stdout).unwrap();
         assert_eq!(record["attempt"]["outcome"], "landed", "{record}");
+        assert_eq!(record["attempt"]["head"], cid.as_str(), "{record}");
         assert_eq!(record["restart"]["outcome"], "deferred", "{record}");
         assert_eq!(fx.current().0, cid, "the landing stands");
         let worker: u64 = record["restart"]["reason"]
@@ -1965,6 +2000,20 @@ fn carrier_restart_survives_parent_exit() {
             u64::from(pid),
             "and is outside the caller's group"
         );
+        (cid, worker)
+    };
+    let kill_group = |mut parent: Child| {
+        let pid = parent.id();
+        let killed = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        parent.wait().unwrap();
+    };
+    let deferred = |tag: &str, prepare: &dyn Fn(&str), ark: u64, child: u64| -> (String, Value) {
+        let parent = parent();
+        let (cid, worker) = follow_behind(tag, prepare, parent.id());
         thread::sleep(Duration::from_secs(1));
         assert_eq!(
             fx.status()["pid"].as_u64().unwrap(),
@@ -1973,13 +2022,7 @@ fn carrier_restart_survives_parent_exit() {
         );
         assert!(alive(child));
         let before = rows(fx).len();
-        // The whole group this test made for P, which P leads.
-        let killed = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{pid}")])
-            .status()
-            .unwrap();
-        assert!(killed.success());
-        parent.wait().unwrap();
+        kill_group(parent);
         let row = wait_for("the worker's receipt", || rows(fx).get(before).cloned());
         wait_for("the worker to end", || {
             (!alive(worker)).then_some(json!(true))
@@ -2028,8 +2071,77 @@ fn carrier_restart_survives_parent_exit() {
         "the restarted child executes the head"
     );
 
+    // Two workers behind one P (two follows by one watcher): nothing restarts while P runs;
+    // after it exits both settle with a receipt each, and the device ends on the newer head.
+    let p = parent();
+    let before = rows(fx).len();
+    let (_, first) = follow_behind("u", &|_| {}, p.id());
+    let (v, second) = follow_behind("v", &|_| {}, p.id());
+    assert_ne!(first, second, "one worker per follow");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        fx.status()["pid"].as_u64().unwrap(),
+        ark2,
+        "nothing restarts under P"
+    );
+    assert_eq!(rows(fx).len(), before, "no receipt while P runs");
+    kill_group(p);
+    wait_for("both workers to end", || {
+        (!alive(first) && !alive(second)).then_some(json!(true))
+    });
+    let settled: Vec<Value> = rows(fx).into_iter().skip(before).collect();
+    assert_eq!(settled.len(), 2, "{settled:?}");
+    assert!(
+        settled.iter().all(|row| row["trigger"] == "follow"),
+        "{settled:?}"
+    );
+    assert_eq!(fx.current().0, v, "the newer landing stands");
+    let (ark3, child4) = ready_child(fx, "the resident on V");
+    assert_eq!(running_release(child4), v, "the device runs its head");
+
+    // A P that never exits: the worker waits out its bound, restarts nothing and says so.
+    let p = parent();
+    let ticks = field(u64::from(p.id()), 19);
+    let before = rows(fx).len();
+    let began = Instant::now();
+    let waited = fx.epr(&[
+        "bin",
+        "restart-after",
+        "--tool",
+        "epr",
+        "--repo",
+        r,
+        "--wait-pid",
+        &p.id().to_string(),
+        "--wait-start",
+        &ticks.to_string(),
+        "--cid",
+        &v,
+        "--wait-seconds",
+        "1",
+    ]);
+    assert!(waited.status.success(), "{}", text(&waited));
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    let report: Value = serde_json::from_slice(&waited.stdout).unwrap();
+    assert_eq!(report["outcome"], "skipped", "{report}");
+    assert!(
+        report["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("still ran after 1 s")),
+        "{report}"
+    );
+    let row = rows(fx).get(before).cloned().expect("a receipt");
+    assert_eq!(row["outcome"], "skipped", "{row}");
+    assert_eq!(
+        fx.status()["pid"].as_u64().unwrap(),
+        ark3,
+        "nothing restarted"
+    );
+    assert!(alive(child4));
+    kill_group(p);
+
     // A release that never comes up: the worker's restart fails and the receipt says so.
-    let (w, row) = deferred("w", &|cid| lane.never_serves(cid), ark2, child3);
+    let (w, row) = deferred("w", &|cid| lane.never_serves(cid), ark3, child4);
     assert_eq!(row["outcome"], "not-ready", "{row}");
     assert_eq!(row["to"], w.as_str(), "{row}");
     assert_eq!(fx.current().0, w, "nothing is reverted");

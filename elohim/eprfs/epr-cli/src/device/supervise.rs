@@ -1247,7 +1247,7 @@ pub(crate) fn after_landed(
 }
 
 /// How long a deferred restart waits for the process it was deferred behind to exit.
-const DEFERRED_WAIT: Duration = Duration::from_secs(600);
+pub(crate) const DEFERRED_WAIT: Duration = Duration::from_secs(600);
 
 /// [`after_landed`], deferred behind `parent`: a follow run by a process the device ark
 /// supervises (the carry watcher) must not stop that ark, and so its own caller, while the
@@ -1334,8 +1334,9 @@ pub(crate) fn defer_after_landed(
 }
 
 /// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
-/// start tick) to exit, then [`after_landed`]. A parent still running after [`DEFERRED_WAIT`]
-/// is not restarted under: the receipt says so and names the hand command.
+/// start tick) to exit, then [`after_landed`]. A parent still running after `wait` (the
+/// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
+/// hand command.
 pub(crate) fn after_parent_exit(
     checkout: &Path,
     trigger: &str,
@@ -1343,13 +1344,14 @@ pub(crate) fn after_parent_exit(
     landed: Option<&str>,
     parent: u32,
     parent_ticks: u64,
+    wait: Duration,
 ) -> AfterLanding {
     let begun = Instant::now();
     while is_same_process(parent, parent_ticks) {
-        if begun.elapsed() >= DEFERRED_WAIT {
+        if begun.elapsed() >= wait {
             let reason = format!(
                 "pid {parent} still ran after {} s; nothing restarted under it",
-                DEFERRED_WAIT.as_secs()
+                wait.as_secs()
             );
             if let Some(device) = device_checkout(checkout) {
                 receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(

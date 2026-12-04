@@ -99,8 +99,6 @@ struct State {
     build_success: bool,
     identity_spawn_errno: Option<i32>,
     identity_spawn_failures: usize,
-    /// `git rev-parse --path-format=absolute --git-common-dir`; absent, `<root>/.git`.
-    common_dir: Option<PathBuf>,
     /// Checkouts whose `git status` reads dirty, whatever `dirty` says of the rest.
     dirty_in: Vec<PathBuf>,
 }
@@ -122,12 +120,6 @@ impl Runner for Fake {
                 "rev-parse" => {
                     out = if a[1] == "--show-toplevel" {
                         self.root.display().to_string()
-                    } else if a.iter().any(|arg| arg == "--git-common-dir") {
-                        s.common_dir
-                            .clone()
-                            .unwrap_or_else(|| self.root.join(".git"))
-                            .display()
-                            .to_string()
                     } else {
                         s.head.clone()
                     }
@@ -2552,31 +2544,111 @@ fn test_follow_does_nothing_when_epr_sources_did_not_change() {
         "no epr source change since the landed head"
     );
 }
-/// F1: a carrier follows from its code root R and asks its device questions of the main
-/// checkout S. A stale or dirty S never stops a clean, published R from landing; a dirty or
-/// unpublished R refuses whatever S holds; a head that moves during S's health refuses; and a
-/// health root that is not R's main checkout is refused before anything runs.
+/// A git command for the F1 identity stories, isolated from the caller's configuration.
+fn real_git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A real main worktree `<base>/<name>` with one commit, and its linked worktree
+/// `<base>/<name>-r` on a branch of its own. Both canonical.
+fn main_and_linked(base: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let main = base.join(name);
+    fs::create_dir_all(&main).unwrap();
+    real_git(&main, &["init", "-q", "-b", "dev"]);
+    fs::write(main.join("a.txt"), "a\n").unwrap();
+    real_git(&main, &["add", "."]);
+    real_git(&main, &["commit", "-q", "-m", "a"]);
+    let linked = base.join(format!("{name}-r"));
+    real_git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &format!("{name}-root"),
+            linked.to_str().unwrap(),
+        ],
+    );
+    (main.canonicalize().unwrap(), linked.canonicalize().unwrap())
+}
+
+/// The F1 identity questions answered by real git; every other command by the fake.
+struct IdentityByGit(Arc<Fake>);
+impl Runner for IdentityByGit {
+    fn run(&self, c: &CommandSpec) -> Result<CommandOutput> {
+        let a = &c.args;
+        let identity = c.program == "git"
+            && (a.iter().any(|arg| {
+                arg == "--is-bare-repository"
+                    || arg == "--git-common-dir"
+                    || arg == "--show-toplevel"
+            }) || a.starts_with(&["worktree".to_owned(), "list".to_owned()]));
+        if identity {
+            SystemRunner.run(c)
+        } else {
+            self.0.run(c)
+        }
+    }
+}
+
+/// F1: a carrier follows from its code root R, a real linked worktree, and asks its device
+/// questions of S, its real main worktree. A stale or dirty S never stops a clean, published R
+/// from landing; a dirty or unpublished R refuses whatever S holds; a head that moves during
+/// S's health refuses. (`health_root_is_r_main_worktree_by_git` holds the identity itself.)
 #[test]
 fn follow_selects_r_checks_s() {
     let f = Fixture::new("epr");
-    let r = f.tmp.path().to_path_buf();
-    let s = f.path("main");
-    fs::create_dir_all(s.join(".git")).unwrap();
-    let s = s.canonicalize().unwrap();
+    let (s, r) = main_and_linked(f.tmp.path(), "main");
+    // The fake keeps its own root (the store and the build tree live there); R and S are real.
+    let fake = Arc::new(Fake {
+        root: f.tmp.path().into(),
+        state: f.state.clone(),
+        tool: "epr".into(),
+    });
     let a = f.release("a");
     f.land(&a).unwrap();
     {
         let mut state = f.state.lock().unwrap();
         state.head = "b".repeat(40);
-        state.common_dir = Some(s.join(".git"));
         // S is behind and dirty: it neither selects nor builds, so it never refuses.
         state.dirty_in = vec![s.clone()];
     }
     let b = f.release("b");
-    let store = f.store.clone().with_health_root(&r, &s).unwrap();
+    let store = f
+        .store
+        .clone()
+        .with_runner(Arc::new(IdentityByGit(fake)))
+        .with_health_root(&r, &s)
+        .unwrap();
     f.state.lock().unwrap().calls.clear();
     let value = store.follow(&r, None).unwrap();
-    assert_eq!(value["attempt"], json!({"outcome": "landed"}), "{value}");
+    assert_eq!(
+        value["attempt"],
+        json!({"outcome": "landed", "head": b.cid}),
+        "{value}"
+    );
     assert_eq!(value["cid"], b.cid.as_str());
     assert_eq!(f.store.head("current"), Some(b.cid.clone()));
     {
@@ -2648,24 +2720,107 @@ fn follow_selects_r_checks_s() {
     assert_eq!(store.follow(&r, None).unwrap_err().kind, "current-moved");
     assert_eq!(f.store.head("current"), Some(a.cid.clone()));
 
-    // Anything but R's main checkout is refused as a health root.
-    let elsewhere = f.path("elsewhere");
-    fs::create_dir_all(&elsewhere).unwrap();
+    // An unchanged follow says why the head already is R's, and which head that is: the
+    // mover landed `a` at R's HEAD.
+    f.state.lock().unwrap().health_move = None;
+    let value = store.follow(&r, None).unwrap();
     assert_eq!(
-        f.store
+        value["attempt"],
+        json!({"outcome": "unchanged", "kind": "head-is-checkout", "head": a.cid}),
+        "{value}"
+    );
+}
+
+/// F1 P1-2: S is accepted as the health root only when git says it is the main worktree of a
+/// non-bare repository of which R is a linked worktree. A directory named like a checkout, a
+/// bare repository named `.git`, a relocated `core.worktree`, R itself, a sibling linked
+/// worktree, R as the main worktree and an unrelated repository are each refused.
+#[test]
+fn health_root_is_r_main_worktree_by_git() {
+    let f = Fixture::new("epr");
+    let base = f.tmp.path().canonicalize().unwrap();
+    // The real runner, as `epr bin follow` uses it.
+    let store = Store::new(base.join("real-store"), "epr", &f.registry).unwrap();
+    let refused = |r: &Path, s: &Path| {
+        let error = store
             .clone()
-            .with_health_root(&r, &elsewhere)
+            .with_health_root(r, s)
             .err()
-            .unwrap()
-            .kind,
-        "health-root-invalid"
-    );
-    f.state.lock().unwrap().common_dir = Some(f.path("bare.git"));
-    fs::create_dir_all(f.path("bare.git")).unwrap();
+            .unwrap_or_else(|| {
+                panic!(
+                    "{} accepted as the health root of {}",
+                    s.display(),
+                    r.display()
+                )
+            });
+        assert_eq!(error.kind, "health-root-invalid", "{error}");
+        error.detail
+    };
+    let (s, r) = main_and_linked(&base, "main");
     assert_eq!(
-        f.store.clone().with_health_root(&r, &s).err().unwrap().kind,
-        "health-root-invalid"
+        store.clone().with_health_root(&r, &s).unwrap().health_root,
+        Some(s.clone())
     );
+
+    assert!(refused(&s, &s).contains("is the main worktree itself"));
+    assert!(refused(&s, &r).contains("is not the main worktree"));
+    let sibling = base.join("sibling");
+    real_git(
+        &s,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "sibling",
+            sibling.to_str().unwrap(),
+        ],
+    );
+    assert!(refused(&r, &sibling).contains("the main worktree of"));
+    let (other, _) = main_and_linked(&base, "other");
+    assert!(refused(&r, &other).contains("not one repository"));
+    let plain = base.join("plain");
+    fs::create_dir_all(plain.join(".git")).unwrap();
+    refused(&r, &plain);
+
+    // A bare repository named `.git`, with a worktree linked to it: its parent is no checkout.
+    let holder = base.join("holder");
+    fs::create_dir_all(&holder).unwrap();
+    real_git(
+        &s,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            s.to_str().unwrap(),
+            holder.join(".git").to_str().unwrap(),
+        ],
+    );
+    let bare_r = base.join("bare-r");
+    real_git(
+        &holder.join(".git"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "bare-root",
+            bare_r.to_str().unwrap(),
+        ],
+    );
+    let why = refused(&bare_r, &holder);
+    assert!(
+        why.contains("bare repository") || why.contains("is-bare-repository"),
+        "{why}"
+    );
+
+    // A main worktree whose `core.worktree` is relocated: git's toplevel is elsewhere.
+    let (moved, moved_r) = main_and_linked(&base, "moved");
+    let away = base.join("away");
+    fs::create_dir_all(&away).unwrap();
+    real_git(&moved, &["config", "core.worktree", away.to_str().unwrap()]);
+    let why = refused(&moved_r, &moved);
+    assert!(why.contains("its worktree is"), "{why}");
 }
 #[test]
 fn test_brit_multibin_ingest_uses_canonical_sums_rcid() {
@@ -4895,11 +5050,25 @@ fn f2_machine_output_contracts_validate_real_outputs_and_reject_missing_fields()
                 "attempt": {"outcome": "refused", "kind": "checkout-dirty"}});
             assert!(validator.is_valid(&refused), "{name}: a refusal's attempt");
             assert!(validator.is_valid(&json!({"followed": false, "why": "dirty"})));
+            // An unchanged head says why it is the checkout's and which head it is.
+            let unchanged = json!({"followed": false, "why": "x", "attempt":
+                {"outcome": "unchanged", "kind": "no-source-change", "head": "bafy"}});
+            assert!(
+                validator.is_valid(&unchanged),
+                "{name}: an unchanged attempt"
+            );
             for bad in [
                 json!({"followed": false, "why": "x", "attempt": {"outcome": "refused"}}),
                 json!({"followed": false, "why": "x", "attempt": {"outcome": "pending"}}),
                 json!({"followed": false, "why": "x",
                     "attempt": {"outcome": "unchanged", "id": "1-2-3"}}),
+                json!({"followed": false, "why": "x",
+                    "attempt": {"outcome": "unchanged", "head": "bafy"}}),
+                json!({"followed": false, "why": "x", "attempt":
+                    {"outcome": "unchanged", "kind": "unclassified", "head": "bafy"}}),
+                json!({"followed": false, "why": "x",
+                    "attempt": {"outcome": "landed", "kind": "x", "head": "bafy"}}),
+                json!({"followed": false, "why": "x", "attempt": {"outcome": "landed"}}),
             ] {
                 assert!(!validator.is_valid(&bad), "{name} accepts {bad}");
             }
