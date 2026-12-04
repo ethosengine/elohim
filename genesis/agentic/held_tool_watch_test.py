@@ -4656,6 +4656,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.root_heads = [self.exec_root]  # R's HEAD as each read finds it; the last repeats
         self.root_calls = []
         self.verify_code = None
+        self.verify_raw = None  # (exit, stdout) the grant read answers with
         self.status = self.store_root / ".eprfs" / "status"
 
     def runner(self, argv, timeout=60, cwd=None, env=None):
@@ -4669,6 +4670,9 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         if self.verify_code is not None and argv[:4] == [str(self.head), "flow", "carry", "verify-grant"]:
             self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None, env=None))
             return self.verify_code, "not json", "flow log unreadable"
+        if self.verify_raw is not None and argv[:4] == [str(self.head), "flow", "carry", "verify-grant"]:
+            self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None, env=None))
+            return self.verify_raw[0], self.verify_raw[1], ""
         return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
 
     def supervised(self, **changes):
@@ -4693,6 +4697,57 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         path = receipts / "carry-foreign.json"
         path.write_text(json.dumps({"watcher": "someone else"}))
         return path
+
+    def test_s_declines_observations_and_releases_name_the_store(self):
+        self.acks = {}  # nobody answers: carry-unanswered is observed and the miss declined
+        code, lines = self.supervised()
+        self.assertEqual((code, self.declined(), self.observed[:1]),
+                         (0, ["unanswered"], [("carry-unanswered@1", self.misses[0]["event"])]), lines)
+        self.acks = {ANSWERER: True}
+        (self.status / W["DECLINE_LEDGER"]).unlink()
+        self.install = {f"carry-{self.commit[:12]}-eprfs": 1}  # after the claim: declined, then released
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        rooted = [c for c in self.calls if c["argv"][:1] == [str(self.head)] and "--root" in c["argv"]]
+        kinds = {next((flag for flag in ("--declined", "--release-carry", "--measure", "--valid-for")
+                       if flag in c["argv"]), c["argv"][3]) for c in rooted}
+        self.assertTrue({"--declined", "--release-carry", "--measure", "--valid-for"} <= kinds, kinds)
+        self.assertEqual({c["argv"][c["argv"].index("--root") + 1] for c in rooted}, {str(self.store_root)})
+
+    def test_s_the_device_holders_are_read_from_the_store(self):
+        asked = []
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {
+                "_interactive_gate_holder": lambda repo, now=None: asked.append(repo)}):
+            code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(asked)
+        self.assertEqual(set(asked), {str(self.store_root)})
+
+    def test_r_a_refusal_not_exiting_1_is_not_a_reading_of_the_grant(self):
+        self.verify_raw = (2, json.dumps(self.read_refusal("grant has not expired")))
+        code, lines = self.supervised()
+        self.assertEqual(code, 1, lines)
+        self.assertIn(f"held-tool-watch carry-watch: grant {GRANT} unreadable at start; not ready, exiting 1",
+                      lines)
+
+    def test_p_a_refresh_ends_the_run_at_once(self):
+        self.root_heads = [self.exec_root, "f" * 40]
+        code, lines = self.supervised(passes=3, every=1)
+        self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
+        self.assertEqual(len([line for line in lines if line.endswith("exiting 4 to refresh")]), 1, lines)
+        self.assertEqual(len(self.dev_fetches()), 2, "the start-up fetch and one pass")
+
+    def test_p_the_launchers_argv_parses_with_and_without_the_store(self):
+        # The launch argv of `epr flow carry watch` (carry/c3-native 0ccee4a2): after the script,
+        # `carry-watch --grant G --store-root S [--every N]`; without --code-root, no --store-root.
+        args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--store-root", str(self.store_root),
+                                         "--every", "60"])
+        self.assertEqual((args.run, args.grant, args.store_root, args.every, args.passes, args.repo_root),
+                         (W["cmd_carry_watch"], GRANT, str(self.store_root), 60.0, 0, None))
+        args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--store-root", str(self.store_root)])
+        self.assertEqual((args.store_root, args.every), (str(self.store_root), 60))
+        args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--every", "60"])
+        self.assertEqual((args.run, args.store_root, args.every), (W["cmd_carry_watch"], None, 60.0))
 
     def test_s_native_calls_and_status_use_the_store_and_git_uses_the_code_root(self):
         code, lines = self.supervised()
@@ -4952,7 +5007,7 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
 
     def call(self, argv, timeout=60, cwd=None, env=None):
         # The watcher's read environment drops GIT_*; the throwaway global config stays this test's.
-        return W["run_command"](argv, timeout=timeout, cwd=cwd, env=dict(env or {}, **{
+        return W["run_command"](argv, timeout=timeout, cwd=cwd, env=None if env is None else dict(env, **{
             k: v for k, v in self.env.items() if k.startswith("GIT_CONFIG") or k == "HOME"}))
 
     def forward(self, code_root=None, runner=None):
@@ -5038,6 +5093,40 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
                 return 0, "", ""
             return self.call(argv, timeout=timeout, cwd=cwd, env=env)
         self.refused(f"HEAD is not E={self.tip} after the fast-forward", runner=merge_does_nothing)
+
+
+    def test_a_main_checkout_with_a_separate_git_dir_is_not_a_linked_worktree(self):
+        separate = self.root / "separate"
+        self.vcs("init", "-q", "-b", "dev", "--separate-git-dir", str(self.root / "separate.git"), str(separate))
+        (separate / "x").write_text("x\n")
+        self.vcs("-C", separate, "add", ".")
+        self.vcs("-C", separate, "commit", "-q", "-m", "x")
+        self.vcs("-C", separate, "config", "--add", W["CARRY_ROOT_KEY"], str(separate))
+        args = SimpleNamespace(grant=GRANT, store_root=str(separate), repo_root=str(separate),
+                               stasis_root=None, now=None)
+        why = W["CarryWatch"](args, self.call, None, say=self.lines.append).fast_forward_root(self.tip)
+        self.assertIn(f"{separate} is not a linked worktree", why or "")
+
+    def test_a_relative_enrolment_does_not_count(self):
+        self.vcs("-C", self.store, "config", "--unset-all", W["CARRY_ROOT_KEY"])
+        self.vcs("-C", self.store, "config", "--add", W["CARRY_ROOT_KEY"], ".worktrees/carry-root")
+        here = os.getcwd()
+        os.chdir(self.store)
+        self.addCleanup(os.chdir, here)
+        self.refused("is not enrolled as a carry code root")
+
+    def test_a_failed_merge_is_said_as_such(self):
+        def merge_fails(argv, timeout=60, cwd=None, env=None):
+            if "merge" in argv and "--ff-only" in argv:
+                return 1, "", "fatal: not possible to fast-forward"
+            return self.call(argv, timeout=timeout, cwd=cwd, env=env)
+        self.refused("fast-forward failed: fatal: not possible to fast-forward", runner=merge_fails)
+
+    def test_git_runs_in_the_read_environment_not_the_inherited_one(self):
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "nowhere"),
+                                          "GIT_WORK_TREE": str(self.root / "nowhere")}):
+            self.assertIsNone(self.forward(), self.lines)
+        self.assertEqual(self.rev(self.code), self.tip)
 
 
 if __name__ == "__main__":

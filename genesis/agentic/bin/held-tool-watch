@@ -3201,8 +3201,7 @@ class CarryWatch:
 
     def root_head(self):
         code, out, _ = self._root_git("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-        head = (out or "").strip()
-        return head if code == 0 and _OID.match(head) else None
+        return (out or "").strip() if code == 0 else None
 
     def fast_forward_root(self, exec_root):
         """(4): R moved to E (captured by ID), or why it may not be. None when R is at E."""
@@ -3214,11 +3213,10 @@ class CarryWatch:
             with open(os.path.join(repo, ".git")) as f:
                 marker = f.read().strip()
             admin = os.path.realpath(os.path.join(repo, marker[len("gitdir: "):]))
-            common = common_git_dir(repo)
+            common, store_common = common_git_dir(repo), common_git_dir(self.store)
         except (OSError, RuntimeError, ValueError) as error:
             return f"{repo} is not a linked worktree ({_one_line(error)})"
-        if (not marker.startswith("gitdir: ") or admin == common
-                or common != os.path.realpath(os.path.join(self.store, ".git"))):
+        if not marker.startswith("gitdir: ") or common != store_common:
             return f"{repo} is not a linked worktree of the store {self.store}"
         code, out, _ = self._root_git("config", "--get-all", CARRY_ROOT_KEY)
         enrolled = {os.path.realpath(value) for value in (out or "").splitlines() if os.path.isabs(value)}
