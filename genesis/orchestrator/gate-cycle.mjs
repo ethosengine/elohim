@@ -29,6 +29,8 @@ export function runKind(env) {
 export function classifyFailure(status, signals = {}) {
   if (status === 0) return undefined;
   if (signals.preflight === 'refused') return 'environment';
+  // The runner refused the source before its recipe (a workspace with no package, a malformed name).
+  if (signals.preflight === 'source') return 'code';
   if (signals.recipeStarted === true &&
       (signals.assertionFailed === true || signals.compilerError === true)) return 'code';
   const terminated = signals.signal === 'SIGTERM' || signals.signal === 15 || status === 143;

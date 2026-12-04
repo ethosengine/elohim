@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://elohim.host/schemas/orchestrator/gate-live-slot.schema.json",
   "title": "gate-live cargo-slot events",
-  "description": "A gate waiting for its shared Cargo slot, or ending without a verdict because the bounded wait expired. These are neither failures nor gate verdicts. This addendum stays beside gate-live-schema.test.mjs because the v1 schema directory is an Edge build source; it is merged with the v1 file and the other orchestrator-local addenda at the next deliberate Edge roll.",
+  "description": "A gate waiting for its shared Cargo slot, or ending without a verdict because the bounded wait expired (reason slot-held) or because its environment stopped the slot preflight before the recipe (reason environment, holder 'blocked: <why>'). These are neither failures nor gate verdicts. This addendum stays beside gate-live-schema.test.mjs because the v1 schema directory is an Edge build source; it is merged with the v1 file and the other orchestrator-local addenda at the next deliberate Edge roll.",
   "oneOf": [
     { "$ref": "#/$defs/wait" },
     { "$ref": "#/$defs/notRun" }
@@ -46,7 +46,7 @@
             "v": true, "run": true, "seq": true, "at": true, "project": true,
             "resource": true, "holder": true,
             "kind": { "const": "not-run" },
-            "reason": { "const": "slot-held" },
+            "reason": { "enum": ["slot-held", "environment"] },
             "waited_seconds": { "type": "number", "minimum": 0 }
           }
         }

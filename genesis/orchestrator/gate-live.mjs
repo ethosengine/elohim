@@ -426,6 +426,7 @@ export function formatEvent(raw) {
     case 'wait':
       return `[gate-live] ${event.project} WAITING: cargo slot held by ${event.holder}`;
     case 'not-run':
+      if (event.reason === 'environment') return `[gate-live] ${event.project} NOT RUN: ${event.holder} (no verdict)`;
       return `[gate-live] ${event.project} NOT RUN: slot held by ${event.holder} after ${event.waited_seconds}s`;
     case 'step-failed':
       return `[gate-live] step ${event.project}/${event.step} exit ${event.exit}`;

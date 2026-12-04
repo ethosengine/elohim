@@ -2674,6 +2674,73 @@ test('a cargo slot timeout records only its not-run slot-wait reading and live e
     { project: 'fixture', holder: 'project=incumbent pid=42', waited: 0.5 });
 });
 
+// run-local-gate.sh's slot preflight refuses in two classes. The environment's (python3 or
+// `cargo metadata` failed) exits 73 with a `blocked` line on the slot-wait result: no verdict.
+// The source's (no package, a malformed name) exits 2: a red, recorded for the closure.
+function preflightRefusalRun(t, { status, blocked }) {
+  const root = mkdtempSync(resolve(tmpdir(), 'gate-preflight-refusal-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = resolve(root, 'brit');
+  writeFileSync(bin, '', { mode: 0o755 });
+  const project = { name: 'fixture', dir: 'fixture', steps: ['build'],
+    manifestPath: 'build-manifest.json', run: {
+      kind: 'just', recipe: 'gate', cargo: { targetDir: resolve(root, 'slot'), rustflags: '' },
+    } };
+  const agentId = 'ab'.repeat(32);
+  const calls = [];
+  const puts = [];
+  const live = openRun({ root, sha: 'a'.repeat(40), target: 'just gate', session: 'test' });
+  let key, output = '';
+  const spawn = (command, args) => {
+    calls.push({ command, args });
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (command === 'bash' && String(args[0]).endsWith('/rust-style.sh')) return ok('');
+    if (command === 'bash' && String(args[0]).endsWith('/run-local-gate.sh')) {
+      if (blocked) writeFileSync(args.at(-2), `blocked\t${blocked}\n`, { flag: 'a' });
+      return { status, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'rev-parse') return ok('a'.repeat(40));
+    if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+    if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
+    if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
+    if (args[3] === 'get') return ok('[]');
+    if (args[2] === 'signer') return ok(JSON.stringify({ agentId }));
+    if (args[3] === 'put') { puts.push(args); return ok(`bafyrei${'a'.repeat(52)}`); }
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const result = runProject(project, false, false, { root, spawn,
+    env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, EPR_BIN: 'fixture-epr',
+      GATE_LIVE_RUN: live.path, GATE_TASK: 'off', GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+    write: line => { output += line; }, warn: line => { output += line; } });
+  return { result, calls, puts, output, events: readRun(live.path).events, key: () => key };
+}
+
+test('a slot preflight blocked by the environment records no evidence, verdict, or cycle', t => {
+  const run = preflightRefusalRun(t, { status: GATE_SLOT_BUSY_EXIT, blocked: 'python3 -I -S could not start or import json' });
+
+  assert.equal(run.result, GATE_SLOT_BUSY_EXIT);
+  assert.equal(run.puts.length, 0, 'no closure evidence is written');
+  assert.equal(run.calls.some(call => call.args.includes('gate-verdict@1')), false);
+  assert.equal(run.calls.some(call => call.args.includes('gate-cycle-seconds@1')), false);
+  assert.match(run.output, /^\[gate\] fixture NOT RUN: blocked by the environment \(python3 -I -S could not start or import json\); no evidence, verdict, or cycle recorded$/m);
+  assert.doesNotMatch(run.output, /slot held by/);
+  assert.equal(run.events.some(event => event.kind === 'gate-verdict'), false);
+  const notRun = run.events.find(event => event.kind === 'not-run');
+  assert.deepEqual({ reason: notRun.reason, resource: notRun.resource, holder: notRun.holder },
+    { reason: 'environment', resource: 'cargo-slot', holder: 'blocked: python3 -I -S could not start or import json' });
+});
+
+test('a slot preflight refused for its source is a red verdict recorded for the closure', t => {
+  const run = preflightRefusalRun(t, { status: 2 });
+
+  assert.equal(run.result, 2);
+  assert.equal(run.puts.length, 1, 'the red is recorded against the closure');
+  assert.equal(run.puts[0][run.puts[0].indexOf('--success') + 1], 'false');
+  assert.equal(run.events.some(event => event.kind === 'not-run'), false);
+  assert.equal(run.events.find(event => event.kind === 'gate-verdict')?.verdict.exit, 2);
+});
+
 test('a signal during slot wait records no evidence, cycle reading, crossing, or live verdict', t => {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-slot-interrupted-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

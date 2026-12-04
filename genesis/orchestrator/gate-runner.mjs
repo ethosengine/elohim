@@ -716,7 +716,7 @@ export function costLineAndDefer(project, { rows, subjectFallback = null, env = 
 const TAP = resolve(dirname(fileURLToPath(import.meta.url)), 'gate-tap.mjs');
 /** A gate stopped on request exits non-zero, so whatever runs it (the hook, `just gate`) refuses. */
 export const GATE_STOPPED_EXIT = 1;
-/** A gate that could not acquire its shared Cargo slot did not run and has no verdict. */
+/** A gate that could not acquire its shared Cargo slot, or that its environment stopped before the recipe, did not run and has no verdict. */
 // Not 75: gate-task.mjs EXIT_NOT_CARRIED=75 means ark did not carry the Task and the gate runs direct; a
 // slot-busy recipe under ark must not read as that and be re-run.
 export const GATE_SLOT_BUSY_EXIT = 73;
@@ -760,20 +760,25 @@ function oneLine(value) {
 }
 
 function slotWaitResult(path) {
-  if (!path) return { measured: false, seconds: 0, holder: 'holder details unavailable' };
-  try {
-    const line = readFileSync(path, 'utf8').split('\n')[0];
-    const at = line.indexOf('\t');
-    const seconds = Number(at < 0 ? line : line.slice(0, at));
-    if (!Number.isFinite(seconds) || seconds < 0) throw new Error('invalid slot wait seconds');
-    return {
-      measured: true,
-      seconds,
-      holder: oneLine(at < 0 ? '' : line.slice(at + 1)) || 'holder details unavailable',
-    };
-  } catch {
-    return { measured: false, seconds: 0, holder: 'holder details unavailable' };
-  }
+  const unmeasured = { measured: false, seconds: 0, holder: 'holder details unavailable' };
+  if (!path) return unmeasured;
+  let lines;
+  try { lines = readFileSync(path, 'utf8').split('\n'); } catch { return unmeasured; }
+  // run-local-gate.sh appends `blocked\t<why>` when the environment stopped it before its recipe
+  // (exit GATE_SLOT_BUSY_EXIT, the same not-run convention): the gate holds the slot but has no verdict.
+  const blockedLine = lines.find(line => line.startsWith('blocked\t'));
+  const blocked = blockedLine ? (oneLine(blockedLine.slice('blocked\t'.length)) || 'reason unavailable') : undefined;
+  // Otherwise read exactly as before: the first line of what the tap wrote (an empty file reads as 0 s).
+  const line = lines.filter(candidate => !candidate.startsWith('blocked\t'))[0] ?? '';
+  const at = line.indexOf('\t');
+  const seconds = Number(at < 0 ? line : line.slice(0, at));
+  if (!Number.isFinite(seconds) || seconds < 0) return { ...unmeasured, ...(blocked ? { blocked } : {}) };
+  return {
+    measured: true,
+    seconds,
+    holder: oneLine(at < 0 ? '' : line.slice(at + 1)) || 'holder details unavailable',
+    ...(blocked ? { blocked } : {}),
+  };
 }
 
 /** Non-authoritative scratch returned only to the detached sampler that requested it. */
@@ -1482,6 +1487,20 @@ export function runProject(project, printOnly, namesOnly, {
     });
     return GATE_SLOT_BUSY_EXIT;
   };
+  // The environment stopped the recipe before it ran (run-local-gate.sh's slot preflight could not
+  // start python3 or run `cargo metadata`). Like a held slot it has no verdict: no closure evidence,
+  // no gate-verdict, no cycle observation; one not-run live event, and the push is refused.
+  const blockedGate = (slotWait) => {
+    readingComplete = true;
+    emitSlotWaitReading(slotWait, 'skipped');
+    write(`[gate] ${project.name} NOT RUN: blocked by the environment (${slotWait.blocked}); no evidence, verdict, or cycle recorded\n`);
+    liveEvent(env, {
+      kind: 'not-run', project: project.name, reason: 'environment', resource: 'cargo-slot',
+      holder: `blocked: ${slotWait.blocked}`, waited_seconds: slotWait.seconds,
+    });
+    return GATE_SLOT_BUSY_EXIT;
+  };
+  const notRunGate = slotWait => (slotWait.blocked ? blockedGate(slotWait) : slotBusyGate(slotWait));
   const complete = (status, outcome, seconds = null) => {
     if (!readingComplete) {
       readingComplete = true;
@@ -1518,7 +1537,7 @@ export function runProject(project, printOnly, namesOnly, {
     }, { spawn, env, tap });
     const status = ran.result.status ?? 1;
     const slotWait = collectSlotWait(slotAttempt);
-    if (status === GATE_SLOT_BUSY_EXIT) return slotBusyGate(slotWait);
+    if (status === GATE_SLOT_BUSY_EXIT) return notRunGate(slotWait);
     emitSlotWaitReading(slotWait, 'ran');
     return complete(status, 'ran');
   }
@@ -2192,7 +2211,7 @@ export function runProject(project, printOnly, namesOnly, {
   }
   const { result, tapped } = ran;
   if (tapped?.stopped) return stoppedGate(tapped.stopped);
-  if (result.status === GATE_SLOT_BUSY_EXIT) return slotBusyGate(slotWait);
+  if (result.status === GATE_SLOT_BUSY_EXIT) return notRunGate(slotWait);
   emitSlotWaitReading(slotWait, 'ran');
   const cost = tapped ? Object.fromEntries(COST_FIELDS.map(k => [k, tapped[k] ?? null])) : undefined;
   const derivation = task ? { ...task.derivation, hit: answer.answered?.hit === true } : undefined;
@@ -2507,7 +2526,7 @@ if (isMain) {
     if (status === GATE_SLOT_BUSY_EXIT) {
       failed = 1;
       refused = true;
-      stopping = `${project.name} slot busy (gate did not run)`;
+      stopping = `${project.name} did not run (slot busy or blocked by the environment; no verdict)`;
       continue;
     }
     failed |= status;

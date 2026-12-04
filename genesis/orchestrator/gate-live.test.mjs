@@ -835,6 +835,10 @@ test('formatEvent renders compact failure, detail, step, verdict, and close line
       kind: 'not-run', project: 'eprfs', reason: 'slot-held', resource: 'cargo-slot',
       holder: 'project=other pid=42', waited_seconds: 30,
     }, '[gate-live] eprfs NOT RUN: slot held by project=other pid=42 after 30s'],
+    [{
+      kind: 'not-run', project: 'eprfs', reason: 'environment', resource: 'cargo-slot',
+      holder: 'blocked: python3 -I -S could not start or import json', waited_seconds: 0,
+    }, '[gate-live] eprfs NOT RUN: blocked: python3 -I -S could not start or import json (no verdict)'],
     [{ kind: 'run-close', outcome: 'interrupted' }, '[gate-live] run interrupted'],
     [{ kind: 'run-open' }, null],
     [{ kind: 'unrecognized' }, null],

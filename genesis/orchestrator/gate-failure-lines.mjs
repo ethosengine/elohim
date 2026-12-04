@@ -59,6 +59,11 @@ const RULES = [
   // env rule below, whose words a finding may quote.
   { notice: 'offer-withheld', re: /^\[gate\] (epr producer put withheld \(.+; gate remains green\))$/ },
   { cls: 'env', re: /No space left on device|Cannot allocate memory|signal: 9, SIGKILL|\(signal: 15, SIGTERM/, locus: () => ({}) },
+  // run-local-gate.sh's slot preflight (the cargo slot changed checkout and its local crates must be
+  // forgotten). BLOCKED is the environment's (python3 or `cargo metadata` failed): exit 73, no
+  // verdict. The other is the source's (no package, a malformed name): exit 2, a code red.
+  { cls: 'env', re: /^gate \S+: BLOCKED \(environment\): (.+)$/, locus: () => ({}) },
+  { cls: 'compile', re: /^gate \S+: the cargo workspace at (\S+) cannot be enumerated for the slot preflight: /, locus: m => ({ file: `${m[1]}/Cargo.toml` }) },
   // The orchestrator suite's named half (suite-run.mjs, gate-runner.mjs): reds with no test line of their own.
   { cls: 'test', re: /^\[suite\] named: skipped and not in allowedSkips: (\S+) › (.+?) \([^()]*\)$/, locus: m => ({ file: m[1], test: m[2] }) },
   { cls: 'test', re: /^\[suite\] named: group (\d+) wrote no skip report/, locus: m => ({ test: `named group ${m[1]} skip report` }) },
@@ -76,6 +81,8 @@ const ESLINT_PATH = /^(\/\S+|[\w./-]+\.(?:[cm]?[jt]sx?|vue|html))$/;
 const TEST_OUTPUT = /^running \d+ tests?$|^test result: |^\s*RUN\s+v\d|^ (?:Test Files|Tests)\s+\d|^# (?:tests|pass|fail) \d|^ℹ tests \d/;
 const RECIPE_STARTED = /^\s+(?:Compiling|Checking|Finished|Running|Fresh|Doc-tests) |^running \d+ tests?$|^\s*RUN\s+v\d|^> \S/;
 const PREFLIGHT = /^gate \S+: (?:pinned Rust toolchain|cargo workspace and targetDir|unsupported run kind)/;
+const PREFLIGHT_SOURCE = /^gate \S+: the cargo workspace at \S+ cannot be enumerated for the slot preflight: /;
+const PREFLIGHT_BLOCKED = /^gate \S+: BLOCKED \(environment\): /;
 
 function boundedExcerpt(lines) {
   const kept = [];
@@ -161,7 +168,8 @@ export function createRecognizer({ project, emit, now = () => Date.now() }) {
 
   function push(raw) {
     const line = stripAnsi(raw).replace(/\r$/, '');
-    if (!signals.recipeStarted && PREFLIGHT.test(line)) signals.preflight = 'refused';
+    if (!signals.recipeStarted && (PREFLIGHT.test(line) || PREFLIGHT_BLOCKED.test(line))) signals.preflight = 'refused';
+    if (!signals.recipeStarted && PREFLIGHT_SOURCE.test(line)) signals.preflight = 'source';
     if (RECIPE_STARTED.test(line)) signals.recipeStarted = true;
     if (TEST_OUTPUT.test(line)) signals.testOutput = true;
 

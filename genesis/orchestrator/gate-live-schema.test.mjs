@@ -157,6 +157,7 @@ const corpus = [
   ['withheld-offer notice', notice],
   ['cargo-slot wait', wait],
   ['cargo-slot not-run', notRun],
+  ['environment-blocked not-run', { ...notRun, reason: 'environment', holder: 'blocked: python3 -I -S could not start or import json', waited_seconds: 0 }],
   ['gate stopped by TERM', event('gate-stopped', { project: 'elohim-storage', by: 'session-1', signal: 'SIGTERM', evidence: 'none' })],
   ['gate stopped by KILL with a survivor', event('gate-stopped', { project: 'elohim-storage', step: 'rust-style', by: null, signal: 'SIGKILL', survivors: [4242], evidence: 'none' })],
   ['gate stopped with an escaped holder named', event('gate-stopped', { project: 'eprfs', by: 'session-1', signal: 'SIGTERM', escaped: [{ pid: 77, cmd: 'sleep 30' }], evidence: 'none' })],

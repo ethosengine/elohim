@@ -2895,15 +2895,18 @@ SLOT_NOT_RUN_HOLDER=""
 STOP_REASON=""
 gate_slot_not_run_holder() {
   local project="$1"
-  [ -n "${GATE_LIVE_RUN:-}" ] || { echo "holder details unavailable"; return; }
+  [ -n "${GATE_LIVE_RUN:-}" ] || { echo "slot held by holder details unavailable"; return; }
   node -e '
 const fs = require("node:fs");
 const [path, project] = process.argv.slice(1);
 try {
   const events = fs.readFileSync(path, "utf8").split("\n").filter(Boolean).map(JSON.parse);
   const found = events.findLast(event => event.kind === "not-run" && event.project === project);
-  process.stdout.write(found?.holder || "holder details unavailable");
-} catch { process.stdout.write("holder details unavailable"); }
+  // A gate its environment stopped before the recipe (reason "environment") holds no slot of anyone
+  // else; its holder field already reads "blocked: <why>".
+  if (found?.reason === "environment") process.stdout.write(found.holder || "blocked by the environment");
+  else process.stdout.write(`slot held by ${found?.holder || "holder details unavailable"}`);
+} catch { process.stdout.write("slot held by holder details unavailable"); }
 ' "$GATE_LIVE_RUN" "$project"
 }
 # shellcheck disable=SC2206 # GATE_INLINE is a word list of manifest keys
@@ -2936,9 +2939,9 @@ for PROJECT in $GATE_INLINE; do
   if [ "$GATE_EXIT" -eq 73 ]; then
     SLOT_NOT_RUN="$PROJECT"
     SLOT_NOT_RUN_HOLDER="$(gate_slot_not_run_holder "$PROJECT")"
-    echo "$PROJECT: NOT RUN: slot held by $SLOT_NOT_RUN_HOLDER (${PROJECT_ELAPSED}s waited; no evidence recorded)"
+    echo "$PROJECT: NOT RUN: $SLOT_NOT_RUN_HOLDER (${PROJECT_ELAPSED}s; no evidence recorded)"
     NOT_RUN="$NOT_RUN $PROJECT"
-    STOP_REASON="$PROJECT slot held by $SLOT_NOT_RUN_HOLDER"
+    STOP_REASON="$PROJECT $SLOT_NOT_RUN_HOLDER"
     RESULTS="$RESULTS  $PROJECT: NOT RUN (${PROJECT_ELAPSED}s waited)\n"
     echo ""
     continue
@@ -3018,7 +3021,7 @@ if [ -n "$GATE_CARRY_USED" ]; then
   echo "[pre-push] carry: the overlap saved $((GATE_SECONDS_SUM - TOTAL_ELAPSED))s (gates ${GATE_SECONDS_SUM}s, wall ${TOTAL_ELAPSED}s)"
 fi
 if [ -n "$SLOT_NOT_RUN" ]; then
-  echo "[pre-push] NOT RUN: slot held by $SLOT_NOT_RUN_HOLDER; not run:$NOT_RUN"
+  echo "[pre-push] NOT RUN: $SLOT_NOT_RUN_HOLDER; not run:$NOT_RUN"
 elif [ -n "$NOT_RUN" ]; then
   echo "[pre-push] stopped: $STOP_REASON; not run:$NOT_RUN"
   FAILED="$FAILED${FAILED:+ }stopped"
@@ -3042,9 +3045,9 @@ if [ -n "$SLOT_NOT_RUN" ]; then
   echo "============================================"
   echo "  PRE-PUSH GATE: NOT RUN (${TOTAL_ELAPSED}s)"
   echo "============================================"
-  echo "  Slot held by: $SLOT_NOT_RUN_HOLDER"
+  echo "  Not run: $SLOT_NOT_RUN_HOLDER"
   echo ""
-  echo "  Retry after the current holder releases the shared Cargo slot."
+  echo "  Retry after the current holder releases the shared Cargo slot, or after the cure the gate's BLOCKED line names."
   echo "============================================"
   exit 1
 fi

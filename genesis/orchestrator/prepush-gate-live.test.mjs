@@ -492,30 +492,36 @@ test("a stop after every gate started, a carried one included, leaves the run fa
   }
 });
 
-test("a held cargo slot is reported as NOT RUN and never as FAILED", (t) => {
-  const dir = fixture(t);
-  writeFileSync(join(dir, "genesis/orchestrator/gate-runner.mjs"), `
+for (const [label, reason, resource, holder, expected] of [
+  ["a held cargo slot", "slot-held", "cargo-slot", "project=incumbent pid=42", /fixture: NOT RUN: slot held by project=incumbent pid=42/],
+  ["a gate its environment blocked before the recipe", "environment", "cargo-slot",
+    "blocked: python3 -I -S could not start or import json", /fixture: NOT RUN: blocked: python3 -I -S could not start or import json/],
+]) {
+  test(`${label} is reported as NOT RUN and never as FAILED`, (t) => {
+    const dir = fixture(t);
+    writeFileSync(join(dir, "genesis/orchestrator/gate-runner.mjs"), `
 import { appendFileSync } from "node:fs";
 const project = process.argv.at(-1);
 appendFileSync(process.env.GATE_LIVE_RUN, JSON.stringify({
   v: 1, run: "fixture", seq: 1, at: new Date().toISOString(), kind: "not-run",
-  project, reason: "slot-held", resource: "cargo-slot", holder: "project=incumbent pid=42", waited_seconds: 30
+  project, reason: ${JSON.stringify(reason)}, resource: ${JSON.stringify(resource)}, holder: ${JSON.stringify(holder)}, waited_seconds: 30
 }) + "\\n");
 process.exit(73);
 `);
-  const r = spawnSync("bash", ["-c", script(
-    `HOOK_WORK_TREE='${dir}'`, PRELUDE, OPEN_BLOCK,
-    'FAILED=""', 'PREGATE_FAILED=""', 'PROJECTS="fixture"', 'GATE_INLINE="fixture"',
-    'GATE_CARRIED=""', 'GATE_CARRY_USED=""', 'GATE_ON_RED_MODE=continue',
-    'INDEX=0', 'RESULTS=""', 'TOTAL_START=$(date +%s)',
-    'gate_stop_requested() { return 1; }', 'gate_carry_red() { return 1; }',
-    'honour_stop() { :; }', GATE_LOOP,
-  )], { cwd: dir, env: env(), encoding: "utf8", timeout: 15000 });
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /fixture: NOT RUN: slot held by project=incumbent pid=42/);
-  assert.match(r.stdout, /PRE-PUSH GATE: NOT RUN/);
-  assert.doesNotMatch(r.stdout + r.stderr, /FAILED/);
-});
+    const r = spawnSync("bash", ["-c", script(
+      `HOOK_WORK_TREE='${dir}'`, PRELUDE, OPEN_BLOCK,
+      'FAILED=""', 'PREGATE_FAILED=""', 'PROJECTS="fixture"', 'GATE_INLINE="fixture"',
+      'GATE_CARRIED=""', 'GATE_CARRY_USED=""', 'GATE_ON_RED_MODE=continue',
+      'INDEX=0', 'RESULTS=""', 'TOTAL_START=$(date +%s)',
+      'gate_stop_requested() { return 1; }', 'gate_carry_red() { return 1; }',
+      'honour_stop() { :; }', GATE_LOOP,
+    )], { cwd: dir, env: env(), encoding: "utf8", timeout: 15000 });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, expected);
+    assert.match(r.stdout, /PRE-PUSH GATE: NOT RUN/);
+    assert.doesNotMatch(r.stdout + r.stderr, /FAILED/);
+  });
+}
 
 // The runner is stubbed here: this proves the hook refuses a non-zero runner that reports an
 // outside stop. The real runner's outside-signal verdict handling is covered in gate-stop.test.mjs.

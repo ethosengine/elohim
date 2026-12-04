@@ -208,6 +208,23 @@ describe('steps, preflight, environment', () => {
     assert.equal(classifyFailure(1, signals), 'environment');
   });
 
+  test('a slot preflight blocked by the environment is an env failure classified environment', () => {
+    const { events, rec } = run(['gate x: BLOCKED (environment): the local crates of /r/w could not be enumerated to forget them: '
+      + 'python3 -I -S could not start or import json; the slot owner is unchanged and no verdict is recorded. Cure: install python3']);
+    assert.deepEqual(failures(events).map(e => e.failure.class), ['env']);
+    assert.equal(rec.signals().preflight, 'refused');
+    assert.equal(classifyFailure(73, rec.signals()), 'environment');
+  });
+
+  test('a slot preflight refused for its source is a compile failure classified code', () => {
+    const { events, rec } = run(['gate x: the cargo workspace at /r/w cannot be enumerated for the slot preflight: '
+      + 'cargo metadata listed no packages; the slot owner is unchanged and nothing ran. Cure: check /r/w/Cargo.toml']);
+    const found = failures(events);
+    assert.deepEqual(found.map(e => [e.failure.class, e.failure.locus.file]), [['compile', '/r/w/Cargo.toml']]);
+    assert.equal(rec.signals().preflight, 'source');
+    assert.equal(classifyFailure(2, rec.signals()), 'code');
+  });
+
   test('a withheld producer offer is a notice, never a failure: no red count, no first red, no signal', () => {
     const text = 'epr producer put withheld (CFLAGS_x86_64_unknown_linux_gnu is not set; gate remains green)';
     const { events, rec } = run(['test result: ok. 3 passed; 0 failed', `[gate] ${text}`, `[gate] ${text}`]);

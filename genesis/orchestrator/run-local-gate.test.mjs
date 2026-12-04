@@ -120,6 +120,9 @@ slot_path() {
 set -euo pipefail
 now() { date +%s%N; }
 printf 'enter\\t%s\\t%s\\n' "$GATE_TEST_LABEL" "$(now)" >> "$GATE_TEST_EVENTS"
+if [[ -n "\${GATE_TEST_ENV_FILE:-}" ]]; then
+  printf '%s\\t%s\\n' "\${RUSTFLAGS-<unset>}" "\${RUSTC_WRAPPER-<unset>}" > "$GATE_TEST_ENV_FILE"
+fi
 if [[ "\${GATE_TEST_PROBE_LOCK:-0}" == 1 ]]; then
   if flock -n "\${CARGO_TARGET_DIR}.gate.lock" -c true; then
     echo LOCK_NOT_HELD
@@ -723,7 +726,7 @@ function preflightFixture(t) {
   writeFileSync(join(fx.root, fx.projectDir, "Cargo.toml"), "[package]\nname = \"crate-one\"\n");
   const cargoLog = join(fx.dir, "cargo.log");
   executable(join(fx.bin, "cargo"), `#!/usr/bin/env bash
-printf '%s\\t%s\\t%s\\n' "$1" "\${RUSTUP_TOOLCHAIN-<unset>}" "$PWD" >> "$GATE_TEST_CARGO_LOG"
+printf '%s\\t%s\\t%s\\t%s\\n' "$1" "\${RUSTUP_TOOLCHAIN-<unset>}" "$PWD" "\${RUSTFLAGS-<unset>}" >> "$GATE_TEST_CARGO_LOG"
 [[ "$1" == metadata ]] || exit 0
 case "\${GATE_TEST_CARGO_MODE:-ok}" in
   fail) echo "error: failed to parse manifest at \\\`$PWD/Cargo.toml\\\`" >&2; exit 101 ;;
@@ -777,14 +780,45 @@ for (const tracked of [true, false]) {
   });
 }
 
+// The source is wrong: exit 2, a red the gate runner records for the closure.
 for (const [mode, cause] of [
-  ["fail", /cargo metadata --no-deps failed \(error: failed to parse manifest/],
-  ["malformed", /the member filter \(python3 -I -S\) failed/],
   ["empty", /cargo metadata listed no packages/],
   ["badname", /malformed package name/],
 ]) {
-  test(`a ${mode} member enumeration refuses the gate and leaves the slot owner unchanged`, { timeout: 60_000 }, async (t) => {
+  test(`a ${mode} member enumeration is a source refusal: exit 2, slot owner unchanged`, { timeout: 60_000 }, async (t) => {
     const fx = preflightFixture(t);
+    const slot = seedSlot(fx);
+
+    const gate = startSlotGate(t, fx, {
+      projectName: `enumeration-${mode}`,
+      env: { GATE_TEST_CARGO_LOG: fx.cargoLog, GATE_TEST_CARGO_MODE: mode },
+    });
+    const result = await gate.closed;
+
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /cannot be enumerated for the slot preflight/);
+    assert.match(result.stderr, cause);
+    assert.match(result.stderr, /slot owner is unchanged/);
+    assert.match(result.stderr, /Cure: /);
+    assert.doesNotMatch(result.stderr, /BLOCKED/);
+    assert.equal(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
+    for (const dir of [...slot.own, slot.foreign]) assert.equal(existsSync(dir), true, `${dir} is untouched`);
+    assert.equal(existsSync(fx.events), false, "the recipe never ran");
+    const wait = join(fx.dir, `enumeration-${mode}.slot-wait.tsv`);
+    assert.doesNotMatch(existsSync(wait) ? readFileSync(wait, "utf8") : "", /^blocked\t/m);
+  });
+}
+
+// The environment failed: exit 73, the not-run convention, and the reason is left for gate-runner.
+for (const [mode, cause, setup] of [
+  ["fail", /cargo metadata --no-deps failed \(error: failed to parse manifest/],
+  ["malformed", /the member filter \(python3 -I -S\) failed/],
+  ["python-missing", /python3 -I -S could not start or import json/,
+    fx => executable(join(fx.bin, "python3"), "#!/usr/bin/env bash\necho 'python3: not installed' >&2\nexit 127\n")],
+]) {
+  test(`a ${mode} member enumeration is an environment block: exit 73, no verdict, slot owner unchanged`, { timeout: 60_000 }, async (t) => {
+    const fx = preflightFixture(t);
+    setup?.(fx);
     const slot = seedSlot(fx);
 
     const result = await startSlotGate(t, fx, {
@@ -792,13 +826,16 @@ for (const [mode, cause] of [
       env: { GATE_TEST_CARGO_LOG: fx.cargoLog, GATE_TEST_CARGO_MODE: mode },
     }).closed;
 
-    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.status, 73, result.stderr);
+    assert.match(result.stderr, /BLOCKED \(environment\)/);
     assert.match(result.stderr, cause);
-    assert.match(result.stderr, /slot owner is unchanged/);
+    assert.match(result.stderr, /slot owner is unchanged and no verdict is recorded/);
     assert.match(result.stderr, /Cure: /);
     assert.equal(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
     for (const dir of [...slot.own, slot.foreign]) assert.equal(existsSync(dir), true, `${dir} is untouched`);
     assert.equal(existsSync(fx.events), false, "the recipe never ran");
+    const wait = readFileSync(join(fx.dir, `enumeration-${mode}.slot-wait.tsv`), "utf8");
+    assert.match(wait, /^blocked\t/m, "the reason rides on the slot-wait result for gate-runner");
   });
 }
 
@@ -818,13 +855,34 @@ test("the preflight's cargo runs under the declared toolchain pin, not the rustu
   assert.equal(metadata[1], "1.100.0");
 });
 
-test("a slot whose cargo directory has no Cargo.toml names no crates and says so", { timeout: 60_000 }, async (t) => {
+test("a slot whose cargo directory has no Cargo.toml forgets every fingerprint before stamping", { timeout: 60_000 }, async (t) => {
   const fx = slotFixture(t);
   const slot = seedSlot(fx);
+  const release = join(slot.backing, "release/.fingerprint/other-89abcdef");
+  mkdirSync(release, { recursive: true });
 
   const result = await startSlotGate(t, fx, { projectName: "no-manifest" }).closed;
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /no Cargo\.toml at .*project, so no local crate can be named/);
+  assert.match(result.stdout, /no Cargo\.toml at .*project to name its crates, so the whole slot was invalidated: forgot 4 fingerprint\(s\)/);
+  for (const dir of [...slot.own, slot.foreign, release]) assert.equal(existsSync(dir), false, `${dir} was forgotten`);
   assert.equal(readFileSync(slot.ownerFile, "utf8"), fx.root);
+});
+
+test("run.cargo.env wins over the declared rustflags, and the preflight's cargo sees the result", { timeout: 60_000 }, async (t) => {
+  const fx = preflightFixture(t);
+  seedSlot(fx);
+
+  const result = await startSlotGate(t, fx, {
+    projectName: "env-precedence",
+    env: { GATE_TEST_CARGO_LOG: fx.cargoLog, GATE_TEST_ENV_FILE: join(fx.dir, "recipe.env"),
+      GATE_CARGO_ENV: JSON.stringify({ RUSTFLAGS: "--cfg declared_env", RUSTC_WRAPPER: "declared-wrapper" }) },
+  }).closed;
+
+  assert.equal(result.status, 0, result.stderr);
+  const metadata = readFileSync(fx.cargoLog, "utf8").trim().split("\n").map(line => line.split("\t"))
+    .find(([verb]) => verb === "metadata");
+  assert.equal(metadata[3], "--cfg declared_env", "the manifest's rustflags (\"\") is set first and the env overrides it");
+  assert.equal(readFileSync(join(fx.dir, "recipe.env"), "utf8"), "--cfg declared_env\tdeclared-wrapper\n",
+    "the recipe sees the env's RUSTFLAGS and RUSTC_WRAPPER over the runner's own");
 });

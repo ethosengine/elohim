@@ -448,7 +448,7 @@ test("orchestrator gate supplies its declared native epr instead of a PATH launc
     // Stand in only for build and suite execution: exercise the actual typed
     // executor and recipe, including slot export and absence of EPR_BIN.
     for (const [name, body] of Object.entries({
-      cargo: `if [ "$1" = metadata ]; then pwd > "$M_METADATA_DIR"; printf '{"packages":[]}\n'; else printf '%s\n' "$*" > "$M_BUILD_ARGS"; fi`,
+      cargo: `if [ "$1" = metadata ]; then pwd > "$M_METADATA_DIR"; printf '{"packages":[{"name":"elohim-epr-cli"}]}\n'; else printf '%s\n' "$*" > "$M_BUILD_ARGS"; fi`,
       pnpm: 'printf "%s\\n" "$EPR_BIN" > "$M_SELECTED_EPR"',
       epr: 'echo "PATH launcher must not run" >&2; exit 99',
     })) {

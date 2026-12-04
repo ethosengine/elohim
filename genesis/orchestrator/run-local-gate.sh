@@ -16,6 +16,7 @@ profile="${8:-dev}"
 # string collapsed to __inherit__, RUSTFLAGS was left alone, and every native gate
 # died at link time with `undefined symbol: __getrandom_v03_custom`.
 rustflags="${9-__inherit__}"
+slot_wait_result="${10:-${GATE_SLOT_WAIT_RESULT:-}}"
 runner_slot_lock="${11:-${GATE_SLOT_LOCK_PATH:-}}"
 
 if [[ -n "$workspace" && -n "$target_dir" ]]; then
@@ -30,6 +31,15 @@ if [[ -n "$workspace" ]]; then
   family="$(detect_family "$repo_root")"
   target_dir="$(slot_path "$family" "$workspace" "$profile")"
 fi
+
+# Precedence: the declared rustflags and the cleared wrapper are set first and `run.cargo.env`
+# after, so a key the env declares (RUSTFLAGS, RUSTC_WRAPPER, …) wins, as it did before the
+# preflight moved below both. run-local-gate.test.mjs holds that order.
+if [[ "$rustflags" != "__inherit__" ]]; then
+  export RUSTFLAGS="$rustflags"
+fi
+export RUSTC_WRAPPER=""
+export GIT_CEILING_DIRECTORIES="/tmp:/var/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
 
 # The declared cargo env and toolchain pin come before anything below runs cargo: the slot
 # preflight's `cargo metadata` must not let the rustup default or a committed
@@ -108,38 +118,66 @@ if [[ -n "$target_dir" ]]; then
       cargo_dir="$repo_root/$workspace"
     fi
     if [[ ! -f "$cargo_dir/Cargo.toml" ]]; then
-      # Nothing here to enumerate (a fixed targetDir gate whose recipe names its own
-      # --manifest-path, e.g. manifest-hygiene): say so rather than read an ancestor's workspace.
-      echo "  [$project_name] slot last built by $previous; no Cargo.toml at $cargo_dir, so no local crate can be named to forget (declare run.cargo.workspace to have them forgotten)"
+      # No manifest where the runner looks (manifest-hygiene's recipe builds a manifest under
+      # elohim/holochain/tests with dir "."; a candidate can delete or move one), so no crate can
+      # be named. There is no path that stamps a new owner without invalidating: forget every
+      # fingerprint in the slot, for every profile, third-party crates too.
+      dropped=0
+      for fp in "$backing"/*/.fingerprint/* "$backing"/*/build/*/*/fingerprint; do
+        [[ -e "$fp" ]] || continue
+        rm -rf "$fp"
+        dropped=$((dropped + 1))
+      done
+      echo "  [$project_name] slot last built by $previous; no Cargo.toml at $cargo_dir to name its crates, so the whole slot was invalidated: forgot $dropped fingerprint(s)"
     else
-      # A failed or malformed enumeration is a refusal. Forgetting nothing and stamping the new
-      # owner would let this checkout reuse the previous one's compiled crates, the false green
-      # this guard exists for. The owner stays unchanged, so the next run retries.
-      refuse_members() {
-        echo "gate $project_name: the slot last built by $previous changes checkout, and the local crates of $cargo_dir could not be enumerated to forget them: $1; the slot owner is unchanged and nothing ran. Cure: $2" >&2
+      # An enumeration that cannot be trusted never stamps the new owner: forgetting nothing and
+      # stamping would let this checkout reuse the previous one's compiled crates, the false green
+      # this guard exists for. The owner stays unchanged, so the next run tries again.
+      # The source is wrong (exit 2, a red for the closure): the manifest lists no package, or a
+      # name outside cargo's alphabet.
+      refuse_source() {
+        echo "gate $project_name: the cargo workspace at $cargo_dir cannot be enumerated for the slot preflight: $1; the slot owner is unchanged and nothing ran. Cure: $2" >&2
         exit 2
       }
+      # The environment failed (exit 73, the not-run convention gate-runner.mjs shares with a busy
+      # slot: no evidence, verdict or cycle is recorded). Every failure not shown to be the
+      # source's lands here: a blocked gate with no verdict is safe, a false red is recorded
+      # evidence. The reason rides on the slot-wait result file gate-runner reads back.
+      refuse_environment() {
+        local line="gate $project_name: BLOCKED (environment): the local crates of $cargo_dir could not be enumerated to forget them: $1; the slot owner is unchanged and no verdict is recorded. Cure: $2"
+        echo "$line" >&2
+        if [[ -n "$slot_wait_result" ]]; then
+          printf 'blocked\t%s\n' "$(printf '%s' "$1" | tr '\t\n' '  ')" >> "$slot_wait_result" 2>/dev/null || true
+        fi
+        exit 73
+      }
+      # -I -S: no working-directory or script-directory import path, no PYTHON* environment, no
+      # user site and no site initialisation, so nothing in the cargo directory can shadow json.
+      if ! python3 -I -S -c 'import json, sys' </dev/null >/dev/null 2>&1; then
+        refuse_environment "python3 -I -S could not start or import json" \
+          "install python3 (3.4 or newer) on PATH and check that \`python3 -I -S -c 'import json'\` succeeds"
+      fi
       metadata_err="$(mktemp)"
       if ! metadata="$(cd "$cargo_dir" && cargo metadata --no-deps --format-version 1 2>"$metadata_err")"; then
         cause="$(head -c 300 "$metadata_err" | tr '\n' ' ')"
         rm -f "$metadata_err"
-        refuse_members "cargo metadata --no-deps failed (${cause:-no message})" \
+        # cargo's message alone cannot tell a broken manifest from a missing toolchain component or
+        # an unreachable registry, so this is the environment class.
+        refuse_environment "cargo metadata --no-deps failed (${cause:-no message})" \
           "run \`cargo metadata --no-deps\` in $cargo_dir and repair what it reports"
       fi
       rm -f "$metadata_err"
-      # -I -S: no working-directory or script-directory import path, no PYTHON* environment, no
-      # user site and no site initialisation, so nothing in the cargo directory can shadow json.
       if ! members="$(printf '%s' "$metadata" | python3 -I -S -c 'import json,sys; print("\n".join(p["name"] for p in json.load(sys.stdin)["packages"]))')"; then
-        refuse_members "the member filter (python3 -I -S) failed on cargo's output" \
-          "check that \`cargo metadata --no-deps --format-version 1\` in $cargo_dir prints JSON and that python3 on PATH runs with -I -S"
+        refuse_environment "the member filter (python3 -I -S) failed on cargo's output" \
+          "check that \`cargo metadata --no-deps --format-version 1\` in $cargo_dir prints JSON with a packages list"
       fi
       # A Cargo.toml always names at least one package: a package manifest is one, and a virtual
       # workspace that lists none builds nothing a gate could test.
-      [[ -n "$members" ]] || refuse_members "cargo metadata listed no packages" \
+      [[ -n "$members" ]] || refuse_source "cargo metadata listed no packages" \
         "a gate's cargo directory must hold at least one package; check $cargo_dir/Cargo.toml"
       while IFS= read -r name; do
         # Each name becomes a path component below; only cargo's ASCII name alphabet is accepted.
-        [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || refuse_members "malformed package name '${name:0:80}'" \
+        [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || refuse_source "malformed package name '${name:0:80}'" \
           "package names in $cargo_dir must use only ASCII letters, digits, - and _"
       done <<< "$members"
       dropped=0
@@ -158,11 +196,6 @@ if [[ -n "$target_dir" ]]; then
   printf '%s' "$owner" > "$owner_file"
 fi
 
-if [[ "$rustflags" != "__inherit__" ]]; then
-  export RUSTFLAGS="$rustflags"
-fi
-export RUSTC_WRAPPER=""
-export GIT_CEILING_DIRECTORIES="/tmp:/var/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
 
 case "$kind" in
   just)
