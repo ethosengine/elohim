@@ -841,6 +841,33 @@ for (const [mode, cause, setup] of [
   });
 }
 
+// The scratch file for cargo's errors: failing to read or remove it never turns the outcome into a
+// red. A blocked enumeration stays NOT RUN (73); a good one still forgets and runs the recipe.
+for (const [mode, status] of [["fail", 73], ["ok", 0]]) {
+  test(`a scratch file that cannot be removed leaves a ${mode === "ok" ? "good enumeration green" : "blocked enumeration NOT RUN"}`, { timeout: 60_000 }, async (t) => {
+    const fx = preflightFixture(t);
+    const scratch = mkdtempSync(join(fx.dir, "scratch-"));
+    executable(join(fx.bin, "mktemp"), `#!/usr/bin/env bash\nf="${scratch}/cargo-err"; : > "$f"; chmod 000 "$f"; echo "$f"\n`);
+    executable(join(fx.bin, "rm"), `#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == ${scratch}/* ]] && { echo "rm: cannot remove '$a': Read-only file system" >&2; exit 1; }; done\nexec /bin/rm "$@"\n`);
+    const slot = seedSlot(fx);
+
+    const result = await startSlotGate(t, fx, {
+      projectName: `scratch-${mode}`,
+      env: { GATE_TEST_CARGO_LOG: fx.cargoLog, ...(mode === "ok" ? {} : { GATE_TEST_CARGO_MODE: mode }) },
+    }).closed;
+
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(existsSync(join(scratch, "cargo-err")), true, "the scratch file stayed, as the stub refused");
+    if (mode === "ok") {
+      assert.match(result.stdout, /forgot 2 local-crate fingerprint\(s\)/);
+      assert.notEqual(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
+    } else {
+      assert.match(result.stderr, /BLOCKED \(environment\): .*cargo metadata --no-deps failed/);
+      assert.equal(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
+    }
+  });
+}
+
 test("the preflight's cargo runs under the declared toolchain pin, not the rustup default", { timeout: 60_000 }, async (t) => {
   const fx = preflightFixture(t);
   seedSlot(fx);

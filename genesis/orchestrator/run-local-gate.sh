@@ -24,6 +24,10 @@ runner_slot_lock="${11:-${GATE_SLOT_LOCK_PATH:-}}"
 # recorded, and the push is refused as NOT RUN). Every failure before the recipe that is not shown
 # to be the source's lands here: a blocked gate with no verdict is safe, a false red is recorded
 # evidence. The short reason rides on the slot-wait result file gate-runner reads back.
+# Accepted (runner review 3, finding 3): a candidate can cause some of these itself (a pool
+# library it broke, a Cargo.toml `cargo metadata` cannot parse) and they still read as NOT RUN,
+# not red. Either way the push is refused (pre-push exits 1 on NOT RUN) and no green can come of
+# it; the cost is only that the closure records no red for the candidate's own fault.
 #   $1 what failed (the stderr line), $2 the cure, $3 the short reason (default $1)
 block() {
   echo "gate $project_name: BLOCKED (environment): $1; no verdict is recorded. Cure: $2" >&2
@@ -204,14 +208,16 @@ if [[ -n "$target_dir" ]]; then
       metadata_err="$(mktemp)" || refuse_environment "no temporary file could be made for cargo's errors" \
         "check the free space and permissions of ${TMPDIR:-/tmp}"
       if ! metadata="$(cd "$cargo_dir" && cargo metadata --no-deps --format-version 1 2>"$metadata_err")"; then
-        cause="$(head -c 300 "$metadata_err" | tr '\n' ' ')"
-        rm -f "$metadata_err"
+        # Neither reading the scratch file nor removing it may turn the block into a red under set -e.
+        cause="$(head -c 300 "$metadata_err" 2>/dev/null | tr '\n' ' ')" || cause=""
+        rm -f "$metadata_err" 2>/dev/null || true
         # cargo's message alone cannot tell a broken manifest from a missing toolchain component or
         # an unreachable registry, so this is the environment class.
         refuse_environment "cargo metadata --no-deps failed (${cause:-no message})" \
           "run \`cargo metadata --no-deps\` in $cargo_dir and repair what it reports"
       fi
-      rm -f "$metadata_err"
+      # A scratch file left in TMPDIR is harmless; failing to remove it is never a red.
+      rm -f "$metadata_err" 2>/dev/null || true
       if ! members="$(printf '%s' "$metadata" | python3 -I -S -c 'import json,sys; print("\n".join(p["name"] for p in json.load(sys.stdin)["packages"]))')"; then
         refuse_environment "the member filter (python3 -I -S) failed on cargo's output" \
           "check that \`cargo metadata --no-deps --format-version 1\` in $cargo_dir prints JSON with a packages list"
