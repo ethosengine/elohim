@@ -533,6 +533,8 @@ class CarryFixture(Fixture, NoStateDir):
         self.cargo_holder = None
         self.fetch = 0
         self.computed = self.closure
+        self.cargo_configs = {"trusted": None, "candidate": None}
+        self.cargo_served = None  # bytes the code root's blob read returns instead of its own
         self.governance = {"changed": False, "paths": []}
         self.governance_reply = None
         self.gate_code = 0
@@ -603,7 +605,7 @@ class CarryFixture(Fixture, NoStateDir):
         values.update(changes)
         return SimpleNamespace(**values)
 
-    def runner(self, argv, timeout=60, cwd=None, env=None):
+    def runner(self, argv, timeout=60, cwd=None, env=None, binary=False):
         argv = [str(v) for v in argv]
         self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
                                env=dict(env) if env is not None else None))
@@ -650,7 +652,15 @@ class CarryFixture(Fixture, NoStateDir):
         if argv[:2] == ["bash", "-c"] and argv[3] == W["POOL_PRESSURE_LABEL"]:
             return (0, "Volume: fixture (status=ok)\n", "") if self.capacity["pool"] == "ok" else (3, "Volume: fixture (status=hard)\n", "")
         if "ls-tree" in argv:
-            return 0, "", ""  # neither commit holds a .cargo/config.toml
+            # The legacy carry's two reads of .cargo/config.toml: the code root's HEAD and the
+            # candidate commit; by default neither holds one.
+            data = self.cargo_configs["trusted" if argv[2] == str(W["REPO_ROOT"]) else "candidate"]
+            if data is None:
+                return 0, "", ""
+            return 0, f"100644 blob {W['_git_blob_id'](data, 40)}\t.cargo/config.toml\0", ""
+        if "cat-file" in argv and "blob" in argv:
+            data = self.cargo_served if self.cargo_served is not None else self.cargo_configs["trusted"]
+            return 0, (data if binary else data.decode("utf-8", "replace")), ""
         if "cat-file" in argv:
             return 0, "", ""
         if "worktree" in argv and "add" in argv:
@@ -2052,6 +2062,8 @@ class CarryWatchFixture(CarryFixture):
         # R12, W6: E's and the candidate's trees, the blobs trusted code reads from them, this
         # device's module stores, and the modules a carry materialises.
         self.blobs = {}
+        self.blob_bytes = {}  # the same blobs as bytes, for a binary read
+        self.served_bytes = {}  # oid -> bytes a binary read returns instead of the blob's own
         self.trees = {self.exec_root: self.base_tree()}
         self.trees[self.commit] = dict(self.trees[self.exec_root])
         self.stores_missing_pin = set()
@@ -2098,7 +2110,8 @@ class CarryWatchFixture(CarryFixture):
     def blob(self, text):
         data = text.encode() if isinstance(text, str) else text
         oid = W["_git_blob_id"](data, 40)
-        self.blobs[oid] = data.decode()
+        self.blobs[oid] = data.decode("utf-8", "replace")
+        self.blob_bytes[oid] = data
         return ("100644", "blob", oid)
 
     def base_tree(self):
@@ -2229,7 +2242,7 @@ class CarryWatchFixture(CarryFixture):
         values.update(changes)
         return SimpleNamespace(**values)
 
-    def runner(self, argv, timeout=60, cwd=None, env=None):
+    def runner(self, argv, timeout=60, cwd=None, env=None, binary=False):
         argv = [str(v) for v in argv]
         head = str(self.head)
         record = dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
@@ -2249,6 +2262,8 @@ class CarryWatchFixture(CarryFixture):
             row = self.trees.get(commit, {}).get(path)
             if row is None:
                 return 128, "", f"fatal: path '{path}' does not exist in '{commit}'"
+            if binary:
+                return 0, self.served_bytes.get(row[2], self.blob_bytes[row[2]]), ""
             return 0, self.blobs[row[2]], ""
         if argv[0] == "git" and "--git-dir" in argv:
             self.calls.append(record)
@@ -2287,7 +2302,7 @@ class CarryWatchFixture(CarryFixture):
         if argv[1:3] == ["release", "cargo"] and "--grant" in argv:
             self.own_seats = [seat for seat in self.own_seats
                               if seat["pid"] != int(argv[argv.index("--pid") + 1])]
-            return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+            return super().runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
         if argv[1:3] == ["who", "cargo"]:
             code, out, err = super().runner(argv, timeout=timeout, cwd=cwd, env=env)
             return code, json.dumps(json.loads(out) + list(self.own_seats)), err
@@ -2362,7 +2377,7 @@ class CarryWatchFixture(CarryFixture):
                     and self.live_claim[0] == miss.get("event") else []))
                 for miss in self.misses]
             try:
-                return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+                return super().runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
             finally:
                 self.misses = listed
         if argv[:3] == [head, "flow", "intend"] and "--valid-for" in argv:
@@ -2406,7 +2421,7 @@ class CarryWatchFixture(CarryFixture):
             if code == 0:
                 self.live_claim = None
             return code, out, err
-        return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+        return super().runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
 
     def run_watch(self, **changes):
         out = io.StringIO()
@@ -4676,7 +4691,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         identity.start()
         self.addCleanup(identity.stop)
 
-    def runner(self, argv, timeout=60, cwd=None, env=None):
+    def runner(self, argv, timeout=60, cwd=None, env=None, binary=False):
         argv = [str(v) for v in argv]
         if argv[:2] == ["git", "--no-optional-locks"] and str(self.repo) in argv:
             self.root_calls.append(argv)
@@ -4690,7 +4705,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         if self.verify_raw is not None and argv[:4] == [str(self.head), "flow", "carry", "verify-grant"]:
             self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None, env=None))
             return self.verify_raw[0], self.verify_raw[1], ""
-        return super().runner(argv, timeout=timeout, cwd=cwd, env=env)
+        return super().runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
 
     def supervised(self, **changes):
         return self.run_watch(**dict(dict(store_root=str(self.store_root), stasis_root=None), **changes))
@@ -5780,7 +5795,7 @@ class CarryWatchCargoConfigTest(CarryWatchFixture):
         trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
         edited = []
 
-        def runner(argv, timeout=60, cwd=None, env=None):
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
             if edit_trusted is not None and trusted.is_dir() and not edited:
                 # Once the trusted checkout exists (with the committed bytes), its file is edited.
                 (trusted / ".cargo").mkdir(exist_ok=True)
@@ -5794,7 +5809,7 @@ class CarryWatchCargoConfigTest(CarryWatchFixture):
                 self.trusted_working = working.read_text() if working.is_file() else None
                 seen.append((os.path.isdir(root / ".cargo"),
                              placed.read_bytes() if placed.is_file() else None))
-            return holder(argv, timeout=timeout, cwd=cwd, env=env)
+            return holder(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
         self.runner = runner
         code, lines = self.run_watch()
         return code, lines, seen
@@ -5837,6 +5852,89 @@ class CarryWatchCargoConfigTest(CarryWatchFixture):
         code, lines = self.run_watch()
         self.assert_declined_unkeyed(lines)
 
+    # Bytes, never text: a CRLF or non-UTF-8 config is placed exactly as committed.
+    CRLF = b"[registries.elohim]\r\nindex = \"sparse+https://example.invalid/\"\r\n"
+    LATIN1 = b"# r\xe9gistre\n[registries.elohim]\nindex = \"sparse+https://example.invalid/\"\n"
+
+    def test_a_crlf_or_non_utf8_config_is_placed_byte_for_byte(self):
+        for data in (self.CRLF, self.LATIN1):
+            with self.subTest(data=data):
+                self.calls.clear()
+                self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(data)
+                self.trees[self.commit][W["CARGO_CONFIG"]] = self.blob(data)
+                code, lines, seen = self.watch_seeing_the_execution_root()
+                self.assertEqual(code, 0, lines)
+                self.assertEqual(seen, [(True, data)], lines)
+
+    def test_bytes_that_do_not_read_back_as_the_blob_are_declined_unkeyed(self):
+        row = self.blob(self.TRUSTED)
+        self.trees[self.exec_root][W["CARGO_CONFIG"]] = row
+        self.trees[self.commit][W["CARGO_CONFIG"]] = row
+        self.served_bytes[row[2]] = self.TRUSTED.encode() + b"# appended\n"
+        code, lines = self.run_watch()
+        CarryWatchTest.assert_declined(self, "key", lines)
+        self.assertIn(W["CARGO_CONFIG_UNREADABLE"] + ": .cargo/config.toml at eeeeeeeeeeee did not read back "
+                      "as its blob", "\n".join(lines))
+        self.assertEqual(self.closure_calls(), [], "no key program runs")
+
+
+class LegacyCarryCargoConfigTest(CarryFixture):
+    """`carry` (the attended path) compares and places the code root's config the same way."""
+
+    TRUSTED = CarryWatchCargoConfigTest.TRUSTED.encode()
+
+    def closure_calls(self):
+        return [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                and "HELD_TOOL_CARRY_COMMIT" in (c["env"] or {})]
+
+    def decline_notes(self):
+        return [c["argv"][-1] for c in self.calls if "say" in c["argv"]
+                and c["argv"][-1].startswith("carry-decline@1 ")]
+
+    def test_the_code_roots_config_is_placed_byte_for_byte(self):
+        for data in (self.TRUSTED, CarryWatchCargoConfigTest.CRLF, CarryWatchCargoConfigTest.LATIN1):
+            with self.subTest(data=data):
+                self.calls.clear()
+                shutil.rmtree(self.tmp / ".cargo", ignore_errors=True)
+                self.cargo_configs = {"trusted": data, "candidate": data}
+                code, lines = self.run_carry()
+                self.assertEqual(code, 0, lines)
+                self.assertEqual(len(self.closure_calls()), 1, lines)
+                self.assertEqual((self.tmp / ".cargo" / "config.toml").read_bytes(), data)
+
+    def test_nothing_is_placed_when_neither_commit_holds_a_config(self):
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len(self.closure_calls()), 1, lines)
+        self.assertFalse((self.tmp / ".cargo").exists())
+
+    def test_a_differing_config_is_declined_before_any_key_program_runs(self):
+        other = self.TRUSTED + b"[net]\noffline = true\n"
+        for trusted, candidate in ((self.TRUSTED, other), (None, self.TRUSTED), (self.TRUSTED, None)):
+            with self.subTest(trusted=trusted, candidate=candidate):
+                self.calls.clear()
+                (self.stasis.parent / W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+                self.cargo_configs = {"trusted": trusted, "candidate": candidate}
+                code, lines = self.run_carry()
+                self.assertEqual(code, 0, lines)
+                self.assertEqual(self.claims(), [])
+                self.assertEqual(self.closure_calls(), [], "no key program runs")
+                self.assertIn(W["CARGO_CONFIG_DIFFERS"], lines[-1])
+                [note] = self.decline_notes()
+                self.assertTrue(note.endswith("reason=" + W["CARGO_CONFIG_DIFFERS"]), note)
+
+    def test_bytes_that_do_not_read_back_as_the_blob_are_declined_unkeyed(self):
+        self.cargo_configs = {"trusted": self.TRUSTED, "candidate": self.TRUSTED}
+        self.cargo_served = self.TRUSTED + b"# appended\n"
+        code, lines = self.run_carry()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.claims(), [])
+        self.assertEqual(self.closure_calls(), [], "no key program runs")
+        self.assertIn(W["CARGO_CONFIG_UNREADABLE"] + ": .cargo/config.toml at HEAD did not read back as its blob",
+                      lines[-1])
+        [note] = self.decline_notes()
+        self.assertTrue(note.endswith("reason=" + W["CARGO_CONFIG_UNREADABLE"]), note)
+
 
 class ClosureExecutionRootTest(HeldToolTestCase):
     def setUp(self):
@@ -5856,10 +5954,57 @@ class ClosureExecutionRootTest(HeldToolTestCase):
                                  execution_root)
         self.assertEqual(list(parent.iterdir()), [], "the refused directory is removed")
 
-    def test_real_cargo_reads_the_registry_only_from_the_placed_config(self):
-        cargo = shutil.which("cargo")
-        if cargo is None:
+    def test_a_real_git_read_returns_the_committed_bytes_untranslated(self):
+        """Through the real runner (Popen), a CRLF or non-UTF-8 config comes back as committed:
+        text mode would turn CRLF into LF (a false blob mismatch) or fail to decode."""
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("git is not on PATH")
+        repo = self.root / "code-root"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "HOME": str(self.root)})
+        identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@invalid", "-c", "core.autocrlf=false",
+                    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run([git, "init", "-q", str(repo)], env=env, check=True, capture_output=True)
+        (repo / ".cargo").mkdir()
+        for data in (CarryWatchCargoConfigTest.CRLF, CarryWatchCargoConfigTest.LATIN1):
+            with self.subTest(data=data):
+                (repo / ".cargo" / "config.toml").write_bytes(data)
+                subprocess.run([git, *identity, "-C", str(repo), "add", ".cargo/config.toml"], env=env,
+                               check=True, capture_output=True)
+                subprocess.run([git, *identity, "-C", str(repo), "commit", "-q", "-m", "config"], env=env,
+                               check=True, capture_output=True)
+                with mock.patch.dict(os.environ, env, clear=True):
+                    self.assertEqual(W["_committed_cargo_config"](str(repo), "HEAD", W["run_command"]), data)
+
+    def installed_cargo(self):
+        """The cargo binary of an installed toolchain, named by its sysroot, never a rustup proxy:
+        nothing below may select, download or install a toolchain."""
+        if shutil.which("cargo") is None or shutil.which("rustc") is None:
             self.skipTest("cargo is not on PATH")
+        ask = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_", "RUSTC"))}
+        ask["RUSTUP_AUTO_INSTALL"] = "0"
+        try:
+            done = subprocess.run([shutil.which("rustc"), "--print", "sysroot"], cwd=self.root, env=ask,
+                                  capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.skipTest(f"no installed toolchain: {error}")
+        sysroot = Path(done.stdout.strip()) if done.returncode == 0 else None
+        if sysroot is None or not (sysroot / "bin" / "cargo").is_file():
+            self.skipTest(f"no installed toolchain with its own cargo: {done.stderr.strip()[:200]}")
+        return sysroot / "bin"
+
+    def test_real_cargo_reads_the_registry_only_from_the_placed_config(self):
+        """Shows configuration discovery from the working directory: cargo, given a manifest path
+        under the candidate, reads `.cargo/config.toml` from its cwd, so a registry only the code
+        root's config declares is unknown in an empty execution root and known in the one the
+        watcher builds. It does not show dependency resolution (`--no-deps`, offline, nothing is
+        fetched) or key equality (the key here is the fake runner's constant, not the gate's).
+
+        The child stands on its own environment: an installed toolchain's own cargo (no rustup
+        proxy), and only PATH, HOME and CARGO_HOME, all named here; no CARGO_*, RUSTC* or RUSTUP_*
+        of the caller reaches it, so a host registry override or wrapper cannot decide it."""
+        toolchain = self.installed_cargo()
         workspace = self.root / "candidate"
         (workspace / "src").mkdir(parents=True)
         (workspace / "Cargo.toml").write_text(
@@ -5869,15 +6014,18 @@ class ClosureExecutionRootTest(HeldToolTestCase):
         (workspace / "src" / "lib.rs").write_text("")
         cargo_home = self.root / "cargo-home"
         cargo_home.mkdir()
+        home = self.root / "home"
+        home.mkdir()
         config = b"[registries.fixture]\nindex = \"sparse+https://example.invalid/\"\n"
+        child = {"PATH": os.pathsep.join([str(toolchain), "/usr/bin", "/bin"]), "HOME": str(home),
+                 "CARGO_HOME": str(cargo_home)}
         roots = []
 
         def runner(argv, timeout=60, cwd=None, env=None):
             root = env["HELD_TOOL_CARRY_EXECUTION_ROOT"]
             roots.append(root)
-            child = dict(env, CARGO_HOME=str(cargo_home), RUSTFLAGS="")
             done = subprocess.run(
-                [cargo, "metadata", "--offline", "--no-deps", "--format-version", "1",
+                [str(toolchain / "cargo"), "metadata", "--offline", "--no-deps", "--format-version", "1",
                  "--manifest-path", str(workspace / "Cargo.toml")],
                 cwd=root, env=child, capture_output=True, text=True, timeout=120)
             if done.returncode != 0:
@@ -5893,7 +6041,6 @@ class ClosureExecutionRootTest(HeldToolTestCase):
         self.assertEqual(key, "a" * 64)
         self.assertEqual(len(roots), 2)
         self.assertTrue(all(not os.path.exists(root) for root in roots), "each root is removed")
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -486,7 +486,7 @@ _CID = re.compile(r"^baf[a-z2-7]{20,}$")
 PASS_GRACE_S = 0.5
 
 
-def run_command(argv, timeout=60, cwd=None, env=None, group=False):
+def run_command(argv, timeout=60, cwd=None, env=None, group=False, binary=False):
     """(returncode, stdout, stderr) of one call inside a pass. EPR_BIN is dropped from the inherited
     environment so the named binary runs; an explicit environment (the carry gate's device-head
     EPR_BIN) is preserved. By default the child stays in the pass's process group; on its own
@@ -494,12 +494,15 @@ def run_command(argv, timeout=60, cwd=None, env=None, group=False):
     and TimeoutExpired is raised. Anything it started is in the pass's group and ends with the pass
     (run_pass). With `group` (the carrier's calls, W7) the child leads its own process group, and a
     timeout or a signal stops that whole group before the child is reaped, so a killed pnpm or git
-    leaves no descendant behind."""
+    leaves no descendant behind. With `binary` stdout is the child's bytes, untranslated (no
+    decoding, no newline conversion); stderr is still text."""
     env = dict(env) if env is not None else {k: v for k, v in os.environ.items() if k != "EPR_BIN"}
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, env=env, cwd=cwd, **({"process_group": 0} if group else {}))
+                            text=not binary, env=env, cwd=cwd, **({"process_group": 0} if group else {}))
     try:
         out, err = proc.communicate(timeout=timeout)
+        if binary:
+            err = err.decode("utf-8", "replace")
     except BaseException:
         # Its own timeout, or a signal the carrier turned into an exception (W7): the child never
         # outlives the call that started it. Unreaped, its pid names its group still.
@@ -514,9 +517,9 @@ def run_command(argv, timeout=60, cwd=None, env=None, group=False):
     return proc.returncode, out, err
 
 
-def run_command_grouped(argv, timeout=60, cwd=None, env=None):
+def run_command_grouped(argv, timeout=60, cwd=None, env=None, binary=False):
     """run_command with the child in its own process group (W7): the carrier's runner."""
-    return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True)
+    return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True, binary=binary)
 
 
 def _exited(pid):
@@ -1133,6 +1136,7 @@ def sweep_carry_worktrees(repo, older_than_s, runner=run_command, now=None, say=
 
 CARGO_CONFIG = ".cargo/config.toml"
 CARGO_CONFIG_DIFFERS = "cargo config differs from the code root; no carry"
+CARGO_CONFIG_UNREADABLE = "code root's cargo config is not readable as its committed blob; no carry"
 
 
 def _cargo_config_row(rows):
@@ -1142,8 +1146,10 @@ def _cargo_config_row(rows):
 
 def _committed_cargo_config(repo, commit, runner, row=None):
     """The bytes of one commit's committed .cargo/config.toml, read from the repository's objects
-    (never a working file, which may have been edited), or None when the commit holds none. The
-    bytes are checked against the tree's blob id, so what is placed is exactly what was committed."""
+    (never a working file, which may have been edited), or None when the commit holds none. They
+    are read as bytes, never decoded or newline-translated (a CRLF or non-UTF-8 config is placed
+    as committed; parsing it is cargo's business), and checked against the tree's blob id, so what
+    is placed is exactly what was committed. Anything else raises RuntimeError."""
     if row is None:
         row = _cargo_config_row(_tree_rows(repo, commit, runner, paths=[CARGO_CONFIG]))
     if row is None:
@@ -1151,8 +1157,11 @@ def _committed_cargo_config(repo, commit, runner, row=None):
     mode, kind, oid = row
     if kind != "blob" or mode not in ("100644", "100755"):
         raise RuntimeError(f"{CARGO_CONFIG} at {commit[:12]} is not a regular file")
-    data = _blob_text(repo, commit, CARGO_CONFIG, runner).encode("utf-8")
-    if _git_blob_id(data, len(oid)) != oid:
+    code, data, err = runner(["git", "-C", repo, "cat-file", "blob", f"{commit}:{CARGO_CONFIG}"],
+                             timeout=60, env=_git_read_env(), binary=True)
+    if code != 0:
+        raise RuntimeError(f"{CARGO_CONFIG} unreadable at {commit[:12]}: {_one_line(err) or f'exit {code}'}")
+    if not isinstance(data, bytes) or _git_blob_id(data, len(oid)) != oid:
         raise RuntimeError(f"{CARGO_CONFIG} at {commit[:12]} did not read back as its blob")
     return data
 
@@ -2417,7 +2426,13 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, CARGO_CONFIG_DIFFERS, runner)
                 say(carry_line(miss, CARGO_CONFIG_DIFFERS))
                 continue
-            cargo_config = _committed_cargo_config(REPO_ROOT, "HEAD", runner, row=trusted_row)
+            try:
+                cargo_config = _committed_cargo_config(REPO_ROOT, "HEAD", runner, row=trusted_row)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                # The household hears a fixed reason; the detail stays in this device's carry line.
+                decline_once(status_dir, repo, miss, CARGO_CONFIG_UNREADABLE, runner)
+                say(carry_line(miss, f"{CARGO_CONFIG_UNREADABLE}: {_one_line(error)}"))
+                continue
             remaining = max(1, pass_s - (time.monotonic() - started))
             computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining,
                                          cargo_config=cargo_config)
@@ -2662,8 +2677,9 @@ def carry_watch_env(environ, pycache=None):
 def _explicit_env(runner):
     """Every call gets an explicit environment: the process environment (scrubbed at S0) unless
     the caller built one from it, adding only the watcher's own variables."""
-    def call(argv, timeout=60, cwd=None, env=None):
-        return runner(argv, timeout=timeout, cwd=cwd, env=dict(os.environ) if env is None else env)
+    def call(argv, timeout=60, cwd=None, env=None, binary=False):
+        return runner(argv, timeout=timeout, cwd=cwd, env=dict(os.environ) if env is None else env,
+                      **({"binary": True} if binary else {}))
     return call
 
 
@@ -3955,7 +3971,7 @@ class CarryWatch:
             cargo_config = _committed_cargo_config(repo, self.exec_root, runner,
                                                    row=_cargo_config_row(exec_rows))
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            return self.decline(miss, "key", f"closure unavailable: {_one_line(error)}")
+            return self.decline(miss, "key", f"{CARGO_CONFIG_UNREADABLE}: {_one_line(error)}")
         differs = install_input_difference(exec_rows, candidate_rows, declared, globs)
         if differs:
             return self.decline(miss, "exec-root", f"install input differs from the execution root: {differs}")
@@ -4463,8 +4479,8 @@ def _carry_watch_run(args, watch, runner, pycache):
         watch.line(f"PATH entries that are not absolute dropped: {[p for p in path if not os.path.isabs(p)]}")
     if watch.unattended:
         explicit = watch.runner  # C3 R4 S6: a call that names no cwd runs in S, never in R
-        watch.runner = lambda argv, timeout=60, cwd=None, env=None: explicit(
-            argv, timeout=timeout, cwd=cwd or watch.store, env=env)
+        watch.runner = lambda argv, timeout=60, cwd=None, env=None, binary=False: explicit(
+            argv, timeout=timeout, cwd=cwd or watch.store, env=env, **({"binary": True} if binary else {}))
         status = os.path.realpath(watch.status_dir)
         if os.path.commonpath([status, watch.repo]) == watch.repo:  # C3 R4 S2
             watch.line(f"status directory {status} is inside the code root {watch.repo}; exiting 0")
