@@ -304,3 +304,9 @@ The "DNA hash = network identity" design creates separation, not bridges. But fo
 They span both networks during transition, handle migration complexity, and provide the coordination signal that pure peer-to-peer networks lack.
 
 This transforms Holochain's architectural constraint into alignment with the Elohim Protocol's governance philosophy: distributed stewardship with transparent, immutable rules.
+
+## Local check selected by a change under this directory
+
+Any change under `elohim/holochain/dna/`, a document included, selects the local `schema-dna` gate
+(`node elohim/sdk/schemas/scripts/check-dna.mjs`), which verifies that the DNA constants match the
+protocol schema enums. It is one node script and builds nothing.
