@@ -96,6 +96,19 @@ and the section "What the first run must show" lists those expectations as thing
    A carrier whose `brit` cannot follow dev, because its `elohim/brit` submodule is dirty or
    points elsewhere, still carries, but only when its `brit` fingerprints the gate steps as the
    lander's does. Otherwise the key differs and the watcher declines the miss.
+
+   Before a first carry between two devices, compare the lander's and the carrier's key for the
+   gate at the same commit; if they differ, compare the fields. Until the key reads the pinned
+   toolchain, the two devices' rustup defaults must be the same version. A toolchain exported in
+   the shell does not reach the watcher, which scrubs its environment.
+
+   The trial ref only moves forward: bring dev into a candidate by a merge, not a rebase. The
+   hand-over posts misses for the gates the pushed range selects, so the last commit pushed must
+   touch what the wanted gate selects.
+
+   The watcher's bytecode directory is made under the temporary directory. The start check
+   refuses it if any directory above it holds a `.git` or is writable by others without the
+   sticky bit. The refusal row does not yet say which condition failed.
 4. **Agent.** Declare the process to the device supervisor. Build the `PATH` value as J, then
    each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
    relative or empty entry: the watcher drops those and prints a line saying so.
