@@ -182,6 +182,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 
@@ -280,6 +281,9 @@ DEFAULT_FENCE_MARGIN_S = 30
 DEFAULT_MAX_SKEW_S = 30
 POLL_S = 1.0  # how often a steward claim re-reads the lease view (each read parses the whole flow store)
 PEER_TIMEOUT_S = 10
+# Every read one `status --json` spawns, together: its reader (`epr`'s BERTH_TIMEOUT) waits 5 s for
+# the whole answer, so the reads start at once and what has not answered by this is abandoned.
+STATUS_JSON_READ_S = 3.5
 # A settle read is never given less than this, even past its deadline: the lease view parses the whole
 # flow store (~0.5 s on 2026-11-10, and growing), so the final read after polling `pending` to the deadline
 # used to get the ~0.4 s left, time out, and refuse the claim even under --offline-ok. A settle loop may
@@ -2376,15 +2380,16 @@ class Berth:
             self._remember_channel(None)
         return view, err
 
-    def _read_peer_status(self):
+    def _read_peer_status(self, timeout=None):
         """Optional outgoing-delivery evidence; never changes the lease view or its errors."""
         epr = self.epr_bin()
         if not epr:
             return None
+        bound = min(5, PEER_TIMEOUT_S) if timeout is None else max(0.1, min(5, PEER_TIMEOUT_S, timeout))
         try:
             result = subprocess.run(
                 [epr, "peer", "status", "--json", "--root", main_checkout(REPO_ROOT)],
-                capture_output=True, text=True, timeout=min(5, PEER_TIMEOUT_S))
+                capture_output=True, text=True, timeout=bound)
             if result.returncode:
                 return None
             view = json.loads(result.stdout)
@@ -3609,7 +3614,7 @@ def presence_local(b, session, mooring, now, sources, cleared=(), native=True, d
     return _reading("unknown", now - newest, "mooring", why="no turn of this session is on record")
 
 
-def presence_readings(b, moorings, siblings=(), view=None, native=True, held=None):
+def presence_readings(b, moorings, siblings=(), view=None, native=True, held=None, deadline=None):
     """THE reading: {(device or None, session): {state, since, ageS, evidence[, tool][, why]}} for the
     live local moorings given ({session: mooring}) and the sibling rows given (`sibling_moorings`).
     Derived at call time from the stasis journal and its native fold, gate-live runs, the mooring,
@@ -3623,7 +3628,9 @@ def presence_readings(b, moorings, siblings=(), view=None, native=True, held=Non
     except Exception:  # noqa: BLE001
         notes, cleared, cache_age = {}, set(), None
         sources = {"stasis": "", "gate_live": "", "bin_store": None}
-    out, deadline, bin_store = {}, time.monotonic() + PRESENCE_READ_S, [None]
+    # `deadline`: a caller's own (status --json's); never later than this reading's own bound.
+    own = time.monotonic() + PRESENCE_READ_S
+    out, deadline, bin_store = {}, own if deadline is None else min(own, deadline), [None]
     for session, mooring in moorings.items():
         try:
             out[(None, session)] = presence_local(b, session, mooring, now, sources, cleared, native=native,
@@ -3873,10 +3880,48 @@ def writes_line(writes):
             return line
 
 
+class _StatusRead(threading.Thread):
+    """One read of `status --json`, started at once beside the others. Its process is given what
+    is left of the call's deadline, so a read still running there is killed by its own timeout;
+    a read that has not returned by then is abandoned (daemon) and its source named unavailable."""
+
+    def __init__(self, fn):
+        super().__init__(daemon=True)
+        self.fn, self.value, self.ended = fn, None, None
+        self.start()
+
+    def run(self):
+        try:
+            self.value = self.fn()
+        except Exception:  # noqa: BLE001 — a failed read is an unavailable source, never a failed status
+            self.value = None
+        finally:
+            self.ended = time.monotonic()
+
+    def answer(self, deadline):
+        """(value, late): late when it did not return before the deadline (its value is then None)."""
+        # The grace lets a process killed at the deadline be reaped and its thread return.
+        self.join(max(0.0, deadline - time.monotonic()) + 0.25)
+        if self.is_alive():
+            return None, True
+        return self.value, self.ended >= deadline
+
+
 def status_json(b, no_peer=False):
-    """Presence only: never read leases, remember a channel, or advance a cursor."""
+    """Presence only: never read leases, remember a channel, or advance a cursor. Every read it
+    spawns starts at once and answers inside STATUS_JSON_READ_S, or is named unavailable."""
     now = b.now()
-    held_now = {} if no_peer else native_held()  # --no-peer spawns nothing
+    deadline = time.monotonic() + STATUS_JSON_READ_S
+    late = f"did not answer within {STATUS_JSON_READ_S:g}s"
+
+    def left():
+        return max(0.1, deadline - time.monotonic())
+    reads = {}
+    if not no_peer:  # --no-peer spawns nothing
+        b.epr_bin()  # resolved once here, so the two peer reads do not each ask the resolver
+        reads["held"] = _StatusRead(lambda: native_held(timeout_s=left()))
+        reads["leases"] = _StatusRead(lambda: b._read_peer_leases(left()))
+        reads["status"] = _StatusRead(lambda: b._read_peer_status(timeout=left()))
     result = dict(device=None, moorings=[], siblings=[], devices=[], unavailable=[])
     moorings = b.moorings() if os.path.isdir(b.moor_dir) else {}
     for session, m in sorted(moorings.items(), key=lambda kv: -kv[1].get("last_seen", 0)):
@@ -3889,44 +3934,64 @@ def status_json(b, no_peer=False):
             seenS=int(now - m.get("last_seen", now)),
             declaredS=int(now - m["writes_declared_at"]) if "writes_declared_at" in m else None,
             observedS=int(now - m["writes_observed_at"]) if "writes_observed_at" in m else None)
-        held = held_now.get(session)
-        if held:  # additive, optional: absent when no native incident is open
-            row["held"] = dict(incident=held["incident"], stallClass=held["stallClass"],
-                               pendingS=held["pendingS"])
         result["moorings"].append(row)
     live = {row["session"]: moorings[row["session"]] for row in result["moorings"]}
     held_read = held_notes(b)
-    readings = presence_readings(b, live, native=not no_peer, held=held_read)  # --no-peer spawns nothing
+    readings = presence_readings(b, live, native=not no_peer, held=held_read,  # --no-peer spawns nothing
+                                 deadline=deadline)
     for row in result["moorings"]:
         row["presence"] = readings[(None, row["session"])]
-    view = None
+    view, sibling_gaps = None, []
     if no_peer:
         result["unavailable"].append(dict(source="devices", reason="skipped"))
     else:
         # The public peer_leases wrapper persists a channel cache; use its read-only core.
-        view, error = b._read_peer_leases(PEER_TIMEOUT_S)
+        answer, leases_late = reads["leases"].answer(deadline)
+        view, error = answer if isinstance(answer, tuple) else (None, "peer leases read failed")
+        if leases_late and not view:
+            error = f"peer leases read {late}"
         if error:
             result["unavailable"].append(dict(source="devices", reason=error))
         elif view:
             result["device"] = view.get("device")
             if view.get("standing") == "device":
                 b.channel_root = view.get("store")
-                status = b._read_peer_status()
-                if not isinstance(status, dict) or not isinstance(status.get("devices"), list):
-                    result["unavailable"].append(dict(source="devices", reason="peer status unavailable"))
-                else:
-                    others = view.get("others") or {}
-                    ack_rows = {row["device"]: row for row in status["devices"]
-                                if isinstance(row, dict) and isinstance(row.get("device"), str)}
-                    for did in sorted(set(others) | set(ack_rows)):
-                        seen = (others.get(did) or {}).get("last_seen")
-                        age = (b._view_now(view) - seen) / 1000 if seen is not None else None
-                        reason = unacked(status.get("ownSeq"), ack_rows.get(did, {}), now, b.freshness_s)
-                        result["devices"].append(dict(
-                            device=did, headAgeS=int(age) if age is not None else None,
-                            silent=age is None or age > b.freshness_s,
-                            unacked=dict(reason=reason["reason"], gap=reason.get("gap")) if reason else None))
-    siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=result["unavailable"])
+        # The sibling scan needs the lease view; it runs while the slower reads are still out.
+        siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps)
+        if view and view.get("standing") == "device":
+            status, status_late = reads["status"].answer(deadline)
+            if not isinstance(status, dict) or not isinstance(status.get("devices"), list):
+                result["unavailable"].append(dict(
+                    source="devices", reason=f"peer status read {late}" if status_late else "peer status unavailable"))
+            else:
+                others = view.get("others") or {}
+                ack_rows = {row["device"]: row for row in status["devices"]
+                            if isinstance(row, dict) and isinstance(row.get("device"), str)}
+                for did in sorted(set(others) | set(ack_rows)):
+                    seen = (others.get(did) or {}).get("last_seen")
+                    age = (b._view_now(view) - seen) / 1000 if seen is not None else None
+                    reason = unacked(status.get("ownSeq"), ack_rows.get(did, {}), now, b.freshness_s)
+                    result["devices"].append(dict(
+                        device=did, headAgeS=int(age) if age is not None else None,
+                        silent=age is None or age > b.freshness_s,
+                        unacked=dict(reason=reason["reason"], gap=reason.get("gap")) if reason else None))
+        elif view is None and reads["status"].answer(deadline)[1]:
+            # No lease view says whether peer status counts; a read of it that hung is still named.
+            result["unavailable"].append(dict(source="devices", reason=f"peer status read {late}"))
+        held_now, held_late = reads["held"].answer(deadline)
+        held_now = held_now if isinstance(held_now, dict) else {}
+        if held_late and not held_now:  # a stasis read that ran out its bound is not an empty one
+            result["unavailable"].append(dict(source="stasis", reason=f"native stasis read {late}"))
+        for row in result["moorings"]:
+            held = held_now.get(row["session"])
+            if held:  # additive, optional: absent when no native incident is open; before presence, as ever
+                presence = row.pop("presence")
+                row["held"] = dict(incident=held["incident"], stallClass=held["stallClass"],
+                                   pendingS=held["pendingS"])
+                row["presence"] = presence
+    if no_peer:
+        siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps)
+    result["unavailable"] += sibling_gaps
     readings = presence_readings(b, {}, siblings, view, held=held_read)
     for row in siblings:
         result["siblings"].append(dict(
