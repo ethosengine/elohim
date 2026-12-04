@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { createPrivateKey, sign as edSign } from "node:crypto";
+import { createHash, createPrivateKey, sign as edSign } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   createSutProbe,
@@ -26,6 +26,8 @@ import {
   sutArtifactCidBytes,
   sutOf,
   checkNameFor,
+  resolveBinary,
+  resolveWorkspaceIdentity,
   RECEIPT_SCHEMA,
 } from "../a2o/scripts/lib/household-attestation.ts";
 import {
@@ -198,7 +200,9 @@ test("default producer source identities accept a complete report despite newer 
       JSON.stringify(report),
     );
     writeFileSync(join(dir, "sprint-report-household-z.json"), "{malformed");
-    assert.equal(checkReports(root, dir), true);
+    // Report files only: this checkout's own attestations, read by whatever brit the host carries,
+    // are not this test's subject.
+    assert.equal(checkReports(root, dir, undefined, { attestations: false }), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -662,6 +666,7 @@ test("the bash leg prints the attestation receipt line for a stage-spa-blob.sh c
     putRef(root, story.concern, JSON.parse(node.resultSummary).sut, node);
     const result = runT2(root, ["scripts/ci/stage-spa-blob.sh"], dir, {
       SERVING_RECEIPT_ATTESTATIONS: "1",
+      ...NO_BRIT,
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(
@@ -840,7 +845,19 @@ async function withFixtureAsync(fn) {
   }
 }
 
-function check(root, reports, paths, peerStatuses, env) {
+// Every test names the brit-build-ref it runs: a stub, the host's own (one test, named so), or
+// NO_BRIT. NO_BRIT names a path that does not exist, under both names the reader takes before PATH,
+// so the reader resolves no brit and verifies the stored bytes itself under the fixture's key
+// file, whatever brit this host carries. Before 2026-12-04 these reads fell through to the host's
+// brit: a brit 0.3.20 that prints `cid` beside the node turned four admission tests red.
+const NO_BRIT_PATH = join(tmpdir(), "serving-receipt-test-names-no-brit-build-ref");
+const NO_BRIT = {
+  BRIT_BUILD_REF_BIN: NO_BRIT_PATH,
+  BRIT_BUILD_REF: NO_BRIT_PATH,
+};
+
+/** checkReports with attestations read under `env`, which defaults to NO_BRIT. */
+function check(root, reports, paths, peerStatuses, env = NO_BRIT) {
   const out = [];
   const ok = checkReports(root, reports, paths, {
     attestations: true,
@@ -1224,7 +1241,9 @@ test("a current-source peer-stage attestation is admitted when the requester's t
     const story = RECEIPT_STORIES.refusesFast;
     const node = householdNode(root, story, { peer: PEER });
     putRef(root, story.concern, JSON.parse(node.resultSummary).sut, node);
-    assert.deepEqual(peerRequestsOf(root), [PEER.requestActionHash]);
+    assert.deepEqual(peerRequestsOf(root, undefined, { env: NO_BRIT }), [
+      PEER.requestActionHash,
+    ]);
     const { ok, out } = check(
       root,
       reports,
@@ -1521,6 +1540,93 @@ test("the new brit's `signer --json` names the workspace key with no key file on
     assert.doesNotMatch(bare.out, /brit validation attestation/);
   });
 });
+
+/** RFC 4648 base32, lower case, unpadded: the multibase `b` alphabet. */
+function base32(bytes) {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+    value &= (1 << bits) - 1;
+  }
+  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/** The CID brit 0.3.20 prints beside a frozen-shape note: CIDv1 dag-cbor sha2-256 of its bytes. */
+function noteCid(node) {
+  const digest = createHash("sha256").update(encodeValidationNode(node)).digest();
+  return `b${base32(Buffer.concat([Buffer.from([0x01, 0x71, 0x12, 0x20]), digest]))}`;
+}
+
+/** What `validate get` prints since brit 0.3.20 (`lookup_out::view_with_cid`): keys sorted, `cid` added. */
+function viewWithCid(node) {
+  const view = { ...node, cid: noteCid(node) };
+  return `${JSON.stringify(Object.fromEntries(Object.entries(view).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`;
+}
+
+test("brit 0.3.20's verified view, which carries the note's `cid`, is admitted; a stored note carrying `cid` is not", () => {
+  // The CID is brit's: the vector's own note, put by a real brit, has exactly this one.
+  assert.equal(noteCid(VECTOR.node), VECTOR.nodeCid);
+  withFixture((root, reports) => {
+    const story = RECEIPT_STORIES.refusesFast;
+    const { node, check: checkName, sut } = putStory(root, story);
+    withStub("new", VECTOR.node.validatorId, (stub) => {
+      stubGet(stub.dir, checkName, { out: viewWithCid(node) });
+      const { ok, out } = check(root, reports, C2_PATHS, undefined, {
+        BRIT_BUILD_REF: stub.bin,
+      });
+      assert.equal(ok, true, out);
+      assert.match(
+        out,
+        /T2 serving receipt: brit validation attestation push-delivers-within-budget\/sha256:[0-9a-f]{16} \(reach trusted; signed by workspace [0-9a-f]{12}…\); every app-delivery-refuses-fast\.feature station passed on current source; read verified by brit-build-ref\.$/m,
+      );
+      assert.doesNotMatch(out, /unverifiable/);
+    });
+    // The reader takes `cid` off brit's printed view only: stored bytes that carry it still fail
+    // the note's exact field set when this reader verifies them itself.
+    putRef(root, story.concern, sut, { ...node, cid: noteCid(node) });
+    const local = check(root, reports, C2_PATHS);
+    assert.equal(local.ok, false, local.out);
+    assert.match(local.out, /household attestation unverifiable: .* signature does not verify/);
+    assert.doesNotMatch(local.out, /brit validation attestation/);
+  });
+});
+
+// The one test that runs the host's own brit-build-ref (found on PATH, as the pre-push hook finds
+// it), whatever its lineage: the receipt leg admits a genuine attestation through it. Skipped
+// only when this host has no brit-build-ref at all.
+const HOST_BRIT = resolveBinary("brit-build-ref", undefined, process.env.PATH);
+test(
+  "the host's own brit-build-ref admits a genuine attestation and the receipt names how it was read",
+  { skip: HOST_BRIT ? false : "no brit-build-ref on this host's PATH" },
+  () => {
+    withFixture((root, reports) => {
+      const story = RECEIPT_STORIES.refusesFast;
+      putStory(root, story);
+      const env = { PATH: process.env.PATH };
+      const identity = resolveWorkspaceIdentity(root, env);
+      // The fixture's key file is what both lineages name: the new brit's `signer`, or the file.
+      assert.equal(identity.agentId, VECTOR.node.validatorId, JSON.stringify(identity));
+      const { ok, out } = check(root, reports, C2_PATHS, undefined, env);
+      assert.equal(ok, true, out);
+      assert.match(out, /T2 serving receipt: brit validation attestation push-delivers-within-budget\//);
+      assert.match(
+        out,
+        identity.brit.kind === "verified-reads"
+          ? /read verified by brit-build-ref\.$/m
+          : /read verified locally \(the pinned brit-build-ref has no verified read\)\.$/m,
+      );
+    });
+  },
+);
 
 test("a record the new brit reports `unverifiable:` for is absent — warned by ref and reason — and the report file still admits", () => {
   withFixture((root, reports) => {

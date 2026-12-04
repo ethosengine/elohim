@@ -954,6 +954,21 @@ type AttestationRead =
   | { ok: false; reason: string | null; held?: true };
 
 /**
+ * brit's verified view without the `cid` it adds to it (brit-build-ref `lookup_out::view_with_cid`,
+ * since brit 0.3.20; the 0.3.5 view has no such key). The CID names the note brit verified; it is
+ * printed beside the note's fields, is no part of the signed bytes, and nothing here identifies a
+ * record by it. Left in, the node's exact field set refuses it, so every record a 0.3.20 brit
+ * verified read as "signature does not verify" and no attestation was ever a receipt. Only a
+ * string `cid` on brit's printed view is taken off; stored bytes are never passed through here, so
+ * a stored note carrying `cid` still fails its own decode.
+ */
+function withoutPrintedCid(view: unknown): unknown {
+  if (!view || typeof view !== 'object' || Array.isArray(view)) return view;
+  const { cid, ...rest } = view as Record<string, unknown>;
+  return typeof cid === 'string' ? rest : view;
+}
+
+/**
  * `brit-build-ref validate get` for `check`: stdout is the verified record; otherwise the
  * `unverifiable:` stderr line (`<ref> <reason>`) is the reason, a bare miss is `null` (nothing
  * stored), and a non-zero exit or non-JSON stdout is a reason of its own — never a hit.
@@ -980,7 +995,7 @@ function britValidateGet(
   }
   if (r.stdout.trim()) {
     try {
-      const flat = flattenNote(JSON.parse(r.stdout));
+      const flat = flattenNote(withoutPrintedCid(JSON.parse(r.stdout)));
       if ('held' in flat) return { ok: false, reason: `${ref} ${flat.held}`, held: true };
       return { ok: true, node: flat.node, verifiedBy: 'brit' };
     } catch {
