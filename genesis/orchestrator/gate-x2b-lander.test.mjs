@@ -54,10 +54,12 @@ function x2bLander(t, { modules = true } = {}) {
   // E is the pinned base with this checkout's own bootstrap machinery written over it: the lander
   // trusts the declaration it runs, so its dev must hold those bytes (as it will once landed).
   const declared = 'genesis/orchestrator/gate-bootstrap-inventory.json';
+  // The reader is compared with the trusted reader too, so a commit that changes it needs it in E.
+  const reader = 'genesis/orchestrator/gate-bootstrap-inventory.mjs';
   const files = {};
   const inventory = JSON.parse(x2bRead(x2bJoin(X2B_CHECKOUT, declared), 'utf8'));
   const pinned = ['programs', 'data'].flatMap(key => Object.keys(inventory[key] || {}));
-  for (const path of [declared, ...pinned]) {
+  for (const path of [declared, reader, ...pinned]) {
     let text;
     try { text = x2bRead(x2bJoin(X2B_CHECKOUT, path), 'utf8'); } catch { continue; }
     const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, env: X2B_BASE_ENV, encoding: 'utf8', maxBuffer: 1 << 28 });
