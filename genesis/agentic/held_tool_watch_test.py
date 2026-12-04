@@ -2597,7 +2597,7 @@ class CarryWatchTest(CarryWatchFixture):
         keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE",
                 "GIT_NO_LAZY_FETCH", "PYTHONPYCACHEPREFIX"}
         set_by_carry = {"EPR_BIN", "GATE_DEFER", "GATE_CARRY", "GATE_CARRY_WAIT", "GATE_RUN_KIND", "GATE_TASK",
-                        "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
+                        "GATE_GRADE", "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
         self.assertEqual(sorted(name for name in gate["env"]
                                 if name not in keep | set_by_carry and not name.startswith("XDG_")), [])
         for name in ("NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "GIT_CONFIG_GLOBAL", "GIT_EXEC_PATH"):
@@ -5673,6 +5673,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
                  launch_check=None):
             self.assertIsNone(launch_check())
             self.assertNotIn("EPR_PRODUCER_BIN", env, "an inherited override of a binary under test")
+            self.assertEqual(env.get("GATE_GRADE"), "off", "the grade line reads the device head")
             self.set_head("brit", CID_BRIT2)
             self.set_head("epr", CID_EPR2)
             # What gate tools run: resolveBin's `BRIT_BIN` else PATH, the build-ref and oracle names,
@@ -5729,6 +5730,27 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
             "outcome": "unchanged", "kind": "no-source-change", "head": self.tool_head(tool)}}), "")
 
 
+class CarriedGradeOffKeyTest(unittest.TestCase):
+    """F1: the carried child runs with GATE_GRADE=off, and that does not move its closure key: the
+    key is computed with the variable unset and off, by the watcher's own closure program, for one
+    gate project of this checkout at HEAD."""
+
+    def test_grade_off_leaves_the_closure_key_unchanged(self):
+        for tool in ("node", "brit", "git"):
+            if not shutil.which(tool):
+                self.skipTest(f"{tool} is not on PATH")
+        self.assertEqual(W["_carry_gate_env"]("/nonexistent/epr")["GATE_GRADE"], "off")
+        root = W["REPO_ROOT"]
+        code, out, err = W["run_command"](["git", "-C", root, "rev-parse", "HEAD"], timeout=30)
+        self.assertEqual(code, 0, err)
+        base = {k: v for k, v in os.environ.items() if k not in ("GATE_GRADE", "GATE_EVIDENCE")}
+        keys = {label: W["recompute_closure"](root, root, out.strip(), "schema-dna", timeout=300,
+                                              base_env=env)
+                for label, env in (("unset", base), ("off", dict(base, GATE_GRADE="off")))}
+        self.assertRegex(keys["unset"], r"^[0-9a-f]{64}$")
+        self.assertEqual(keys["off"], keys["unset"])
+
+
 class DeviceHeadGatesTest(unittest.TestCase):
     """CARRY_DEVICE_HEAD_GATES is exactly the gate projects whose recipe reaches device-epr.mjs: in its
     own body, through a script its body names that statically imports device-epr.mjs, or through a
@@ -5740,8 +5762,10 @@ class DeviceHeadGatesTest(unittest.TestCase):
     imports, or what a spawned program (cargo test, pnpm, a Python suite) goes on to run, so a gate
     that reaches the device head that way is not caught here."""
 
-    # The gate runner's own device-head read is the verdict crossing (emitGateVerdict), accepted as is
-    # by the 2026-12-04 ruling; a recipe that names the runner (`gate`, `test`, `status`) is not counted.
+    # The gate runner's own device-head act is exempt (pin_verified_tools): the verdict crossing
+    # (emitGateVerdict), which feeds no gate step and cannot change the verdict, ruled 2026-12-04. Its
+    # grade-line reads are switched off in a carried child (GATE_GRADE=off) and its reuse-path reads
+    # do not run there. So a recipe that names the runner (`gate`, `test`, `status`) is not counted.
     ACCEPTED = frozenset({"genesis/orchestrator/gate-runner.mjs"})
     IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]""")
 

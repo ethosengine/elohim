@@ -2127,10 +2127,14 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
 def _carry_gate_env(head):
     """The carried gate's environment; the start check describes the same lookup it will run.
     GATE_TASK=off runs the gate direct: the placement-Task route resolves and spawns a pool
-    executable by mtime (gate-task.mjs), which no execution-root check reads (X2 review B4)."""
+    executable by mtime (gate-task.mjs), which no execution-root check reads (X2 review B4).
+    GATE_GRADE=off (F1, ruling 2026-12-04): the grade line reads sibling verdicts through the device's
+    current epr (device-epr.mjs), around the verified pair; off adds no read, spawn or write, and the
+    variable is not closure-key material."""
     env = dict(os.environ)
     env.update({"EPR_BIN": head, "GATE_DEFER": "off", "GATE_CARRY": "off",
-                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried", "GATE_TASK": "off"})
+                "GATE_CARRY_WAIT": "off", "GATE_RUN_KIND": "carried", "GATE_TASK": "off",
+                "GATE_GRADE": "off"})
     env.pop("GATE_EVIDENCE", None)
     return env
 
@@ -2153,12 +2157,36 @@ def pin_verified_tools(env, bin_store, heads):
     Two kinds of executable run in a gate, and this pins only the first:
       (a) device tooling: the Brit and epr the device store holds, which the gate machinery and a
           recipe reach as `brit`, `brit-build-ref`, `rakia`, `EPR_BIN || epr` and the launcher;
-      (b) binaries under test: what the gate builds from the candidate's source, such as
-          `$CARGO_TARGET_DIR/debug/epr` (the eprfs and memory-ceremony recipes). The closure key
+      (b) binaries under test: what the gate builds from the candidate's source. The closure key
           covers their source, so they are the candidate's, not the device's, and are not pinned.
-    So a pass line's "device tools brit=… epr=…" claims (a) only. A recipe that resolves device
-    tooling around this pin (device-epr.mjs) is in CARRY_DEVICE_HEAD_GATES and never carried, and
-    no inherited override of a binary under test (UNDER_TEST_OVERRIDE_ENV) is passed on.
+    So a pass line's "device tools brit=… epr=…" claims (a) only. Each route a gate recipe takes:
+      route                                              kind
+      `brit`, `rakia`, `${EPR_BIN:-epr}`, the launcher   (a), pinned here
+      `$CARGO_TARGET_DIR/debug/epr` after the recipe's   (b): the bins step (eprfs) or `cargo test`
+        own build (eprfs ingest and producer,              (memory-ceremony) built it from the
+        memory-ceremony's EPR_BIN)                         candidate's source just before
+      `$CARGO_TARGET_DIR/debug/epr … source-state`       neither: a pre-build read by whatever the
+        before the build (justfile _gate-eprfs and         slot holds, else the pinned epr. Accepted as
+        _eprfs-ingest-around, `before`)                    existing gate behaviour, the same attended or
+                                                           carried (ruling 2026-12-04): `before` is used
+                                                           only in `before == after` with `after` read
+                                                           by the fresh build, to judge tree_clean; a
+                                                           stale reader makes them differ (not clean:
+                                                           ingest records tree-clean false, the producer
+                                                           put is skipped) and cannot touch the cargo
+                                                           test exit, the verdict. Owed: pre-build
+                                                           reads through the pinned epr, in a batched
+                                                           recipe change.
+      device-epr.mjs in a recipe                         (a) around this pin: CARRY_DEVICE_HEAD_GATES,
+                                                           never carried
+    No inherited override of a binary under test (UNDER_TEST_OVERRIDE_ENV) is passed on.
+    Exempt, and not pinned: the gate runner's own act through the device's current epr after the
+    verdict, the verdict crossing (emitGateVerdict). It feeds no gate step and cannot change the
+    verdict; it is the device's own act. The grade line's reads through the same resolver
+    (siblingVerdicts, deviceRoot) are not exempt: the carried child runs with GATE_GRADE=off
+    (_carry_gate_env), which by the gate's contract adds no read, spawn or write and does not enter
+    the closure key. The reuse-path reads (sibling verdicts, admission, fence scope) do not run in a
+    carried gate, which has no GATE_EVIDENCE, and the carry wait is off.
 
     epr: EPR_BIN
     names the verified binary (the launcher's candidate, and every session act's `EPR_BIN || 'epr'`).
