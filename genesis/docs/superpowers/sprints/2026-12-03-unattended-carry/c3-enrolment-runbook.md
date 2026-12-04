@@ -1,0 +1,146 @@
+---
+id: unattended-carry-c3-enrolment-runbook-2026-12-04
+gap: plans__2026-12-02-unattended-gate-carry-plan#7
+actor: agent:orchestrator@claude-fable-5-2
+---
+
+# C3 enrolment — putting a carrier's watcher under the device supervisor
+
+Runbook for station C3 of `genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md`.
+An agent session on the carrying device runs it, with the steward at that terminal. Each step says
+who acts. The watcher's code is on dev since `3b264fe147`. It has not run under the supervisor on
+any device, so every statement below about what the supervisor does is what the design expects,
+and the section "What the first run must show" lists those expectations as things to measure.
+
+## Words used here
+
+- **Gate**: a named check a device runs before it lands a commit on dev (`just gate <project>`).
+- **Carry**: one device runs a gate for a commit another device wants to land, so the lander can
+  reuse the green verdict and skip its own run.
+- **Carrier**: the device that runs gates for others. Today that is the device named Ethosengine.
+- **Watcher**: the program that looks for gates to carry. It is started by
+  `epr flow carry watch`.
+- **Grant**: the steward's recorded permission for this device to carry, for at most 24 hours. It
+  is a covenant clause of kind `grantsCarry`, and its content identifier is called G below.
+- **Device supervisor**: the program that keeps this device's declared processes running
+  (`epr device supervise`). It restarts a process according to its restart rule.
+- **S**: the main checkout of this repository on the device. The device's peer process serves
+  it, and the device's records live under `<S>/.eprfs/status/`, called the status directory.
+- **R**: the code root, a second checkout the watcher runs its own code from. The watcher moves R
+  forward to `origin/dev` by itself; no person edits or commits in R.
+- **Abnormal exit**: the watcher ending after its ready line with an error, or dying without
+  ending in order.
+
+## Before you start (agent)
+
+1. Check that this device's `epr` knows the flag: run `epr flow carry watch` with no arguments.
+   The usage line it prints must name `--code-root`. If it does not, stop here and tell the
+   steward: the device's `epr` is older than C3. On a developer device `epr` is rebuilt from S, so
+   S has to be moved to a commit that holds `3b264fe147`, and then `epr bin follow --tool epr`
+   run. Moving S is the steward's decision; do not move, stash or reset S yourself.
+2. Find the absolute directory that holds `just` 1.58.0 on this device: a directory J for which
+   `J/just --version` prints `just 1.58.0`. On Ethosengine it was installed by hand under
+   `/projects/.claude-config/tools/just-1.58.0` (backlog `steward-device-arrival-open-items`,
+   the entry on `just` 1.58, records why the carrier needs that version). If no directory holds it, stop and tell the steward.
+3. Check that `<S>/genesis/agentic/pool-policy.json` is the same as dev's: run
+   `brit -C <S> fetch origin`, then
+   `brit -C <S> diff origin/dev -- genesis/agentic/pool-policy.json`, which must print nothing. When it
+   differs, every pass prints `served checkout differs from exec root: <path>` and carries
+   nothing, and the cure is again the steward moving S.
+
+## Steps
+
+1. **Agent.** Create R as a linked worktree of S, on a new local branch `carry/root`, at
+   `origin/dev`:
+   `brit -C <S> worktree add -b carry/root <S>/.worktrees/carry-root origin/dev`, with S written
+   out as an absolute path (the fetch of the check above must have run first).
+   R is then `<S>/.worktrees/carry-root`. Use that branch name exactly; the watcher refuses a
+   root on any other branch. A separate clone will not do, and R must not be S.
+2. **Steward decides, agent types.** Ask the steward whether this directory may run dev's watcher
+   on this device. On a yes, enrol it:
+   `brit -C <S> config set elohim.carryRoot <absolute real path of R>`.
+   Use the path `realpath <S>/.worktrees/carry-root` prints, with no symlink in it. The value must be in the repository's
+   own config file; a global or worktree-local value does not enrol a root. The watcher's refusal
+   line prints the same enrolment as `git -C <S> config --add …`, which adds a second root beside
+   an existing one; a device needs one.
+3. **Steward speaks, agent types.** The grant is recorded from the steward's own words, said at
+   this terminal in this session. Do not compose them, and do not take them from a note or from
+   another agent. Ask which gate projects and which refs the grant covers, and until when. The
+   steward names them; a gate project is a name under `gate.projects` in a `build-manifest.json`
+   (for example `eprfs`), and a ref is written in full (for example `refs/heads/self/*`):
+   `epr covenant record --kind grantsCarry --party human:<the steward's handle>
+   --quote "<the steward's words>" --valid-until <RFC3339 time, at most 24 hours ahead, for
+   example 2026-12-05T06:00:00Z> --project <gate project> [--project …] --ref <ref glob>
+   [--ref …] --repo <S> --session <this session's id, from epr session id>`.
+   The command prints the clause's content identifier: that is G. Then check that the device
+   reads it as the steward's and unexpired: `epr flow carry verify-grant --clause <G>`.
+4. **Agent.** Declare the process to the device supervisor. Build the `PATH` value as J, then
+   each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
+   relative or empty entry: the watcher drops those and prints a line saying so.
+   `epr device run epr --name carry-watch --restart transient --ready-line 'ready under grant'
+   --env PATH=<that value> -- flow carry watch --grant <G> --code-root <R>`.
+   `--restart transient` asks the supervisor to restart the process when it exits non-zero and to
+   leave it stopped when it exits 0. `--ready-line` is the text the supervisor waits for before
+   it treats the process as started.
+5. **Agent.** Read the first start: `epr device supervise --status` says whether the supervisor
+   is running and names its log file, `ark.log`; the watcher's lines are in that log. Enrolment
+   worked when the log holds `ready under grant <G>` and, after it, no line from the table below
+   whose Exit column holds a number. Then make the measurements the last section lists, and
+   report them and the watcher's lines to the steward. If something the table expects does not
+   happen (for example no restart after exit 4), change nothing: stop the watcher and report.
+
+A grant ends after at most 24 hours. The watcher then stops by itself. To carry again, stop the
+old declaration with the command below, then repeat steps 3 and 4 with a new grant; steps 1 and
+2 are done once. Whether a second `epr device run` under the same name replaces the first
+without that stop has not been tried.
+
+To stop the watcher (agent, when the steward asks): `epr device run epr --name carry-watch --stop`.
+
+## What the watcher prints and what each exit means
+
+On every start, in order: it takes the carrier lock (another watcher holds it: exit 3), reads its
+count of abnormal exits, verifies the grant, checks R, prints `ready under grant <G>`, then
+fetches and fast-forwards R, removes its own leftovers, and begins its passes. The "expected"
+column is what the supervisor should then do under `--restart transient`.
+
+| Line (start of) | Exit | Meaning | Expected, and who acts |
+|---|---|---|---|
+| `grant <G> refused (<kind>); not ready` | 0 | The grant is expired, revoked or malformed. | Stays stopped. Steward gives a new grant (steps 3 and 4). |
+| `grant <G> unreadable at start; not ready` | 1 | The device could not read the grant. | Restarted. |
+| `code root not fast-forwarded: <why>` | 0 | R failed a check, or cannot be moved forward: it has changes, an operation in progress, or commits that dev does not have. | Stays stopped. Agent fixes R, or removes it and repeats step 1. |
+| `code root <R> identity unreadable` | 1 | A read error, not a refusal. | Restarted. |
+| `no execution root at start: <why>` | none | The start-up fetch failed or timed out. The watcher goes on with the code it has. | Nothing to do. |
+| `the watcher's own bytes on disk differ` or `dev is at …, the code root at …; exiting 4` | 4 | Dev has new code. | Restarted; the new start fast-forwards R. Not an abnormal exit. |
+| `an earlier start left <file>` | none | The previous start died without ending in order. Counted as one abnormal exit. | Nothing to do. |
+| `stopped: <n> consecutive abnormal exits after ready` | 0 | Three abnormal exits in a row, with no clean pass between them. The watcher stops itself with exit 0 so that it is not restarted again. | Stays stopped. Agent reads the cause in the log above the line, tells the steward, and on the steward's word removes the two files the line names (the watcher is already stopped), then declares again as in step 4. |
+| `abnormal-exit count <file> is unreadable …` | 0 | The count cannot be trusted and is read as the bound reached. | As the row above. |
+| `start record <file> could not be removed` | unchanged | The next start will count it as one abnormal exit. | Agent removes the file the line names. |
+
+The two files are in the status directory: `held-tool-watch.carry.abnormal` holds the count, and
+`held-tool-watch.carry.running` is written at the ready line and removed at every orderly end. A
+stop from the supervisor is an orderly end and is not counted. A clean pass, one that read dev and
+ended without an abnormal exit, sets the count back to nothing by itself; the files are removed
+by hand only after the watcher has stopped at the bound.
+
+Failures before the ready line are not counted by the watcher. Bounding those is the
+supervisor's.
+
+## What the first run must show
+
+None of these has been measured. Report each one with the supervisor's own lines.
+
+- How long the supervisor waits for the ready line, and that it sees it. Before that line the
+  watcher does only local reads.
+- That an exit 0 before the ready line (a refused grant) leaves the process stopped.
+- That exit 4 leads to a restart, and that the restarted watcher fast-forwards R.
+- That a non-zero exit before the ready line is restarted a bounded number of times.
+- That a stop from the supervisor leaves no `held-tool-watch.carry.running` behind.
+
+## Accepted residuals
+
+The orchestrator accepted these as built, in the sixth ruling on the C3 commitment (2026-12-04).
+A signal in the instants between creating the start record and marking it, or while a real
+start-up error is being counted, can cost one false or one missed abnormal count. A status
+directory that fails twice in a row, on removing the record and on restoring the count, raises
+the count on each start until the watcher stops and names both files. A hard kill is recognised by
+the record it leaves; that was tested by leaving the record, not by killing a process.
