@@ -2319,3 +2319,248 @@ fn carry_watch_refuses_a_code_root_that_is_relative_missing_or_without_the_pass(
     .unwrap();
     refused(watch(&empty_root), "is a symlink");
 }
+
+/// The directory of the first `python3` on an absolute entry of the caller's PATH. The caller's
+/// PATH is read only to find an interpreter; the PATH the launcher is handed is this one directory,
+/// set by the test, so no assertion depends on what the caller's PATH holds.
+fn interpreter_dir() -> std::path::PathBuf {
+    let callers = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&callers)
+        .filter(|dir| dir.is_absolute())
+        .find(|dir| dir.join("python3").is_file())
+        .expect("a python3 on an absolute entry of the caller's PATH")
+}
+
+#[test]
+fn carry_watch_without_a_code_root_hands_the_pass_what_it_did_before_the_flag() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let store = f.root().canonicalize().unwrap();
+    let served_script = store.join("genesis/agentic/bin/held-tool-watch");
+    let python = interpreter_dir().join("python3");
+    let path = interpreter_dir().to_string_lossy().into_owned();
+    let config = f.tools.path().join("config").to_string_lossy().into_owned();
+    let cache = f
+        .tools
+        .path()
+        .join("cache-home")
+        .to_string_lossy()
+        .into_owned();
+    // The whole environment the caller hands the launcher, chosen here: the kept names with values
+    // of the test's own, and names the keep list drops (the caller's PYTHONNOUSERSITE among them).
+    let kept: [(&str, &str); 7] = [
+        ("HOME", "/home/watcher"),
+        ("PATH", &path),
+        ("CARGO_HOME", "/cargo"),
+        ("RUSTUP_HOME", "/rustup"),
+        ("CARGO_TARGET_POOL_ROOT", "/pool"),
+        ("XDG_CONFIG_HOME", &config),
+        ("XDG_CACHE_HOME", &cache),
+    ];
+    let dropped = [
+        ("PYTHONNOUSERSITE", CALLERS_NOUSERSITE),
+        ("PYTHONPATH", "/nowhere/python"),
+        ("GIT_DIR", "/nowhere/.git"),
+        ("EPR_BIN", "/nowhere/epr"),
+        ("ELOHIM_SESSION_ID", "s"),
+        ("CARRY_WATCH_UNDECLARED", "1"),
+    ];
+    // The caller stands in neither checkout, so the pass's working directory is the launcher's.
+    let elsewhere = TempDir::new().unwrap();
+    let watch = |extra: &[&str]| {
+        let mut args = vec!["flow", "carry", "watch", "--grant", &grant];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--every", "60"]);
+        let mut command = f.command(&args);
+        command.env_clear().current_dir(elsewhere.path());
+        for (name, value) in kept.iter().chain(dropped.iter()) {
+            command.env(name, value);
+        }
+        let out = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{extra:?}: {stderr}");
+        let ran: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{extra:?}: one JSON record: {stderr}"));
+        let start = stderr
+            .lines()
+            .find(|line| line.starts_with("carry watch: exec /"))
+            .unwrap_or_else(|| panic!("{extra:?}: a start line: {stderr}"))
+            .to_string();
+        (ran, start)
+    };
+
+    // No flag: the served checkout's pass, the pre-C3 argv, run in the served checkout.
+    let (plain, plain_start) = watch(&[]);
+    assert_eq!(
+        plain["argv"],
+        json!(["carry-watch", "--grant", grant, "--every", "60"])
+    );
+    assert_eq!(plain["cwd"], store.to_string_lossy().as_ref());
+    assert_eq!(
+        plain_start,
+        format!(
+            "carry watch: exec {} {} carry-watch --grant {grant} in {}",
+            python.display(),
+            served_script.display(),
+            store.display()
+        )
+    );
+    // Exactly the kept names with the caller's values, plus the bytecode switch the exec sets.
+    // The interpreter may add `LC_CTYPE` (PEP 538) and, when wrapped, its own `PYTHONNOUSERSITE`
+    // after the exec; the caller's value of that name must not arrive.
+    let mut env = plain["env"].as_object().unwrap().clone();
+    assert_ne!(
+        env.get("PYTHONNOUSERSITE").and_then(Value::as_str),
+        Some(CALLERS_NOUSERSITE),
+        "the caller's PYTHONNOUSERSITE reached the watcher pass"
+    );
+    env.remove("LC_CTYPE");
+    env.remove("PYTHONNOUSERSITE");
+    let mut expected: serde_json::Map<String, Value> = kept
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), Value::from(*value)))
+        .collect();
+    expected.insert("PYTHONDONTWRITEBYTECODE".into(), Value::from("1"));
+    assert_eq!(env, expected, "the no-flag pass's environment");
+
+    // With --code-root R holding the same pass: only the script, the working directory and the
+    // store argument differ; the environment is the no-flag run's, name for name.
+    let code = TempDir::new().unwrap();
+    let code_script = code.path().join("genesis/agentic/bin/held-tool-watch");
+    std::fs::create_dir_all(code_script.parent().unwrap()).unwrap();
+    std::fs::copy(&served_script, &code_script).unwrap();
+    let code_root = code.path().to_string_lossy().into_owned();
+    let canonical_code = code.path().canonicalize().unwrap();
+    let (flagged, flagged_start) = watch(&["--code-root", &code_root]);
+    assert_eq!(
+        flagged["env"], plain["env"],
+        "the code-root run's environment differs from the no-flag run's"
+    );
+    assert_eq!(
+        flagged["argv"],
+        json!([
+            "carry-watch",
+            "--grant",
+            grant,
+            "--store-root",
+            store.to_string_lossy(),
+            "--every",
+            "60"
+        ])
+    );
+    assert_eq!(flagged["cwd"], canonical_code.to_string_lossy().as_ref());
+    assert_eq!(
+        flagged_start,
+        format!(
+            "carry watch: exec {} {} carry-watch --grant {grant} --store-root {} in code root {code_root}",
+            python.display(),
+            canonical_code
+                .join("genesis/agentic/bin/held-tool-watch")
+                .display(),
+            store.display()
+        )
+    );
+}
+
+#[test]
+fn carry_watch_follows_a_symlinked_code_root_ancestor_and_still_contains_the_pass() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let store = f.root().canonicalize().unwrap();
+    // R reaches the real checkout through a symlinked ancestor: <links>/via -> <real>.
+    let real = TempDir::new().unwrap();
+    let checkout = real.path().join("checkout");
+    carry_local::write(
+        &checkout,
+        "genesis/agentic/bin/held-tool-watch",
+        CODE_ROOT_STUB,
+    );
+    let links = TempDir::new().unwrap();
+    std::os::unix::fs::symlink(real.path(), links.path().join("via")).unwrap();
+    let code_root = links.path().join("via/checkout");
+    let code_root_text = code_root.to_string_lossy().into_owned();
+    let canonical_code = checkout.canonicalize().unwrap();
+    let canonical_script = canonical_code.join("genesis/agentic/bin/held-tool-watch");
+    let watch = || {
+        f.command(&[
+            "flow",
+            "carry",
+            "watch",
+            "--grant",
+            &grant,
+            "--code-root",
+            &code_root_text,
+        ])
+        .output()
+        .unwrap()
+    };
+
+    // Today's behaviour: accepted. The launcher keeps R as given (the start line names it so) and
+    // hands the interpreter the canonical script; the pass runs in R, which the kernel resolves.
+    let out = watch();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let ran: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ran["script"], canonical_script.to_string_lossy().as_ref());
+    assert_eq!(ran["cwd"], canonical_code.to_string_lossy().as_ref());
+    assert_eq!(
+        ran["argv"],
+        json!([
+            "carry-watch",
+            "--grant",
+            grant,
+            "--store-root",
+            store.to_string_lossy()
+        ])
+    );
+    let start = stderr
+        .lines()
+        .find(|line| line.starts_with("carry watch: exec /"))
+        .unwrap_or_else(|| panic!("a start line: {stderr}"));
+    let python = start["carry watch: exec ".len()..]
+        .split(' ')
+        .next()
+        .unwrap();
+    assert_eq!(
+        start,
+        format!(
+            "carry watch: exec {python} {} carry-watch --grant {grant} --store-root {} in code root {code_root_text}",
+            canonical_script.display(),
+            store.display()
+        )
+    );
+
+    // Containment is judged on the canonical root: a directory inside R that leaves the real
+    // checkout is refused, though R itself was reached through a symlink.
+    let outside = TempDir::new().unwrap();
+    carry_local::write(
+        outside.path(),
+        "agentic/bin/held-tool-watch",
+        CODE_ROOT_STUB,
+    );
+    std::fs::remove_dir_all(checkout.join("genesis/agentic")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("agentic"),
+        checkout.join("genesis/agentic"),
+    )
+    .unwrap();
+    let out = watch();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "resolves to {}, outside the code root {}",
+            outside
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("agentic/bin/held-tool-watch")
+                .display(),
+            canonical_code.display()
+        )),
+        "{stderr}"
+    );
+    assert!(out.stdout.is_empty(), "the pass never ran");
+}
