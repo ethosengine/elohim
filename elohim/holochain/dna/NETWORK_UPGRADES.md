@@ -311,3 +311,4 @@ Any change under `elohim/holochain/dna/`, a document included, selects the local
 (`node elohim/sdk/schemas/scripts/check-dna.mjs`), which verifies that the DNA constants match the
 protocol schema enums. It is one node script and builds nothing.
 Its closure key is the whole commit tree, so every commit is a new closure for it.
+It reads the DNA sources and the schema files under `elohim/sdk/schemas/` and compiles neither.
