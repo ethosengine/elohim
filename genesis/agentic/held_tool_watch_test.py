@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -5706,6 +5707,48 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
                                           "GIT_WORK_TREE": str(self.root / "nowhere")}):
             self.assertIsNone(self.forward(), self.lines)
         self.assertEqual(self.rev(self.code), self.tip)
+
+class CarryWatchLogIsLiveTest(unittest.TestCase):
+    """A carrier's log is a file (the device supervisor's, or a redirect), and `epr flow carry
+    watch` clears PYTHONUNBUFFERED from the environment: a pass line must be readable while the
+    watcher still runs, not when its buffer fills or it exits (carry-trial-6: nine passes unseen)."""
+
+    CID = "bafyreiepreprepreprepreprepreprepreprepr"
+
+    def test_a_pass_line_reaches_the_log_file_while_the_watcher_runs(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        for name in ("bin", "repo", "home", f"store/epr/{self.CID}"):
+            (root / name).mkdir(parents=True)
+        (root / "bin/just").write_text('#!/bin/sh\necho "just 1.58.0"\n')
+        epr = root / f"store/epr/{self.CID}/epr"
+        epr.write_text("#!/bin/sh\nexit 1\n")
+        for tool in (root / "bin/just", epr):
+            tool.chmod(0o755)
+        (root / "store/epr/current.json").write_text(json.dumps({"cid": self.CID}))
+        log = root / "watch.log"
+        # Its own environment, never the caller's. The code root is no repository, so the pass finds
+        # no execution root (no miss is chosen), says so, and the watcher sleeps --every.
+        env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "HOME": str(root / "home"), "EPR_BIN": str(epr)}
+        with log.open("w") as out:
+            watcher = subprocess.Popen(
+                [sys.executable, str(HERE / "bin/held-tool-watch"), "carry-watch", "--grant", GRANT,
+                 "--repo-root", str(root / "repo"), "--bin-store", str(root / "store"), "--every", "600"],
+                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+
+        def stop():
+            if watcher.poll() is None:
+                watcher.kill()
+                watcher.wait()
+        self.addCleanup(stop)
+        pass_line = "held-tool-watch carry-watch: no execution root this pass: "
+        deadline = time.monotonic() + 60
+        while pass_line not in log.read_text() and watcher.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertIsNone(watcher.poll(), log.read_text())  # still running: no exit flushed the line
+        self.assertIn(pass_line, log.read_text())
+        watcher.terminate()
+        self.assertEqual(watcher.wait(timeout=60), 128 + signal.SIGTERM, log.read_text())
 
 
 if __name__ == "__main__":

@@ -4348,6 +4348,13 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
     """S0 to S3, then passes. Exit 0 after --passes or an off switch, 3 when another carrier holds
     the carry lock, 1 when a start condition fails (each names its cure). Supervised (--store-root,
     C3 R2): 0 also when no restart cures the stop, 4 to restart on refreshed code."""
+    # A log shows each line when it happens. stdout is a file under the device supervisor or a
+    # redirect, block-buffered by default, and PYTHONUNBUFFERED cannot reach us: `epr flow carry
+    # watch` clears the environment. Every line here (`say`/`print`, CarryWatch.line, `warn` to
+    # stderr) is written through these two streams, so this one switch covers them all.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(line_buffering=True)
     if not isinstance(args.grant, str) or not _CID.match(args.grant):
         print("held-tool-watch carry-watch: --grant needs the grant Commitment's CID")
         return 0 if getattr(args, "store_root", None) else 1
