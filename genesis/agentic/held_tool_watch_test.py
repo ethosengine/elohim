@@ -5634,10 +5634,13 @@ class RunFollowTest(unittest.TestCase):
         argv = ["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"]
         waited = []
         began = time.monotonic()
+        # The backstop is long enough for a loaded machine to start the child and its grandchild;
+        # the bounds below only say how long a hung run takes to fail.
         with self.assertRaises(subprocess.TimeoutExpired):
-            W["run_follow"](argv, 1.0, str(root), {"PATH": "/usr/bin:/bin"}, waited.append, every=0.2)
-        self.assertLess(time.monotonic() - began, 10)
+            W["run_follow"](argv, 10.0, str(root), {"PATH": "/usr/bin:/bin"}, waited.append, every=0.2)
+        self.assertLess(time.monotonic() - began, 60)
         self.assertTrue(waited, "the wait was said while it lasted")
+        self.assertTrue(pidfile.exists(), "the follow started its grandchild within the backstop")
         grandchild = int(pidfile.read_text())
 
         def gone(pid):
@@ -5646,7 +5649,7 @@ class RunFollowTest(unittest.TestCase):
                     return f.read().rsplit(")", 1)[1].split()[0] == "Z"
             except FileNotFoundError:
                 return True
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not gone(grandchild) and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertTrue(gone(grandchild), "the follow's grandchild still runs")

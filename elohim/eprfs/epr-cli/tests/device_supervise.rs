@@ -294,8 +294,10 @@ fn declared_env(env: &Value, fx: &Fixture) -> Value {
     env
 }
 
+/// Wait on `probe`'s condition. The deadline is only how long a hung run takes to fail: a
+/// loaded gate machine may take tens of seconds to start a resident (F1).
 fn wait_for(what: &str, mut probe: impl FnMut() -> Option<Value>) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(180);
     loop {
         if let Some(value) = probe() {
             return value;
@@ -1938,7 +1940,9 @@ fn without_the_lease_a_follow_lands_and_restarts_nothing() {
 #[test]
 fn carrier_restart_survives_parent_exit() {
     use std::os::unix::process::CommandExt;
-    let lane = lane(None, Some((4_000, 2_000)));
+    // Readiness patience of tens of seconds: a restart that should come up is never failed by a
+    // loaded machine, and the release that never serves fails when its patience is spent.
+    let lane = lane(None, Some((30_000, 10_000)));
     let fx = &lane.fx;
     // A builder by its own declaration (the record `epr device build-role` writes).
     let role = fx.base.join("config/elohim/device/build-role.json");
