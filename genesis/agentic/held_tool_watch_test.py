@@ -263,6 +263,7 @@ CID_NEW = "bafyreinewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnew"
 CID_OLD = "bafyreioldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldold"
 CID_BRIT = "bafyreibritbritbritbritbritbritbritbritbritbritbritbritbrit"
 CID_BRIT2 = "bafyreibrittwobrittwobrittwobrittwobrittwobrittwobrittwobr"
+CID_EPR2 = "bafyreieprtwoeprtwoeprtwoeprtwoeprtwoeprtwoeprtwoeprtwoeprt"
 HELP_NEW = ("epr session stasis fold ...\nepr session stasis observe --session ID --source watcher:NAME "
             "--tool NAME [--pending-since RFC3339] [--agent ID] [--journal-root DIR]\n")
 HELP_OLD = "epr session stasis fold ...\nepr session stasis status ...\n"
@@ -2095,6 +2096,16 @@ class CarryWatchFixture(CarryFixture):
         self.follow_replies = {}
         (self.store / "brit").mkdir(parents=True, exist_ok=True)
         (self.store / "brit" / "current.json").write_text(json.dumps({"cid": CID_BRIT}))
+        # Each release is a store directory of binaries; one that runs says which release it is.
+        self.ran = self.root / "ran.log"
+        for tool, cid, names in (("brit", CID_BRIT, ("brit", "brit-build-ref", "rakia")),
+                                 ("brit", CID_BRIT2, ("brit", "brit-build-ref", "rakia")),
+                                 ("epr", CID_EPR2, ("epr",))):
+            (self.store / tool / cid).mkdir(parents=True, exist_ok=True)
+            for name in names:
+                binary = self.store / tool / cid / name
+                binary.write_text(f"#!/bin/sh\necho '{name} {cid}' >> '{self.ran}'\n")
+                binary.chmod(0o755)
         patch = mock.patch.dict(W["cmd_carry_watch"].__globals__, {
             "time": clock, "_carry_paths_in_use": lambda *_args: False, "run_follow": self.fake_follow})
         patch.start()
@@ -5617,6 +5628,80 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual(len([line for line in lines if " pass E=" in line]), 1, lines)
         self.assertIn(f"held-tool-watch carry-watch: device brit head is {CID_BRIT2}, not {CID_BRIT} since the "
                       "follow barrier; no carry; exiting 4 to refresh", lines)
+
+    def test_f1_a_head_replaced_before_launch_starts_no_gate_and_exits_4(self):
+        # After the pass's last pair check, another process replaces a device head; every check up to
+        # the launch passes, and the launch check re-reads the pair.
+        for tool, cid in (("epr", CID_EPR2), ("brit", CID_BRIT2)):
+            with self.subTest(tool=tool):
+                self.calls.clear()
+                self.launch_refusals.clear()
+                self.set_head("epr", CID_NEW)
+                self.set_head("brit", CID_BRIT)
+                start = self.tool_head(tool)
+                fixture_gate = self.gate
+
+                def gate(*args, tool=tool, cid=cid, **kwargs):
+                    self.set_head(tool, cid)
+                    return fixture_gate(*args, **kwargs)
+                with mock.patch.object(self, "gate", gate):
+                    code, lines = self.supervised()
+                self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
+                self.assertEqual(self.launch_refusals,
+                                 [f"device {tool} head is {cid}, not {start} since the follow barrier"])
+                self.assertEqual(self.gates(), [], "no gate started")
+                self.assertIn("held-tool-watch carry-watch: a device head moved before the launch; the claim "
+                              "is released at cleanup; exiting 4 to refresh", lines)
+                self.assertEqual(len(self.releases()), 1, lines)
+
+    def test_f1_the_gate_child_runs_the_verified_pair_when_the_heads_move_after_launch(self):
+        # Every route a gate tool takes to Brit or epr (an inherited BRIT_BIN, PATH, `EPR_BIN || epr`)
+        # reaches the releases the barrier verified, though both heads moved after the launch check.
+        launcher = self.root / "launcher"
+        launcher.mkdir()
+        for tool in ("brit", "epr", "rakia"):  # stand-ins for bin-launch: they follow current.json
+            store_tool = "epr" if tool == "epr" else "brit"
+            (launcher / tool).write_text(
+                f"#!/bin/sh\ncid=$(sed 's/.*\"cid\": *\"\\([^\"]*\\)\".*/\\1/' "
+                f"'{self.store / store_tool / 'current.json'}')\nexec '{self.store / store_tool}'/$cid/{tool}\n")
+            (launcher / tool).chmod(0o755)
+        fixture_gate = self.gate
+        self.head.write_text(f"#!/bin/sh\necho 'epr {CID_NEW}' >> '{self.ran}'\n")
+
+        def gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=None,
+                 launch_check=None):
+            self.assertIsNone(launch_check())
+            self.set_head("brit", CID_BRIT2)
+            self.set_head("epr", CID_EPR2)
+            # What gate tools run: resolveBin's `BRIT_BIN` else PATH, the build-ref and oracle names,
+            # and a session act's `EPR_BIN || 'epr'`.
+            subprocess.run(["sh", "-c", '"${BRIT_BIN:-brit}" && "${BRIT_BUILD_REF_BIN:-brit-build-ref}" '
+                                        '&& rakia && "${EPR_BIN:-epr}"'],
+                           env=env, check=True, timeout=30)
+            return fixture_gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=runner)
+        inherited = {"PATH": f"{self.bin}{os.pathsep}{launcher}{os.pathsep}{os.environ['PATH']}",
+                     "BRIT_BIN": str(self.store / "brit" / CID_BRIT2 / "brit")}
+        with mock.patch.object(self, "gate", gate), mock.patch.dict(os.environ, inherited):
+            code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.ran.read_text().splitlines(),
+                         [f"brit {CID_BRIT}", f"brit-build-ref {CID_BRIT}", f"rakia {CID_BRIT}",
+                          f"epr {CID_NEW}"])
+        self.assertTrue(any(f" brit={CID_BRIT} epr={CID_NEW}" in line and " pass E=" in line
+                            for line in lines), lines)
+        self.assertTrue(any(line.endswith(f"device brit head is {CID_BRIT2}, not {CID_BRIT} after the launch")
+                            for line in lines), lines)
+        self.assertTrue(any(line.endswith(f"the gate ran brit={CID_BRIT} epr={CID_NEW}") for line in lines), lines)
+
+    def test_f1_a_brit_name_shadowed_before_the_verified_release_declines(self):
+        (self.bin / "rakia").write_text("#!/bin/sh\nexit 0\n")
+        (self.bin / "rakia").chmod(0o755)
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), ["exec-root"], lines)
+        self.assertEqual(self.gates(), [])
+        self.assertTrue(any(f"tools: rakia resolves to {self.bin / 'rakia'} before the verified release "
+                            f"{CID_BRIT}" in line for line in lines), lines)
 
     def fake_follow_default(self, tool):
         return (0, json.dumps({"followed": False, "why": "no source change", "attempt": {

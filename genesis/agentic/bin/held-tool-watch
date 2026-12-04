@@ -2125,6 +2125,52 @@ def _carry_gate_env(head):
     return env
 
 
+# F1: every variable through which a gate tool finds a Brit binary other than by PATH. Each is a
+# candidate the launcher (bin-tools.json candidateEnv) and the gate's resolveBin honour before PATH,
+# so an inherited one would route around the verified release.
+BRIT_CANDIDATE_ENV = ("BRIT_BIN", "BRIT_BUILD_REF_BIN", "BRIT_BUILD_REF", "BRIT_VERIFY_BIN",
+                      "BRIT_REBASE_RETAINED_BIN")
+
+
+def pin_verified_tools(env, bin_store, heads):
+    """F1: the carried gate runs the Brit and epr releases the follow barrier verified, by their
+    content-addressed store paths, whatever the store's current.json names afterwards. epr: EPR_BIN
+    names the verified binary (the launcher's candidate, and every session act's `EPR_BIN || 'epr'`).
+    Brit: the verified release's directory follows just's (R9 keeps just's directory first), and
+    every executable in it must then resolve there on that PATH (`brit`, `brit-build-ref`, `rakia`
+    and the rest, without the launcher); BRIT_PIN_CID pins any Brit name a tool still reaches through
+    the launcher; no candidate variable is inherited. Edits `env`; the reason it cannot, else None.
+    Device acts that read the store's head again (device-epr.mjs) are not reached by this."""
+    if not bin_store or not isinstance(heads, dict):
+        return "no verified tool pair"
+    brit_cid, epr_cid = heads.get("brit"), heads.get("epr")
+    if not all(isinstance(cid, str) and _CID.match(cid) for cid in (brit_cid, epr_cid)):
+        return f"verified tool pair unreadable: brit={brit_cid} epr={epr_cid}"
+    brit_dir = os.path.join(bin_store, "brit", brit_cid)
+    epr = os.path.join(bin_store, "epr", epr_cid, "epr")
+    for binary in (os.path.join(brit_dir, "brit"), epr):
+        if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
+            return f"verified binary {binary} absent"
+    parts = [part for part in (env.get("PATH") or "").split(os.pathsep) if part and part != brit_dir]
+    path = os.pathsep.join(parts[:1] + [brit_dir] + parts[1:])
+    try:
+        names = sorted(name for name in os.listdir(brit_dir)
+                       if os.path.isfile(os.path.join(brit_dir, name))
+                       and os.access(os.path.join(brit_dir, name), os.X_OK))
+    except OSError as error:
+        return f"verified brit release unreadable: {_one_line(error)}"
+    for name in names:
+        found = shutil.which(name, path=path)
+        if found != os.path.join(brit_dir, name):
+            return f"{name} resolves to {found} before the verified release {brit_cid}"
+    for name in BRIT_CANDIDATE_ENV:
+        env.pop(name, None)
+    env["PATH"] = path
+    env["BRIT_PIN_CID"] = brit_cid
+    env["EPR_BIN"] = epr
+    return None
+
+
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
                           exited_at, stopped_reason, runner, exec_root=None, grant=None,
                           trusted_root=None):
@@ -3075,6 +3121,7 @@ class CarryWatch:
         self.declined = set()
         self.pool = None
         self.launch_expired = False  # W1: the launch check found the grant lapsed
+        self.launch_moved = False  # F1: the launch check found a device head off the barrier's pair
         # H2, H7: a granted claim this watcher could not confirm released fails the pass.
         self.unreleased = False
         # B: a cleanup step that raised (said with its class) fails the pass too.
@@ -3829,9 +3876,13 @@ class CarryWatch:
             self.line(f"no trusted checkout at E={exec_root} this pass: {why}")
             return "idle"
         self.exec_root = exec_root
+        # F1: the carry record has no field for the tool pair (a schema field is owed), so the pass
+        # line names the Brit and epr releases a carried gate of this pass runs.
+        tools = (f" brit={self.barrier_heads.get('brit')} epr={self.barrier_heads.get('epr')}"
+                 if self.unattended and self.barrier_heads else "")
         self.line(f"pass E={exec_root} trusted={self.trusted} served watcher={self.served['watcher']} "
                   f"berth={self.served['berth']} imports={self.served['imports']} "
-                  f"policy={self.served['policy']}"
+                  f"policy={self.served['policy']}{tools}"
                   + (f" install-refused: {_one_line(self.trusted_install)}" if self.trusted_install else ""))
         bound, kind = self.verify_grant()  # P4
         if bound is None:
@@ -4252,6 +4303,10 @@ class CarryWatch:
         # R8, then P14: both worktrees installed by trusted code, then X2's start check.
         gate_env = _carry_gate_env(self.head)
         gate_env.update({"GATE_CARRY_GRANT": self.grant, "GATE_CARRY_COMMITMENT": commitment})
+        if self.unattended:  # F1: the gate child runs the pair the follow barrier verified
+            why = pin_verified_tools(gate_env, self.bin_store, self.barrier_heads)
+            if why:
+                return self.decline(miss, "exec-root", f"tools: {why}")
         if self.trusted_install:
             self.trusted_stale = True
             return self.decline(miss, "exec-root", f"trusted checkout: {self.trusted_install}")
@@ -4306,11 +4361,21 @@ class CarryWatch:
             if self.launch_expired:
                 self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
                 return self.decline(miss, "expired", "the grant lapsed at the launch boundary")
+            if self.launch_moved:  # F1: run on the new heads, never the old; cleanup releases the claim
+                self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
+                self.line("a device head moved before the launch; the claim is released at cleanup; "
+                          "exiting 4 to refresh")
+                return "refresh"
             # H2: the release is cleanup's, the one place the claim's obligation is discharged.
             self.say(carry_line(miss, f"gate never started: {_one_line(error)}; the claim is released "
                                       f"at cleanup"))
             return "failed"
         state["settled"] = settled
+        moved = self.heads_moved(self.barrier_heads) if self.unattended and self.barrier_heads else None
+        if moved:  # F1: the gate ran the verified pair; a device act that re-reads the head may not have
+            self.say(carry_line(miss, f"{moved} after the launch"))
+            self.say(carry_line(miss, f"the gate ran brit={self.barrier_heads.get('brit')} "
+                                      f"epr={self.barrier_heads.get('epr')}"))
         if not settled:
             self.say(carry_line(miss, f"gate stop or close unconfirmed: {_one_line(err)}; claim, "
                                       f"worktree, modules, seat and the trusted checkout retained"))
@@ -4638,8 +4703,10 @@ class CarryWatch:
         is the one this watcher made (H3: its `until` equals the valid_until this watcher's own
         claim returned) and has at least the gate's p90 left; the grant is valid; the pass deadline
         has not passed. The first that fails, or None. A grant found expired here is flagged
-        (launch_expired). The grant the claim was made under is checked natively at record time."""
+        (launch_expired). Last, F1: each device head is still the follow barrier's (launch_moved,
+        exit 4). The grant the claim was made under is checked natively at record time."""
         self.launch_expired = False
+        self.launch_moved = False
         try:
             held = self.seat_held()
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -4663,6 +4730,12 @@ class CarryWatch:
             return f"grant not verified at launch ({kind})"
         if time.monotonic() >= deadline:
             return "carry deadline reached before launch"
+        # F1, last: the device pair is still the one the follow barrier verified, the releases the
+        # gate's environment names (pin_verified_tools).
+        moved = self.heads_moved(self.barrier_heads) if self.unattended and self.barrier_heads else None
+        if moved:
+            self.launch_moved = True
+            return f"{moved} since the follow barrier"
         return None
 
 
