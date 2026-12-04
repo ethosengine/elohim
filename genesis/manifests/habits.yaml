@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-04 (carry slice and C3 on dev; the proof not run). The carry slice landed on dev at `4a68555c1c`: Shem published the branch through its own hook and Ethosengine landed it through its own, so both devices gated the same head, and no verdict crossed, because the slice changes a governance-class file. The pipeline then failed one launcher test that both devices had passed (build 295 of `elohim-eprfs/dev`), since its interpreter wrapper exports a variable the test did not expect; the test fix is `e2b9b424f9` and build 296 passed. The C3 watcher and launcher landed at `3b264fe147` on a second attempt. The first was refused after 78 minutes by one gate, on a test that read the caller's `PATH`; the second took 22 minutes and reused Shem's own verdicts of the first for four gates, `eprfs` among them, and build 297 passed. The watcher change has no approving review: three reviews each asked for changes, and the orchestrator accepted the last four windows as residuals. Not done: no carried verdict has been reused across the two devices, no watcher runs under a supervisor, and a carrier's `epr` still advances only when a person moves its main checkout.
-    evidence-fingerprint: sha256:7fec705acbff8f2b
-    evidence-bytes: 72247
-    evidence-entries: 63
+      DELTA 2026-12-04b (RED preserved, inactive; the second trial reached the start check). The trial repairs landed on dev at `01275ab841`; the second trial's candidate `d79f0b7534` is not on dev. Two devices reached the carrier's start check, and it covers 2 of the repository's 62 gates (`schema-dna` and `reach-drift`), so all four acknowledged misses were declined and no gate ran. Station F3 of the unattended-gate-carry plan is opened for execution-root coverage of the gates worth carrying.
+    evidence-fingerprint: sha256:325cd0695b4f9ffe
+    evidence-bytes: 72742
+    evidence-entries: 64
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
