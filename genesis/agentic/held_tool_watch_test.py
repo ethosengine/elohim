@@ -649,6 +649,8 @@ class CarryFixture(Fixture, NoStateDir):
             return (0, "RAM-GUARD  OK\n", "") if self.capacity["ram"] == "ok" else (3, "RAM-GUARD  HARD\n", "")
         if argv[:2] == ["bash", "-c"] and argv[3] == W["POOL_PRESSURE_LABEL"]:
             return (0, "Volume: fixture (status=ok)\n", "") if self.capacity["pool"] == "ok" else (3, "Volume: fixture (status=hard)\n", "")
+        if "ls-tree" in argv:
+            return 0, "", ""  # neither commit holds a .cargo/config.toml
         if "cat-file" in argv:
             return 0, "", ""
         if "worktree" in argv and "add" in argv:
@@ -5759,6 +5761,138 @@ class CarryWatchLogIsLiveTest(unittest.TestCase):
         watcher.terminate()
         self.assertEqual(watcher.wait(timeout=60), 128 + signal.SIGTERM, log.read_text())
         self.assertEqual(lock_state(), real_before)  # the checkout's own carrier lock: untouched
+
+
+class CarryWatchCargoConfigTest(CarryWatchFixture):
+    """The key program runs under the code root's committed .cargo/config.toml, never the
+    candidate's: cargo reads config from its cwd, and the lander keyed with the repository's."""
+
+    TRUSTED = "[registries.elohim]\nindex = \"sparse+https://example.invalid/\"\n"
+
+    def closure_calls(self):
+        return [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                and "HELD_TOOL_CARRY_COMMIT" in (c["env"] or {})]
+
+    def watch_seeing_the_execution_root(self, edit_trusted=None):
+        """Run the watch; record what the key program's cwd holds at .cargo when it runs."""
+        holder = self.runner
+        seen = []
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        edited = []
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if edit_trusted is not None and trusted.is_dir() and not edited:
+                # Once the trusted checkout exists (with the committed bytes), its file is edited.
+                (trusted / ".cargo").mkdir(exist_ok=True)
+                (trusted / ".cargo" / "config.toml").write_text(edit_trusted)
+                edited.append(True)
+            if [str(a) for a in argv[:3]] == ["node", "--input-type=module", "--eval"] \
+                    and "HELD_TOOL_CARRY_COMMIT" in (env or {}):
+                root = Path(env["HELD_TOOL_CARRY_EXECUTION_ROOT"])
+                placed = root / ".cargo" / "config.toml"
+                working = trusted / ".cargo" / "config.toml"
+                self.trusted_working = working.read_text() if working.is_file() else None
+                seen.append((os.path.isdir(root / ".cargo"),
+                             placed.read_bytes() if placed.is_file() else None))
+            return holder(argv, timeout=timeout, cwd=cwd, env=env)
+        self.runner = runner
+        code, lines = self.run_watch()
+        return code, lines, seen
+
+    def test_the_key_program_runs_beside_the_code_roots_committed_cargo_config(self):
+        self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED)
+        self.trees[self.commit][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED)
+        edited = "[registries.elohim]\nindex = \"sparse+https://planted.invalid/\"\n"
+        code, lines, seen = self.watch_seeing_the_execution_root(edit_trusted=edited)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(seen, [(True, self.TRUSTED.encode())], lines)
+        self.assertEqual(self.trusted_working, edited,
+                         "the trusted working file was edited, and its bytes were not the ones placed")
+        self.assertEqual(len(self.gates()), 1, lines)
+
+    def test_nothing_is_placed_when_the_code_root_commits_no_cargo_config(self):
+        code, lines, seen = self.watch_seeing_the_execution_root()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(seen, [(False, None)], lines)
+
+    def assert_declined_unkeyed(self, lines):
+        CarryWatchTest.assert_declined(self, "key", lines)
+        self.assertIn(W["CARGO_CONFIG_DIFFERS"], "\n".join(lines))
+        self.assertEqual(W["CARGO_CONFIG_DIFFERS"], "cargo config differs from the code root; no carry")
+        self.assertEqual(self.closure_calls(), [], "no key program runs")
+
+    def test_a_candidate_committing_other_cargo_config_bytes_is_declined_unkeyed(self):
+        self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED)
+        self.trees[self.commit][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED + "[net]\noffline = true\n")
+        code, lines = self.run_watch()
+        self.assert_declined_unkeyed(lines)
+
+    def test_a_cargo_config_on_the_candidate_only_is_declined_unkeyed(self):
+        self.trees[self.commit][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED)
+        code, lines = self.run_watch()
+        self.assert_declined_unkeyed(lines)
+
+    def test_a_cargo_config_on_the_code_root_only_is_declined_unkeyed(self):
+        self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(self.TRUSTED)
+        code, lines = self.run_watch()
+        self.assert_declined_unkeyed(lines)
+
+
+class ClosureExecutionRootTest(HeldToolTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = Path(tempfile.mkdtemp(prefix="held-tool-cargo-config-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def test_a_planted_ancestor_cargo_still_refuses_that_parent(self):
+        planted = self.root / "planted"
+        (planted / ".cargo").mkdir(parents=True)
+        (planted / ".cargo" / "config.toml").write_text("[build]\nrustflags = [\"--cfg\", \"planted\"]\n")
+        parent = planted / "tmp"
+        parent.mkdir()
+        with mock.patch.dict(os.environ, {"TMPDIR": str(parent)}):
+            with W["_closure_execution_root"]() as execution_root:
+                self.assertFalse(os.path.realpath(execution_root).startswith(str(planted.resolve()) + os.sep),
+                                 execution_root)
+        self.assertEqual(list(parent.iterdir()), [], "the refused directory is removed")
+
+    def test_real_cargo_reads_the_registry_only_from_the_placed_config(self):
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is not on PATH")
+        workspace = self.root / "candidate"
+        (workspace / "src").mkdir(parents=True)
+        (workspace / "Cargo.toml").write_text(
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+            "publish = [\"fixture\"]\n\n[dependencies]\n"
+            "dep = { version = \"1\", registry = \"fixture\", optional = true }\n")
+        (workspace / "src" / "lib.rs").write_text("")
+        cargo_home = self.root / "cargo-home"
+        cargo_home.mkdir()
+        config = b"[registries.fixture]\nindex = \"sparse+https://example.invalid/\"\n"
+        roots = []
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            root = env["HELD_TOOL_CARRY_EXECUTION_ROOT"]
+            roots.append(root)
+            child = dict(env, CARGO_HOME=str(cargo_home), RUSTFLAGS="")
+            done = subprocess.run(
+                [cargo, "metadata", "--offline", "--no-deps", "--format-version", "1",
+                 "--manifest-path", str(workspace / "Cargo.toml")],
+                cwd=root, env=child, capture_output=True, text=True, timeout=120)
+            if done.returncode != 0:
+                return 0, json.dumps({"key": None, "line": done.stderr.strip().splitlines()[-1]}), ""
+            return 0, json.dumps({"key": "a" * 64, "line": "miss"}), ""
+
+        with mock.patch.dict(os.environ, {"CARGO_HOME": str(cargo_home)}):
+            with self.assertRaises(RuntimeError) as empty:
+                W["recompute_closure"](W["REPO_ROOT"], str(workspace), "f" * 40, "eprfs", runner)
+            self.assertIn("registry index was not found", str(empty.exception))
+            key = W["recompute_closure"](W["REPO_ROOT"], str(workspace), "f" * 40, "eprfs", runner,
+                                         cargo_config=config)
+        self.assertEqual(key, "a" * 64)
+        self.assertEqual(len(roots), 2)
+        self.assertTrue(all(not os.path.exists(root) for root in roots), "each root is removed")
 
 
 if __name__ == "__main__":

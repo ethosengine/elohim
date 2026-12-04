@@ -1131,9 +1131,56 @@ def sweep_carry_worktrees(repo, older_than_s, runner=run_command, now=None, say=
                 say(f"held-tool-watch carry: stale {name} not removed — {_one_line(error)}")
 
 
+CARGO_CONFIG = ".cargo/config.toml"
+CARGO_CONFIG_DIFFERS = "cargo config differs from the code root; no carry"
+
+
+def _cargo_config_row(rows):
+    """The tree row a commit holds at .cargo/config.toml, or None."""
+    return rows.get(CARGO_CONFIG)
+
+
+def _committed_cargo_config(repo, commit, runner, row=None):
+    """The bytes of one commit's committed .cargo/config.toml, read from the repository's objects
+    (never a working file, which may have been edited), or None when the commit holds none. The
+    bytes are checked against the tree's blob id, so what is placed is exactly what was committed."""
+    if row is None:
+        row = _cargo_config_row(_tree_rows(repo, commit, runner, paths=[CARGO_CONFIG]))
+    if row is None:
+        return None
+    mode, kind, oid = row
+    if kind != "blob" or mode not in ("100644", "100755"):
+        raise RuntimeError(f"{CARGO_CONFIG} at {commit[:12]} is not a regular file")
+    data = _blob_text(repo, commit, CARGO_CONFIG, runner).encode("utf-8")
+    if _git_blob_id(data, len(oid)) != oid:
+        raise RuntimeError(f"{CARGO_CONFIG} at {commit[:12]} did not read back as its blob")
+    return data
+
+
+def _place_cargo_config(execution_root, data):
+    """The code root's committed cargo config at <execution_root>/.cargo/config.toml."""
+    directory = os.path.join(execution_root, ".cargo")
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if os.path.islink(directory):
+        raise RuntimeError("closure execution root's .cargo is a symlink")
+    path = os.path.join(directory, "config.toml")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
 @contextlib.contextmanager
 def _closure_execution_root():
-    """A private writable directory whose ancestry has no Cargo or rustup discovery files."""
+    """A private writable directory whose ancestry has no Cargo or rustup discovery files.
+
+    Nothing above the directory may carry `.cargo` or a rust-toolchain file. The directory itself
+    is created empty; recompute_closure then places in it, at `.cargo/config.toml`, the code root's
+    committed cargo config, because cargo reads configuration from its cwd and not from the
+    manifest it is given, and the lander keyed its closure with the repository's config in scope
+    (without `[registries.elohim]`, `cargo metadata` on the candidate fails and the source closure
+    falls back to the whole tree). Those bytes are trusted: they come from the code root's commit
+    object, never a working file, and a carry whose candidate commits other bytes is declined
+    before any key is computed. Nothing of the candidate's `.cargo/` is ever placed here."""
     candidates = [os.environ.get("TMPDIR"), "/tmp", "/projects/.cargo-target-pool/family/cd"]
     last = None
     for parent in dict.fromkeys(path for path in candidates if path):
@@ -1167,8 +1214,11 @@ def _closure_execution_root():
     raise RuntimeError(f"no safe writable closure execution root: {_one_line(last)}")
 
 
-def recompute_closure(trusted_root, worktree, commit, project, runner=run_command, timeout=300):
-    """Use runner JS and a private non-candidate cwd; the candidate is manifest/tree data."""
+def recompute_closure(trusted_root, worktree, commit, project, runner=run_command, timeout=300,
+                      cargo_config=None):
+    """Use runner JS and a private non-candidate cwd; the candidate is manifest/tree data.
+    `cargo_config`, the code root's committed .cargo/config.toml bytes (None when it has none),
+    is placed in that cwd before the key program runs."""
     env = dict(os.environ)
     env["HELD_TOOL_CARRY_PROJECT"] = project
     env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
@@ -1179,6 +1229,8 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     if _path_is_within(cargo_home, worktree):
         raise RuntimeError("device cargo home is inside the candidate")
     with _closure_execution_root() as execution_root:
+        if cargo_config is not None:
+            _place_cargo_config(execution_root, cargo_config)
         env["HELD_TOOL_CARRY_CARGO_HOME"] = cargo_home
         env["HELD_TOOL_CARRY_EXECUTION_ROOT"] = execution_root
         data = _json_call(runner, _node_eval_argv(_CLOSURE_PROGRAM),
@@ -2357,8 +2409,18 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             if code != 0 or out.strip():
                 say(carry_line(miss, f"exact-commit worktree is not clean: {_one_line(err or out)}"))
                 continue
+            # The lander keyed under its commit's cargo config; the key program runs under the
+            # code root's committed one, so a candidate that commits other bytes cannot match.
+            trusted_row = _cargo_config_row(_tree_rows(REPO_ROOT, "HEAD", runner, paths=[CARGO_CONFIG]))
+            candidate_row = _cargo_config_row(_tree_rows(repo, commit, runner, paths=[CARGO_CONFIG]))
+            if trusted_row != candidate_row:
+                decline_once(status_dir, repo, miss, CARGO_CONFIG_DIFFERS, runner)
+                say(carry_line(miss, CARGO_CONFIG_DIFFERS))
+                continue
+            cargo_config = _committed_cargo_config(REPO_ROOT, "HEAD", runner, row=trusted_row)
             remaining = max(1, pass_s - (time.monotonic() - started))
-            computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining)
+            computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining,
+                                         cargo_config=cargo_config)
             if computed != announced:
                 reason = f"closure mismatch: announced {announced[:12]}, computed {computed[:12]}"
                 decline_once(status_dir, repo, miss, reason, runner)
@@ -3885,6 +3947,15 @@ class CarryWatch:
             declared, globs = self.install_declaration(self.exec_root)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
             return self.decline(miss, "exec-root", f"install inputs unreadable: {_one_line(error)}")
+        # The key program runs under E's committed cargo config (placed in its private cwd); the
+        # lander keyed under the candidate's, so they must be the same blob, or the key cannot match.
+        if _cargo_config_row(exec_rows) != _cargo_config_row(candidate_rows):
+            return self.decline(miss, "key", CARGO_CONFIG_DIFFERS)
+        try:
+            cargo_config = _committed_cargo_config(repo, self.exec_root, runner,
+                                                   row=_cargo_config_row(exec_rows))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "key", f"closure unavailable: {_one_line(error)}")
         differs = install_input_difference(exec_rows, candidate_rows, declared, globs)
         if differs:
             return self.decline(miss, "exec-root", f"install input differs from the execution root: {differs}")
@@ -3910,7 +3981,8 @@ class CarryWatch:
         if why:
             return self.decline(miss, "key", why)
         try:
-            computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining())
+            computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining(),
+                                         cargo_config=cargo_config)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return self.decline(miss, "key", f"closure unavailable: {error}")
         if computed != closure:
