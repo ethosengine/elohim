@@ -522,6 +522,62 @@ def run_command_grouped(argv, timeout=60, cwd=None, env=None, binary=False):
     return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True, binary=binary)
 
 
+def run_follow(argv, timeout, cwd, env, waiting, every=None):
+    """(returncode, stdout, stderr) of one `epr bin follow` (F1), which may build for an hour. The
+    child leads its own process group; every `every` seconds it still runs, `waiting(seconds)` is
+    called; at `timeout`, or on a signal, the whole group is stopped before the child is reaped and
+    the exception propagates. A restart worker the follow starts leaves the group (setsid) and
+    outlives it, which is its purpose."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env, cwd=cwd, process_group=0)
+    every = CARRY_FOLLOW_WAITING_S if every is None else every
+    started = time.monotonic()
+    try:
+        while True:
+            left = timeout - (time.monotonic() - started)
+            if left <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            try:
+                out, err = proc.communicate(timeout=min(every, left))
+                return proc.returncode, out, err
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - started < timeout:
+                    waiting(int(time.monotonic() - started))
+    except BaseException:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.kill()
+        proc.wait()
+        raise
+
+
+def follow_answer(code, out, err):
+    """(outcome, kind, detail, record) of one follow, from the attempt it reports and never from its
+    exit status alone: a follow refused before any change exits 0 too. `outcome` is the attempt's
+    (`landed`, `unchanged`, `observed`, `refused`), `unfollowed` when the device declares no follow
+    of the tool, or `unreadable`."""
+    if code == 0:
+        try:
+            record = json.loads(out)
+        except ValueError:
+            return "unreadable", None, f"exit 0 with an unreadable answer: {_one_line(out)}", None
+        if not isinstance(record, dict):
+            return "unreadable", None, f"exit 0 with an unreadable answer: {_one_line(out)}", None
+        attempt = record.get("attempt")
+        if attempt is None and record.get("followed") is False and "does not follow" in str(record.get("why")):
+            return "unfollowed", None, str(record.get("why")), record
+        if not isinstance(attempt, dict) or not isinstance(attempt.get("outcome"), str):
+            return "unreadable", None, "exit 0 with no attempt outcome (a device head older than F1?)", record
+        return attempt["outcome"], attempt.get("kind"), record.get("why"), record
+    refusals = _FOLLOW_REFUSED.findall(err or "")
+    if refusals:
+        kind, detail = refusals[-1]
+        return "refused", kind, detail, None
+    return "unreadable", None, f"exit {code}: {_one_line(err)}", None
+
+
 def _exited(pid):
     """True once the child has exited, WITHOUT reaping it: while it is a zombie its pid, and so the
     process group named after it, cannot be reused."""
@@ -687,6 +743,25 @@ CARRY_RUNNING_FILE = "held-tool-watch.carry.running"  # C3 R4 M2: started, not y
 CARRY_ABNORMAL = ("signer", "unreleased", "cleanup-failed")
 CARRY_CLEAN = ("idle", "declined", "skipped", "carried")
 CARRY_REFRESH_EXIT = 4
+# F1: after the refresh and before any pass, the device head follows Brit, then epr, from the code
+# root R; S, R's main checkout, answers whether the device can run the result.
+CARRY_FOLLOW_TOOLS = ("brit", "epr")
+# A follow may build for an hour under its own native budgets; this is only the backstop.
+CARRY_FOLLOW_TIMEOUT_S = 4 * 3600
+CARRY_FOLLOW_WAITING_S = 60  # how often a running follow is said to be waited on
+# The refusals no restart cures: the watcher stops (exit 0) and carries nothing on the old head.
+# Any other kind, or an answer it cannot read, exits 1.
+CARRY_FOLLOW_STOPS = frozenset({
+    "no-landed-head", "unpublished", "non-descendant", "checkout-dirty", "source-mismatch",
+    "release-pin-mismatch", "not-a-builder", "cannot-build", "bootstrap-unavailable",
+    "candidate-absent", "commit-mismatch", "dirty-build", "head-mismatch", "current-metadata-invalid",
+    "payload-format-probe-failed", "payload-format-statement-invalid", "payload-format-incompatible",
+    "health-identity-mismatch", "health-flow-failed", "health-peer-check-failed",
+    "peer-check-unsupported", "peer-check-not-a-device", "attestation-unreachable", "attestation-refused",
+    "health-feedback-failed", "health-feedback-policy-missing", "feedback-peer-moved",
+    "feedback-policy-moved", "current-moved", "health-root-invalid",
+})
+_FOLLOW_REFUSED = re.compile(r"^REFUSED ([A-Za-z0-9._-]+): (.*)$", re.M)
 LAST_CARRY = "held-tool-watch.last-carry.txt"
 DECLINE_LEDGER = "held-tool-watch.carry-declines.jsonl"
 WATCH_LOG = "held-tool-watch.log"
@@ -2969,6 +3044,7 @@ class CarryWatch:
         self.env_off = (os.environ.get("HELD_TOOL_WATCH") == "off"
                         or os.environ.get("HELD_TOOL_CARRY") == "off")
         self.head = None
+        self.bin_store = None  # F1: where the device head is resolved again after a follow
         self.bound = None
         self.exec_root = None
         self.trusted = os.path.join(self.repo, ".worktrees", EXEC_ROOT_WORKTREE)
@@ -3583,6 +3659,60 @@ class CarryWatch:
             return CARRY_REFRESH_EXIT
         return None
 
+    def head_moved(self):
+        """F1: the device head as the bin store names it now, when it is not the one this watcher
+        runs (None when it is). An unreadable head is a move too: nothing carries on a head the
+        store no longer names."""
+        head, why = device_head_epr(self.bin_store)
+        return None if head == self.head else (head or f"unreadable ({why})")
+
+    def follow_tools(self):
+        """F1, after the refresh and before the sweep and any pass: the device head follows each
+        tool from R (`--repo R`), S answering health (`--health-repo S`), Brit first, then epr. A
+        restart a landing asks for waits in a worker for this process to exit. None to go on to the
+        passes on an unchanged head, else the exit: 4 once anything was adopted or the head moved,
+        0 for a refusal no restart cures, 1 for any other refusal or an answer it cannot read."""
+        adopted = False
+        for tool in CARRY_FOLLOW_TOOLS:
+            argv = [self.head, "bin", "--tool", tool, "follow", "--repo", self.repo, "--health-repo",
+                    self.store, "--restart-after", str(os.getpid()), "--json"]
+
+            def waiting(seconds, tool=tool):
+                self.line(f"following {tool} from {self.repo}: waiting ({seconds} s); no carry meanwhile")
+                sys.stdout.flush()
+            try:
+                # --repo names R; the call itself runs in S, as every native call of this watcher does.
+                code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, dict(os.environ), waiting)
+            except (OSError, subprocess.SubprocessError) as error:
+                code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
+            outcome, kind, detail, record = follow_answer(code, out, err)
+            if outcome == "landed":
+                adopted = True
+                restart = (record or {}).get("restart") or {}
+                cid = (record or {}).get("cid") or "?"
+                self.line(f"follow {tool} adopted {cid} (restart {restart.get('outcome', 'none')}"
+                          + (f": {_one_line(restart.get('reason'))}" if restart.get("reason") else "") + ")")
+            elif outcome in ("unchanged", "observed", "unfollowed"):
+                self.line(f"follow {tool} {outcome}" + (f" ({_one_line(kind or detail)})" if kind or detail else ""))
+            else:
+                stop = 0 if outcome == "refused" and kind in CARRY_FOLLOW_STOPS else 1
+                self.line(f"follow {tool} refused {kind or 'unreadable'}: {_one_line(detail)}; no carry")
+                moved = self.head_moved()
+                if moved:  # a refusal after the head committed: run on the new head, never the old
+                    self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
+                    return CARRY_REFRESH_EXIT
+                self.line(f"stopped by the follow of {tool}; exiting {stop}"
+                          + (" (no restart cures this)" if stop == 0 else ""))
+                return stop
+            moved = self.head_moved()
+            if moved:
+                self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
+                return CARRY_REFRESH_EXIT
+        if adopted:
+            self.line("device tools adopted; exiting 4 to run on them")
+            return CARRY_REFRESH_EXIT
+        return None
+
     def run_pass(self):
         """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained', 'signer' or
         'refresh' (C3 R2: the supervised watcher restarts on new bytes)."""
@@ -3600,6 +3730,10 @@ class CarryWatch:
             head = self.root_head()
             if head != exec_root:
                 self.line(f"dev is at {exec_root}, the code root at {head or '?'}; exiting 4 to refresh")
+                return "refresh"
+            moved = self.head_moved()  # F1: nothing carries on a head the device has left
+            if moved:
+                self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
                 return "refresh"
         # W3: equality, not relocation; nothing else of this pass runs while any differs.
         try:
@@ -4538,7 +4672,8 @@ def _carry_watch_run(args, watch, runner, pycache):
         # absolute path each resolved to. So is the LOCATION of berth's store and policy file:
         # berth reads it from the device's epr layout on each call (berth _layout_from_epr), and
         # only the policy file's bytes are held to E (served_blobs).
-        watch.head, why = device_head_epr(args.bin_store or native_bin_store(watch.runner))  # S3
+        watch.bin_store = args.bin_store or native_bin_store(watch.runner)
+        watch.head, why = device_head_epr(watch.bin_store)  # S3; F1 resolves it again after a follow
         if watch.head is None:
             watch.line(f"no device-head epr — {why}")
             return 1
@@ -4547,6 +4682,8 @@ def _carry_watch_run(args, watch, runner, pycache):
             stop = watch.ready_unattended(args.grant)
             if stop is None:  # from here an exception is one abnormal exit (running_record)
                 stop = watch.refresh_unattended()
+                if stop is None:  # F1: the follow barrier, before the sweep and any pass
+                    stop = watch.follow_tools()
                 if stop is None:
                     _carry_start_sweep(watch)
             if stop is not None:
