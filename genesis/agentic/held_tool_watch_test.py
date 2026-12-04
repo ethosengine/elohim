@@ -3884,6 +3884,23 @@ class CarryWatchTest(CarryWatchFixture):
                       "\n".join(lines))
         self.assertEqual(self.candidate_calls(pnpm=True), [])
 
+    def test_h6_a_prefix_left_non_empty_by_the_gate_fails_the_end_check_and_records_candidate(self):
+        # What exists today (review of 2154bfba76, finding 2): the failed end check does not undo the
+        # gate's own recorded verdict; it records the carrier's machinery as candidate, which carry
+        # admission refuses when it enforces (GATE_CARRY_ADMIT is shadow by default).
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=None, launch_check=None):
+            Path(env["PYTHONPYCACHEPREFIX"], "planted.cpython-312.pyc").write_bytes(b"\0")
+            return real_gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=runner,
+                             launch_check=launch_check)
+        self.gate = gate
+        _code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertIn("is no longer the empty directory the start check accepted", text)
+        self.assertNotIn("execution-root end check passed", text)
+        self.assertEqual(self.machinery(), ("candidate", None))
+
     def test_h6_python_children_get_a_private_empty_bytecode_prefix_removed_after_the_run(self):
         holder = self.runner
         prefixes = []
@@ -6097,6 +6114,106 @@ class ClosureExecutionRootTest(HeldToolTestCase):
         self.assertEqual(key, "a" * 64)
         self.assertEqual(len(roots), 2)
         self.assertTrue(all(not os.path.exists(root) for root in roots), "each root is removed")
+
+
+class RealCarryEnvExecRootTest(HeldToolTestCase):
+    """The watcher's REAL child environment (the real carry_watch_env over a real private bytecode
+    prefix, then the real carried-gate env) through the REAL execRootExpectation at HEAD. Every
+    other watcher test stubs the node call (CarryFixture.runner answers `execRootExpectation` from
+    exec_root_answer()), and gate-recipe-key.test.mjs gives execRootExpectation a hand-built env,
+    so the watcher's own H6 prefix never met the inventory's PYTHON* refusal until a live trial."""
+
+    def real_env(self, pycache, head):
+        with mock.patch.dict(os.environ, W["carry_watch_env"](os.environ, pycache), clear=True):
+            env = W["_carry_gate_env"](str(self.root / "device-head-epr"))
+        env.update({"GATE_CARRY_GRANT": "bafyreigrant", "GATE_CARRY_COMMITMENT": "bafyreicommitment"})
+        return env
+
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("node") or not shutil.which("git"):
+            self.skipTest("node and git are needed for the real expectation")
+        self.root = Path(tempfile.mkdtemp(prefix="held-tool-real-env-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        code, out, _ = W["run_command"](["git", "-C", W["REPO_ROOT"], "rev-parse", "--verify", "HEAD^{commit}"],
+                                        timeout=30)
+        if code != 0:
+            self.skipTest("REPO_ROOT is not a Git checkout with history")
+        self.head = out.strip()
+        self.pycache = W["_private_pycache"]()
+        self.addCleanup(shutil.rmtree, self.pycache, ignore_errors=True)
+
+    def expectation(self, env, project="schema-dna"):
+        answers = []
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            result = W["run_command"](argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
+            if argv[:3] == ["node", "--input-type=module", "--eval"] and "execRootExpectation" in argv[3]:
+                answers.append(result)
+            return result
+
+        W["exec_root_start"](W["REPO_ROOT"], W["REPO_ROOT"], self.head, project, self.head, env, runner,
+                             timeout=300)
+        self.assertEqual(len(answers), 1, "exactly one expectation call")
+        code, out, err = answers[0]
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def test_the_watchers_own_environment_resolves_the_schema_dna_expectation(self):
+        env = self.real_env(self.pycache, self.head)
+        self.assertEqual(env["PYTHONPYCACHEPREFIX"], self.pycache)
+        answer = self.expectation(env)
+        self.assertIs(answer.get("ok"), True, answer.get("why"))
+        self.assertEqual(os.listdir(self.pycache), [], "the expectation leaves the prefix empty")
+
+    def test_an_unsafe_prefix_in_the_same_environment_still_refuses_with_the_same_row(self):
+        row = "execution-root coverage incomplete: bootstrap lookup override: PYTHONPYCACHEPREFIX"
+        link = self.root / "link"
+        link.symlink_to(self.pycache)
+        shared = self.root / "shared"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        full = self.root / "full"
+        full.mkdir(mode=0o700)
+        (full / "x.cpython-312.pyc").write_bytes(b"\0")
+        opened = self.root / "open"
+        opened.mkdir()
+        opened.chmod(0o777)
+        (opened / "prefix").mkdir(mode=0o700)
+        in_tree = Path(tempfile.mkdtemp(prefix=".held-tool-prefix-", dir=W["REPO_ROOT"]))
+        self.addCleanup(shutil.rmtree, in_tree, ignore_errors=True)
+        cases = {"symlink component": (str(link), "1"), "mode 0755": (str(shared), "1"),
+                 "not empty": (str(full), "1"), "relative": ("pycache", "1"),
+                 "missing": (str(self.root / "absent"), "1"),
+                 "bytecode writes allowed": (self.pycache, None),
+                 "ordinary run": (self.pycache, "ordinary"),
+                 "inside the checkout": (os.path.realpath(in_tree), "1"),
+                 "group- or other-writable ancestor": (os.path.realpath(opened / "prefix"), "1")}
+        for label, (prefix, dont_write) in cases.items():
+            with self.subTest(label):
+                env = self.real_env(self.pycache, self.head)
+                env["PYTHONPYCACHEPREFIX"] = prefix
+                if dont_write is None:
+                    env.pop("PYTHONDONTWRITEBYTECODE")
+                if dont_write == "ordinary":
+                    env.pop("GATE_RUN_KIND")
+                answer = self.expectation(env)
+                self.assertIs(answer.get("ok"), False)
+                self.assertEqual(answer.get("why"), row)
+
+    def test_the_end_check_needs_the_same_prefix_still_empty(self):
+        captured = {"execRoot": self.head, "commit": self.head, "checkouts": [],
+                    "pycache": W["_pycache_identity"](self.pycache)}
+        self.assertIsNone(W["exec_root_end"](captured))
+        Path(self.pycache, "planted.cpython-312.pyc").write_bytes(b"\0")
+        self.assertIn("no longer the empty directory", W["exec_root_end"](captured))
+        os.unlink(Path(self.pycache, "planted.cpython-312.pyc"))
+        self.assertIsNone(W["exec_root_end"](captured))
+        os.chmod(self.pycache, 0o755)
+        self.assertIn("no longer the empty directory", W["exec_root_end"](captured))
+        os.rmdir(self.pycache)
+        self.assertIn("end check unreadable", W["exec_root_end"](captured))
+        self.assertIsNone(W["exec_root_end"]({"checkouts": [], "pycache": None}))
 
 if __name__ == "__main__":
     unittest.main()
