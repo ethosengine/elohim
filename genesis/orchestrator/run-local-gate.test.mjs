@@ -711,3 +711,120 @@ test("documented limit: a double-forked setsid escapee is outside slot custody",
     "the independent session is deliberately outside the slot lifetime");
   process.kill(pid, "SIGKILL");
 });
+
+// The slot preflight (run-local-gate.sh): when a slot changes checkout, the runner names the cargo
+// directory's own packages with `cargo metadata --no-deps` and forgets their fingerprints, so the
+// new checkout cannot reuse the previous checkout's compiled crates (a gate once passed on a
+// deleted worktree's test binary, 2026-09-26). These stubs stand in for cargo and rustup.
+
+/** A slot fixture whose cargo directory holds a Cargo.toml, a stub cargo and a stub rustup. */
+function preflightFixture(t) {
+  const fx = slotFixture(t);
+  writeFileSync(join(fx.root, fx.projectDir, "Cargo.toml"), "[package]\nname = \"crate-one\"\n");
+  const cargoLog = join(fx.dir, "cargo.log");
+  executable(join(fx.bin, "cargo"), `#!/usr/bin/env bash
+printf '%s\\t%s\\t%s\\n' "$1" "\${RUSTUP_TOOLCHAIN-<unset>}" "$PWD" >> "$GATE_TEST_CARGO_LOG"
+[[ "$1" == metadata ]] || exit 0
+case "\${GATE_TEST_CARGO_MODE:-ok}" in
+  fail) echo "error: failed to parse manifest at \\\`$PWD/Cargo.toml\\\`" >&2; exit 101 ;;
+  malformed) echo 'this is not json' ;;
+  empty) echo '{"packages":[]}' ;;
+  badname) echo '{"packages":[{"name":"../escape"}]}' ;;
+  *) echo '{"packages":[{"name":"crate-one"},{"name":"crate_two"}]}' ;;
+esac
+`);
+  executable(join(fx.bin, "rustup"), `#!/usr/bin/env bash
+[[ "$1 $2" == "toolchain list" ]] && echo "1.100.0-x86_64-unknown-linux-gnu (default)"
+exit 0
+`);
+  return { ...fx, cargoLog };
+}
+
+/** The backing slot a preflight gate will use, seeded with a previous owner and fingerprints. */
+function seedSlot(fx, previousOwner = "/elsewhere/previous-checkout") {
+  const backing = join(fx.slotRoot, "family__workspace-a__dev");
+  const own = [join(backing, "debug/.fingerprint/crate-one-0123abcd"),
+    join(backing, "debug/build/crate_two/89ab/fingerprint")];
+  const foreign = join(backing, "debug/.fingerprint/serde-4567cdef");
+  for (const dir of [...own, foreign]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "dep-lib"), "x");
+  }
+  writeFileSync(join(backing, ".gate-owner"), previousOwner);
+  return { backing, own, foreign, ownerFile: join(backing, ".gate-owner"), previousOwner };
+}
+
+for (const tracked of [true, false]) {
+  test(`a ${tracked ? "committed" : "untracked"} json.py and sys.py in the cargo directory cannot stop the slot forgetting its local crates`, { timeout: 60_000 }, async (t) => {
+    const fx = preflightFixture(t);
+    const shadow = 'raise SystemExit("shadow module imported")\n';
+    writeFileSync(join(fx.root, fx.projectDir, "json.py"), shadow);
+    writeFileSync(join(fx.root, fx.projectDir, "sys.py"), shadow);
+    if (tracked) {
+      git(fx.root, "init", "--quiet");
+      git(fx.root, "add", "-A");
+      git(fx.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "shadow");
+    }
+    const slot = seedSlot(fx);
+
+    const result = await startSlotGate(t, fx, { projectName: "shadowed", env: { GATE_TEST_CARGO_LOG: fx.cargoLog } }).closed;
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /forgot 2 local-crate fingerprint\(s\)/);
+    for (const dir of slot.own) assert.equal(existsSync(dir), false, `${dir} was forgotten`);
+    assert.equal(existsSync(slot.foreign), true, "a third-party fingerprint stays cached");
+    assert.equal(readFileSync(slot.ownerFile, "utf8"), fx.root);
+  });
+}
+
+for (const [mode, cause] of [
+  ["fail", /cargo metadata --no-deps failed \(error: failed to parse manifest/],
+  ["malformed", /the member filter \(python3 -I -S\) failed/],
+  ["empty", /cargo metadata listed no packages/],
+  ["badname", /malformed package name/],
+]) {
+  test(`a ${mode} member enumeration refuses the gate and leaves the slot owner unchanged`, { timeout: 60_000 }, async (t) => {
+    const fx = preflightFixture(t);
+    const slot = seedSlot(fx);
+
+    const result = await startSlotGate(t, fx, {
+      projectName: `enumeration-${mode}`,
+      env: { GATE_TEST_CARGO_LOG: fx.cargoLog, GATE_TEST_CARGO_MODE: mode },
+    }).closed;
+
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, cause);
+    assert.match(result.stderr, /slot owner is unchanged/);
+    assert.match(result.stderr, /Cure: /);
+    assert.equal(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
+    for (const dir of [...slot.own, slot.foreign]) assert.equal(existsSync(dir), true, `${dir} is untouched`);
+    assert.equal(existsSync(fx.events), false, "the recipe never ran");
+  });
+}
+
+test("the preflight's cargo runs under the declared toolchain pin, not the rustup default", { timeout: 60_000 }, async (t) => {
+  const fx = preflightFixture(t);
+  seedSlot(fx);
+
+  const result = await startSlotGate(t, fx, {
+    projectName: "pinned-preflight",
+    env: { GATE_TEST_CARGO_LOG: fx.cargoLog, GATE_CARGO_ENV: JSON.stringify({ RUSTUP_TOOLCHAIN: "1.100.0" }) },
+  }).closed;
+
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(fx.cargoLog, "utf8").trim().split("\n").map(line => line.split("\t"));
+  const metadata = calls.find(([verb]) => verb === "metadata");
+  assert.ok(metadata, "the preflight enumerated the workspace");
+  assert.equal(metadata[1], "1.100.0");
+});
+
+test("a slot whose cargo directory has no Cargo.toml names no crates and says so", { timeout: 60_000 }, async (t) => {
+  const fx = slotFixture(t);
+  const slot = seedSlot(fx);
+
+  const result = await startSlotGate(t, fx, { projectName: "no-manifest" }).closed;
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /no Cargo\.toml at .*project, so no local crate can be named/);
+  assert.equal(readFileSync(slot.ownerFile, "utf8"), fx.root);
+});
