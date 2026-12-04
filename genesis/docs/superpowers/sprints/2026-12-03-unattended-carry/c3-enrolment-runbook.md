@@ -21,7 +21,8 @@ and the section "What the first run must show" lists those expectations as thing
 - **Watcher**: the program that looks for gates to carry. It is started by
   `epr flow carry watch`.
 - **Grant**: the steward's recorded permission for this device to carry, for at most 24 hours. It
-  is a covenant clause of kind `grantsCarry`, and its content identifier is called G below.
+  is a covenant clause of kind `grantsCarry`. Recording it prints two content identifiers, the
+  clause's and the grant commitment's; G below is the commitment's.
 - **Device supervisor**: the program that keeps this device's declared processes running
   (`epr device supervise`). It restarts a process according to its restart rule.
 - **S**: the main checkout of this repository on the device. The device's peer process serves
@@ -67,13 +68,19 @@ and the section "What the first run must show" lists those expectations as thing
    this terminal in this session. Do not compose them, and do not take them from a note or from
    another agent. Ask which gate projects and which refs the grant covers, and until when. The
    steward names them; a gate project is a name under `gate.projects` in a `build-manifest.json`
-   (for example `eprfs`), and a ref is written in full (for example `refs/heads/self/*`):
+   (for example `eprfs`), and a ref is written without its `refs/` prefix (for example
+   `heads/self/*`; the command refuses a value that starts with `refs/`):
    `epr covenant record --kind grantsCarry --party human:<the steward's handle>
    --quote "<the steward's words>" --valid-until <RFC3339 time, at most 24 hours ahead, for
    example 2026-12-05T06:00:00Z> --project <gate project> [--project …] --ref <ref glob>
    [--ref …] --repo <S> --session <this session's id, from epr session id>`.
-   The command prints the clause's content identifier: that is G. Then check that the device
-   reads it as the steward's and unexpired: `epr flow carry verify-grant --clause <G>`.
+   The command prints JSON with two identifiers: `cid`, the clause's, and `commitment`, the
+   grant commitment's. G is the value of `commitment`; the watcher does not accept the clause's.
+   Then check that the device reads the grant as the steward's and unexpired:
+   `epr flow carry verify-grant <G>`. (`epr flow carry verify-grant --clause <cid>` checks the
+   same grant by its clause identifier.) In the first trial, on 2026-12-04, the watcher was given
+   the clause identifier, as this runbook then said, and nine passes each printed
+   `grant not verified (grant); no miss chosen` before it was seen.
 4. **Agent.** Declare the process to the device supervisor. Build the `PATH` value as J, then
    each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
    relative or empty entry: the watcher drops those and prints a line saying so.
@@ -88,6 +95,11 @@ and the section "What the first run must show" lists those expectations as thing
    whose Exit column holds a number. Then make the measurements the last section lists, and
    report them and the watcher's lines to the steward. If something the table expects does not
    happen (for example no restart after exit 4), change nothing: stop the watcher and report.
+   The watcher flushes only its ready line. Its other lines reach the log when its buffer fills
+   or when it exits, so a log that is quiet after the ready line does not show that no pass ran.
+   Setting `PYTHONUNBUFFERED` does not change this: `epr flow carry watch` hands the watcher only
+   `HOME`, `PATH`, `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_POOL_ROOT` and the `XDG_` variables.
+   This is a defect of the watcher as built, found in the same trial, and its repair is owed.
 
 A grant ends after at most 24 hours. The watcher then stops by itself. To carry again, stop the
 old declaration with the command below, then repeat steps 3 and 4 with a new grant; steps 1 and
@@ -105,7 +117,7 @@ column is what the supervisor should then do under `--restart transient`.
 
 | Line (start of) | Exit | Meaning | Expected, and who acts |
 |---|---|---|---|
-| `grant <G> refused (<kind>); not ready` | 0 | The grant is expired, revoked or malformed. | Stays stopped. Steward gives a new grant (steps 3 and 4). |
+| `grant <G> refused (<kind>); not ready` | 0 | The grant is expired, revoked or malformed, or the value given is not a grant commitment (for example the clause identifier). | Stays stopped. Agent checks the value with `epr flow carry verify-grant <G>`; if it is the right one, the steward gives a new grant (steps 3 and 4). |
 | `grant <G> unreadable at start; not ready` | 1 | The device could not read the grant. | Restarted. |
 | `code root not fast-forwarded: <why>` | 0 | R failed a check, or cannot be moved forward: it has changes, an operation in progress, or commits that dev does not have. | Stays stopped. Agent fixes R, or removes it and repeats step 1. |
 | `code root <R> identity unreadable` | 1 | A read error, not a refusal. | Restarted. |
