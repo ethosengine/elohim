@@ -38,8 +38,10 @@ const CLOSE_BLOCK = slice(
 );
 const GATE_LOOP = slice('NOT_RUN=""\n', '# ── Household head: land the pushed epr');
 
+// GATE_ON_RED is dropped too: a landing run with GATE_ON_RED=stop handed it to the hook under test,
+// which then stopped at its first red before the line these tests read (refused landing, 2026-12-04).
 const cleanEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_") || k.startsWith("GIT_CONFIG_")),
+  Object.entries(process.env).filter(([k]) => k !== "GATE_ON_RED" && (!k.startsWith("GIT_") || k.startsWith("GIT_CONFIG_"))),
 );
 
 function fixture(t, { brokenCli = false } = {}) {
