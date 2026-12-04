@@ -1823,10 +1823,15 @@ def _claim_receipt(output):
     return commitment, (until if isinstance(until, int) and not isinstance(until, bool) else None)
 
 
-def _release_already_ended(out, err):
-    """H2: the native release refused because the claim is no longer live: a decline under the
-    same grant ended it in its own batch, a verdict settled it, or it lapsed. That is released."""
-    return RELEASE_ENDED in f"{err or ''}\n{out or ''}"
+def _release_already_ended(code, out, err, commitment):
+    """H2: the native release refused because THIS claim is no longer live: a decline under the
+    same grant ended it in its own batch, a verdict settled it, or it lapsed. That is released.
+    Only the native verb's own refusal counts: exit 2 (InvalidArguments, epr-cli main.rs) and its
+    message naming this commitment with the phrase (flow/carry.rs release_carry). Anything else,
+    a message naming another commitment or the phrase inside an interpolated path, is a failure."""
+    if code != 2 or not isinstance(commitment, str) or not commitment:
+        return False
+    return f"carry commitment {commitment} {RELEASE_ENDED}" in f"{err or ''}\n{out or ''}"
 
 
 def _gitdir_target(admin):
@@ -2063,20 +2068,29 @@ class GateNeverStarted(RuntimeError):
 
 
 def _raised(error):
-    """Decision 4: an exception on the never-started path, named by its class."""
-    return f"{type(error).__name__}: {_one_line(error)}"
+    """Decision 4: an exception on the never-started path, named by its class. Its text is read
+    under containment too, so naming it cannot raise in its place."""
+    try:
+        detail = _one_line(error)
+    except Exception:  # decision 4: an unprintable exception is still named by its class
+        detail = "(its text is unreadable)"
+    return f"{type(error).__name__}: {detail}"
 
 
 def _close_unstarted(gate_live, trusted_root, run_log, runner):
-    """Close the run log of a gate that never started; a failed close is said, never retained."""
+    """Close the run log of a gate that never started; a failed close is said, never retained.
+    Every call here is contained (decision 4): it only ever adds to the never-started line."""
     try:
-        code, _, err = runner(["node", gate_live, "close", "--run", run_log, "--outcome", "interrupted"],
-                              timeout=30, cwd=trusted_root)
-    except Exception as error:  # decision 4: never anything but the never-started path
-        code, err = 1, _raised(error)
-    if code == 0 or _gate_run_closed(run_log):
-        return ""
-    return f"; its run log stays open: {_one_line(err) or f'exit {code}'}"
+        try:
+            code, _, err = runner(["node", gate_live, "close", "--run", run_log, "--outcome", "interrupted"],
+                                  timeout=30, cwd=trusted_root)
+        except Exception as error:  # decision 4: never anything but the never-started path
+            code, err = 1, _raised(error)
+        if code == 0 or _gate_run_closed(run_log):
+            return ""
+        return f"; its run log stays open: {_one_line(err) or f'exit {code}'}"
+    except Exception as error:  # decision 4: the close's own check failing is said, never raised
+        return f"; its run log may stay open: {_raised(error)}"
 
 
 def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, stop_reason,
@@ -2121,8 +2135,14 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
         proc = subprocess.Popen(["just", "gate", project], cwd=worktree, env=gate_env,
                                 stdin=subprocess.DEVNULL, stdout=out, stderr=err)
     except Exception as error:
-        captured.close()
-        raise GateNeverStarted(f"{stage}: {_raised(error)}"
+        # Decision 4: closing the capture files is contained, so the conversion to
+        # GateNeverStarted cannot be replaced by a second exception.
+        unclosed = ""
+        try:
+            captured.close()
+        except Exception as close_error:
+            unclosed = f"; its capture files did not close: {_raised(close_error)}"
+        raise GateNeverStarted(f"{stage}: {_raised(error)}{unclosed}"
                                + _close_unstarted(gate_live, trusted_root, run_log, runner)) from error
     with captured:
         stopped = None
@@ -2806,6 +2826,8 @@ class CarryWatch:
         self.launch_expired = False  # W1: the launch check found the grant lapsed
         # H2, H7: a granted claim this watcher could not confirm released fails the pass.
         self.unreleased = False
+        # B: a cleanup step that raised (said with its class) fails the pass too.
+        self.cleanup_failed = False
         # H5: the run every receipt names.
         self.run_id = f"{os.getpid()}-{os.urandom(6).hex()}"
         self.served = None  # W3: the served files' blob IDs this pass, as the pass line prints them
@@ -2929,8 +2951,10 @@ class CarryWatch:
         env.update({"GIT_LFS_SKIP_SMUDGE": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1"})
         return env
 
-    def _add_worktree(self, path, commit):
-        """A clean detached worktree with hooks, LFS and filters off; why it failed, or None."""
+    def _add_worktree(self, path, commit, state=None):
+        """A clean detached worktree with hooks, LFS and filters off; why it failed, or None.
+        F1: with a carry `state`, `created` is set, and the receipt rewritten to say so, only once
+        the add itself returned success; before that the path is not this run's to remove."""
         checkout = [
             "git", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null",
             "-c", "core.fsmonitor=false", "-c", "filter.lfs.smudge=",
@@ -2942,6 +2966,11 @@ class CarryWatch:
         code, _, err = self.runner(checkout, timeout=300, env=env)
         if code != 0:
             return f"detached worktree setup failed: {_one_line(err) or f'exit {code}'}"
+        if state is not None:
+            state["created"] = True
+            why = self.write_receipt(state)
+            if why:
+                return why
         code, out, err = self.runner(["git", "-c", "core.fsmonitor=false", "-C", path, "status",
                                       "--porcelain", "--untracked-files=all"], timeout=120, env=env)
         if code != 0 or out.strip():
@@ -3157,6 +3186,9 @@ class CarryWatch:
         if self.unreleased and outcome != "retained":
             self.line("a granted claim of this pass is not confirmed released (above); exiting non-zero")
             return "unreleased"
+        if self.cleanup_failed and outcome != "retained":
+            self.line("a cleanup step of this pass failed (above); exiting non-zero")
+            return "cleanup-failed"
         return outcome
 
     def carry(self, miss, bound):
@@ -3217,11 +3249,15 @@ class CarryWatch:
                 state["claim"], state["until"] = _claim_receipt(out) if code == 0 else (None, None)
             finally:
                 self.protected = False
-            if state["claim"] is None and code in (None, 0):
-                # H7: a call that timed out, raised, or answered without a readable receipt may
-                # have persisted a claim; the native record is read for it once.
+            if state["claim"] is None and (code in (None, 0) or code < 0):
+                # H7: a call that timed out, raised, was killed by a signal (a negative status,
+                # run_command), or answered without a readable receipt may have persisted a claim;
+                # the native record is read for it once. A positive non-zero exit is the native
+                # verb's own refusal, which persisted nothing.
                 return self.recover_claim(miss, claim_argv, self.now() + valid_for, state,
-                                          _one_line(err or out) or "no receipt")
+                                          _one_line(err or out) or (f"killed by signal {-code}"
+                                                                    if code is not None and code < 0
+                                                                    else "no receipt"))
             if state["claim"] is None:
                 refusal = _refusal_code(out, err)
                 detail = _one_line(err or out) or f"exit {code}"
@@ -3274,7 +3310,7 @@ class CarryWatch:
                 code, out, err = self.epr(_granted_release_argv(commitment, self.grant, self.repo))
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", str(error)
-            if code == 0 or (code is not None and _release_already_ended(out, err)):
+            if code == 0 or _release_already_ended(code, out, err, commitment):
                 state["claim"] = None
                 return True
             detail = _one_line(err or out) or f"exit {code}"
@@ -3337,11 +3373,14 @@ class CarryWatch:
     def write_receipt(self, state, retained=None):
         """H5: the watcher's own receipt for the carry worktree it creates, written before each
         creation (the worktree, each module registration) and before the gate: it names the
-        watcher, this run, the worktree, the module registrations, and whether a gate may still
-        use them (`retained`). None, or why it could not be written (then nothing is created)."""
+        watcher, this run, the worktree, the superproject registration its add makes (known before
+        the add), whether the add succeeded (`created`, F1), the module registrations, and whether a
+        gate may still use them (`retained`). None, or why it could not be written (then nothing is
+        created)."""
         path = self._receipt_path(state["worktree"])
         body = {"watcher": RECEIPT_WATCHER, "run": self.run_id, "pid": os.getpid(), "grant": self.grant,
-                "worktree": state["worktree"],
+                "worktree": state["worktree"], "registration": state.get("registration"),
+                "created": state.get("created") is True,
                 "modules": sorted(module["admin"] for module in state["modules"].values()),
                 "retained": (not state["settled"]) if retained is None else retained}
         try:
@@ -3362,8 +3401,9 @@ class CarryWatch:
         worktree = state.get("worktree")
         if not worktree:
             return
-        left = os.path.lexists(worktree) or any(os.path.lexists(module["admin"])
-                                                for module in state["modules"].values())
+        # F1: a path this run did not create (its add never returned success) is not this run's.
+        left = (state.get("created") and os.path.lexists(worktree)) or any(
+            os.path.lexists(module["admin"]) for module in state["modules"].values())
         if left:
             self.write_receipt(state, retained=retained or not state["settled"])
             return
@@ -3371,31 +3411,56 @@ class CarryWatch:
             os.remove(self._receipt_path(worktree))
 
     def cleanup(self, miss, state):
-        """P18: each materialised module's registration, the candidate worktree, the seat by grant
-        and pid, then the granted claim (unless a verdict settled the miss)."""
+        """P18: the granted claim first (unless a verdict settled the miss), then each materialised
+        module's registration, the candidate worktree (only when this run's add created it, F1),
+        the receipt, and the seat by grant and pid. B: every step is contained, so one step's
+        exception never skips a later one; each is said with its class and the pass then fails
+        (`cleanup-failed`), so the watcher exits non-zero."""
         worktree = state["worktree"]
-        for path, module in sorted(state.get("modules", {}).items()):
-            why = self._remove_module(module)
-            if why:
-                self.say(carry_line(miss, f"module {path} cleanup failed: {why}"))
-        kept = False
-        if worktree and os.path.exists(worktree):
+        failed = []
+
+        def step(label, action):
             try:
+                action()
+            except Exception as error:  # B: contained, said, and counted against the pass
+                failed.append(label)
+                self.say(carry_line(miss, f"{label} failed: {_raised(error)}"))
+
+        def release():
+            # H2: the one release of the claim; it runs before any step that touches the disk.
+            try:
+                self.release_claim(miss, state)
+            except Exception as error:
+                if state.get("claim"):
+                    self.claim_may_stay(miss, state["claim"], state.get("until"),
+                                        f"granted claim release raised {_raised(error)}")
+                raise
+        step("granted claim release", release)
+        for path, module in sorted(state.get("modules", {}).items()):
+            def remove_module(path=path, module=module):
+                why = self._remove_module(module)
+                if why:
+                    self.say(carry_line(miss, f"module {path} cleanup failed: {why}"))
+            step(f"module {path} cleanup", remove_module)
+        kept = [False]
+
+        def remove_worktree():
+            if worktree and state.get("created") and os.path.exists(worktree):
                 if _carry_paths_in_use(worktree, self.pool):
-                    kept = True
+                    kept[0] = True
                     self.say(carry_line(miss, "carry worktree retained: a process still names it"))
                 else:
                     _remove_carry_worktree(self.repo, worktree, self.runner, self.pool)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-                self.say(carry_line(miss, f"carry worktree cleanup failed: {_one_line(error)}"))
-        self.close_receipt(state, retained=kept)
-        if state["seat"]:
-            try:
+        step("carry worktree cleanup", remove_worktree)
+        step("carry receipt cleanup", lambda: self.close_receipt(state, retained=kept[0]))
+
+        def release_seat():
+            if state["seat"]:
                 self.runner([berth_bin(), "release", "cargo", "--grant", self.grant, "--pid",
                              str(os.getpid())], timeout=30, cwd=self.repo)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                self.say(carry_line(miss, f"cargo seat release failed: {_one_line(error)}"))
-        self.release_claim(miss, state)
+        step("cargo seat release", release_seat)
+        if failed:
+            self.cleanup_failed = True
 
     def after_claim(self, miss, commitment, pass_s, started, state):
         project, commit, closure = miss["project"], miss["commit"], miss["closure"]
@@ -3466,12 +3531,20 @@ class CarryWatch:
         if os.path.lexists(worktree):
             # H5: a path this run did not create is never taken, and so never removed by it.
             return self.decline(miss, "exec-root", f"carry worktree {worktree} already exists")
-        state["worktree"] = worktree
+        # F1: the registration the add will make (<common git dir>/worktrees/<basename>) is known
+        # before the add, and refused if taken, so the name is exactly that one.
+        try:
+            registration = os.path.join(common_git_dir(repo), "worktrees", os.path.basename(worktree))
+        except (OSError, RuntimeError) as error:
+            return self.decline(miss, "exec-root", f"git directory unreadable: {_one_line(error)}")
+        if os.path.lexists(registration):
+            return self.decline(miss, "exec-root", f"registration {registration} already exists")
+        state["worktree"], state["registration"], state["created"] = worktree, registration, False
         why = self.write_receipt(state)
         if why:
             state["worktree"] = None
             return self.decline(miss, "exec-root", why)
-        why = self._add_worktree(worktree, commit)
+        why = self._add_worktree(worktree, commit, state)
         if why:
             return self.decline(miss, "key", why)
         try:
@@ -3574,8 +3647,9 @@ class CarryWatch:
         if stopped_reason:
             return self.decline(miss, "stopped", stopped_reason)
         if not verdict:
-            self.release_claim(miss, state)
-            self.say(carry_line(miss, f"gate exited {code} with no gate verdict; claim released"))
+            # H2: the release is cleanup's, the one place the claim's obligation is discharged.
+            self.say(carry_line(miss, f"gate exited {code} with no gate verdict; the claim is released "
+                                      f"at cleanup"))
             return "failed"
         state["claim"] = None  # the verdict settles the miss; the claim is not released
         self.say(carry_line(miss, f"gate exited {code}; its device-head verdict stands"))
@@ -3670,7 +3744,12 @@ class CarryWatch:
         names it and the run did not retain it; the module registrations the receipt names go with
         it. (b) A module-store registration is pruned only when the path its `gitdir` names no
         longer exists, Git's own prunable condition (a locked one is kept, as Git keeps it). The
-        lines to print."""
+        lines to print.
+
+        Device trust (accepted): a local process that can write the watcher's status directory can
+        forge a receipt. F1 to F4 bound what even a forged receipt removes: only a worktree whose
+        add it records as created, whose `.git` names the registration it records, on a path with
+        no symlink below the repository root, and only module registrations that point into it."""
         lines = []
         receipts = os.path.join(self.status_dir, CARRY_RECEIPTS)
         try:
@@ -3693,10 +3772,17 @@ class CarryWatch:
                 lines.append(f"carry receipt {path} is not this watcher's for {expected}; nothing removed")
                 continue
             run = body.get("run")
+            if body.get("created") is not True:
+                # F1: the add never returned success, so nothing there is this watcher's.
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+                lines.append(f"carry receipt for {expected} of run {run} records no created worktree; "
+                             f"the receipt is removed, nothing else")
+                continue
             if body.get("retained") is not False:
                 lines.append(f"carry worktree {expected} of run {run} is retained; kept")
                 continue
-            why = self._remove_receipted(expected, body["modules"])
+            why = self._remove_receipted(expected, body.get("registration"), body["modules"])
             if why:
                 lines.append(f"leftover carry worktree {expected} of run {run} not removed: {why}")
                 continue
@@ -3707,25 +3793,52 @@ class CarryWatch:
             lines.append(f"module registration whose work tree no longer exists pruned: {admin}")
         return lines
 
-    def _remove_receipted(self, worktree, admins):
-        """H5 (a): the worktree a receipt names, its module registrations (each only while it
-        points into that worktree, or at nothing readable: a half-made add), and the superproject
-        registration that points into it once its directory is gone. Why not, or None."""
+    def _remove_receipted(self, worktree, registration, admins):
+        """H5 (a): the worktree a receipt names, and only when it is the one the receipt's add made:
+        no symlink on its path below the repository root (F3) and its `.git` naming the
+        registration the receipt recorded (F2). Then its module registrations, each only while its
+        gitdir is readable and resolves inside that worktree (F4; any other is left to Git's own
+        prunable rule), and the superproject registration that points into it once its directory is
+        gone. Nothing is followed through a symlink. Why not, or None."""
         try:
-            modules_root = os.path.realpath(os.path.join(common_git_dir(self.repo), "modules"))
-            worktrees_root = os.path.join(common_git_dir(self.repo), "worktrees")
+            common = common_git_dir(self.repo)
+            modules_root = os.path.realpath(os.path.join(common, "modules"))
+            worktrees_root = os.path.join(common, "worktrees")
         except (OSError, RuntimeError) as error:
             return f"git directory unreadable: {_one_line(error)}"
+        expected_registration = os.path.join(worktrees_root, os.path.basename(worktree))
+        if registration != expected_registration:
+            return (f"the receipt records registration {registration!r}, not {expected_registration}; "
+                    f"nothing removed")
+        # F3: the path, and every component of it below the repository root, is no symlink.
+        repo = os.path.normpath(os.path.abspath(self.repo))
+        absolute = os.path.normpath(os.path.abspath(worktree))
+        if os.path.realpath(absolute) != os.path.join(os.path.realpath(repo), os.path.relpath(absolute, repo)) \
+                or os.path.islink(absolute):
+            return "a symlink is on its path below the repository root; nothing is followed or removed"
+        if os.path.lexists(worktree):
+            # F2: the directory's `.git` names exactly the registration the receipt recorded.
+            gitfile = os.path.join(worktree, ".git")
+            try:
+                if os.path.islink(gitfile) or not os.path.isfile(gitfile):
+                    raise OSError(f"{gitfile} is not a regular file")
+                with open(gitfile) as f:
+                    marker = f.read().strip()
+            except (OSError, UnicodeDecodeError) as error:
+                return f"its .git is missing or unreadable ({_one_line(error)}); left"
+            named = marker[8:] if marker.startswith("gitdir: ") else None
+            if named is None or os.path.realpath(os.path.join(worktree, named)) != os.path.realpath(registration):
+                return f"its .git does not name the recorded registration {registration}; left"
         inside = os.path.realpath(worktree) + os.sep
         for admin in admins:
             if (not isinstance(admin, str) or os.path.basename(os.path.dirname(admin)) != "worktrees"
                     or not _path_is_within(os.path.realpath(os.path.dirname(admin)), modules_root)):
                 return f"the receipt names a registration outside the module stores: {admin}"
-            if not os.path.lexists(admin):
+            if not os.path.lexists(admin) or os.path.islink(admin):
                 continue
             target = _gitdir_target(admin)
-            if target is not None and not os.path.realpath(target).startswith(inside):
-                continue  # no longer this run's registration
+            if target is None or not os.path.realpath(target).startswith(inside):
+                continue  # F4: unreadable or elsewhere: left to Git's own prunable rule
             shutil.rmtree(admin, ignore_errors=True)
         try:
             if os.path.lexists(worktree):
@@ -3738,13 +3851,15 @@ class CarryWatch:
             registrations = []
         for name in registrations:
             admin = os.path.join(worktrees_root, name)
+            if os.path.islink(admin):
+                continue  # F3: never followed
             target = _gitdir_target(admin)
             if (target is not None and os.path.realpath(target).startswith(inside)
                     and not os.path.lexists(target)):
                 shutil.rmtree(admin, ignore_errors=True)
         left = [admin for admin in admins if isinstance(admin, str) and os.path.lexists(admin)
-                and (_gitdir_target(admin) is None
-                     or os.path.realpath(_gitdir_target(admin)).startswith(inside))]
+                and not os.path.islink(admin) and _gitdir_target(admin) is not None
+                and os.path.realpath(_gitdir_target(admin)).startswith(inside)]
         if os.path.lexists(worktree) or left:
             return "still present: " + ", ".join(([worktree] if os.path.lexists(worktree) else []) + left)
         return None
@@ -3919,7 +4034,7 @@ def _carry_watch_run(args, watch, runner, pycache):
             while True:
                 outcome = watch.run_pass()
                 passes += 1
-                if (outcome in ("exit", "retained", "signer", "unreleased") or watch.signalled
+                if (outcome in ("exit", "retained", "signer", "unreleased", "cleanup-failed") or watch.signalled
                         or (args.passes and passes >= args.passes)):
                     break
                 time.sleep(args.every)
@@ -3942,7 +4057,7 @@ def _carry_watch_run(args, watch, runner, pycache):
         if watch.signalled:
             watch.line(f"received {watch.signalled}; exiting")
             return 128 + int(getattr(signal, watch.signalled))
-        return 1 if outcome in ("signer", "unreleased") else 0
+        return 1 if outcome in ("signer", "unreleased", "cleanup-failed") else 0
 
 
 # ---------------------------------------------------------------- announcing, once, from the record
