@@ -122,17 +122,43 @@ export function updateNoneSubmodules({ root, commit, file, env = gitEnv(), spawn
   return new Set([...path].filter(([name]) => update.get(name)?.toLowerCase() === 'none').map(([, value]) => value));
 }
 
-/** A git dir that holds `oid`: the submodule's checkout, then this checkout's module store, then the common dir's. */
+/**
+ * A git dir that holds `oid`: the submodule's checkout, then this checkout's module store, then the
+ * common dir's, then the main worktree's own `<main>/<path>` when it holds `.git` (a directory or a
+ * gitfile). The last covers a main checkout that keeps the submodule's git directory in place, never
+ * absorbed (`git submodule absorbgitdirs` refuses once that submodule has linked worktrees of its
+ * own): a linked worktree of the superproject, which has no submodule checkout, finds none of the
+ * first three. The main worktree is named by git itself (`git worktree list --porcelain`, whose
+ * first entry is the main worktree; a bare one has none), never guessed from the filesystem.
+ * Reading that store is safe: every caller asks it only for objects named by id (`cat-file -e`
+ * here; `ls-tree <oid>` and `cat-file --batch` of blob ids in its callers), which are
+ * content-addressed, and no working file of that checkout is read.
+ */
 export function moduleStore(root, path, oid, env, spawn = spawnSync) {
   const candidates = [];
   if (existsSync(join(root, path, '.git'))) candidates.push(join(root, path));
   candidates.push(git(['rev-parse', '--path-format=absolute', '--git-path', `modules/${path}`], { cwd: root, env, spawn }).trim());
   candidates.push(join(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, env, spawn }).trim(), 'modules', path));
+  const main = mainWorktree(root, env, spawn);
+  if (main && existsSync(join(main, path, '.git'))) candidates.push(join(main, path));
   for (const dir of candidates) {
     if (!existsSync(dir)) continue;
     if (spawn('git', ['cat-file', '-e', `${oid}^{commit}`], { cwd: dir, env }).status === 0) return dir;
   }
   return null;
+}
+
+/** The main worktree's absolute path, from the first entry of `git worktree list --porcelain`; null when it is bare or unreadable. */
+function mainWorktree(root, env, spawn) {
+  let listing;
+  try { listing = git(['worktree', 'list', '--porcelain', '-z'], { cwd: root, env, spawn }); } catch { return null; }
+  const first = [];
+  for (const line of String(listing ?? '').split('\0')) {
+    if (!line) break;
+    first.push(line);
+  }
+  const path = first[0]?.startsWith('worktree ') ? first[0].slice('worktree '.length) : null;
+  return path && !first.includes('bare') ? path : null;
 }
 
 /**
