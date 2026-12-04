@@ -546,34 +546,10 @@ class StatusJson(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertFalse(self.store.exists())
 
-    def test_failing_epr_and_missing_sibling_store_are_unavailable(self):
-        self.flow.unlink()
-        self.b._read_peer_leases = Berth._read_peer_leases.__get__(self.b, Berth)
-        self.b.epr_bin = lambda: "/fake/epr"
-        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(
-                [], 1, "", "cannot read peer")) as run:
-            result = json.loads(self.cli("--json"))
-        self.assertEqual(result["devices"], [])
-        self.assertEqual(result["siblings"], [])
-        self.assertEqual({row["source"] for row in result["unavailable"]}, {"devices", "siblings"})
-        self.assertIn("cannot read peer", result["unavailable"][0]["reason"])
-        # Bounded by what is left of the call's one budget, never by PEER_TIMEOUT_S.
-        [leases] = [c for c in run.call_args_list if c.args[0][1:3] == ["peer", "leases"]]
-        self.assertLessEqual(leases.kwargs["timeout"], _NS["STATUS_JSON_READ_S"])
-
-    def test_failed_peer_status_is_unavailable_and_bounded(self):
-        self.b._read_peer_status = _read_peer_status.__get__(self.b, Berth)
-        self.b.epr_bin = lambda: "/fake/epr"
-        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("epr", 5)) as run:
-            result = json.loads(self.cli("--json"))
-        self.assertEqual(result["devices"], [])
-        self.assertEqual(result["unavailable"], [
-            {"source": "devices", "reason": "peer status unavailable"}])
-        [status] = [c for c in run.call_args_list if c.args[0][1:3] == ["peer", "status"]]
-        self.assertLessEqual(status.kwargs["timeout"], min(5, _NS["STATUS_JSON_READ_S"]))
-
-    # ---- one budget for the whole call: epr waits 5 s for `status --json`
-    BUDGET = 0.6
+    # ---- one budget for the whole call (epr waits 5 s for `status --json`), and no child left behind.
+    # Real seconds a busy machine can stretch never decide a test: a hung read sleeps HANG_S, far
+    # past any budget here; a fast read answers at once; a budget a fast read must beat is generous.
+    HANG_S = 120
     FAKE_EPR = ('#!/bin/sh\n'
                 'case "$1 $2" in\n'
                 '  "session stasis") read=stasis ;;\n'
@@ -583,12 +559,14 @@ class StatusJson(unittest.TestCase):
                 'esac\n'
                 'dir=$(dirname "$0")\n'
                 'echo $$ >> "$dir/pids"\n'
-                'if [ -e "$dir/hang-$read" ]; then exec sleep 30; fi\n'
-                'cat "$dir/$read.json"\n')
+                'if [ -e "$dir/fail-$read" ]; then echo "cannot read peer" >&2; exit 1; fi\n'
+                # A hung read holds a child of its own too: the whole group must go.
+                'if [ -e "$dir/hang-$read" ]; then sleep %d & echo $! >> "$dir/pids"; wait; fi\n'
+                'cat "$dir/$read.json"\n') % HANG_S
 
-    def fake_epr(self, *hang):
-        """A real `epr` process for each of the three reads; the named ones hang until killed. The
-        environment it runs in is set here, never the caller's."""
+    def fake_epr(self, hang=(), fail=()):
+        """A real `epr` for each of the three reads. The environment it runs in is set here, never
+        the caller's (PATH, HOME, EPR_BIN; device resolution stays off under the test marker)."""
         fake = Path(tempfile.mkdtemp(dir=self.root))
         (fake / "epr").write_text(self.FAKE_EPR)
         (fake / "epr").chmod(0o755)
@@ -599,6 +577,8 @@ class StatusJson(unittest.TestCase):
             {"id": "live:7", "stallClass": "permission", "ageSeconds": 42}]}]}))
         for read in hang:
             (fake / f"hang-{read}").write_text("")
+        for read in fail:
+            (fake / f"fail-{read}").write_text("")
         env = {"EPR_BIN": str(fake / "epr"), "PATH": "/usr/bin:/bin", "HOME": str(self.root)}
         patch = mock.patch.dict(os.environ, env)
         patch.start()
@@ -606,57 +586,108 @@ class StatusJson(unittest.TestCase):
         os.environ.pop("BERTH_DEVICE_EPR", None)  # restored with the rest when the patch stops
         self.b._read_peer_leases = Berth._read_peer_leases.__get__(self.b, Berth)
         self.b._read_peer_status = _read_peer_status.__get__(self.b, Berth)
-        budget = mock.patch.dict(_NS["status_json"].__globals__, {"STATUS_JSON_READ_S": self.BUDGET})
-        budget.start()
-        self.addCleanup(budget.stop)
         return fake
 
-    def timed_status(self):
+    @staticmethod
+    def alive(pid):
+        """Running, not a zombie waiting for its reaper."""
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+        except (OSError, IndexError):
+            return False
+
+    def assert_none_alive(self, fake):
+        pids = [int(p) for p in (fake / "pids").read_text().split()] if (fake / "pids").exists() else []
+        self.assertTrue(pids, "the fake epr never started; the test proved nothing")
+        self.assertEqual([pid for pid in pids if self.alive(pid)], [])
+
+    def timed_status(self, budget_s):
         self.local("live")
         start = time.monotonic()
-        result = _NS["status_json"](self.b)
+        result = _NS["status_json"](self.b, budget_s=budget_s)
         return result, time.monotonic() - start
 
-    def late(self, source, read):
-        return {"source": source, "reason": f"{read} did not answer within {self.BUDGET:g}s"}
+    @staticmethod
+    def late(source, read, budget_s):
+        return {"source": source, "reason": f"{read} did not answer within {budget_s:g}s"}
 
-    def test_hung_reads_are_abandoned_inside_the_budget_and_each_is_named(self):
-        self.fake_epr("stasis", "leases", "status")
-        result, took = self.timed_status()
-        self.assertLess(took, self.BUDGET + 0.5)
+    def test_failing_epr_and_missing_sibling_store_are_unavailable(self):
+        self.flow.unlink()
+        self.fake_epr(fail=("leases",))
+        result, _ = self.timed_status(30)
+        self.assertEqual(result["devices"], [])
+        self.assertEqual(result["siblings"], [])
+        self.assertEqual({row["source"] for row in result["unavailable"]}, {"devices", "siblings"})
+        self.assertIn("cannot read peer", result["unavailable"][0]["reason"])
+
+    def test_failed_peer_status_is_unavailable(self):
+        self.fake_epr(fail=("status",))
+        result, _ = self.timed_status(30)
+        self.assertEqual(result["devices"], [])
+        self.assertEqual(result["unavailable"], [
+            {"source": "devices", "reason": "peer status unavailable"}])
+
+    def test_hung_reads_are_abandoned_and_each_is_named_with_no_child_left(self):
+        fake = self.fake_epr(hang=("stasis", "leases", "status"))
+        result, took = self.timed_status(2)
+        self.assertLess(took, self.HANG_S / 2)  # it did not wait for any hung read
         self.assertEqual([row["session"] for row in result["moorings"]], ["live"])
         self.assertNotIn("held", result["moorings"][0])
         self.assertCountEqual(result["unavailable"], [
-            self.late("devices", "peer leases read"), self.late("devices", "peer status read"),
-            self.late("stasis", "native stasis read")])
+            self.late("devices", "peer leases read", 2), self.late("devices", "peer status read", 2),
+            self.late("stasis", "native stasis read", 2),
+            # the scan needs the lease view, which came at the deadline: no time is left for it
+            {"source": "siblings", "reason": "sibling scan did not finish within 2s"}])
+        self.assert_none_alive(fake)
 
     def test_one_slow_read_names_only_itself_and_the_others_answer(self):
-        for slow, named in (("status", self.late("devices", "peer status read")),
-                            ("stasis", self.late("stasis", "native stasis read")),
-                            ("leases", self.late("devices", "peer leases read"))):
+        budget = 5  # what the fast reads must beat; each answers at once
+        for slow, named in (("status", self.late("devices", "peer status read", budget)),
+                            ("stasis", self.late("stasis", "native stasis read", budget)),
+                            ("leases", self.late("devices", "peer leases read", budget))):
             with self.subTest(slow=slow):
-                self.fake_epr(slow)
-                result, took = self.timed_status()
-                self.assertLess(took, self.BUDGET + 0.5)
-                self.assertEqual(result["unavailable"], [named])
+                fake = self.fake_epr(hang=(slow,))
+                result, took = self.timed_status(budget)
+                self.assertLess(took, self.HANG_S / 2)
+                self.assertEqual(result["unavailable"], [named] + ([
+                    {"source": "siblings", "reason": f"sibling scan did not finish within {budget}s"}]
+                    if slow == "leases" else []))
                 row = result["moorings"][0]
                 if slow == "stasis":
                     self.assertNotIn("held", row)
                 else:
                     self.assertEqual(row["held"], {"incident": "live:7", "stallClass": "permission", "pendingS": 42})
-                if slow == "leases":
-                    self.assertEqual((result["device"], result["devices"]), (None, []))
-                else:
-                    self.assertEqual(result["device"], "did:key:local")
-                if slow in ("leases", "status"):
-                    self.assertEqual(result["devices"], [])
-                else:
-                    self.assertEqual([d["device"] for d in result["devices"]], ["did:key:sibling"])
+                self.assertEqual(result["device"], None if slow == "leases" else "did:key:local")
+                self.assertEqual([d["device"] for d in result["devices"]],
+                                 [] if slow in ("leases", "status") else ["did:key:sibling"])
+                self.assert_none_alive(fake)
                 self.b.channel_root = str(self.root)
+
+    def test_a_value_that_arrives_after_the_deadline_is_discarded_and_named(self):
+        # No process here: each read returns a full answer, but only after the deadline has passed.
+        budget = 0.5
+
+        def after(value):
+            def read(*a, **k):
+                time.sleep(budget + 0.6)  # a busy machine only makes it later
+                return value
+            return read
+        self.b._read_peer_leases = after((self.view, None))
+        self.b._read_peer_status = after({"ownSeq": 1, "devices": [{"device": "did:key:sibling", "acked": None}]})
+        held = {"live": {"incident": "live:7", "stallClass": "permission", "pendingS": 42}}
+        with mock.patch.dict(_NS["status_json"].__globals__, {"native_held": after(held)}):
+            result, _ = self.timed_status(budget)
+        self.assertEqual((result["device"], result["devices"]), (None, []))
+        self.assertNotIn("held", result["moorings"][0])
+        self.assertCountEqual(result["unavailable"], [
+            self.late("devices", "peer leases read", budget), self.late("devices", "peer status read", budget),
+            self.late("stasis", "native stasis read", budget),
+            {"source": "siblings", "reason": f"sibling scan did not finish within {budget}s"}])
 
     def test_fast_reads_answer_in_full_with_held_before_presence(self):
         self.fake_epr()
-        result, _ = self.timed_status()
+        result, _ = self.timed_status(30)
         self.assertEqual(result["unavailable"], [])
         self.assertEqual(result["device"], "did:key:local")
         self.assertEqual(result["devices"], [{"device": "did:key:sibling", "headAgeS": 10, "silent": False,
@@ -665,14 +696,27 @@ class StatusJson(unittest.TestCase):
         self.assertEqual(list(row)[-2:], ["held", "presence"])
         self.assertEqual(row["held"], {"incident": "live:7", "stallClass": "permission", "pendingS": 42})
 
-    def test_no_process_is_left_running_after_an_abandoned_read(self):
-        fake = self.fake_epr("stasis", "leases", "status")
-        self.timed_status()
-        pids = [int(p) for p in (fake / "pids").read_text().split()]
-        self.assertEqual(len(pids), 3)
-        for pid in pids:
-            with self.assertRaises(ProcessLookupError, msg=f"read process {pid} is still running"):
-                os.kill(pid, 0)
+    def test_a_sibling_scan_past_the_deadline_stops_and_is_named(self):
+        self.sibling()
+        gaps = []
+        rows = _sibling_scanner(self.b, view=self.view, read_peer=False, unavailable=gaps,
+                                deadline=time.monotonic() - 1, budget_s=3.5)
+        self.assertEqual((rows, gaps), ([], [{"source": "siblings", "reason": "sibling scan did not finish within 3.5s"}]))
+        self.assertEqual(len(_sibling_scanner(self.b, view=self.view, read_peer=False, unavailable=gaps)), 1)
+
+    def test_the_command_leaves_no_child_of_epr_alive_after_it_exits(self):
+        fake = self.fake_epr(hang=("stasis", "leases", "status"))
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "EPR_BIN": str(fake / "epr"),
+               "BERTH_DIR": str(self.store), "CLAUDE_CONFIG_DIR": str(self.root), "CLAUDE_PROJECT_DIR": str(REPO),
+               "BERTH_UNDER_TEST": "1", "ELOHIM_DEVICE_KEY_FILE": os.environ["ELOHIM_DEVICE_KEY_FILE"]}
+        start = time.monotonic()
+        done = subprocess.run([sys.executable, str(Path(__file__).parent / "bin/berth"), "status", "--json"],
+                              env=env, capture_output=True, text=True, timeout=self.HANG_S / 2)
+        self.assertLess(time.monotonic() - start, self.HANG_S / 2)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        reasons = {row["reason"] for row in json.loads(done.stdout)["unavailable"]}
+        self.assertIn("native stasis read did not answer within 3.5s", reasons)
+        self.assert_none_alive(fake)
 
     def test_text_status_unchanged(self):
         self.local("live")

@@ -180,11 +180,15 @@ import re
 import runpy
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 import unicodedata
+
+# `status --json` run as a command counts its budget from here: the layout read below runs first.
+_STARTED = time.monotonic()
 
 # Where this device keeps the berth store and which checkout's policy it reads. The device layout
 # (`epr device layout show`) is the one resolver; berth asks it rather than guessing, and keeps the
@@ -284,6 +288,63 @@ PEER_TIMEOUT_S = 10
 # Every read one `status --json` spawns, together: its reader (`epr`'s BERTH_TIMEOUT) waits 5 s for
 # the whole answer, so the reads start at once and what has not answered by this is abandoned.
 STATUS_JSON_READ_S = 3.5
+
+
+class _Spawns:
+    """The children one `status --json` call starts. Each gets at most what is left of the call's
+    deadline, runs in its own process group, and is killed with that group when it overruns or when
+    the call returns (`close`), so nothing it started outlives it. Once closed, nothing new starts."""
+
+    def __init__(self, deadline):
+        self.deadline, self.procs, self.closed, self.lock = deadline, [], False, threading.Lock()
+
+    def run(self, argv, timeout=None, check=False, capture_output=False, **kw):
+        with self.lock:
+            left = self.deadline - time.monotonic()
+            left = left if timeout is None else min(timeout, left)
+            if self.closed or left <= 0:
+                raise subprocess.TimeoutExpired(argv, 0)
+            if capture_output:
+                kw.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            proc = subprocess.Popen(argv, start_new_session=True, **kw)
+            self.procs.append(proc)
+        try:
+            out, err = proc.communicate(timeout=left)
+        except subprocess.TimeoutExpired:
+            self._kill(proc)
+            raise
+        if check and proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, argv, out, err)
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+    @staticmethod
+    def _kill(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the group: a child's own children go with it
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            procs = list(self.procs)
+        for proc in procs:
+            self._kill(proc)
+
+
+# The running `status --json` call's children, per thread: its own thread and the reads it started.
+# Unset for every other caller, which gets plain subprocess.run.
+_spawn_scope = threading.local()
+
+
+def _run(argv, **kw):
+    """subprocess.run, or inside `status --json` its bounded and reaped equivalent."""
+    spawns = getattr(_spawn_scope, "spawns", None)
+    return spawns.run(argv, **kw) if spawns is not None else subprocess.run(argv, **kw)
 # A settle read is never given less than this, even past its deadline: the lease view parses the whole
 # flow store (~0.5 s on 2026-11-10, and growing), so the final read after polling `pending` to the deadline
 # used to get the ~0.4 s left, time out, and refuse the claim even under --offline-ok. A settle loop may
@@ -2329,8 +2390,8 @@ class Berth:
                     "device acts use the PATH launcher (the session pin applies)")
         else:
             try:
-                result = subprocess.run([node, resolver], capture_output=True, text=True,
-                                        stdin=subprocess.DEVNULL, timeout=DEVICE_EPR_TIMEOUT_S)
+                result = _run([node, resolver], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=DEVICE_EPR_TIMEOUT_S)
                 self._device_epr_path = (result.stdout.strip() if result.returncode == 0 else "") or None
                 said = (result.stderr.strip().splitlines() or [""])[0]
                 if result.returncode != 0 and not said:
@@ -2387,7 +2448,7 @@ class Berth:
             return None
         bound = min(5, PEER_TIMEOUT_S) if timeout is None else max(0.1, min(5, PEER_TIMEOUT_S, timeout))
         try:
-            result = subprocess.run(
+            result = _run(
                 [epr, "peer", "status", "--json", "--root", main_checkout(REPO_ROOT)],
                 capture_output=True, text=True, timeout=bound)
             if result.returncode:
@@ -2399,9 +2460,9 @@ class Berth:
 
     def _run_peer_leases(self, epr, timeout):
         try:
-            return subprocess.run([epr, "peer", "leases", "--json", "--root", main_checkout(REPO_ROOT),
-                                   "--policy", self.policy_path],
-                                  capture_output=True, text=True, timeout=max(0.1, timeout)), None
+            return _run([epr, "peer", "leases", "--json", "--root", main_checkout(REPO_ROOT),
+                         "--policy", self.policy_path],
+                        capture_output=True, text=True, timeout=max(0.1, timeout)), None
         except (OSError, subprocess.TimeoutExpired) as e:
             return None, f"the steward lease view did not answer: {e}"
 
@@ -3267,8 +3328,8 @@ def room_main(argv, now=None, builds=None):
 
 def _stasis_status_runner(timeout_s):
     """stdout of `epr session stasis status --json`; injectable seam, raises on any failure."""
-    out = subprocess.run([os.environ.get("EPR_BIN") or "epr", "session", "stasis", "status", "--json"],
-                         capture_output=True, text=True, timeout=timeout_s, check=True)
+    out = _run([os.environ.get("EPR_BIN") or "epr", "session", "stasis", "status", "--json"],
+               capture_output=True, text=True, timeout=timeout_s, check=True)
     return out.stdout
 
 
@@ -3495,10 +3556,10 @@ def _native_open(binary, session, stasis_root, timeout_s):
     read of that session's journal by the reader it was written for; an epr without the verb names
     itself so. Injectable seam."""
     try:
-        r = subprocess.run([binary, "session", "stasis", "status", "--session", session, "--json",
-                            "--journal-root", stasis_root], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=max(0.1, timeout_s),
-                           env={k: v for k, v in os.environ.items() if k != "EPR_BIN"})
+        r = _run([binary, "session", "stasis", "status", "--session", session, "--json",
+                  "--journal-root", stasis_root], capture_output=True, text=True,
+                 stdin=subprocess.DEVNULL, timeout=max(0.1, timeout_s),
+                 env={k: v for k, v in os.environ.items() if k != "EPR_BIN"})
     except subprocess.TimeoutExpired:
         return None, f"native stasis read did not answer within {PRESENCE_READ_S}s"
     except OSError:
@@ -3629,7 +3690,7 @@ def presence_readings(b, moorings, siblings=(), view=None, native=True, held=Non
         notes, cleared, cache_age = {}, set(), None
         sources = {"stasis": "", "gate_live": "", "bin_store": None}
     # `deadline`: a caller's own (status --json's); never later than this reading's own bound.
-    own = time.monotonic() + PRESENCE_READ_S
+    own, bounded = time.monotonic() + PRESENCE_READ_S, deadline is not None
     out, deadline, bin_store = {}, own if deadline is None else min(own, deadline), [None]
     for session, mooring in moorings.items():
         try:
@@ -3640,6 +3701,9 @@ def presence_readings(b, moorings, siblings=(), view=None, native=True, held=Non
     others = view.get("others") if isinstance(view, dict) and isinstance(view.get("others"), dict) else {}
     for row in siblings:
         device, session = row["device"], row["session"]
+        if bounded and time.monotonic() >= deadline:
+            out[(device, session)] = _reading("unknown", None, "none", why="the status read ran out of time first")
+            continue
         info = others.get(device) if isinstance(others.get(device), dict) else {}
         seen = info.get("last_seen")
         # A sibling clock running ahead of this one gives a head "from the future": age 0, not negative.
@@ -3732,8 +3796,12 @@ def gate_impact(paths, writes):
         return {"fallback": "gate-impact unavailable"}
 
 
-def sibling_moorings(b, view=None, read_peer=True, unavailable=None):
-    """Live sibling declarations from at most the final 64 MiB of the channel store."""
+def sibling_moorings(b, view=None, read_peer=True, unavailable=None, deadline=None, budget_s=None):
+    """Live sibling declarations from at most the final 64 MiB of the channel store. With a
+    deadline (status --json's), a scan still running there stops and the source is unavailable."""
+    def in_time():
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError(f"sibling scan did not finish within {budget_s:g}s")
     try:
         if read_peer:
             view, error = b.peer_leases()
@@ -3748,7 +3816,10 @@ def sibling_moorings(b, view=None, read_peer=True, unavailable=None):
             stream.seek(start)
             if start:
                 stream.readline()  # discard the partial first row
-            for raw in stream.read(max(0, size - stream.tell())).splitlines():
+            in_time()
+            for count, raw in enumerate(stream.read(max(0, size - stream.tell())).splitlines()):
+                if not count % 4096:
+                    in_time()
                 if b"measure:dev-berth-events@1" not in raw or b"via:did:key:" not in raw:
                     continue
                 try:
@@ -3881,16 +3952,16 @@ def writes_line(writes):
 
 
 class _StatusRead(threading.Thread):
-    """One read of `status --json`, started at once beside the others. Its process is given what
-    is left of the call's deadline, so a read still running there is killed by its own timeout;
-    a read that has not returned by then is abandoned (daemon) and its source named unavailable."""
+    """One read of `status --json`, started at once beside the others. Its processes go through the
+    call's `_Spawns`, so they are bounded by the deadline and killed when the call returns."""
 
-    def __init__(self, fn):
+    def __init__(self, fn, spawns):
         super().__init__(daemon=True)
-        self.fn, self.value, self.ended = fn, None, None
+        self.fn, self.spawns, self.value, self.ended = fn, spawns, None, None
         self.start()
 
     def run(self):
+        _spawn_scope.spawns = self.spawns  # this thread's processes are the call's, even after it returns
         try:
             self.value = self.fn()
         except Exception:  # noqa: BLE001 — a failed read is an unavailable source, never a failed status
@@ -3899,29 +3970,62 @@ class _StatusRead(threading.Thread):
             self.ended = time.monotonic()
 
     def answer(self, deadline):
-        """(value, late): late when it did not return before the deadline (its value is then None)."""
+        """(value, late). A read that had not returned by the deadline is late and its value, even
+        one that arrives afterwards, is discarded: late reads are named, never used."""
         # The grace lets a process killed at the deadline be reaped and its thread return.
         self.join(max(0.0, deadline - time.monotonic()) + 0.25)
-        if self.is_alive():
+        if self.is_alive() or self.ended >= deadline:
             return None, True
-        return self.value, self.ended >= deadline
+        return self.value, False
 
 
-def status_json(b, no_peer=False):
-    """Presence only: never read leases, remember a channel, or advance a cursor. Every read it
-    spawns starts at once and answers inside STATUS_JSON_READ_S, or is named unavailable."""
+def _library_deadline(until):
+    """Cap the shared `_lib` clients (`epr_client`'s `epr bin status` fallback of `epr_bin`) at
+    `until`; returns the restore function. A library that cannot load needs no cap."""
+    try:
+        sys.path.insert(0, os.path.join(REPO_ROOT, ".claude", "scripts"))
+        from _lib import deadline as lib_deadline
+    except Exception:  # noqa: BLE001
+        return lambda: None
+    saved = lib_deadline._end
+    lib_deadline._end = until if saved is None else min(saved, until)
+
+    def restore():
+        lib_deadline._end = saved
+    return restore
+
+
+def status_json(b, no_peer=False, budget_s=STATUS_JSON_READ_S, started=None):
+    """Presence only: never read leases, remember a channel, or advance a cursor. Everything it does
+    finishes within `budget_s` of `started` (a monotonic time; default now): its reads start at
+    once, a read that has not answered by then is named unavailable, and every child it started is
+    killed and reaped before it returns."""
+    deadline = (time.monotonic() if started is None else started) + budget_s
+    if no_peer:  # --no-peer spawns nothing
+        return _status_json(b, True, deadline, budget_s, {})
+    spawns, restore, own_epr_bin = _Spawns(deadline), _library_deadline(deadline), vars(b).get("epr_bin")
+    _spawn_scope.spawns = spawns
+    try:
+        epr = b.epr_bin()  # resolved once, inside the deadline; the two peer reads use this answer
+        b.epr_bin = lambda: epr
+        left = lambda: max(0.1, deadline - time.monotonic())  # noqa: E731
+        reads = {"held": _StatusRead(lambda: native_held(timeout_s=left()), spawns),
+                 "leases": _StatusRead(lambda: b._read_peer_leases(left()), spawns),
+                 "status": _StatusRead(lambda: b._read_peer_status(timeout=left()), spawns)}
+        return _status_json(b, False, deadline, budget_s, reads)
+    finally:
+        _spawn_scope.spawns = None
+        spawns.close()  # every child still running is killed and reaped, on every return path
+        restore()
+        if own_epr_bin is None:
+            vars(b).pop("epr_bin", None)
+        else:
+            b.epr_bin = own_epr_bin
+
+
+def _status_json(b, no_peer, deadline, budget_s, reads):
     now = b.now()
-    deadline = time.monotonic() + STATUS_JSON_READ_S
-    late = f"did not answer within {STATUS_JSON_READ_S:g}s"
-
-    def left():
-        return max(0.1, deadline - time.monotonic())
-    reads = {}
-    if not no_peer:  # --no-peer spawns nothing
-        b.epr_bin()  # resolved once here, so the two peer reads do not each ask the resolver
-        reads["held"] = _StatusRead(lambda: native_held(timeout_s=left()))
-        reads["leases"] = _StatusRead(lambda: b._read_peer_leases(left()))
-        reads["status"] = _StatusRead(lambda: b._read_peer_status(timeout=left()))
+    late = f"did not answer within {budget_s:g}s"
     result = dict(device=None, moorings=[], siblings=[], devices=[], unavailable=[])
     moorings = b.moorings() if os.path.isdir(b.moor_dir) else {}
     for session, m in sorted(moorings.items(), key=lambda kv: -kv[1].get("last_seen", 0)):
@@ -3948,21 +4052,24 @@ def status_json(b, no_peer=False):
         # The public peer_leases wrapper persists a channel cache; use its read-only core.
         answer, leases_late = reads["leases"].answer(deadline)
         view, error = answer if isinstance(answer, tuple) else (None, "peer leases read failed")
-        if leases_late and not view:
-            error = f"peer leases read {late}"
+        if leases_late:
+            view, error = None, f"peer leases read {late}"
         if error:
             result["unavailable"].append(dict(source="devices", reason=error))
         elif view:
             result["device"] = view.get("device")
             if view.get("standing") == "device":
                 b.channel_root = view.get("store")
-        # The sibling scan needs the lease view; it runs while the slower reads are still out.
-        siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps)
+    # The sibling scan needs the lease view; it runs while the slower reads are still out.
+    siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps,
+                                deadline=deadline, budget_s=budget_s)
+    if not no_peer:
         if view and view.get("standing") == "device":
             status, status_late = reads["status"].answer(deadline)
-            if not isinstance(status, dict) or not isinstance(status.get("devices"), list):
-                result["unavailable"].append(dict(
-                    source="devices", reason=f"peer status read {late}" if status_late else "peer status unavailable"))
+            if status_late:
+                result["unavailable"].append(dict(source="devices", reason=f"peer status read {late}"))
+            elif not isinstance(status, dict) or not isinstance(status.get("devices"), list):
+                result["unavailable"].append(dict(source="devices", reason="peer status unavailable"))
             else:
                 others = view.get("others") or {}
                 ack_rows = {row["device"]: row for row in status["devices"]
@@ -3979,9 +4086,9 @@ def status_json(b, no_peer=False):
             # No lease view says whether peer status counts; a read of it that hung is still named.
             result["unavailable"].append(dict(source="devices", reason=f"peer status read {late}"))
         held_now, held_late = reads["held"].answer(deadline)
-        held_now = held_now if isinstance(held_now, dict) else {}
-        if held_late and not held_now:  # a stasis read that ran out its bound is not an empty one
+        if held_late:  # a stasis read that ran out its bound is not an empty one
             result["unavailable"].append(dict(source="stasis", reason=f"native stasis read {late}"))
+        held_now = held_now if isinstance(held_now, dict) else {}
         for row in result["moorings"]:
             held = held_now.get(row["session"])
             if held:  # additive, optional: absent when no native incident is open; before presence, as ever
@@ -3989,10 +4096,8 @@ def status_json(b, no_peer=False):
                 row["held"] = dict(incident=held["incident"], stallClass=held["stallClass"],
                                    pendingS=held["pendingS"])
                 row["presence"] = presence
-    if no_peer:
-        siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps)
     result["unavailable"] += sibling_gaps
-    readings = presence_readings(b, {}, siblings, view, held=held_read)
+    readings = presence_readings(b, {}, siblings, view, held=held_read, deadline=deadline)
     for row in siblings:
         result["siblings"].append(dict(
             device=row["device"], session=row["session"],
@@ -4350,7 +4455,9 @@ def _main(argv):
         # Read-only and store-free: capacity is this device's own lines, never a lease.
         return room_main(argv)
     if cmd == "status" and "--json" in argv:
-        print(json.dumps(status_json(Berth(read_only=True), no_peer="--no-peer" in argv)))
+        # Run as a command, the budget counts from process start: the reader's clock started then.
+        started = _STARTED if __name__ == "__main__" else None
+        print(json.dumps(status_json(Berth(read_only=True), no_peer="--no-peer" in argv, started=started)))
         return 0
     claim_check = cmd == "claim" and "--check" in argv
     b = Berth(read_only=True) if cmd in ("verify-released", "holds", "impact", "acked") or claim_check else Berth()
