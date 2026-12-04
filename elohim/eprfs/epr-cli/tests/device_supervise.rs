@@ -1230,8 +1230,27 @@ fn story_ark() -> PathBuf {
     ark
 }
 
+/// What a caller's environment could redirect a fixture's git with: the repository locations
+/// the crate's own runner removes (`process::GIT_LOCATION_ENV`, crate-private), and
+/// configuration injected through the environment.
+const CALLER_GIT_ENV: [&str; 12] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CEILING_DIRECTORIES",
+];
+
 fn git_in(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -1239,11 +1258,11 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
         .env("GIT_AUTHOR_NAME", "Fixture")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
         .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .output()
-        .unwrap();
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.test");
+    for key in CALLER_GIT_ENV {
+        command.env_remove(key);
+    }
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "git {args:?}: {}",

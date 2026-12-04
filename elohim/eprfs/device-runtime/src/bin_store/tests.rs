@@ -101,6 +101,8 @@ struct State {
     identity_spawn_failures: usize,
     /// Checkouts whose `git status` reads dirty, whatever `dirty` says of the rest.
     dirty_in: Vec<PathBuf>,
+    /// A release another session lands while this follow reads R's status (after its head read).
+    status_move: Option<String>,
 }
 struct Fake {
     state: Arc<Mutex<State>>,
@@ -125,6 +127,15 @@ impl Runner for Fake {
                     }
                 }
                 "status" => {
+                    if let Some(cid) = s.status_move.take() {
+                        let store = self.root.join("store");
+                        atomic_link(&store.join("current"), Path::new(&cid)).unwrap();
+                        atomic_json(
+                            &store.join("current.json"),
+                            &json!({"cid": cid, "commit": s.head}),
+                        )
+                        .unwrap();
+                    }
                     let dirty_here = c.cwd.as_ref().is_some_and(|cwd| s.dirty_in.contains(cwd));
                     out = if s.dirty || dirty_here {
                         " M src/lib.rs".into()
@@ -2558,7 +2569,14 @@ fn real_git(dir: &Path, args: &[&str]) -> String {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_NAMESPACE")
+        .env_remove("GIT_PREFIX")
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
         .output()
         .unwrap();
     assert!(
@@ -2729,6 +2747,39 @@ fn follow_selects_r_checks_s() {
         json!({"outcome": "unchanged", "kind": "head-is-checkout", "head": a.cid}),
         "{value}"
     );
+}
+
+/// F1 re-check: an unchanged answer names the head the follow compared with R, and only while
+/// it holds. Another session lands B, at the same commit, after this follow read A and before it
+/// answers: the answer is not `unchanged` at B but a refusal, `current-moved`, naming B.
+#[test]
+fn unchanged_is_bound_to_the_head_it_compared() {
+    let f = Fixture::new("epr");
+    let a = f.release("a");
+    f.land(&a).unwrap();
+    let b = f.release("b");
+    let value = f.store.follow(f.tmp.path(), None).unwrap();
+    assert_eq!(
+        value["attempt"],
+        json!({"outcome": "unchanged", "kind": "head-is-checkout", "head": a.cid}),
+        "{value}"
+    );
+    f.state.lock().unwrap().status_move = Some(b.cid.clone());
+    let value = f.store.follow(f.tmp.path(), None).unwrap();
+    assert_eq!(
+        value["attempt"],
+        json!({"outcome": "refused", "kind": "current-moved", "head": b.cid}),
+        "{value}"
+    );
+    assert_eq!(value["followed"], false);
+    assert!(
+        value["why"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("moved from {}", a.cid)),
+        "{value}"
+    );
+    assert_eq!(f.store.head("current"), Some(b.cid.clone()));
 }
 
 /// F1 P1-2: S is accepted as the health root only when git says it is the main worktree of a

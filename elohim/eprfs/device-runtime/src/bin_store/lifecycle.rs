@@ -757,9 +757,15 @@ impl Store {
         build: &FollowBuild,
     ) -> Result<Value> {
         use FollowOutcome::{Refused, Unchanged};
+        // The head is read once: the decision below, the prior a landing expects and the head an
+        // unchanged answer names are all this one read of `current.json`.
         let landed: Value =
             files::read_json(&self.root.join("current.json")).unwrap_or(Value::Null);
-        let expected = self.committed_current();
+        let expected = landed["cid"]
+            .as_str()
+            .filter(|cid| files::require_cid(cid).is_ok())
+            .map(str::to_owned);
+        noted.decided.clone_from(&expected);
         let Some(old) = landed["commit"].as_str().filter(|_| expected.is_some()) else {
             return Ok(noted.settle(
                 Refused,
@@ -772,9 +778,9 @@ impl Store {
             .as_str()
             .ok_or_else(|| Refusal::new("source-mismatch", "no source HEAD"))?;
         noted.commit = Some(commit.to_owned());
-        let inventory_complete = self
-            .head("current")
-            .and_then(|cid| self.record(&cid))
+        let inventory_complete = expected
+            .as_deref()
+            .and_then(|cid| self.record(cid))
             .is_some_and(|record| {
                 self.config
                     .bins

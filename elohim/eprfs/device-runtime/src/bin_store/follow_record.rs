@@ -164,6 +164,9 @@ pub enum LastFollow {
 #[derive(Default)]
 pub(super) struct Noted {
     pub(super) commit: Option<String>,
+    /// The device head this attempt decided against: read once from `current.json`, before it
+    /// was compared with R. An `unchanged` answer names this head and only while it still holds.
+    pub(super) decided: Option<String>,
     pub(super) candidate: RefCell<Option<String>>,
     pub(super) settled: Option<(FollowOutcome, &'static str, String)>,
 }
@@ -477,6 +480,12 @@ impl Store {
         let mut result = run(&mut guard.noted);
         let record = guard.finish(&result);
         if let (Ok(value), Some(record)) = (&mut result, record) {
+            // A decision the head moved under says so in its own `why` too.
+            if record.kind.as_deref() == Some("current-moved") && value["followed"] == false {
+                if let Some(reason) = &record.reason {
+                    value["why"] = Value::from(reason.as_str());
+                }
+            }
             if let Some(map) = value.as_object_mut() {
                 map.insert("attempt".into(), attempt_summary(&record));
             }
@@ -488,9 +497,10 @@ impl Store {
 /// The terminal outcome of one attempt as its own result carries it (`bin-follow` schema,
 /// `attempt`): only what a caller decides on. The outcome; for a refusal its kind, and for
 /// `unchanged` why the head already is the checkout's (`head-is-checkout`, `no-source-change`,
-/// `already-current`); and `head`, the device head the attempt ended on, so a caller can hold
-/// the store to what this follow established. No attempt id or time, so the same inputs print
-/// the same bytes.
+/// `already-current`); and `head`: for `unchanged`, the head the decision was made against,
+/// which still was the device head when the attempt ended (else the attempt is refused
+/// `current-moved`); for `landed`, the candidate it committed; otherwise the head it ended on.
+/// No attempt id or time, so the same inputs print the same bytes.
 fn attempt_summary(record: &FollowRecord) -> Value {
     let mut summary = serde_json::json!({ "outcome": record.outcome.as_str() });
     if matches!(
@@ -580,6 +590,18 @@ pub(super) fn classify(
     }
     let moved = after.cid.is_some() && after != prior;
     let ours = moved && after.cid == record.candidate_cid;
+    // An unchanged head is the one the decision compared with R, and only while it still holds.
+    let current_moved = |from: Option<&str>| {
+        (
+            FollowOutcome::Refused,
+            Some("current-moved".to_owned()),
+            Some(format!(
+                "the device head moved from {} to {} after this follow compared it with R",
+                from.unwrap_or("none"),
+                after.cid.as_deref().unwrap_or("none")
+            )),
+        )
+    };
     let (outcome, kind, reason) = match (noted.settled, result) {
         _ if ours => match result {
             Ok(_) => (FollowOutcome::Landed, None, None),
@@ -595,12 +617,26 @@ pub(super) fn classify(
             Some(error.kind.clone()),
             Some(error.detail.clone()),
         ),
+        (Some((FollowOutcome::Unchanged, kind, why)), Ok(_)) => {
+            if noted.decided.is_some() && after.cid == noted.decided {
+                (FollowOutcome::Unchanged, Some(kind.to_owned()), Some(why))
+            } else {
+                current_moved(noted.decided.as_deref())
+            }
+        }
         (Some((outcome, kind, why)), Ok(_)) => (outcome, Some(kind.to_owned()), Some(why)),
-        (None, Ok(value)) if value["followed"] == true => (
-            FollowOutcome::Unchanged,
-            Some("already-current".to_owned()),
-            Some("the candidate already is the device head at this commit".to_owned()),
-        ),
+        // The candidate already was the head: it must still be, and have been all along.
+        (None, Ok(value)) if value["followed"] == true => {
+            if after.cid.is_some() && after.cid == record.candidate_cid && after == prior {
+                (
+                    FollowOutcome::Unchanged,
+                    Some("already-current".to_owned()),
+                    Some("the candidate already is the device head at this commit".to_owned()),
+                )
+            } else {
+                current_moved(prior.cid.as_deref())
+            }
+        }
         (None, Ok(value)) if value["observed"].is_string() => (FollowOutcome::Observed, None, None),
         // Every early exit settles explicitly; this names a missed path honestly.
         (None, Ok(value)) => (
