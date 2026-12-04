@@ -1255,6 +1255,10 @@ fn carry_observe_is_runner_attributed_once_per_subject_and_feeds_the_headline() 
     }
 }
 
+/// What the test's caller sets `PYTHONNOUSERSITE` to: a value no interpreter wrapper uses, so a
+/// leak of the caller's variable is told apart from a wrapper exporting its own.
+const CALLERS_NOUSERSITE: &str = "set-by-the-caller-of-carry-watch";
+
 #[test]
 fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
     let f = Local::new();
@@ -1275,6 +1279,7 @@ fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
             .env("GIT_DIR", "/nowhere/.git")
             .env("GIT_INDEX_FILE", "/nowhere/index")
             .env("PYTHONPATH", "/nowhere/python")
+            .env("PYTHONNOUSERSITE", CALLERS_NOUSERSITE)
             .env("NODE_OPTIONS", "--require /nowhere/hook.js")
             .env("JUST_UNSTABLE", "1")
             .env("CARRY_WATCH_UNDECLARED", "1")
@@ -1307,9 +1312,21 @@ fn carry_watch_execs_the_pass_with_no_session_or_git_variables() {
         f.root().canonicalize().unwrap().to_string_lossy().as_ref()
     );
     // Ruling R10: a keep list. Only the declared names reach the pass, plus the bytecode switch
-    // the exec sets; `LC_CTYPE` is the one name Python may add itself (PEP 538 locale coercion).
+    // the exec sets. Two names the interpreter may add itself, after the exec: `LC_CTYPE`
+    // (PEP 538 locale coercion) and `PYTHONNOUSERSITE`, which a wrapped `python3` exports before
+    // it runs the real one (the eprfs pipeline's interpreter does; elohim-eprfs/dev #295 failed
+    // on it). The caller's own value of that name must still be dropped, which the value check
+    // below pins: the wrapper's value may arrive, the caller's may not.
     let env = ran["env"].as_object().unwrap();
+    assert_ne!(
+        env.get("PYTHONNOUSERSITE").and_then(Value::as_str),
+        Some(CALLERS_NOUSERSITE),
+        "the caller's PYTHONNOUSERSITE reached the watcher pass"
+    );
     for name in env.keys() {
+        if name == "PYTHONNOUSERSITE" {
+            continue;
+        }
         assert!(
             [
                 "HOME",
