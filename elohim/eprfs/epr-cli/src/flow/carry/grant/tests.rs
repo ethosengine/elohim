@@ -523,3 +523,44 @@ fn verify_grant_marks_standing_read_errors_unreadable() {
         GrantCheckBasis::Unreadable,
     );
 }
+
+fn bound_with_refs(refs: &[&str]) -> VerifiedGrantBound {
+    VerifiedGrantBound {
+        steward: "human:matthew".into(),
+        runner: "did:key:zRunner".into(),
+        projects: vec!["eprfs".into()],
+        refs: refs.iter().map(|pattern| (*pattern).into()).collect(),
+        valid_from: "2026-12-04T00:00:00+00:00".into(),
+        valid_until: "2026-12-04T12:00:00+00:00".into(),
+    }
+}
+
+#[test]
+fn a_grant_ref_is_a_bare_branch_glob_and_a_heads_prefixed_ref_covers_nothing() {
+    let posted = "refs/heads/self/carry-trial-6";
+
+    // A bare branch glob, or the exact branch name, covers the posted branch.
+    assert!(bound_with_refs(&["self/*"]).covers_ref(posted));
+    assert!(bound_with_refs(&["self/carry-trial-6"]).covers_ref(posted));
+    // The glob star also crosses a path separator.
+    assert!(bound_with_refs(&["self/*"]).covers_ref("refs/heads/self/a/b"));
+
+    // `covers_ref` strips `refs/heads/` from the posted ref only, so a pattern that still
+    // carries `heads/` or `refs/heads/` is recorded without complaint and matches no branch.
+    assert!(!bound_with_refs(&["heads/self/*"]).covers_ref(posted));
+    assert!(!bound_with_refs(&["refs/heads/self/*"]).covers_ref(posted));
+    assert!(!bound_with_refs(&["heads/self/carry-trial-6"]).covers_ref(posted));
+
+    // An exact name is exact, and a different or longer branch is not covered.
+    assert!(!bound_with_refs(&["self/carry-trial-6"]).covers_ref("refs/heads/self/carry-trial-7"));
+    assert!(!bound_with_refs(&["self/carry-trial-6"]).covers_ref("refs/heads/self/carry-trial-6/x"));
+
+    // Only a full branch ref is covered, whatever the pattern, and never dev or main.
+    let everything = bound_with_refs(&["*"]);
+    assert!(everything.covers_ref("refs/heads/feature/x"));
+    assert!(!everything.covers_ref("refs/heads/dev"));
+    assert!(!everything.covers_ref("refs/heads/main"));
+    assert!(!everything.covers_ref("refs/tags/self/v1"));
+    assert!(!everything.covers_ref("self/carry-trial-6"));
+    assert!(!everything.covers_ref("refs/heads/"));
+}
