@@ -815,6 +815,8 @@ for (const [mode, cause, setup] of [
   ["malformed", /the member filter \(python3 -I -S\) failed/],
   ["python-missing", /python3 -I -S could not start or import json/,
     fx => executable(join(fx.bin, "python3"), "#!/usr/bin/env bash\necho 'python3: not installed' >&2\nexit 127\n")],
+  ["tmp-unwritable", /no temporary file could be made for cargo's errors/,
+    fx => executable(join(fx.bin, "mktemp"), "#!/usr/bin/env bash\necho 'mktemp: No space left on device' >&2\nexit 1\n")],
 ]) {
   test(`a ${mode} member enumeration is an environment block: exit 73, no verdict, slot owner unchanged`, { timeout: 60_000 }, async (t) => {
     const fx = preflightFixture(t);
@@ -829,7 +831,7 @@ for (const [mode, cause, setup] of [
     assert.equal(result.status, 73, result.stderr);
     assert.match(result.stderr, /BLOCKED \(environment\)/);
     assert.match(result.stderr, cause);
-    assert.match(result.stderr, /slot owner is unchanged and no verdict is recorded/);
+    assert.match(result.stderr, /slot owner is unchanged; no verdict is recorded/);
     assert.match(result.stderr, /Cure: /);
     assert.equal(readFileSync(slot.ownerFile, "utf8"), slot.previousOwner);
     for (const dir of [...slot.own, slot.foreign]) assert.equal(existsSync(dir), true, `${dir} is untouched`);
@@ -885,4 +887,49 @@ test("run.cargo.env wins over the declared rustflags, and the preflight's cargo 
   assert.equal(metadata[3], "--cfg declared_env", "the manifest's rustflags (\"\") is set first and the env overrides it");
   assert.equal(readFileSync(join(fx.dir, "recipe.env"), "utf8"), "--cfg declared_env\tdeclared-wrapper\n",
     "the recipe sees the env's RUSTFLAGS and RUSTC_WRAPPER over the runner's own");
+});
+
+// Containment: the forgetting deletes under this slot's lock only. A profile directory that is a
+// symlink into another slot would delete that slot's fingerprints through it.
+for (const manifest of [false, true]) {
+  test(`a profile directory symlinked into another slot blocks the gate and deletes nothing through it (${manifest ? "members" : "whole slot"})`, { timeout: 60_000 }, async (t) => {
+    const fx = manifest ? preflightFixture(t) : slotFixture(t);
+    const backing = join(fx.slotRoot, "family__workspace-a__dev");
+    const other = join(fx.slotRoot, "family__workspace-b__dev");
+    const theirs = [join(other, "debug/.fingerprint/crate-one-0123abcd"), join(other, "debug/.fingerprint/serde-4567cdef"),
+      join(other, "debug/build/crate_two/89ab/fingerprint")];
+    for (const dir of theirs) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "dep-lib"), "x");
+    }
+    mkdirSync(backing, { recursive: true });
+    symlinkSync(join(other, "debug"), join(backing, "debug"));
+    writeFileSync(join(backing, ".gate-owner"), "/elsewhere/previous-checkout");
+
+    const result = await startSlotGate(t, fx, {
+      projectName: `contained-${manifest ? "members" : "whole"}`,
+      env: manifest ? { GATE_TEST_CARGO_LOG: fx.cargoLog } : {},
+    }).closed;
+
+    assert.equal(result.status, 73, result.stderr);
+    assert.match(result.stderr, /BLOCKED \(environment\): the cargo slot .* holds a symlink where fingerprints are forgotten/);
+    for (const dir of theirs) assert.equal(existsSync(dir), true, `${dir} in the other slot is untouched`);
+    assert.equal(readFileSync(join(backing, ".gate-owner"), "utf8"), "/elsewhere/previous-checkout", "not stamped");
+    assert.equal(existsSync(fx.events), false, "the recipe never ran");
+  });
+}
+
+test("a slot owner file that is a symlink blocks the gate and is never written through", { timeout: 60_000 }, async (t) => {
+  const fx = slotFixture(t);
+  const backing = join(fx.slotRoot, "family__workspace-a__dev");
+  const elsewhere = join(fx.dir, "other-owner");
+  writeFileSync(elsewhere, "/elsewhere/previous-checkout");
+  mkdirSync(backing, { recursive: true });
+  symlinkSync(elsewhere, join(backing, ".gate-owner"));
+
+  const result = await startSlotGate(t, fx, { projectName: "owner-link" }).closed;
+
+  assert.equal(result.status, 73, result.stderr);
+  assert.match(result.stderr, /holds a symlink where fingerprints are forgotten/);
+  assert.equal(readFileSync(elsewhere, "utf8"), "/elsewhere/previous-checkout");
 });

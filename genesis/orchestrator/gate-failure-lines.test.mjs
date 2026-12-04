@@ -210,7 +210,7 @@ describe('steps, preflight, environment', () => {
 
   test('a slot preflight blocked by the environment is an env failure classified environment', () => {
     const { events, rec } = run(['gate x: BLOCKED (environment): the local crates of /r/w could not be enumerated to forget them: '
-      + 'python3 -I -S could not start or import json; the slot owner is unchanged and no verdict is recorded. Cure: install python3']);
+      + 'python3 -I -S could not start or import json; the slot owner is unchanged; no verdict is recorded. Cure: install python3']);
     assert.deepEqual(failures(events).map(e => e.failure.class), ['env']);
     assert.equal(rec.signals().preflight, 'refused');
     assert.equal(classifyFailure(73, rec.signals()), 'environment');

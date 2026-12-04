@@ -2041,15 +2041,15 @@ describe('manifest-driven local gate registry', () => {
     }
   });
 
-  test('a pinned toolchain that is not installed refuses with the fix named', () => {
+  test('a pinned toolchain that is not installed blocks the gate (no verdict) with the fix named', () => {
     const r = spawnSync(
       'bash',
       [resolve(ROOT, 'genesis/orchestrator/run-local-gate.sh'),
         ROOT, 'selftest', '.', 'root-just', '_gate-selftest-env', '', '', 'dev', ''],
       { encoding: 'utf8', env: { ...process.env, GATE_CARGO_ENV: '{"RUSTUP_TOOLCHAIN":"0.0.1-not-installed"}' } }
     );
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /pinned Rust toolchain '0\.0\.1-not-installed' is not installed; run: rustup toolchain install 0\.0\.1-not-installed/);
+    assert.equal(r.status, GATE_SLOT_BUSY_EXIT, 'the device lacks the toolchain: NOT RUN, never a red for the source');
+    assert.match(r.stderr, /BLOCKED \(environment\): pinned Rust toolchain '0\.0\.1-not-installed' is not installed; no verdict is recorded\. Cure: run: rustup toolchain install 0\.0\.1-not-installed/);
   });
 
   test('unknown targets fail instead of silently running the wrong gate', () => {

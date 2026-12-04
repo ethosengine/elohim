@@ -19,6 +19,20 @@ rustflags="${9-__inherit__}"
 slot_wait_result="${10:-${GATE_SLOT_WAIT_RESULT:-}}"
 runner_slot_lock="${11:-${GATE_SLOT_LOCK_PATH:-}}"
 
+# An environment block: the gate did not run and has no verdict. Exit 73 is the not-run
+# convention gate-runner.mjs shares with a held cargo slot (no evidence, verdict or cycle is
+# recorded, and the push is refused as NOT RUN). Every failure before the recipe that is not shown
+# to be the source's lands here: a blocked gate with no verdict is safe, a false red is recorded
+# evidence. The short reason rides on the slot-wait result file gate-runner reads back.
+#   $1 what failed (the stderr line), $2 the cure, $3 the short reason (default $1)
+block() {
+  echo "gate $project_name: BLOCKED (environment): $1; no verdict is recorded. Cure: $2" >&2
+  if [[ -n "$slot_wait_result" ]]; then
+    printf 'blocked\t%s\n' "$(printf '%s' "${3:-$1}" | tr '\t\n' '  ')" >> "$slot_wait_result" 2>/dev/null || true
+  fi
+  exit 73
+}
+
 if [[ -n "$workspace" && -n "$target_dir" ]]; then
   echo "gate $project_name: cargo workspace and targetDir are mutually exclusive" >&2
   exit 2
@@ -27,9 +41,13 @@ fi
 if [[ -n "$workspace" ]]; then
   # Use the cargo-pool's own family/slot functions. Do not infer a workspace by
   # walking Cargo.toml: storage and crates/* have deliberate explicit keys.
-  source "$repo_root/genesis/agentic/bin/pool-lib.sh"
-  family="$(detect_family "$repo_root")"
-  target_dir="$(slot_path "$family" "$workspace" "$profile")"
+  source "$repo_root/genesis/agentic/bin/pool-lib.sh" \
+    || block "the cargo pool library genesis/agentic/bin/pool-lib.sh could not be loaded" \
+      "check that $repo_root/genesis/agentic/bin/pool-lib.sh exists and loads"
+  family="$(detect_family "$repo_root")" || block "the cargo pool could not name this checkout's family" \
+    "run genesis/agentic/bin/cargo-pool status"
+  target_dir="$(slot_path "$family" "$workspace" "$profile")" && [[ -n "$target_dir" ]] \
+    || block "the cargo pool could not name the slot for $workspace" "run genesis/agentic/bin/cargo-pool status"
 fi
 
 # Precedence: the declared rustflags and the cleared wrapper are set first and `run.cargo.env`
@@ -51,6 +69,9 @@ export GIT_CEILING_DIRECTORIES="/tmp:/var/tmp${GIT_CEILING_DIRECTORIES:+:$GIT_CE
 # resource cap — CARGO_BUILD_JOBS / RUST_TEST_THREADS — so a heavy crate's gate peaks
 # below the workspace RAM guard's shed line instead of being killed at 80%.
 if [[ -n "${GATE_CARGO_ENV:-}" && "${GATE_CARGO_ENV}" != "{}" ]]; then
+  # Exit 2 is the declaration's own fault (a malformed key, refused below as before); any other
+  # failure (node missing or unable to start) is the environment's.
+  cargo_env_status=0
   gate_cargo_exports="$(node <<'NODE'
 const map = JSON.parse(process.env.GATE_CARGO_ENV || "{}");
 const SQ = String.fromCharCode(39);
@@ -63,7 +84,12 @@ for (const [key, value] of Object.entries(map)) {
   console.log("export " + key + "=" + shellQuote(value));
 }
 NODE
-  )"
+  )" || cargo_env_status=$?
+  if (( cargo_env_status == 2 )); then
+    exit 2
+  elif (( cargo_env_status != 0 )); then
+    block "node could not read the declared cargo env (exit $cargo_env_status)" "check that node on PATH starts"
+  fi
   eval "$gate_cargo_exports"
   while IFS= read -r line; do
     [[ -n "$line" ]] && echo "  [$project_name] cargo env: ${line#export }"
@@ -71,11 +97,12 @@ NODE
   unset GATE_CARGO_ENV
 fi
 
-# A declared RUSTUP_TOOLCHAIN that is not installed must refuse, not fall back to the default.
+# A declared RUSTUP_TOOLCHAIN that is not installed must refuse, not fall back to the default. It
+# is this device's toolchain, not the source's: the gate is blocked and records no verdict.
 if [[ -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
   if ! rustup toolchain list 2>/dev/null | awk '{print $1}' | grep -Eqx "${RUSTUP_TOOLCHAIN}(-.*)?"; then
-    echo "gate $project_name: pinned Rust toolchain '$RUSTUP_TOOLCHAIN' is not installed; run: rustup toolchain install $RUSTUP_TOOLCHAIN" >&2
-    exit 2
+    block "pinned Rust toolchain '$RUSTUP_TOOLCHAIN' is not installed" \
+      "run: rustup toolchain install $RUSTUP_TOOLCHAIN"
   fi
   echo "  [$project_name] rust toolchain: $RUSTUP_TOOLCHAIN"
 fi
@@ -95,10 +122,12 @@ if [[ -n "$target_dir" ]]; then
     gate_tap="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-tap.mjs"
   fi
   if ! node "$gate_tap" --verify-slot-owner "$expected_slot_lock" "$backing/.gate.holder"; then
-    echo "gate $project_name: runner did not prove ownership of cargo slot lock $expected_slot_lock" >&2
-    exit 2
+    # Not shown to be the source's: no verdict either way, and nothing below runs.
+    block "runner did not prove ownership of cargo slot lock $expected_slot_lock" \
+      "rerun the gate through gate-runner.mjs, which holds the slot lock; check that node starts"
   fi
-  mkdir -p "$backing"
+  mkdir -p "$backing" || block "the cargo slot $backing could not be created" \
+    "check the free space and permissions of $(dirname "$backing")"
   export CARGO_TARGET_DIR="$target_dir"
   echo "  [$project_name] cargo target: $CARGO_TARGET_DIR"
   # One slot, many checkouts: cargo keys workspace members by their path RELATIVE to the
@@ -108,15 +137,40 @@ if [[ -n "$target_dir" ]]; then
   # checkout, forget this workspace's own crates only — third-party deps stay cached.
   owner_file="$backing/.gate-owner"
   owner="$(readlink -m "$repo_root")"
+  # The owner file is read and written on every run, so it is checked on every run: never through a link.
+  if [[ -L "$owner_file" ]]; then
+    block "the cargo slot $backing holds a symlink where fingerprints are forgotten ($owner_file); nothing is written through it and the slot owner is unchanged" \
+      "remove $owner_file; the runner writes it as a plain file" "a symlink in the cargo slot ($owner_file)"
+  fi
   # An unmarked slot predates this guard: its owner is unknown, so it is treated as foreign once.
   previous="$(cat "$owner_file" 2>/dev/null || echo 'an unknown checkout')"
   if [[ "$previous" != "$owner" ]]; then
+    # Containment: everything below deletes or writes under this slot's lock only, so nothing is
+    # reached through a symlink. The deletions walk <profile>/, <profile>/.fingerprint/,
+    # <profile>/build/<pkg>/<hash>/ and the owner file; a link at any of those is never followed
+    # (find -P does not descend through one). Cargo makes none there, so one is a block, named.
+    links="$(find "$backing" -mindepth 1 -maxdepth 4 -type l \( -path "$backing/*/.fingerprint" \
+      -o -path "$backing/*/build" -o -path "$backing/*/build/*" -o -path "$backing/.gate-owner" \
+      -o \( -path "$backing/*" ! -path "$backing/*/*" ! -name '.gate*' \) \) -print 2>/dev/null)" \
+      || block "the cargo slot $backing could not be read to check it for symlinks" \
+        "check the permissions of $backing"
+    if [[ -n "$links" ]]; then
+      block "the cargo slot $backing holds a symlink where fingerprints are forgotten ($(printf '%s' "$links" | head -n 3 | tr '\n' ' ')); nothing is deleted through it and the slot owner is unchanged" \
+        "remove the symlink(s) from $backing; cargo never makes one there" \
+        "a symlink in the cargo slot ($(printf '%s' "$links" | head -n 1))"
+    fi
     # A non-Rust consumer can build a declared native workspace (the renderer's
     # epr). Invalidate that workspace's members, not the consumer directory.
     cargo_dir="$repo_root/$project_dir"
     if [[ -n "$workspace" && -f "$repo_root/$workspace/Cargo.toml" ]]; then
       cargo_dir="$repo_root/$workspace"
     fi
+    forget() {
+      # $1 one fingerprint path inside the slot; rm removes a final link itself, never its target.
+      rm -rf -- "$1" || block "the fingerprint $1 could not be removed" \
+        "check the permissions of $backing" "a fingerprint in the cargo slot could not be removed"
+      dropped=$((dropped + 1))
+    }
     if [[ ! -f "$cargo_dir/Cargo.toml" ]]; then
       # No manifest where the runner looks (manifest-hygiene's recipe builds a manifest under
       # elohim/holochain/tests with dir "."; a candidate can delete or move one), so no crate can
@@ -124,9 +178,8 @@ if [[ -n "$target_dir" ]]; then
       # fingerprint in the slot, for every profile, third-party crates too.
       dropped=0
       for fp in "$backing"/*/.fingerprint/* "$backing"/*/build/*/*/fingerprint; do
-        [[ -e "$fp" ]] || continue
-        rm -rf "$fp"
-        dropped=$((dropped + 1))
+        [[ -e "$fp" || -L "$fp" ]] || continue
+        forget "$fp"
       done
       echo "  [$project_name] slot last built by $previous; no Cargo.toml at $cargo_dir to name its crates, so the whole slot was invalidated: forgot $dropped fingerprint(s)"
     else
@@ -139,17 +192,8 @@ if [[ -n "$target_dir" ]]; then
         echo "gate $project_name: the cargo workspace at $cargo_dir cannot be enumerated for the slot preflight: $1; the slot owner is unchanged and nothing ran. Cure: $2" >&2
         exit 2
       }
-      # The environment failed (exit 73, the not-run convention gate-runner.mjs shares with a busy
-      # slot: no evidence, verdict or cycle is recorded). Every failure not shown to be the
-      # source's lands here: a blocked gate with no verdict is safe, a false red is recorded
-      # evidence. The reason rides on the slot-wait result file gate-runner reads back.
       refuse_environment() {
-        local line="gate $project_name: BLOCKED (environment): the local crates of $cargo_dir could not be enumerated to forget them: $1; the slot owner is unchanged and no verdict is recorded. Cure: $2"
-        echo "$line" >&2
-        if [[ -n "$slot_wait_result" ]]; then
-          printf 'blocked\t%s\n' "$(printf '%s' "$1" | tr '\t\n' '  ')" >> "$slot_wait_result" 2>/dev/null || true
-        fi
-        exit 73
+        block "the local crates of $cargo_dir could not be enumerated to forget them: $1; the slot owner is unchanged" "$2" "$1"
       }
       # -I -S: no working-directory or script-directory import path, no PYTHON* environment, no
       # user site and no site initialisation, so nothing in the cargo directory can shadow json.
@@ -157,7 +201,8 @@ if [[ -n "$target_dir" ]]; then
         refuse_environment "python3 -I -S could not start or import json" \
           "install python3 (3.4 or newer) on PATH and check that \`python3 -I -S -c 'import json'\` succeeds"
       fi
-      metadata_err="$(mktemp)"
+      metadata_err="$(mktemp)" || refuse_environment "no temporary file could be made for cargo's errors" \
+        "check the free space and permissions of ${TMPDIR:-/tmp}"
       if ! metadata="$(cd "$cargo_dir" && cargo metadata --no-deps --format-version 1 2>"$metadata_err")"; then
         cause="$(head -c 300 "$metadata_err" | tr '\n' ' ')"
         rm -f "$metadata_err"
@@ -185,24 +230,32 @@ if [[ -n "$target_dir" ]]; then
         # Cargo <1.100 keeps <profile>/.fingerprint/<pkg>-<hash>; 1.100's build-dir layout keeps
         # <profile>/build/<pkg>/<hash>/fingerprint. Forget both so a toolchain move keeps the guard.
         for fp in "$backing"/*/.fingerprint/"$name"-* "$backing"/*/build/"$name"/*/fingerprint; do
-          [[ -e "$fp" ]] || continue
-          rm -rf "$fp"
-          dropped=$((dropped + 1))
+          [[ -e "$fp" || -L "$fp" ]] || continue
+          forget "$fp"
         done
       done <<< "$members"
       echo "  [$project_name] slot last built by $previous; forgot $dropped local-crate fingerprint(s)"
     fi
   fi
-  printf '%s' "$owner" > "$owner_file"
+  printf '%s' "$owner" > "$owner_file" || block "the slot owner could not be written to $owner_file" \
+    "check the free space and permissions of $backing"
 fi
 
 
+
+# The recipe's own runner: a missing `just` is this device's, not the source's.
+need_just() {
+  command -v just >/dev/null 2>&1 || block "just is not on PATH" "install just, or put it on PATH"
+}
+
 case "$kind" in
   just)
+    need_just
     exec just --justfile "$repo_root/$project_dir/justfile" \
       --working-directory "$repo_root/$project_dir" "$recipe"
     ;;
   root-just)
+    need_just
     exec just --justfile "$repo_root/justfile" \
       --working-directory "$repo_root" "$recipe"
     ;;
