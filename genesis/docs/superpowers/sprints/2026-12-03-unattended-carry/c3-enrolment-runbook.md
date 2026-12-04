@@ -84,6 +84,18 @@ and the section "What the first run must show" lists those expectations as thing
    same grant by its clause identifier.) In the first trial, on 2026-12-04, the watcher was given
    the clause identifier, as this runbook then said, and nine passes each printed
    `grant not verified (grant); no miss chosen` before it was seen.
+
+   Which gate projects a grant can usefully name: today only `schema-dna` and `reach-drift` can
+   be carried. A grant that names other gates is accepted, and every miss for them is declined at
+   the watcher's start check (`execution-root coverage incomplete`), with no gate run. Station F3
+   of the plan, execution-root coverage for the gates worth carrying, is the work that changes
+   this. To read whether a gate is coverable, run the start check's expectation for that project
+   at the candidate commit; a gate it does not cover is declined. Once F3's first slice lands, a
+   coverage test will carry the list of covered gates.
+
+   A carrier whose `brit` cannot follow dev, because its `elohim/brit` submodule is dirty or
+   points elsewhere, still carries, but only when its `brit` fingerprints the gate steps as the
+   lander's does. Otherwise the key differs and the watcher declines the miss.
 4. **Agent.** Declare the process to the device supervisor. Build the `PATH` value as J, then
    each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
    relative or empty entry: the watcher drops those and prints a line saying so.
