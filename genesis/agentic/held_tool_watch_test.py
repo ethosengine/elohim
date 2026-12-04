@@ -682,6 +682,10 @@ class CarryFixture(Fixture, NoStateDir):
             return 0, json.dumps({"commitment": self.commitment}), ""
         if "worktree" in argv and "remove" in argv:
             import shutil
+            gitfile = Path(argv[-1]) / ".git"
+            if gitfile.is_file() and not gitfile.is_symlink():
+                # As git does: the registration the link names goes with the work tree.
+                shutil.rmtree(gitfile.read_text().split(": ", 1)[1].strip(), ignore_errors=True)
             shutil.rmtree(argv[-1], ignore_errors=True)
             return 0, "", ""
         raise AssertionError(f"unexpected call: {argv}")
@@ -2164,6 +2168,7 @@ class CarryWatchFixture(CarryFixture):
             full = Path(argv[-2])
             admin = Path(target) / "worktrees" / full.name
             admin.mkdir(parents=True, exist_ok=True)
+            (admin / "gitdir").write_text(f"{full}/.git\n")  # as git writes it
             full.mkdir(parents=True, exist_ok=True)
             (full / ".git").write_text(f"gitdir: {admin}\n")
             self.module_adds.append(str(full))
@@ -2242,6 +2247,12 @@ class CarryWatchFixture(CarryFixture):
             self.calls.append(record)
             target = Path(argv[-2])
             target.mkdir(parents=True)
+            if target.name.startswith("carry-"):
+                # As git does: the registration <common dir>/worktrees/<name> and the link to it.
+                registration = Path(os.path.realpath(self.repo / ".git")) / "worktrees" / target.name
+                registration.mkdir(parents=True)
+                (registration / "gitdir").write_text(f"{target}/.git\n")
+                (target / ".git").write_text(f"gitdir: {registration}\n")
             for rel, (mode, kind, oid) in self.trees.get(argv[-1], {}).items():
                 if kind == "blob":
                     (target / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -3369,6 +3380,8 @@ class CarryWatchTest(CarryWatchFixture):
                 admin = Path(argv[argv.index("--git-dir") + 1]) / "worktrees" / "sophia"
                 admin.mkdir(parents=True)
                 (admin / "locked").write_text("initializing\n")
+                # As git's add_worktree: `gitdir` is written right after `locked`, before the link.
+                (admin / "gitdir").write_text(f"{argv[-2]}/.git\n")
                 signal.raise_signal(signal.SIGTERM)
             return holder(argv, **kw)
         self.runner = runner
@@ -3583,6 +3596,10 @@ class CarryWatchTest(CarryWatchFixture):
     def receipts_dir(self):
         return Path(os.path.dirname(str(self.stasis)), W["CARRY_RECEIPTS"])
 
+    def registration(self, name):
+        """The superproject registration `git worktree add` makes for a worktree named `name`."""
+        return Path(os.path.realpath(self.repo / ".git")) / "worktrees" / name
+
     def test_h5_start_removes_only_its_own_unretained_leftovers_and_git_prunable_registrations(self):
         for store in ("sophia", "elohim/brit"):
             (self.repo / ".git/modules" / store / "HEAD").write_text("ref: refs/heads/main\n")
@@ -3592,6 +3609,10 @@ class CarryWatchTest(CarryWatchFixture):
             tree = worktrees / name
             (tree / module).mkdir(parents=True)
             (tree / "package.json").write_text("{}\n")
+            registration = self.registration(name)
+            registration.mkdir(parents=True)
+            (registration / "gitdir").write_text(f"{tree}/.git\n")
+            (tree / ".git").write_text(f"gitdir: {registration}\n")
             admin = self.repo / ".git/modules" / store / "worktrees" / module
             admin.mkdir(parents=True)
             (admin / "gitdir").write_text(f"{tree / module}/.git\n")
@@ -3600,15 +3621,18 @@ class CarryWatchTest(CarryWatchFixture):
                 self.receipts_dir().mkdir(parents=True, exist_ok=True)
                 (self.receipts_dir() / f"{name}.json").write_text(json.dumps(dict(
                     {"watcher": W["RECEIPT_WATCHER"], "run": "earlier-run", "pid": 1, "grant": GRANT,
-                     "worktree": str(tree), "modules": [str(admin)]}, **receipt)))
+                     "worktree": str(tree), "registration": str(registration), "created": True,
+                     "modules": [str(admin)]}, **receipt)))
             return tree, admin
 
         ours, our_admin = leftover("carry-aaaaaaaaaaaa-eprfs", "sophia", "sophia", {"retained": False})
         developer, developer_admin = leftover("carry-bbbbbbbbbbbb-eprfs", "brit", "elohim/brit")
-        # A receipt this watcher did not write names nothing it may remove.
+        # A receipt this watcher did not write names nothing it may remove, even one that records a
+        # created worktree whose .git names the recorded registration (leftover() made both).
         (self.receipts_dir() / "carry-bbbbbbbbbbbb-eprfs.json").write_text(json.dumps(
-            {"watcher": "another tool", "run": "x", "worktree": str(developer), "modules": [],
-             "retained": False}))
+            {"watcher": "another tool", "run": "x", "worktree": str(developer),
+             "registration": str(self.registration("carry-bbbbbbbbbbbb-eprfs")), "created": True,
+             "modules": [str(developer_admin)], "retained": False}))
         kept, kept_admin = leftover("carry-cccccccccccc-eprfs", "extra", "sophia", {"retained": True})
         gone = self.repo / ".git/modules/elohim/brit/worktrees/gone"
         gone.mkdir(parents=True)
@@ -3626,11 +3650,13 @@ class CarryWatchTest(CarryWatchFixture):
         text = "\n".join(lines)
         self.assertFalse(ours.exists(), lines)
         self.assertFalse(our_admin.exists(), lines)
+        self.assertFalse(self.registration("carry-aaaaaaaaaaaa-eprfs").exists(), lines)
         self.assertFalse((self.receipts_dir() / "carry-aaaaaaaaaaaa-eprfs.json").exists())
         self.assertIn(f"leftover carry worktree {ours} of run earlier-run removed", text)
         # A developer's carry-* worktree, without a receipt, and its live registration are untouched.
         self.assertTrue((developer / "package.json").exists())
         self.assertTrue(developer_admin.exists())
+        self.assertTrue((self.receipts_dir() / "carry-bbbbbbbbbbbb-eprfs.json").exists(), "not this watcher's")
         # A retained run keeps its worktree, registration and receipt.
         self.assertTrue(kept.exists() and kept_admin.exists())
         self.assertTrue((self.receipts_dir() / "carry-cccccccccccc-eprfs.json").exists())
@@ -3655,8 +3681,11 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.machinery(), ("exec-root", self.exec_root), lines)
         at_checkout_body = seen["checkout"]
         self.assertEqual((at_checkout_body["watcher"], at_checkout_body["worktree"], at_checkout_body["retained"],
-                          at_checkout_body["modules"]),
-                         (W["RECEIPT_WATCHER"], str(self.carry_worktree()), False, []))
+                          at_checkout_body["modules"], at_checkout_body["created"],
+                          at_checkout_body["registration"]),
+                         (W["RECEIPT_WATCHER"], str(self.carry_worktree()), False, [], False,
+                          str(self.registration(name))))
+        self.assertTrue(seen["gate"]["created"], "the add returned success before the gate")
         self.assertTrue(at_checkout_body["run"])
         self.assertTrue(seen["gate"]["retained"], "a gate may use the worktree: the run retains it")
         self.assertEqual(len(seen["gate"]["modules"]), len(self.module_adds))
@@ -3849,6 +3878,326 @@ class CarryWatchTest(CarryWatchFixture):
         [gate] = self.gates()
         self.assertEqual(gate["env"]["PYTHONPYCACHEPREFIX"], prefixes[0][0])
 
+
+    # ---------------------------------------------------------------- closure review of the closure round
+
+    def test_a_the_no_verdict_branch_leaves_the_release_to_cleanup_alone(self):
+        # Two failed releases are the whole obligation: two attempts, then the lapse line, never
+        # four, and nothing says "claim released" between them.
+        self.gate_verdict = False
+        self.release_failures = 2
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(len(self.release_calls()), 2, lines)
+        self.assertNotIn("claim released", text)
+        self.assertIn("with no gate verdict; the claim is released at cleanup", text)
+        self.assertIn(f"claim {self.commitment} stays live until", text)
+
+    def test_b_a_receipt_delete_that_raises_still_releases_the_claim_and_the_seat(self):
+        self.gate_never_starts = "gate-live open failed: exit 1"
+        real_remove = os.remove
+        releases_before_receipt = []
+
+        def remove(path, *args, **kwargs):
+            if W["CARRY_RECEIPTS"] in str(path) and str(path).endswith(".json"):
+                releases_before_receipt.append(len(self.release_calls()))
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_remove(path, *args, **kwargs)
+        with mock.patch.object(os, "remove", remove):
+            code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual([r[r.index("--release-carry") + 1] for r in self.release_calls()], [self.commitment])
+        self.assertIsNone(self.live_claim)
+        self.assertIn("carry receipt cleanup failed: PermissionError", text)
+        self.assertEqual(releases_before_receipt, [1], "the claim is released before any disk step")
+        self.assertEqual([seat[1] for seat in self.seats()], ["claim", "release"], "the later step still ran")
+        self.assertIn("a cleanup step of this pass failed (above); exiting non-zero", text)
+
+    def test_c_only_this_commitments_native_refusal_counts_as_already_released(self):
+        other = "bafyreiotherotherotherotherotherotherotherotherotherotherother"
+        replies = [(2, "", f"invalid arguments: carry commitment {other} {W['RELEASE_ENDED']}\n"),
+                   (2, "", f"error: cannot open /x/carry commitment {W['RELEASE_ENDED']}/y\n"),
+                   (1, "", f"carry commitment {self.commitment} {W['RELEASE_ENDED']}\n"),
+                   (-9, "", f"carry commitment {self.commitment} {W['RELEASE_ENDED']}\n")]
+        said = []
+        stub = SimpleNamespace(grant=GRANT, repo=str(self.repo), unreleased=False, say=said.append,
+                               epr=lambda argv, timeout=60: replies.pop(0))
+        stub.claim_may_stay = lambda *a, **k: W["CarryWatch"].claim_may_stay(stub, *a, **k)
+        state = {"claim": self.commitment, "until": int(self.now) + 600}
+        for _ in range(2):
+            self.assertFalse(W["CarryWatch"].release_claim(stub, self.miss(), state))
+            self.assertEqual(state["claim"], self.commitment, "the obligation stays owed")
+        self.assertEqual(replies, [])
+        replies.append((2, "", f"invalid arguments: carry commitment {self.commitment} {W['RELEASE_ENDED']}\n"))
+        self.assertTrue(W["CarryWatch"].release_claim(stub, self.miss(), state))
+        self.assertIsNone(state["claim"])
+
+    def test_d_a_claim_process_killed_by_a_signal_after_persisting_is_found_and_released(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            if (str(argv[0]) == str(self.head) and "--valid-for" in [str(a) for a in argv]
+                    and not runner.killed):
+                runner.killed = True
+                holder(argv, **kw)  # the claim is persisted, then the process is killed
+                return -9, "", ""
+            return holder(argv, **kw)
+        runner.killed = False
+        self.runner = runner
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("granted claim unconfirmed: killed by signal 9", text)
+        self.assertIn(f"claim {self.commitment} found in the native record; released below", text)
+        self.assertEqual([r[r.index("--release-carry") + 1] for r in self.release_calls()], [self.commitment])
+        self.assertIsNone(self.live_claim)
+        self.assertEqual(self.gates(), [])
+
+    def test_e_decision4_a_failing_close_inside_the_handlers_cannot_replace_the_conversion(self):
+        run_log = self.root / "carried.jsonl"
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if argv[2] == "open":
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            return 0, "", ""
+
+        class Unclosable:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                raise OSError("capture close failed")
+        with mock.patch.object(tempfile, "TemporaryFile", return_value=Unclosable()), \
+                mock.patch.object(subprocess, "Popen", side_effect=ValueError("embedded null byte")):
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+        self.assertIn("gate process did not start: ValueError: embedded null byte; its capture files did not "
+                      "close: OSError: capture close failed", str(refused.exception))
+
+        # The close's own check (a run log line that is no event object) is contained too.
+        def unclosed(argv, timeout=60, cwd=None, env=None):
+            if argv[2] == "open":
+                run_log.write_text("[1]\n")
+                return 0, f"{run_log}\n", ""
+            return 1, "", "close refused"
+        with mock.patch.object(subprocess, "Popen") as popen:
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=unclosed, launch_check=lambda: "seat gone")
+            popen.assert_not_called()
+        self.assertIn("seat gone; its run log may stay open: AttributeError", str(refused.exception))
+
+        # An exception whose own text raises is still named by its class.
+        class Unprintable(Exception):
+            def __str__(self):
+                raise RuntimeError("no text")
+        with mock.patch.object(subprocess, "Popen", side_effect=Unprintable()):
+            with self.assertRaises(W["GateNeverStarted"]) as refused:
+                W["run_carried_gate"](str(self.root), str(self.root), self.commit, "eprfs", {}, float("inf"),
+                                      lambda: None, runner=runner)
+        self.assertIn("gate process did not start: Unprintable: (its text is unreadable)", str(refused.exception))
+
+    def test_f1_a_failed_add_leaves_a_destination_another_process_made(self):
+        holder = self.runner
+        name = self.carry_worktree().name
+
+        def runner(argv, **kw):
+            argv = [str(a) for a in argv]
+            if argv[0] == "git" and "worktree" in argv and "add" in argv and Path(argv[-2]).name == name:
+                Path(argv[-2]).mkdir(parents=True)
+                (Path(argv[-2]) / "theirs.txt").write_text("another process's\n")
+                return 128, "", "fatal: could not create work tree dir"
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assert_declined("key", lines)
+        self.assertEqual(code, 0, "nothing of this run's was created, so no cleanup is attempted or failed")
+        self.assertNotIn("cleanup failed", "\n".join(lines))
+        self.assertTrue((self.carry_worktree() / "theirs.txt").exists(), lines)
+        self.assertFalse((self.receipts_dir() / f"{name}.json").exists(), "nothing of this run's remains")
+
+    def test_f1_a_taken_registration_name_is_declined_before_the_add(self):
+        name = self.carry_worktree().name
+        self.registration(name).mkdir(parents=True)
+        _code, lines = self.run_watch()
+        self.assert_declined("exec-root", lines)
+        self.assertIn(f"registration {self.registration(name)} already exists", "\n".join(lines))
+        self.assertEqual([c for c in self.calls if "worktree" in c["argv"] and "add" in c["argv"]
+                          and c["argv"][-2] == str(self.carry_worktree())], [])
+        self.assertFalse((self.receipts_dir() / f"{name}.json").exists())
+
+    def receipted(self, name, created=True, gitfile="ours", retained=False, admins=(), registration=None):
+        tree = self.repo / ".worktrees" / name
+        tree.mkdir(parents=True, exist_ok=True)
+        (tree / "package.json").write_text("{}\n")
+        registration = registration or self.registration(name)
+        if gitfile == "ours":
+            (tree / ".git").write_text(f"gitdir: {registration}\n")
+        elif gitfile is not None:
+            (tree / ".git").write_text(f"gitdir: {gitfile}\n")
+        self.receipts_dir().mkdir(parents=True, exist_ok=True)
+        (self.receipts_dir() / f"{name}.json").write_text(json.dumps(
+            {"watcher": W["RECEIPT_WATCHER"], "run": "earlier-run", "pid": 1, "grant": GRANT,
+             "worktree": str(tree), "registration": str(registration), "created": created,
+             "modules": [str(admin) for admin in admins], "retained": retained}))
+        return tree
+
+    def start_only(self):
+        self.misses = []
+        _code, lines = self.run_watch()
+        return lines, "\n".join(lines)
+
+    def test_f1_a_receipt_without_created_removes_nothing_and_is_itself_deleted(self):
+        tree = self.receipted("carry-aaaaaaaaaaaa-eprfs", created=False)
+        lines, text = self.start_only()
+        self.assertTrue((tree / "package.json").exists(), lines)
+        self.assertFalse((self.receipts_dir() / "carry-aaaaaaaaaaaa-eprfs.json").exists())
+        self.assertIn(f"carry receipt for {tree} of run earlier-run records no created worktree; the receipt is "
+                      f"removed, nothing else", text)
+
+    def test_f2_a_directory_whose_git_link_is_not_the_recorded_registration_is_left(self):
+        missing = self.receipted("carry-aaaaaaaaaaaa-eprfs", gitfile=None)
+        other = self.receipted("carry-bbbbbbbbbbbb-eprfs", gitfile=str(self.registration("carry-other")))
+        # A receipt recording another registration than its add makes, with a .git that agrees.
+        foreign = self.receipted("carry-cccccccccccc-eprfs", registration=self.registration("carry-other"))
+        lines, text = self.start_only()
+        self.assertTrue((foreign / "package.json").exists(), lines)
+        self.assertIn(f"the receipt records registration '{self.registration('carry-other')}', not "
+                      f"{self.registration('carry-cccccccccccc-eprfs')}; nothing removed", text)
+        self.assertTrue((missing / "package.json").exists(), lines)
+        self.assertTrue((other / "package.json").exists(), lines)
+        self.assertEqual(len([l for l in lines if f"leftover carry worktree {missing} " in l]), 1, lines)
+        self.assertIn("its .git is missing or unreadable", text)
+        self.assertIn(f"its .git does not name the recorded registration {self.registration('carry-bbbbbbbbbbbb-eprfs')}; "
+                      f"left", text)
+
+    def test_g_a_receipt_naming_a_worktree_that_is_not_a_carry_worktree_removes_nothing(self):
+        # Its .git names the registration the receipt records, so only the carry-path check stops it.
+        tree = self.receipted("dev-landing")
+        lines, text = self.start_only()
+        self.assertTrue((tree / "package.json").exists(), lines)
+        self.assertIn(f"{tree} is not a carry worktree of this repository; nothing removed", text)
+
+    def test_f3_a_symlinked_carry_path_is_refused_and_never_followed(self):
+        target = self.repo / ".worktrees" / "carry-eeeeeeeeeeee-eprfs"
+        target.mkdir(parents=True)
+        (target / "package.json").write_text("a developer's\n")
+        alias = self.repo / ".worktrees" / "carry-dddddddddddd-eprfs"
+        alias.symlink_to(target)
+        # The alias's .git (read through the link) names the recorded registration, so only F3 stops it.
+        (target / ".git").write_text(f"gitdir: {self.registration(alias.name)}\n")
+        self.receipted(alias.name, gitfile="ours")
+        lines, text = self.start_only()
+        self.assertTrue((target / "package.json").exists(), lines)
+        self.assertTrue(alias.is_symlink())
+        self.assertIn("a symlink is on its path below the repository root; nothing is followed or removed", text)
+
+    def test_f4_a_module_registration_is_removed_only_when_it_points_into_the_worktree(self):
+        (self.repo / ".git/modules/sophia/HEAD").write_text("ref: refs/heads/main\n")
+        registrations = self.repo / ".git/modules/sophia/worktrees"
+        name = "carry-aaaaaaaaaaaa-eprfs"
+        tree = self.repo / ".worktrees" / name
+        inside, unreadable, elsewhere = (registrations / n for n in ("inside", "unreadable", "elsewhere"))
+        for admin in (inside, unreadable, elsewhere):
+            admin.mkdir(parents=True)
+        (inside / "gitdir").write_text(f"{tree}/sophia/.git\n")
+        (self.root / "elsewhere").mkdir()
+        (self.root / "elsewhere/.git").write_text(f"gitdir: {elsewhere}\n")  # live: Git's rule keeps it
+        (elsewhere / "gitdir").write_text(f"{self.root}/elsewhere/.git\n")
+        self.receipted(name, admins=(inside, unreadable, elsewhere))
+        lines, _text = self.start_only()
+        self.assertFalse(inside.exists(), lines)
+        self.assertTrue(unreadable.exists(), "unreadable: left to Git's own prunable rule")
+        self.assertTrue(elsewhere.exists(), "elsewhere: not this worktree's")
+        self.assertFalse(tree.exists(), lines)
+
+
+    # ---------------------------------------------------------------- G: one guarded removal path
+
+    def test_g_in_pass_cleanup_leaves_and_reports_a_directory_whose_git_names_another_registration(self):
+        def relinked(_trusted, worktree):
+            (worktree / ".git").write_text(f"gitdir: {self.registration('carry-other')}\n")
+        self.during_gate = relinked
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(self.carry_worktree().exists(), lines)
+        self.assertIn("carry worktree cleanup failed: CarryRemovalRefused: its .git does not name the recorded "
+                      f"registration {self.registration(self.carry_worktree().name)}; left", text)
+
+    def test_g_in_pass_cleanup_leaves_the_target_of_a_substituted_symlink_untouched(self):
+        other = self.repo / ".worktrees" / "carry-ffffffffffff-eprfs"
+
+        def substituted(_trusted, worktree):
+            other.mkdir(parents=True)
+            (other / "package.json").write_text("another carry's\n")
+            # Its .git (read through the link) names the recorded registration, so only F3 stops it.
+            (other / ".git").write_text(f"gitdir: {self.registration(worktree.name)}\n")
+            shutil.rmtree(worktree)
+            worktree.symlink_to(other)
+        self.during_gate = substituted
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1, lines)
+        self.assertTrue((other / "package.json").exists(), lines)
+        self.assertTrue(self.carry_worktree().is_symlink())
+        self.assertIn("carry worktree cleanup failed: CarryRemovalRefused: a symlink is on its path below the "
+                      "repository root; nothing is followed or removed", "\n".join(lines))
+
+    def test_g_in_pass_cleanup_leaves_a_module_registration_whose_gitdir_points_outside(self):
+        elsewhere = self.root / "elsewhere"
+        moved = {}
+
+        def repointed(_trusted, worktree):
+            admin = self.repo / ".git/modules/sophia/worktrees/sophia"
+            elsewhere.mkdir()
+            (elsewhere / ".git").write_text(f"gitdir: {admin}\n")
+            (admin / "gitdir").write_text(f"{elsewhere}/.git\n")
+            moved["admin"] = admin
+        self.during_gate = repointed
+        _code, lines = self.run_watch()
+        self.assertTrue(moved["admin"].exists(), lines)
+        self.assertIn(f"module registration {moved['admin']} does not point into {self.carry_worktree()}; left",
+                      "\n".join(lines))
+        self.assertNotIn(str(self.carry_worktree() / "sophia"), self.module_removes)
+        self.assertFalse(self.carry_worktree().exists(), "the worktree itself is still removed")
+
+    def test_g_a_refused_git_removal_deletes_only_the_checked_path_and_its_recorded_registration(self):
+        holder = self.runner
+        refused = []
+
+        def runner(argv, **kw):
+            argv = [str(a) for a in argv]
+            if (argv[0] == "git" and "--git-dir" not in argv and "worktree" in argv and "remove" in argv
+                    and Path(argv[-1]).name.startswith("carry-")):
+                refused.append(argv[-1])
+                return 128, "", "fatal: working trees containing submodules cannot be moved or removed"
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(refused, [str(self.carry_worktree())], "git was asked about the checked path itself")
+        self.assertFalse(self.carry_worktree().exists(), lines)
+        self.assertFalse(self.registration(self.carry_worktree().name).exists(), "its recorded registration goes too")
+
+    def test_g_a_module_removal_error_fails_the_pass_with_its_class_named(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            argv = [str(a) for a in argv]
+            if "--git-dir" in argv and "remove" in argv and argv[-1].endswith("/sophia"):
+                raise RuntimeError("module store locked")
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertIn("cleanup failed: RuntimeError: module store locked", text)
+        self.assertIn("a cleanup step of this pass failed (above); exiting non-zero", text)
+        self.assertFalse(self.carry_worktree().exists(), "the worktree removal goes on")
 
     # ---------------------------------------------------------------- W10: P3, P4
 
