@@ -1961,6 +1961,46 @@ measures:
       ledger stayed still. Past 10 builds of lag one harvest drops the oldest builds for good,
       because the cursor jumps to the newest one seen.
 
+  # ── algedonic-designer firing 2026-12-04 (seed 1013075664; effort-with-no-fruit,
+  # interruption, contradiction / 10d). A dev tip both devices gated green went red in the
+  # pipeline on a test the gates had passed; nothing on a device folds that disagreement.
+  - id: device-green-ci-red
+    version: 1
+    family: landing
+    unit: tips
+    procedure: >
+      Over the last 14 days, take each commit that reached dev with a device gate verdict:
+      `gate-verdict@1` rows (env success=true, or a reused green) or a `dev-landing@1` `landed`
+      row whose `intent` names the project's closure, keyed by env commit. For each such commit
+      read the Jenkins builds of the downstream pipelines the orchestrator dispatched for it
+      (`https://jenkins.ethosengine.com/job/<job>/job/dev/<n>/api/json`: `result` and the
+      built revision in `actions[].lastBuiltRevision.SHA1`). Count the distinct commits where a
+      device gate project covering the failing step was green and the Jenkins build for that
+      commit ended FAILURE in a test step that the green gate also runs (a failure before any
+      test step, ABORTED, NOT_BUILT or a superseded build is excluded, never read as agreement).
+      Fold: `epr flow note --kind observation --measure device-green-ci-red@1 --subject .
+      --value <count> --env window=14d --env builds=<job#n,...>`. Fold 0 when a 14-day window
+      holds no such commit; a window in which Jenkins could not be read is not folded.
+    provenance: >
+      genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md (commits
+      378ff9dd3 and c85ae6354, 2026-12-04): "Build 295 of `elohim-eprfs/dev` failed one launcher
+      test that both devices' gates had passed" at dev head 4a68555c1c (the pipeline's python3
+      wrapper exports PYTHONNOUSERSITE); the test-only follow-up e2b9b424f9 "took 70 minutes and
+      reused no gate". Corroborating, uncounted until its tip's device verdict is read:
+      genesis/agentic/.epr-meta/devices-share-one-berth.habit.md DELTA 2026-12-02 (108e1d520),
+      "In Jenkins eprfs #292 … the combined eight-second assertion failed", passing on Shem.
+      .claude/data/ci-findings.jsonl holds neither (newest ts 2026-10-22).
+    status: active
+    env-sensitivity: [window, builds]
+    default-authority: observation
+    established_by: algedonic-designer-2026-12-04
+    why: >
+      A device gate's green is the landing's only evidence before dev, and the habit
+      sprint-lands-each-closure-once declares that "the one Jenkins verdict on that tip reaches
+      every device's fold". When that verdict contradicts the devices' green, no fold, bound or
+      ledger row says so: the disagreement surfaced only as prose in a plan, after a second
+      landing had paid for it.
+
 lenses:
   # The carrying device's steward reads the latest recorded exception at session start.
   # These are event readings: silence after an exception does not clear it.
@@ -3082,3 +3122,35 @@ lenses:
       files a BUDGET_EXHAUSTED finding, and the native-delivery plan's D2 rules that ci-harvest
       findings serve that habit. Read with `epr flow report --bound ci-harvest-cursor-lag-ceiling`
       and on the habit row (the atom's checks: line).
+
+  # ── device-green / CI-red bound (algedonic-designer, 2026-12-04; seed 1013075664) ──
+  - id: device-green-ci-red-ceiling
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [device-green-ci-red@1]
+    subject: .
+    context: session-headline
+    compare: at-or-above
+    soft: 1
+    hard: 2
+    concern: sprint-lands-each-closure-once
+    retire-when: >
+      when the Jenkins verdict on each dev tip reaches every device's fold by construction and a
+      device gate runs in the pipeline's environment (the habit's own clause), so a disagreement
+      is refused before landing instead of discovered after it
+    status: active
+    established_by: algedonic-designer-2026-12-04
+    why: >
+      Priced by what one disagreement cost: the follow-up landing e2b9b424f9 took 70 minutes and
+      reused no gate (unattended-gate-carry plan, 2026-12-04), 4,200 s, three and a half times
+      gate-cycle-pre-push-ceiling's hard 1,200 s. One such tip in 14 days is soft; a second in the
+      same 14 days (>= 8,400 s of re-landing for code both devices called green) is hard, and
+      says the device gates are not predicting the pipeline. At mint the reading is 1
+      (elohim-eprfs/dev #295 at 4a68555c1c), so the bound reads soft; eprfs #292 (2026-12-02)
+      would make it 2 once its tip's device verdict is read. The concern is
+      sprint-lands-each-closure-once: its invariant says "the one Jenkins verdict on that tip
+      reaches every device's fold", and the unattended-gate-carry plan that met this red declares
+      `serves: [sprint-lands-each-closure-once, …]`. Read with
+      `epr flow report --bound device-green-ci-red-ceiling`, on the SessionStart headline and on
+      the habit row (the atom's checks: line).
