@@ -5936,6 +5936,62 @@ class LegacyCarryCargoConfigTest(CarryFixture):
         self.assertTrue(note.endswith("reason=" + W["CARGO_CONFIG_UNREADABLE"]), note)
 
 
+class CarryWatchDeclineScopeTest(CarryWatchFixture):
+    """A misses event is one per intent and lists every project; a decline of one gate must not
+    mask the others (found in the two-device trial: one key decline silenced every later pass)."""
+
+    def setUp(self):
+        super().setUp()
+        # eprfs is chosen first (the larger p90) and declined on key; schema-dna is the other miss
+        # of the same intent and event.
+        self.misses = [self.miss(project="eprfs", p90S=200), self.miss(project="schema-dna")]
+        holder = self.runner
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            if ([str(a) for a in argv[:3]] == ["node", "--input-type=module", "--eval"]
+                    and (env or {}).get("HELD_TOOL_CARRY_PROJECT") == "eprfs"):
+                self.calls.append(dict(argv=[str(a) for a in argv], timeout=timeout,
+                                       cwd=str(cwd) if cwd else None, env=dict(env)))
+                return 0, json.dumps({"key": "c" * 64, "line": "miss"}), ""
+            return holder(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
+        self.runner = runner
+
+    def declines_by_project(self):
+        return [(c["argv"][c["argv"].index("--project") + 1], c["argv"][c["argv"].index("--declined") + 1])
+                for c in self.epr_calls("flow", "intend") if "--declined" in c["argv"]]
+
+    def proposed(self):
+        """The project of each proposal, once per proposal (each is sent to every moored session)."""
+        return [c["argv"][-1].split(" project=")[1].split(" ")[0] for c in self.proposals()
+                if c["argv"][c["argv"].index("--to") + 1] == ANSWERER]
+
+    def test_a_declined_gate_leaves_the_other_misses_of_its_event_on_the_next_pass(self):
+        code, lines = self.run_watch(passes=2)
+        self.assertEqual(self.declines_by_project()[:1], [("eprfs", "key")], lines)
+        self.assertEqual([p for p, _ in self.declines_by_project()].count("eprfs"), 1, lines)
+        self.assertEqual(self.proposed(), ["eprfs", "schema-dna"], lines)
+        self.assertNotIn("no covered sibling miss with a future waitUntil", "\n".join(lines))
+
+    def test_after_a_restart_the_ledger_masks_only_the_declined_gate(self):
+        code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["key"], lines)
+        self.assertEqual(self.proposed(), ["eprfs"], lines)
+        self.calls.clear()
+        code, lines = self.run_watch()  # a fresh watcher: the in-memory set is empty, the ledger is read
+        self.assertEqual(self.proposed(), ["schema-dna"], lines)
+        self.assertNotIn("eprfs", [project for project, _ in self.declines_by_project()])
+
+    def test_a_ledger_row_under_the_old_per_event_key_masks_nothing(self):
+        old = W["hashlib"].sha256(f"{self.misses[0]['event']}\0{GRANT}".encode()).hexdigest()
+        ledger = self.stasis.parent / W["DECLINE_LEDGER"]
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(json.dumps({"key": old, "at": "2026-12-04T00:00:00Z", "reason": "key",
+                                      "grant": GRANT}) + "\n")
+        self.misses = [self.miss(project="schema-dna")]
+        code, lines = self.run_watch()
+        self.assertEqual(self.proposed(), ["schema-dna"], lines)
+
+
 class ClosureExecutionRootTest(HeldToolTestCase):
     def setUp(self):
         super().setUp()

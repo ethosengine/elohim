@@ -3047,7 +3047,14 @@ class CarryWatch:
     # ------------------------------------------------------------ the record of a decline (N2, R3)
 
     def _decline_key(self, miss):
-        return hashlib.sha256(f"{miss.get('event')}\0{self.grant}".encode()).hexdigest()
+        """One decline's identity: the miss event, the gate project, its closure and this grant.
+        A misses event is one per intent and lists every project, so a key by event alone would
+        let one gate's decline mask every other miss of that intent. A ledger row written under
+        that old per-event key matches nothing now; a gate it declined stays declined through the
+        declined claim epr holds per (event, project, closure) and lists on the miss (`declined`,
+        read first in covered_misses)."""
+        raw = "\0".join(str(miss.get(k, "")) for k in ("event", "project", "closure"))
+        return hashlib.sha256(f"{raw}\0{self.grant}".encode()).hexdigest()
 
     def _ledger_has(self, miss):
         key = self._decline_key(miss)
