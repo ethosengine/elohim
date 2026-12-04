@@ -2076,7 +2076,11 @@ class CarryWatchFixture(CarryFixture):
             "time": clock, "_carry_paths_in_use": lambda *_args: False})
         patch.start()
         self.addCleanup(patch.stop)
-        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+        # The gate runs this file with a relative entry on PATH (node_modules/.bin). The watcher drops
+        # and reports such entries (C3 R4 S3), so the fixture hands it the caller's absolute ones only.
+        callers = os.pathsep.join(part for part in os.environ.get("PATH", "").split(os.pathsep)
+                                  if os.path.isabs(part))
+        env = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{callers}",
                                            "HOME": str(self.root)})
         env.start()
         self.addCleanup(env.stop)
