@@ -106,10 +106,10 @@ and the section "What the first run must show" lists those expectations as thing
    watcher writes each line as it prints it. The defect was found in the same trial.
 6. **Agent.** Make the session that will answer proposals able to answer. The watcher sends its
    proposal as a berth note to the agent sessions moored on this device, and counts a reply
-   only from a session that holds an actor claim. Run `epr flow carry answerer` in the session
-   that will reply: it must print `eligible: true`. When it prints `eligible: false` with the
-   reason `no-actor-claim`, run `epr actor claim --as agent:carrier@<this session's model>`
-   and check again. In the first trial the carrier's session checked the proposal and replied
+   only from a session that holds an actor claim. Run
+   `epr flow carry answerer --session <that session> --json`: it must print `"eligible":true`.
+   When it prints `"eligible":false` with the reason `no-actor-claim`, run
+   `epr actor claim --as agent:carrier@<that session's model>` in that session and check again. In the first trial the carrier's session checked the proposal and replied
    `carry-ack #<n>` inside the window, the reply was not counted for this reason, and the
    watcher declined the miss as `unanswered`. A declined miss is not proposed again under the
    same grant: the lander has to post the misses again, as a new intent.
