@@ -39,25 +39,53 @@ const LOOKUP_OVERRIDES = [
 const pythonOverride = name => name.startsWith('PYTHON');
 // Two PYTHON* settings change no import resolution in the one form checked here, never in a form
 // the caller asserts. PYTHONDONTWRITEBYTECODE=1 only stops writes (C1 ruling R7). The carrier's
-// bytecode prefix (H6: no __pycache__ beside a served source is read) is accepted only as an
-// absolute real path (no symlink component) to an existing empty directory, owned by this user,
-// mode 0700, with writes off: Python then reads no bytecode at all, and the carrier's end check
-// finds the same directory still empty. Anything else refuses with the same override row.
-function emptyPrivateDirectory(path) {
+// bytecode prefix (H6) is accepted only for a carried run (GATE_RUN_KIND=carried; any other
+// caller, an ordinary gate included, still refuses it), with writes off, as an absolute real path
+// to an existing empty directory owned by this user at mode 0700, outside the checkout evaluated
+// and outside any Git checkout (a carry worktree is one), every ancestor up to / a real directory
+// owned by this user or root and not group- or other-writable unless sticky. Anything else refuses
+// with the same override row.
+// What the form protects against: a __pycache__ committed in the tree, and a stale or planted cache
+// from outside the run, since Python then reads bytecode only from this directory, which starts
+// empty and which no other user can replace. What it does not: the gate's own child processes run
+// as the same user and can write bytecode there mid-run (the carrier's end check sees only the
+// end). Nothing short of a second user or a namespace keeps a same-user process out, and the carry
+// does not claim to contain hostile same-user code: a ref the grant covers is one its pusher could
+// have pushed to dev.
+const present = path => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+};
+function carriedBytecodePrefix(path, root) {
   if (typeof path !== 'string' || !isAbsolute(path)) return false;
   try {
     if (realpathSync(path) !== path) return false;
-    const stat = lstatSync(path);
-    return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o7777) === 0o700
-      && readdirSync(path).length === 0;
+    const uid = process.getuid?.();
+    const leaf = lstatSync(path);
+    if (!leaf.isDirectory() || leaf.uid !== uid || (leaf.mode & 0o7777) !== 0o700 || readdirSync(path).length) return false;
+    const checkout = realpathSync(root);
+    if (path === checkout || path.startsWith(`${checkout}/`)) return false;
+    for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+      const stat = lstatSync(dir);
+      if (!stat.isDirectory() || (stat.uid !== uid && stat.uid !== 0)) return false;
+      if ((stat.mode & 0o022) && !(stat.mode & 0o1000)) return false;
+      if (present(posix.join(dir, '.git'))) return false;
+      if (dir === '/') return true;
+    }
   } catch {
     return false;
   }
 }
-const pythonSettingRefused = (env, name) => {
+const pythonSettingRefused = (env, name, root) => {
   if (name === 'PYTHONDONTWRITEBYTECODE') return env[name] !== '1';
   if (name === 'PYTHONPYCACHEPREFIX') {
-    return env.PYTHONDONTWRITEBYTECODE !== '1' || !emptyPrivateDirectory(env[name]);
+    return env.GATE_RUN_KIND !== 'carried' || env.PYTHONDONTWRITEBYTECODE !== '1'
+      || !carriedBytecodePrefix(env[name], root);
   }
   return true;
 };
@@ -150,7 +178,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
     if (env[name]) unresolved.add(`bootstrap lookup override: ${name}`);
   }
   for (const name of Object.keys(env)) {
-    if (env[name] && pythonOverride(name) && pythonSettingRefused(env, name)) unresolved.add(`bootstrap lookup override: ${name}`);
+    if (env[name] && pythonOverride(name) && pythonSettingRefused(env, name, root)) unresolved.add(`bootstrap lookup override: ${name}`);
   }
   if (Object.keys(env).some(name => name.startsWith('BASH_FUNC_'))) {
     unresolved.add('bootstrap lookup override: exported shell function');

@@ -172,11 +172,11 @@ test('typed Cargo preflight and Python interpreter overrides withhold bootstrap 
   ]);
 });
 
-test('a private empty bytecode prefix with writes off is the one accepted Python setting form', t => {
+test("a carried run's private empty bytecode prefix with writes off is the one accepted Python setting form", t => {
   const { root, commit } = fixture(t);
-  const scratch = mkdtempSync(join(tmpdir(), 'bootstrap-pycache-'));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'bootstrap-pycache-')));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  const make = (name, mode) => { const dir = join(scratch, name); mkdirSync(dir); chmodSync(dir, mode); return dir; };
+  const make = (name, mode) => { const dir = join(scratch, name); mkdirSync(dir, { recursive: true }); chmodSync(dir, mode); return dir; };
   const own = make('own', 0o700);
   const shared = make('shared', 0o755);
   const sticky = make('sticky', 0o1700);
@@ -186,21 +186,44 @@ test('a private empty bytecode prefix with writes off is the one accepted Python
   writeFileSync(file, '');
   chmodSync(file, 0o700);
   symlinkSync(own, join(scratch, 'link'));
-  const real = realpathSync(own);
+  const open = make('open', 0o777);
+  const underOpen = make('open/prefix', 0o700);
+  const stickyOpen = make('sticky-open', 0o1777);
+  const underSticky = make('sticky-open/prefix', 0o700);
+  const checkout = make('checkout', 0o755);
+  mkdirSync(join(checkout, '.git'));
+  const underCheckout = make('checkout/prefix', 0o700);
+  const inTree = join(root, 'prefix-in-tree');
+  mkdirSync(inTree);
+  chmodSync(inTree, 0o700);
+  const carried = { GATE_RUN_KIND: 'carried', PYTHONDONTWRITEBYTECODE: '1' };
   const read = env => bootstrapInventoryAt(root, commit, { project: PROJECT, env }).unresolved
     .filter(row => row.startsWith('bootstrap lookup override'));
-  assert.deepEqual(read({ PYTHONDONTWRITEBYTECODE: '1', PYTHONPYCACHEPREFIX: real }), []);
+  assert.deepEqual(read({ ...carried, PYTHONPYCACHEPREFIX: own }), []);
+  assert.deepEqual(read({ ...carried, PYTHONPYCACHEPREFIX: underSticky }), [], 'a sticky world-writable ancestor (/tmp) is safe');
   assert.deepEqual(read({ PYTHONDONTWRITEBYTECODE: '1' }), [], 'R7: writes off alone changes no lookup');
   assert.deepEqual(read({ PYTHONDONTWRITEBYTECODE: '0' }), ['bootstrap lookup override: PYTHONDONTWRITEBYTECODE']);
   const row = ['bootstrap lookup override: PYTHONPYCACHEPREFIX'];
-  for (const [label, prefix] of [['writes on', null], ['relative', 'own'], ['symlink component', join(scratch, 'link')],
-    ['trailing slash', `${real}/`], ['dot segment', `${real}/.`], ['mode 0755', realpathSync(shared)],
-    ['sticky bit', realpathSync(sticky)], ['not empty', realpathSync(full)], ['not a directory', realpathSync(file)],
-    ['missing', join(real, 'absent')]]) {
-    const env = prefix === null ? { PYTHONPYCACHEPREFIX: real } : { PYTHONDONTWRITEBYTECODE: '1', PYTHONPYCACHEPREFIX: prefix };
+  for (const [label, env] of [
+    ['ordinary run', { PYTHONDONTWRITEBYTECODE: '1', PYTHONPYCACHEPREFIX: own }],
+    ['another run kind', { ...carried, GATE_RUN_KIND: 'local', PYTHONPYCACHEPREFIX: own }],
+    ['writes on', { GATE_RUN_KIND: 'carried', PYTHONPYCACHEPREFIX: own }],
+    ['inside the evaluated checkout', { ...carried, PYTHONPYCACHEPREFIX: realpathSync(inTree) }],
+    ['inside another Git checkout', { ...carried, PYTHONPYCACHEPREFIX: underCheckout }],
+    ['group- or other-writable ancestor', { ...carried, PYTHONPYCACHEPREFIX: underOpen }],
+    ['relative', { ...carried, PYTHONPYCACHEPREFIX: 'own' }],
+    ['symlink component', { ...carried, PYTHONPYCACHEPREFIX: join(scratch, 'link') }],
+    ['trailing slash', { ...carried, PYTHONPYCACHEPREFIX: `${own}/` }],
+    ['dot segment', { ...carried, PYTHONPYCACHEPREFIX: `${own}/.` }],
+    ['mode 0755', { ...carried, PYTHONPYCACHEPREFIX: shared }],
+    ['sticky bit', { ...carried, PYTHONPYCACHEPREFIX: sticky }],
+    ['not empty', { ...carried, PYTHONPYCACHEPREFIX: full }],
+    ['not a directory', { ...carried, PYTHONPYCACHEPREFIX: file }],
+    ['missing', { ...carried, PYTHONPYCACHEPREFIX: join(own, 'absent') }],
+  ]) {
     assert.deepEqual(read(env), row, label);
   }
-  assert.deepEqual(read({ PYTHONDONTWRITEBYTECODE: '1', PYTHONPYCACHEPREFIX: real, PYTHONPATH: real }),
+  assert.deepEqual(read({ ...carried, PYTHONPYCACHEPREFIX: own, PYTHONPATH: own }),
     ['bootstrap lookup override: PYTHONPATH'], 'every other PYTHON* setting still refuses');
 });
 

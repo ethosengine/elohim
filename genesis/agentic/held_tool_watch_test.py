@@ -3884,6 +3884,23 @@ class CarryWatchTest(CarryWatchFixture):
                       "\n".join(lines))
         self.assertEqual(self.candidate_calls(pnpm=True), [])
 
+    def test_h6_a_prefix_left_non_empty_by_the_gate_fails_the_end_check_and_records_candidate(self):
+        # What exists today (review of 2154bfba76, finding 2): the failed end check does not undo the
+        # gate's own recorded verdict; it records the carrier's machinery as candidate, which carry
+        # admission refuses when it enforces (GATE_CARRY_ADMIT is shadow by default).
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=None, launch_check=None):
+            Path(env["PYTHONPYCACHEPREFIX"], "planted.cpython-312.pyc").write_bytes(b"\0")
+            return real_gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=runner,
+                             launch_check=launch_check)
+        self.gate = gate
+        _code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertIn("is no longer the empty directory the start check accepted", text)
+        self.assertNotIn("execution-root end check passed", text)
+        self.assertEqual(self.machinery(), ("candidate", None))
+
     def test_h6_python_children_get_a_private_empty_bytecode_prefix_removed_after_the_run(self):
         holder = self.runner
         prefixes = []
@@ -6159,16 +6176,27 @@ class RealCarryEnvExecRootTest(HeldToolTestCase):
         full = self.root / "full"
         full.mkdir(mode=0o700)
         (full / "x.cpython-312.pyc").write_bytes(b"\0")
+        opened = self.root / "open"
+        opened.mkdir()
+        opened.chmod(0o777)
+        (opened / "prefix").mkdir(mode=0o700)
+        in_tree = Path(tempfile.mkdtemp(prefix=".held-tool-prefix-", dir=W["REPO_ROOT"]))
+        self.addCleanup(shutil.rmtree, in_tree, ignore_errors=True)
         cases = {"symlink component": (str(link), "1"), "mode 0755": (str(shared), "1"),
                  "not empty": (str(full), "1"), "relative": ("pycache", "1"),
                  "missing": (str(self.root / "absent"), "1"),
-                 "bytecode writes allowed": (self.pycache, None)}
+                 "bytecode writes allowed": (self.pycache, None),
+                 "ordinary run": (self.pycache, "ordinary"),
+                 "inside the checkout": (os.path.realpath(in_tree), "1"),
+                 "group- or other-writable ancestor": (os.path.realpath(opened / "prefix"), "1")}
         for label, (prefix, dont_write) in cases.items():
             with self.subTest(label):
                 env = self.real_env(self.pycache, self.head)
                 env["PYTHONPYCACHEPREFIX"] = prefix
                 if dont_write is None:
                     env.pop("PYTHONDONTWRITEBYTECODE")
+                if dont_write == "ordinary":
+                    env.pop("GATE_RUN_KIND")
                 answer = self.expectation(env)
                 self.assertIs(answer.get("ok"), False)
                 self.assertEqual(answer.get("why"), row)
