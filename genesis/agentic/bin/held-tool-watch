@@ -740,9 +740,9 @@ process.stdout.write(JSON.stringify(siblingGovernanceChange({ root: candidate, p
 
 # The committed half of the execution-root start check, from the trusted checkout's code. The env it
 # describes is the carried gate's own, except EPR_BIN: the carrier sets that to the device head, the
-# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup. And except
-# PYTHONDONTWRITEBYTECODE=1 (C1 ruling R7): it stops bytecode being written and changes no import
-# resolution; the disk checks refuse any bytecode cache, so the source is what every import reads.
+# bootstrap declaration's own deviceEpr resolution, so it is not an override of the lookup. The
+# Python settings (R7's PYTHONDONTWRITEBYTECODE=1, H6's private bytecode prefix) are described as
+# they are: the bootstrap inventory itself accepts them only in the form it checks.
 _EXEC_ROOT_PROGRAM = r"""
 import { pathToFileURL } from 'url';
 const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
@@ -750,8 +750,7 @@ const { execRootExpectation } = await import(
   pathToFileURL(`${trusted}/genesis/orchestrator/gate-evidence.mjs`).href
 );
 const env = Object.fromEntries(Object.entries(process.env)
-  .filter(([name, value]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN' &&
-    !(name === 'PYTHONDONTWRITEBYTECODE' && value === '1')));
+  .filter(([name]) => !name.startsWith('HELD_TOOL_CARRY_') && name !== 'EPR_BIN'));
 process.stdout.write(JSON.stringify(execRootExpectation({
   root: trusted, execRoot: process.env.HELD_TOOL_CARRY_EXEC_ROOT, commit: process.env.HELD_TOOL_CARRY_CANDIDATE_COMMIT,
   project: process.env.HELD_TOOL_CARRY_PROJECT, env,
@@ -1838,7 +1837,8 @@ def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, run
             return None, _one_line(data.get("why")) or "execution-root check refused"
         if data.get("execRoot") != exec_root or data.get("commit") != commit:
             return None, "execution-root answer names other commits"
-        captured = {"execRoot": exec_root, "commit": commit, "checkouts": []}
+        captured = {"execRoot": exec_root, "commit": commit, "checkouts": [],
+                    "pycache": _pycache_identity(env.get("PYTHONPYCACHEPREFIX"))}
         for role, checkout in (("trusted", trusted_root), ("candidate", worktree)):
             expected = data[role]
             held = modules if role == "candidate" else None
@@ -1853,10 +1853,22 @@ def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, run
         return None, f"execution-root check unreadable: {_one_line(error)}"
 
 
+def _pycache_identity(path):
+    """H6's prefix as the start check accepted it: (path, device, inode, mode, owner, entries), or
+    None without one. The end check needs the same directory, still empty."""
+    if not path:
+        return None
+    stat = os.lstat(path)
+    return [path, stat.st_dev, stat.st_ino, stat.st_mode, stat.st_uid, sorted(os.listdir(path))]
+
+
 def exec_root_end(captured, runner=run_command):
     """After the gate: both checkouts against the captured inventory, never the writable E
     checkout. None means unchanged; any difference or unreadable read is the reason."""
     try:
+        pycache = captured.get("pycache")
+        if pycache is not None and _pycache_identity(pycache[0]) != pycache[:5] + [[]]:
+            return f"bytecode prefix {pycache[0]} is no longer the empty directory the start check accepted"
         for checkout in captured["checkouts"]:
             problems, observed = exec_root_disk_state(checkout["root"], checkout["expected"], runner,
                                                       checkout.get("modules"))
@@ -2657,6 +2669,12 @@ RELEASE_ENDED = "is already released, settled, or lapsed"
 POSTED_REF = "refs/held-tool-watch/carry-posted"
 CARRY_PROPOSAL = "carry-proposal@1"
 _DSEQ = re.compile(r"note #(\d+)\b")
+
+
+def _private_pycache():
+    """H6: this run's private bytecode prefix, by its real path (the bootstrap inventory accepts the
+    prefix only as an absolute path with no symlink component, to an empty 0700 directory of ours)."""
+    return os.path.realpath(tempfile.mkdtemp(prefix="held-tool-watch-pycache-"))
 
 
 def carry_watch_env(environ, pycache=None):
@@ -4455,7 +4473,7 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
         return 0 if getattr(args, "store_root", None) else 1
     watch = CarryWatch(args, None, gate_runner)
     # H6: a private, empty bytecode prefix for this run's Python children, removed when it ends.
-    pycache = tempfile.mkdtemp(prefix="held-tool-watch-pycache-")
+    pycache = _private_pycache()
     try:
         return _carry_watch_run(args, watch, runner, pycache)
     except WatcherSignalled:  # C3 R5-1: a supervisor stop before the pass loop, cleaned up in order

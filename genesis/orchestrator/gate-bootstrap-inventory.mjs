@@ -5,8 +5,8 @@
 // still need the execution-root checks and toolchain controls before anything runs.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { posix } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, posix } from 'node:path';
 
 import { catBlobs } from './fleet-roll-guard.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
@@ -37,6 +37,30 @@ const LOOKUP_OVERRIDES = [
   'REPO_ROOT', 'SHELLOPTS', 'TIMEOUT_BIN',
 ];
 const pythonOverride = name => name.startsWith('PYTHON');
+// Two PYTHON* settings change no import resolution in the one form checked here, never in a form
+// the caller asserts. PYTHONDONTWRITEBYTECODE=1 only stops writes (C1 ruling R7). The carrier's
+// bytecode prefix (H6: no __pycache__ beside a served source is read) is accepted only as an
+// absolute real path (no symlink component) to an existing empty directory, owned by this user,
+// mode 0700, with writes off: Python then reads no bytecode at all, and the carrier's end check
+// finds the same directory still empty. Anything else refuses with the same override row.
+function emptyPrivateDirectory(path) {
+  if (typeof path !== 'string' || !isAbsolute(path)) return false;
+  try {
+    if (realpathSync(path) !== path) return false;
+    const stat = lstatSync(path);
+    return stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o7777) === 0o700
+      && readdirSync(path).length === 0;
+  } catch {
+    return false;
+  }
+}
+const pythonSettingRefused = (env, name) => {
+  if (name === 'PYTHONDONTWRITEBYTECODE') return env[name] !== '1';
+  if (name === 'PYTHONPYCACHEPREFIX') {
+    return env.PYTHONDONTWRITEBYTECODE !== '1' || !emptyPrivateDirectory(env[name]);
+  }
+  return true;
+};
 const configuredLookup = name => LOOKUP_OVERRIDES.includes(name)
   || pythonOverride(name) || name === 'PATH' || name.startsWith('BASH_FUNC_') || name.startsWith('GATE_')
   || name.startsWith('JUST_');
@@ -126,7 +150,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
     if (env[name]) unresolved.add(`bootstrap lookup override: ${name}`);
   }
   for (const name of Object.keys(env)) {
-    if (env[name] && pythonOverride(name)) unresolved.add(`bootstrap lookup override: ${name}`);
+    if (env[name] && pythonOverride(name) && pythonSettingRefused(env, name)) unresolved.add(`bootstrap lookup override: ${name}`);
   }
   if (Object.keys(env).some(name => name.startsWith('BASH_FUNC_'))) {
     unresolved.add('bootstrap lookup override: exported shell function');
