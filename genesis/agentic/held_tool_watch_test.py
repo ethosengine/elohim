@@ -5015,7 +5015,8 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual(code, 0, lines)
         path = self.status / W["CARRY_ABNORMAL_FILE"]
         self.assertIn(f"held-tool-watch carry-watch: stopped: 3 consecutive abnormal exits after ready; "
-                      f"exiting 0. Cure: read why above, then remove {path}", lines)
+                      f"exiting 0. Cure: read why above, then remove {path} and, if present, "
+                      f"{self.status / W['CARRY_RUNNING_FILE']}", lines)
         self.assertEqual(len(self.dev_fetches()), fetches, "nothing ran after the stop line")
 
     def test_c_a_clean_pass_resets_the_count(self):
@@ -5117,7 +5118,8 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
                 self.assertEqual(code, 0, lines)
                 self.assertIn(f"held-tool-watch carry-watch: abnormal-exit count {path} is unreadable, not an "
                               f"integer or negative: read as the bound reached; exiting 0. Cure: read why above, "
-                              f"then remove {path}", lines)
+                              f"then remove {path} and, if present, {self.status / W['CARRY_RUNNING_FILE']}",
+                              lines)
                 self.assertEqual(self.dev_fetches(), [])
                 path.rmdir() if case == "directory" else path.unlink()
 
@@ -5157,13 +5159,175 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.dev_fetches(), [])
 
     def test_r4_m2_a_start_record_that_cannot_be_written_exits_0_after_ready(self):
-        (self.status / W["CARRY_RUNNING_FILE"]).mkdir()  # counted once, cannot be removed or written
-        code, lines = self.supervised()
+        with self.record_open(refuse=True):
+            code, lines = self.supervised()
         self.assertEqual(code, 0, lines)
         self.assertTrue(lines[-1].startswith("held-tool-watch carry-watch: start record not written (")
                         and lines[-1].endswith("); exiting 0, a hard death would go unseen"), lines)
         self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
-        self.assertEqual((self.abnormal(), self.dev_fetches()), ("1", []))
+        self.assertEqual((self.abnormal(), self.running(), self.dev_fetches()), (None, False, []))
+
+    def record_open(self, refuse=False, write=False, close=False):
+        """The start record's open: refused, or created and then failing to write or to close."""
+        real = open
+        record = str(self.status / W["CARRY_RUNNING_FILE"])
+
+        class Failing:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+                if close:
+                    raise OSError(28, "No space left on device")
+                return False
+
+            def write(self, text):
+                if write:
+                    raise OSError(28, "No space left on device")
+                return self.f.write(text)
+
+        def opened(path, mode="r", *rest, **kw):
+            if str(path) == record and "w" in mode:
+                if refuse:
+                    raise PermissionError(13, "Permission denied", record)
+                return Failing(real(path, mode, *rest, **kw))
+            return real(path, mode, *rest, **kw)
+
+        return mock.patch.dict(W["cmd_carry_watch"].__globals__, {"open": opened})
+
+    def signal_in(self, phase, sig=signal.SIGTERM):
+        """A supervisor's signal delivered during one start-up phase after the ready line."""
+        g = W["cmd_carry_watch"].__globals__
+
+        def kill(*_a, **_k):
+            os.kill(os.getpid(), sig)
+            raise AssertionError("the signal did not end the phase")
+
+        if phase == "fetch":
+            return mock.patch.dict(g, {"_pin_exec_root": kill})
+        if phase == "fast-forward":
+            return mock.patch.object(W["CarryWatch"], "fast_forward_root", lambda _w, _e: kill())
+        if phase == "interrupt":
+            def interrupted(*_a, **_k):
+                raise KeyboardInterrupt
+            return mock.patch.dict(g, {"_pin_exec_root": interrupted})
+        return mock.patch.dict(g, {"_carry_start_sweep": kill})
+
+    def test_r5_1_a_signal_during_the_start_fetch_fast_forward_or_sweep_is_an_orderly_end(self):
+        before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
+        for phase, sig in (("fetch", signal.SIGTERM), ("fast-forward", signal.SIGTERM), ("sweep", signal.SIGTERM),
+                           ("fetch", signal.SIGINT), ("interrupt", signal.SIGINT)):
+            with self.subTest(phase=phase, sig=sig.name):
+                with self.signal_in(phase, sig):
+                    code, lines = self.supervised()
+                self.assertEqual((code, self.running(), self.abnormal()), (128 + sig, False, None), lines)
+                self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
+                self.assertEqual(lines[-1], f"held-tool-watch carry-watch: received {sig.name}; exiting")
+                self.assertEqual((signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)), before)
+                code, lines = self.supervised()  # the next start counts nothing
+                self.assertEqual((code, self.abnormal()), (0, None), lines)
+
+    def test_r5_1_attended_a_sigint_before_the_pass_loop_is_still_a_keyboard_interrupt(self):
+        def interrupted(_watch):
+            os.kill(os.getpid(), signal.SIGINT)  # Python's own handler: no record, nothing converted
+            raise AssertionError("the signal did not end the sweep")
+
+        with (mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_carry_start_sweep": interrupted}),
+              self.assertRaises(KeyboardInterrupt)):
+            self.run_watch()
+        self.assertEqual((self.running(), self.abnormal()), (False, None))
+
+    def test_r5_1_the_handlers_stay_until_the_record_is_removed_and_a_signal_there_never_interrupts(self):
+        before = signal.getsignal(signal.SIGTERM)
+        seen = []
+        remove = W["CarryWatch"].remove_record
+
+        def removing(watch):
+            seen.append(signal.getsignal(signal.SIGTERM))
+            os.kill(os.getpid(), signal.SIGTERM)  # arrives during the removal itself
+            return remove(watch)
+
+        for end in ("pass loop", "start-up refusal"):
+            with self.subTest(end=end):
+                seen.clear()
+                refuse = "R is elsewhere" if end == "start-up refusal" else None  # exit 0 before any pass
+                with (mock.patch.object(W["CarryWatch"], "run_pass", lambda _w: "idle"),
+                      mock.patch.object(W["CarryWatch"], "fast_forward_root", lambda _w, _e: refuse),
+                      mock.patch.object(W["CarryWatch"], "remove_record", removing)):
+                    code, lines = self.supervised()
+                self.assertEqual((code, self.running(), self.abnormal()), (0, False, None), lines)
+                self.assertEqual(len(seen), 1, lines)
+                if refuse:
+                    self.assertEqual(lines[-1], f"held-tool-watch carry-watch: code root not fast-forwarded: "
+                                                f"{refuse}; exiting 0 (no restart cures this)")
+        self.assertIs(getattr(seen[0], "__func__", None), W["CarryWatch"].on_signal)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before)
+
+    def test_r5_3_a_record_already_gone_at_an_orderly_end_is_not_a_failed_removal(self):
+        def gone(watch):
+            os.remove(self.status / W["CARRY_RUNNING_FILE"])
+            return "idle"
+
+        with mock.patch.object(W["CarryWatch"], "run_pass", gone):
+            code, lines = self.supervised()
+        self.assertEqual((code, self.running(), self.abnormal()), (0, False, None), lines)
+        self.assertFalse(any("could not be removed" in line for line in lines), lines)
+
+    def test_r5_2_a_record_created_but_not_written_or_closed_is_removed(self):
+        for failing in ("write", "close"):
+            with self.subTest(failing=failing):
+                with self.record_open(**{failing: True}):
+                    code, lines = self.supervised()
+                self.assertEqual(code, 0, lines)
+                self.assertTrue(lines[-1].startswith("held-tool-watch carry-watch: start record not written ("),
+                                lines)
+                self.assertEqual((self.running(), self.abnormal(), self.dev_fetches()), (False, None, []))
+
+    def test_r5_2_a_partial_record_that_cannot_be_removed_is_said(self):
+        path = self.status / W["CARRY_RUNNING_FILE"]
+        with (self.record_open(write=True),
+              mock.patch.object(W["CarryWatch"], "remove_record", lambda _w: "denied")):
+            code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"held-tool-watch carry-watch: start record {path} could not be removed (denied); the "
+                      f"next start will count it as one abnormal exit", lines)
+        self.assertTrue(lines[-1].startswith("held-tool-watch carry-watch: start record not written ("), lines)
+        self.assertEqual((self.running(), self.abnormal()), (True, None))
+
+    def test_r5_3_a_record_not_removed_at_an_orderly_end_is_said_and_counted_by_the_next_start(self):
+        path = self.status / W["CARRY_RUNNING_FILE"]
+        with (mock.patch.object(W["CarryWatch"], "run_pass", lambda _w: "idle"),
+              mock.patch.object(W["CarryWatch"], "remove_record", lambda _w: "denied")):
+            code, lines = self.supervised()
+        self.assertEqual((code, self.running(), self.abnormal()), (0, True, None), lines)
+        self.assertEqual(lines[-1], f"held-tool-watch carry-watch: start record {path} could not be removed "
+                                    f"(denied); the next start will count it as one abnormal exit")
+        with mock.patch.object(W["CarryWatch"], "run_pass", lambda _w: "idle"):  # no pass clears the count
+            code, lines = self.supervised()
+        self.assertEqual((code, self.running(), self.abnormal()), (0, False, "1"), lines)
+        self.assertIn(f"held-tool-watch carry-watch: an earlier start left {path} (it never ended in order): "
+                      f"one abnormal exit", lines)
+
+    def test_r5_3_a_left_record_that_cannot_be_removed_stops_every_start_counted_once(self):
+        path = self.status / W["CARRY_RUNNING_FILE"]
+        counter = self.status / W["CARRY_ABNORMAL_FILE"]
+        path.mkdir()  # os.remove cannot remove it
+        for prior, held in ((None, None), ("1", "1"), ("x", "3")):  # an unreadable count stays the bound
+            if prior:
+                counter.write_text(prior + "\n")
+            for _start in range(2):
+                code, lines = self.supervised()
+                self.assertEqual((code, self.abnormal(), self.dev_fetches()), (0, held, []), lines)
+                self.assertTrue(lines[-1].startswith(f"held-tool-watch carry-watch: stopped: {path} cannot be "
+                                                     f"removed ("), lines)
+                self.assertTrue(lines[-1].endswith(f") and is not counted while it stays; exiting 0. Cure: read "
+                                                   f"why above, then remove {counter} and, if present, {path}"),
+                                lines)
+                self.assertNotIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
 
     def test_r4_m4_a_pass_whose_fetch_failed_does_not_clear_the_count(self):
         (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("2\n")
@@ -5472,6 +5636,44 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
                 with self.assertRaises(W["CodeRootUnreadable"]) as raised:
                     watch.root_identity()
                 self.assertIn(f"{verb} exited 128: fatal: unreadable", str(raised.exception))
+
+    def test_r5_4_a_filesystem_error_reading_the_link_or_back_link_is_an_error(self):
+        admin = Path(self.vcs("-C", self.code, "rev-parse", "--absolute-git-dir").strip())
+        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(self.code),
+                               stasis_root=None, now=None)
+        for target in (admin / "gitdir", self.code / ".git"):
+            with self.subTest(target=target.name):
+                saved = target.read_text()
+                target.unlink()
+                loop = target.with_name(target.name + ".loop")
+                os.symlink(loop, target)
+                os.symlink(target, loop)  # a symlink loop: ELOOP, neither absent nor "not a link"
+                try:
+                    watch = W["CarryWatch"](args, self.call, None, say=self.lines.append)
+                    with self.assertRaises(W["CodeRootUnreadable"]) as raised:
+                        watch.root_identity()
+                    self.assertIn("Too many levels of symbolic links", str(raised.exception))
+                finally:
+                    target.unlink()
+                    loop.unlink()
+                    target.write_text(saved)
+        self.assertIsNone(self.forward(), self.lines)
+
+    def test_r5_4_an_absent_link_or_back_link_is_still_not_a_linked_worktree(self):
+        admin = Path(self.vcs("-C", self.code, "rev-parse", "--absolute-git-dir").strip())
+        link = (admin / "gitdir").read_text()
+        (admin / "gitdir").unlink()  # FileNotFoundError
+        self.refused("is not a linked worktree")
+        (admin / "gitdir").write_text(link)
+        other = self.root / "other"
+        self.vcs("init", "-q", "-b", "dev", str(other))  # R/.git a directory: IsADirectoryError
+        self.assertIn("is not a linked worktree", self.forward(code_root=other))
+        dot = (self.code / ".git").read_text()
+        (self.code / ".git").write_text(f"gitdir: {self.store / 'a.txt'}\n")  # NotADirectoryError
+        why = self.forward()
+        (self.code / ".git").write_text(dot)
+        self.assertIn("is not a linked worktree", why)
+        self.assertIn("Not a directory", why)
 
     def test_r4_s4_the_scripts_own_directory_never_shadows_the_standard_library(self):
         planted = self.root / "planted"

@@ -3239,8 +3239,10 @@ class CarryWatch:
             common, store_common = common_git_dir(repo), common_git_dir(self.store)
             with open(os.path.join(admin, "gitdir")) as f:  # C3 R4 S1: the registration's back-link
                 back = os.path.realpath(f.read().strip())
-        except (OSError, RuntimeError, ValueError) as error:
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError, RuntimeError, ValueError) as error:
             return f"{repo} is not a linked worktree ({_one_line(error)})"
+        except OSError as error:  # C3 R5-4: any other filesystem error is a failed read
+            raise CodeRootUnreadable(_one_line(error)) from error
         if common != store_common:
             return f"{repo} is not a linked worktree of the store {self.store}"
         if os.path.dirname(admin) != os.path.join(common, "worktrees") or back != os.path.join(repo, ".git"):
@@ -3309,15 +3311,63 @@ class CarryWatch:
                                  "; exiting 0 so a full disk ends the restart loop instead of hiding it")
 
     def mark_running(self, running):
-        """C3 R4 M2: the start record, written at the ready line, removed at every orderly end."""
+        """C3 R4 M2: the start record, written at the ready line, removed at every orderly end. R5-2:
+        fully written or absent; R5-3: a removal that fails is said, and the next start counts it."""
         path = os.path.join(self.status_dir, CARRY_RUNNING_FILE)
         if running:
-            with open(path, "w") as f:
-                f.write(f"{os.getpid()}\n")
+            record = open(path, "w")
+            try:
+                with record:
+                    record.write(f"{os.getpid()}\n")
+            except OSError:
+                why = self.remove_record()
+                if why:
+                    self.line(f"start record {path} could not be removed ({why}); the next start will "
+                              f"count it as one abnormal exit")
+                raise
         else:
-            with contextlib.suppress(OSError):
-                os.remove(path)
+            why = self.remove_record()
+            if why:
+                self.line(f"start record {path} could not be removed ({why}); the next start will count "
+                          f"it as one abnormal exit")
         self.running = running
+
+    def remove_record(self):
+        """The start record removed (or absent): None, else why not."""
+        try:
+            os.remove(os.path.join(self.status_dir, CARRY_RUNNING_FILE))
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            return _one_line(error)
+        return None
+
+    def cure(self):
+        """R5-3: both files a person may have to remove."""
+        return (f"Cure: read why above, then remove {os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)} "
+                f"and, if present, {os.path.join(self.status_dir, CARRY_RUNNING_FILE)}")
+
+    def on_signal(self, signum, _frame):
+        # W7: under a running gate (or its settling) the signal is a stop word the supervision
+        # loop reads, so the gate is stopped through gate-live and settles the normal way;
+        # anywhere else it unwinds the pass through its own cleanup.
+        name = signal.Signals(signum).name
+        first = self.signalled is None
+        self.signalled = self.signalled or name
+        if first and not self.protected:
+            raise WatcherSignalled(name)
+
+    @contextlib.contextmanager
+    def handled_signals(self):
+        """C3 R5-1: supervised, SIGTERM and SIGINT are handled from the lock on, so from before the
+        start record is written until after it is removed (running_record exits first)."""
+        previous = ({sig: signal.signal(sig, self.on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+                    if self.unattended else {})
+        try:
+            yield
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
 
     @contextlib.contextmanager
     def running_record(self):
@@ -3325,12 +3375,18 @@ class CarryWatch:
         0, M3) and every end Python sees removes the record; only a hard death leaves it."""
         try:
             yield
+        except KeyboardInterrupt:
+            if not self.running:
+                raise
+            self.signalled = self.signalled or "SIGINT"  # C3 R5-1: the same end as a handled SIGINT
+            raise WatcherSignalled("SIGINT") from None
         except Exception as error:
             if self.running and not self.count_abnormal():
                 raise SystemExit(0) from error
             raise
         finally:
             if self.running:
+                self.protected = True  # a signal now is noted, never interrupts the removal
                 self.mark_running(False)
 
     def set_abnormal(self, count, then=""):
@@ -3357,18 +3413,24 @@ class CarryWatch:
         running = os.path.join(self.status_dir, CARRY_RUNNING_FILE)
         if os.path.lexists(running):
             self.line(f"an earlier start left {running} (it never ended in order): one abnormal exit")
+            before = self.abnormal_count()
             if not self.count_abnormal():
                 return 0
-            self.mark_running(False)
+            why = self.remove_record()
+            if why:  # C3 R5-3: the count is put back, so the record that stays is counted once, when it goes
+                if before is not None:
+                    self.set_abnormal(before)
+                self.line(f"stopped: {running} cannot be removed ({why}) and is not counted while it stays; "
+                          f"exiting 0. {self.cure()}")
+                return 0
         count = self.abnormal_count()
         if count is None:
             path = os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)
             self.line(f"abnormal-exit count {path} is unreadable, not an integer or negative: read as the "
-                      f"bound reached; exiting 0. Cure: read why above, then remove {path}")
+                      f"bound reached; exiting 0. {self.cure()}")
             return 0
         if count >= CARRY_ABNORMAL_LIMIT:
-            self.line(f"stopped: {count} consecutive abnormal exits after ready; exiting 0. Cure: read "
-                      f"why above, then remove {os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)}")
+            self.line(f"stopped: {count} consecutive abnormal exits after ready; exiting 0. {self.cure()}")
             return 0
         return None
 
@@ -4294,6 +4356,9 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
     pycache = tempfile.mkdtemp(prefix="held-tool-watch-pycache-")
     try:
         return _carry_watch_run(args, watch, runner, pycache)
+    except WatcherSignalled:  # C3 R5-1: a supervisor stop before the pass loop, cleaned up in order
+        watch.line(f"received {watch.signalled}; exiting")
+        return 128 + int(getattr(signal, watch.signalled))
     finally:
         shutil.rmtree(pycache, ignore_errors=True)
 
@@ -4326,7 +4391,8 @@ def _carry_watch_run(args, watch, runner, pycache):
             watch.line(f"status directory {status} is inside the code root {watch.repo}; exiting 0")
             return 0
     os.makedirs(watch.status_dir, exist_ok=True)
-    with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine, watch.running_record():  # S1
+    with (file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine,  # S1
+          watch.handled_signals(), watch.running_record()):
         if not mine:
             watch.line("another carrier holds the carry lock; exiting")
             return 3
@@ -4367,18 +4433,7 @@ def _carry_watch_run(args, watch, runner, pycache):
                 return stop
         passes = 0
         outcome = None
-
-        def on_signal(signum, _frame):
-            # W7: under a running gate (or its settling) the signal is a stop word the supervision
-            # loop reads, so the gate is stopped through gate-live and settles the normal way;
-            # anywhere else it unwinds the pass through its own cleanup.
-            name = signal.Signals(signum).name
-            first = watch.signalled is None
-            watch.signalled = watch.signalled or name
-            if first and not watch.protected:
-                raise WatcherSignalled(name)
-
-        previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+        previous = {sig: signal.signal(sig, watch.on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
         try:
             while True:
                 outcome = watch.run_pass()
