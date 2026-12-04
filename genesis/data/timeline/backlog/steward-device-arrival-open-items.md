@@ -4019,3 +4019,39 @@ Update 2026-12-03, cure (b) taken on ethosengine with the steward's yes: `fetch 
 Claimed 2026-12-03 by ethosengine session 8c6bb834 (Opus 5.5), cure (a), on branch `carry/intents-batch`. The probe now starts four Git processes whether it reads 1 miss or 60, probes only a full 40 or 64 hex commit id, and treats a record without one as not a miss; the generic `flow note` writer refuses such a commit. Two Codex gpt-6-astra read-only reviews ran, on `408587ff1` and `fb0bf3e11`, and the orchestrator read the last commit, `fe36a4fb2`, against its own ruling. It is merged into `carry/integration` at `ef5364dee`. The row stays open until that branch lands on dev; cure (c) is not started.
 
 Update 2026-12-04: that branch landed on dev at `4a68555c1c`, so cure (a) is on dev. After the landing Shem's berth still printed `misses not watched: epr peer intents timed out after 10 s`; Shem's own `epr` head had not yet advanced to a release that carries cure (a), and the cause was not separated further. The row stays open for cure (c).
+
+## Row 180 — a pin move runs only the attested gate for the pinned tool (OPEN; owner: shem carry session; 2026-12-04)
+
+A pin move runs only the attested gate for the pinned tool; nothing runs the gates that execute the tool under the new version (evidence: the serving-receipt reader under brit 0.3.20, plan `genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md`, section "The repairs landing and the second trial, 2026-12-04"). Wanted: a pin move selects the gates whose suites execute the pinned tool, or a canary run.
+
+## Row 181 — the hand-over has no way to ask again (OPEN; owner: shem carry session; 2026-12-04)
+
+A declined miss cannot be re-proposed, an identical intent is the same intent, `--supersedes` refuses across change ids, and the default wait is one hour. Evidence: stop 5 of the first two-device trial in the same plan.
+
+## Row 182 — the watcher does not fetch a candidate's submodule pin objects (OPEN; owner: shem carry session; 2026-12-04)
+
+The carrier's watcher does not fetch the objects of a candidate's submodule pins, so the governance check declines when the carrier's store lacks them (stop 8 of the first two-device trial in the same plan).
+
+## Row 183 — residual key-mismatch sources between devices (OPEN; owner: shem carry session; 2026-12-04)
+
+Each of these can make a carrier's key differ from the lander's, and each declines safely: `rustc` resolution for a gate with no toolchain pin, a device's own cargo home config, the offline cache's contents, and the brit that fingerprints the steps.
+
+## Row 184 — three status reads exceed their callers' bounds under gate load (OPEN; owner: shem carry session; 2026-12-04)
+
+`epr peer intents`, `epr peer status` and `epr session stasis status` exceed their callers' 5 to 10 second bounds under gate load, seen repeatedly on 2026-12-04. `berth say` once failed to write its note and had to be repeated.
+
+## Row 185 — `carry-unanswered@1` collapses projects and grants (OPEN; owner: shem carry session; 2026-12-04)
+
+The `carry-unanswered@1` observation is keyed by event, so it collapses the projects and grants of one event into one.
+
+## Row 186 — a landing learns its reds one push at a time (OPEN; owner: shem carry session; 2026-12-04)
+
+The repairs batch of 2026-12-04 took four attempts and 3 h 43 min to land (`01275ab841`). Wanted: a pre-landing run of the selected gates on the assembled head as one command, and the landing worktree's preflight rows checked before the first push.
+
+## Row 187 — a killed supervised story test leaves orphans (OPEN; owner: shem carry session; 2026-12-04)
+
+A killed supervised story test left its fixture `ark run` and `epr lsp serve` running as orphans. Cured on `carry/f1-on-dev`, not yet landed.
+
+## Row 188 — brit 0.3.20 `cherry-pick` leaves nothing to resolve on a conflict (OPEN; owner: shem carry session; 2026-12-04)
+
+brit 0.3.20 `cherry-pick` refuses a conflicting commit and leaves nothing to resolve (`--status`: no active cherry-pick), so replaying a branch across conflicts needs a Git fallback.
