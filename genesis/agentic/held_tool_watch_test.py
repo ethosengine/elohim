@@ -5718,7 +5718,7 @@ class CarryWatchLogIsLiveTest(unittest.TestCase):
     def test_a_pass_line_reaches_the_log_file_while_the_watcher_runs(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, True)
-        for name in ("bin", "repo", "home", f"store/epr/{self.CID}"):
+        for name in ("bin", "repo", "home", "status/stasis", f"store/epr/{self.CID}"):
             (root / name).mkdir(parents=True)
         (root / "bin/just").write_text('#!/bin/sh\necho "just 1.58.0"\n')
         epr = root / f"store/epr/{self.CID}/epr"
@@ -5728,12 +5728,20 @@ class CarryWatchLogIsLiveTest(unittest.TestCase):
         (root / "store/epr/current.json").write_text(json.dumps({"cid": self.CID}))
         log = root / "watch.log"
         # Its own environment, never the caller's. The code root is no repository, so the pass finds
-        # no execution root (no miss is chosen), says so, and the watcher sleeps --every.
+        # no execution root (no miss is chosen), says so, and the watcher sleeps --every. Its status
+        # directory (lock, stop file, records, journal) is the fixture's, never the checkout's live one,
+        # where a running carrier would hold the lock.
+        real_lock = Path(os.path.dirname(W["stasis_root"]())) / W["CARRY_LOCK"]
+
+        def lock_state():
+            return real_lock.stat().st_mtime_ns if real_lock.exists() else None
+        real_before = lock_state()
         env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "HOME": str(root / "home"), "EPR_BIN": str(epr)}
         with log.open("w") as out:
             watcher = subprocess.Popen(
                 [sys.executable, str(HERE / "bin/held-tool-watch"), "carry-watch", "--grant", GRANT,
-                 "--repo-root", str(root / "repo"), "--bin-store", str(root / "store"), "--every", "600"],
+                 "--repo-root", str(root / "repo"), "--bin-store", str(root / "store"),
+                 "--stasis-root", str(root / "status/stasis"), "--every", "600"],
                 stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
 
         def stop():
@@ -5747,8 +5755,10 @@ class CarryWatchLogIsLiveTest(unittest.TestCase):
             time.sleep(0.1)
         self.assertIsNone(watcher.poll(), log.read_text())  # still running: no exit flushed the line
         self.assertIn(pass_line, log.read_text())
+        self.assertTrue((root / "status" / W["CARRY_LOCK"]).exists())  # the fixture's lock is the one held
         watcher.terminate()
         self.assertEqual(watcher.wait(timeout=60), 128 + signal.SIGTERM, log.read_text())
+        self.assertEqual(lock_state(), real_before)  # the checkout's own carrier lock: untouched
 
 
 if __name__ == "__main__":
