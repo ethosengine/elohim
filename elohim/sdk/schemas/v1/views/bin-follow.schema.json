@@ -18,6 +18,9 @@
         },
         "why": {
           "type": "string"
+        },
+        "attempt": {
+          "$ref": "#/$defs/attempt"
         }
       }
     },
@@ -36,6 +39,9 @@
             "followed": {
               "const": true,
               "type": "boolean"
+            },
+            "attempt": {
+              "$ref": "#/$defs/attempt"
             }
           }
         }
@@ -58,6 +64,9 @@
             "canary",
             "apply"
           ]
+        },
+        "attempt": {
+          "$ref": "#/$defs/attempt"
         }
       },
       "required": [
@@ -66,5 +75,43 @@
         "mode"
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "attempt": {
+      "title": "BinFollowAttempt",
+      "description": "This attempt's own terminal outcome, so a caller tells a refusal that still exits zero from nothing to do without reading the private follow record. Optional: an output without it, from an older epr or a follow the device does not declare, still validates. No identifier or time, so the same inputs print the same bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "landed",
+            "unchanged",
+            "observed",
+            "refused"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "description": "For a refusal, the refusal code its REFUSED line would carry."
+        }
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "refused"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "kind"
+        ]
+      }
+    }
+  }
 }

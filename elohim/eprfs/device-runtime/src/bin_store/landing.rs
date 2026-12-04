@@ -337,6 +337,51 @@ impl Store {
         }
         Ok((record, old, metadata))
     }
+    /// Ask a landing's device questions of `health`, while `repo` keeps selecting, building,
+    /// publishing and attesting the bytes. Health (`flow report scope`, `peer serve --check`),
+    /// feedback qualification and its revalidation then run in `health`. Only the main checkout
+    /// of `repo`'s own repository is accepted: the checkout the device already runs from, never
+    /// an arbitrary directory, so no check moves to a place the device does not stand.
+    pub fn with_health_root(mut self, repo: &Path, health: &Path) -> Result<Self> {
+        let refused = |why: String| {
+            Refusal::new(
+                "health-root-invalid",
+                format!(
+                    "{} is not the main checkout of {}: {why}",
+                    health.display(),
+                    repo.display()
+                ),
+            )
+        };
+        let common = self
+            .git(
+                repo,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .map_err(|error| refused(error.detail))?;
+        let common = Path::new(&common)
+            .canonicalize()
+            .map_err(|error| refused(format!("{common}: {error}")))?;
+        if common.file_name().and_then(|name| name.to_str()) != Some(".git") {
+            return Err(refused(format!(
+                "its repository's common directory {} is not a checkout's .git",
+                common.display()
+            )));
+        }
+        let main = common.parent().map(Path::to_owned).unwrap_or_default();
+        let named = health
+            .canonicalize()
+            .map_err(|error| refused(error.to_string()))?;
+        if named != main {
+            return Err(refused(format!("its main checkout is {}", main.display())));
+        }
+        self.health_root = Some(named);
+        Ok(self)
+    }
+    /// Where this landing's health, feedback qualification and revalidation run.
+    fn health_repo<'a>(&'a self, repo: &'a Path) -> &'a Path {
+        self.health_root.as_deref().unwrap_or(repo)
+    }
     /// Promote a verified, clean, descended and healthy candidate without a caller-supplied prior.
     /// Health runs outside the lock; source state and metadata are revalidated before the move.
     pub fn land(
@@ -393,14 +438,17 @@ impl Store {
                 state
             };
             self.require_attestation(&mut record, commit, repo, false)?;
-            let health_note = self.health(cid, commit, repo, &transition)?;
-            let feedback = self.feedback_health(cid, repo)?;
+            // The selecting checkout answers for the bytes; the device's own checkout answers
+            // whether this device can run them (`with_health_root`).
+            let health = self.health_repo(repo);
+            let health_note = self.health(cid, commit, health, &transition)?;
+            let feedback = self.feedback_health(cid, health)?;
             let _locks = match &feedback {
                 Some(qualified) => qualified.locks(self)?,
                 None => vec![files::Lock::acquire(&self.root, files::MUTATION_WAIT)?],
             };
             if let Some(qualified) = &feedback {
-                qualified.revalidate(self, repo)?;
+                qualified.revalidate(self, health)?;
             }
             let found = self
                 .root

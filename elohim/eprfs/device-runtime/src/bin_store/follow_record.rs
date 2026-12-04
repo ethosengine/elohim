@@ -362,15 +362,23 @@ impl Store {
         }
     }
 
-    /// Write the pending record before any follow work.
+    /// Write the pending record before any follow work, as [`Attempt::begin`] does.
+    #[cfg(test)]
     pub(super) fn begin_follow(&self, repo: &Path, mode: &str) -> Result<FollowRecord> {
+        let record = self.pending_follow(repo, mode);
+        self.write_pending(&record)?;
+        Ok(record)
+    }
+
+    /// This attempt's pending record, not yet written.
+    fn pending_follow(&self, repo: &Path, mode: &str) -> FollowRecord {
         let pid = std::process::id();
         let start = session::process_start_time(&session::proc_root(), pid);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let record = FollowRecord {
+        FollowRecord {
             version: FOLLOW_RECORD_VERSION,
             attempt: format!("{pid}-{}-{nanos}", start.unwrap_or_default()),
             started_at: files::now(),
@@ -386,16 +394,19 @@ impl Store {
             outcome: FollowOutcome::Pending,
             kind: None,
             reason: None,
-        };
+        }
+    }
+
+    fn write_pending(&self, record: &FollowRecord) -> Result<()> {
         let _lock = files::Lock::acquire_named(&self.root, FOLLOW_LOCK, files::MUTATION_WAIT)?;
-        files::atomic_json(&self.follow_path(), &record)?;
+        files::atomic_json(&self.follow_path(), record)?;
         match std::fs::remove_file(self.root.join(UNFINISHED_FILE)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => warn(&format!(
                 "could not clear the unfinished follow record: {error}"
             )),
             _ => {}
         }
-        Ok(record)
+        Ok(())
     }
 
     fn on_disk(&self, attempt: &str) -> OnDisk {
@@ -452,7 +463,10 @@ impl Store {
         }
     }
 
-    /// Run one follow attempt between a pending record and its terminal outcome.
+    /// Run one follow attempt between a pending record and its terminal outcome. A result the
+    /// attempt returns carries that attempt's own terminal outcome as `attempt`, so a caller
+    /// tells a landing from a refusal that still exits zero (`{"followed":false}`) without
+    /// reading `follow.json`, which a later attempt may already have replaced.
     pub(super) fn recorded_follow(
         &self,
         repo: &Path,
@@ -460,10 +474,26 @@ impl Store {
         run: impl FnOnce(&mut Noted) -> Result<Value>,
     ) -> Result<Value> {
         let mut guard = Attempt::begin(self, repo, mode);
-        let result = run(&mut guard.noted);
-        guard.finish(&result);
+        let mut result = run(&mut guard.noted);
+        let record = guard.finish(&result);
+        if let (Ok(value), Some(record)) = (&mut result, record) {
+            if let Some(map) = value.as_object_mut() {
+                map.insert("attempt".into(), attempt_summary(&record));
+            }
+        }
         result
     }
+}
+
+/// The terminal outcome of one attempt as its own result carries it (`bin-follow` schema,
+/// `attempt`): only what a caller decides on, the outcome and a refusal's kind. No attempt id
+/// or time, so the same inputs print the same bytes.
+fn attempt_summary(record: &FollowRecord) -> Value {
+    let mut summary = serde_json::json!({ "outcome": record.outcome.as_str() });
+    if record.outcome == FollowOutcome::Refused {
+        summary["kind"] = Value::from(record.kind.as_deref().unwrap_or("unclassified"));
+    }
+    summary
 }
 
 /// One recorded follow attempt. Dropping it unfinished (an unwind) still records a terminal
@@ -471,36 +501,43 @@ impl Store {
 pub(super) struct Attempt<'s> {
     store: &'s Store,
     record: Option<FollowRecord>,
+    /// Whether the pending record reached disk; one that did not is still classified for the
+    /// attempt's own result, and nothing is written for it.
+    written: bool,
     prior: Head,
     pub(super) noted: Noted,
 }
 impl<'s> Attempt<'s> {
     pub(super) fn begin(store: &'s Store, repo: &Path, mode: &str) -> Self {
         let prior = store.head_identity();
-        let record = match store.begin_follow(repo, mode) {
-            Ok(record) => Some(record),
+        let record = store.pending_follow(repo, mode);
+        let written = match store.write_pending(&record) {
+            Ok(()) => true,
             Err(error) => {
                 warn(&format!("could not record the follow attempt: {error}"));
-                None
+                false
             }
         };
         Self {
             store,
-            record,
+            record: Some(record),
+            written,
             prior,
             noted: Noted::default(),
         }
     }
 
-    pub(super) fn finish(&mut self, result: &Result<Value>) {
-        let Some(mut record) = self.record.take() else {
-            return;
-        };
+    /// Classify the attempt, record it when its pending row was written, and return it.
+    pub(super) fn finish(&mut self, result: &Result<Value>) -> Option<FollowRecord> {
+        let mut record = self.record.take()?;
         let noted = std::mem::take(&mut self.noted);
         let after = self.store.head_identity();
         classify(&mut record, &self.prior, &after, noted, result);
-        self.store
-            .complete_follow(&record, &|path, record| files::atomic_json(path, record));
+        if self.written {
+            self.store
+                .complete_follow(&record, &|path, record| files::atomic_json(path, record));
+        }
+        Some(record)
     }
 }
 impl Drop for Attempt<'_> {

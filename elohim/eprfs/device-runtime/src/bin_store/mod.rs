@@ -425,6 +425,10 @@ pub struct Store {
     peer_serving: PeerServing,
     peer_first: bool,
     payload_store_format: Option<String>,
+    /// The device's own checkout, where a landing's health, feedback qualification and its
+    /// revalidation run when that differs from the checkout the bytes are selected from
+    /// ([`Store::with_health_root`]). `None` asks both questions of the selecting checkout.
+    health_root: Option<PathBuf>,
     now: Arc<dyn Fn() -> String + Send + Sync>,
     #[cfg(test)]
     before_ingest_lock: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -452,6 +456,7 @@ impl Store {
             peer_serving: PeerServing::default(),
             peer_first: false,
             payload_store_format: None,
+            health_root: None,
             now: Arc::new(files::now),
             #[cfg(test)]
             before_ingest_lock: None,

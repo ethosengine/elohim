@@ -8,17 +8,30 @@ export type BinFollow =
   | {
       followed: false;
       why: string;
+      attempt?: BinFollowAttempt;
     }
   | (BinRelease & {
       followed: true;
+      attempt?: BinFollowAttempt;
       [k: string]: unknown;
     })
   | {
       followed: boolean;
       observed: string;
       mode: 'observe' | 'canary' | 'apply';
+      attempt?: BinFollowAttempt;
     };
 
+/**
+ * This attempt's own terminal outcome, so a caller tells a refusal that still exits zero from nothing to do without reading the private follow record. Optional: an output without it, from an older epr or a follow the device does not declare, still validates. No identifier or time, so the same inputs print the same bytes.
+ */
+export interface BinFollowAttempt {
+  outcome: 'landed' | 'unchanged' | 'observed' | 'refused';
+  /**
+   * For a refusal, the refusal code its REFUSED line would carry.
+   */
+  kind?: string;
+}
 /**
  * Device-local CLI output; reconstructed from private custody and runtime observations. No network authority.
  */

@@ -245,8 +245,8 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         }
         match arg.as_str() {
             "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"=>{ flags.insert(arg.as_str()); },
-            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
-            "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]".into()),
+            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
+            "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]; follow takes [--health-repo <main checkout of --repo>] [--restart-after <pid>]".into()),
             _ if arg.starts_with('-')=>return Err(argument(format!("unknown flag {arg}"))),
             _=>positional.push(arg.as_str()),
         }
@@ -254,6 +254,17 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
     let verb = *positional
         .first()
         .ok_or_else(|| argument("missing bin verb"))?;
+    if verb == "restart-after" {
+        return restart_after(&options);
+    }
+    if verb != "follow" {
+        if let Some(flag) = ["--health-repo", "--restart-after"]
+            .into_iter()
+            .find(|flag| options.contains_key(flag))
+        {
+            return Err(argument(format!("{flag} is only valid with bin follow")));
+        }
+    }
     let registry = if let Some(path) = options.get("--registry") {
         Registry::load(Path::new(path))?
     } else {
@@ -487,6 +498,23 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
             {
                 Some(follow) => {
                     let repo = repo()?;
+                    // `--health-repo S`: R selects and builds, S (R's main checkout) answers
+                    // whether this device can run the result.
+                    let store = match options.get("--health-repo") {
+                        Some(health) => store.clone().with_health_root(&repo, Path::new(health))?,
+                        None => store.clone(),
+                    };
+                    let defer_behind = options
+                        .get("--restart-after")
+                        .map(|pid| {
+                            pid.parse::<u32>()
+                                .ok()
+                                .filter(|pid| *pid > 0)
+                                .ok_or_else(|| {
+                                    argument(format!("--restart-after expects a pid, got {pid}"))
+                                })
+                        })
+                        .transpose()?;
                     let before = current_cid(&store);
                     let build_role = local_build_role();
                     if warn_role {
@@ -553,7 +581,14 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                     if restart {
                         with_restart(
                             &mut value,
-                            restart_after_landing(&store, tool, "follow", before, &repo),
+                            match defer_behind {
+                                Some(parent) => {
+                                    deferred_restart(&store, tool, before, &repo, parent)
+                                }
+                                None => {
+                                    restart_after_landing(&store, tool, "follow", before, &repo)
+                                }
+                            },
                         );
                     }
                     value
@@ -623,6 +658,57 @@ fn restart_after_landing(
         AfterLanding::Untouched => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
+}
+
+/// [`restart_after_landing`] for a follow whose caller the device ark may supervise: when the
+/// follow moved current, the restart waits in a worker for `parent` to exit.
+fn deferred_restart(
+    store: &Store,
+    tool: &str,
+    before: Option<String>,
+    repo: &Path,
+    parent: u32,
+) -> Option<Value> {
+    let after = current_cid(store);
+    if after.is_none() || after == before {
+        return None;
+    }
+    use crate::device::supervise::{defer_after_landed, AfterLanding};
+    match defer_after_landed(repo, "follow", tool, after.as_deref(), parent) {
+        AfterLanding::Untouched => None,
+        AfterLanding::Reported(report) => Some(report.json()),
+    }
+}
+
+/// `epr bin restart-after --tool T --repo R --wait-pid P --wait-start TICKS [--cid C]`: the
+/// worker a deferred follow restart starts ([`deferred_restart`]); not a command for a person.
+fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
+    let need = |flag: &str| {
+        options
+            .get(flag)
+            .copied()
+            .ok_or_else(|| argument(format!("restart-after requires {flag}")))
+    };
+    let number = |flag: &str| {
+        need(flag)?
+            .parse::<u64>()
+            .map_err(|_| argument(format!("{flag} expects a number")))
+    };
+    let parent =
+        u32::try_from(number("--wait-pid")?).map_err(|_| argument("--wait-pid is out of range"))?;
+    use crate::device::supervise::{after_parent_exit, AfterLanding};
+    let value = match after_parent_exit(
+        Path::new(need("--repo")?),
+        "follow",
+        need("--tool")?,
+        options.get("--cid").copied(),
+        parent,
+        number("--wait-start")?,
+    ) {
+        AfterLanding::Untouched => Value::Null,
+        AfterLanding::Reported(report) => report.json(),
+    };
+    Ok(value.to_string())
 }
 
 /// Put the restart's report into a landing's record as `restart`.

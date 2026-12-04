@@ -924,7 +924,8 @@ const READY_SLACK: Duration = Duration::from_secs(2);
 
 /// What a restart after a landing did, as the landing's own record carries it (row 35, F1).
 pub(crate) struct Report {
-    /// `ready`, `not-ready`, `failed` or `skipped`.
+    /// `ready`, `not-ready`, `failed` or `skipped`; `deferred` in a landing's own record when a
+    /// worker restarts after the caller exits ([`defer_after_landed`]), whose receipt says the rest.
     pub(crate) outcome: &'static str,
     /// What the child ran before.
     pub(crate) from: Option<String>,
@@ -1243,6 +1244,133 @@ pub(crate) fn after_landed(
         Some(&stale),
         &report,
     )
+}
+
+/// How long a deferred restart waits for the process it was deferred behind to exit.
+const DEFERRED_WAIT: Duration = Duration::from_secs(600);
+
+/// [`after_landed`], deferred behind `parent`: a follow run by a process the device ark
+/// supervises (the carry watcher) must not stop that ark, and so its own caller, while the
+/// caller still reads the follow's answer. One worker, in its own session and with no stdio,
+/// waits for `parent` to exit and then runs [`after_landed`] unchanged: the same lease claim
+/// (which this act's identity holds or not, as it would in the follow itself), the same checks
+/// and the same receipt. The landing stands whatever the worker does.
+///
+/// With `parent` already gone there is nothing to wait behind and the restart runs here.
+pub(crate) fn defer_after_landed(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    parent: u32,
+) -> AfterLanding {
+    let Some((_, ticks)) = proc_stat(parent) else {
+        return after_landed(checkout, trigger, tool, landed);
+    };
+    let skipped = |reason: String| {
+        say!("device ark: restart not deferred: {reason}; cure: epr device supervise");
+        if let Some(device) = device_checkout(checkout) {
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                &device.join(DATA_REL),
+                "skipped",
+                Some(reason.clone()),
+                0,
+            );
+        }
+        AfterLanding::Reported(Report {
+            outcome: "skipped",
+            from: None,
+            to: landed.map(str::to_owned),
+            seconds: 0,
+            reason: Some(reason),
+            cure: Some("epr device supervise".into()),
+        })
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return skipped(format!("this epr cannot name itself: {error}")),
+    };
+    let mut command = Command::new(exe);
+    command
+        .args(["bin", "restart-after", "--tool", tool, "--repo"])
+        .arg(checkout)
+        .args(["--wait-pid", &parent.to_string()])
+        .args(["--wait-start", &ticks.to_string()])
+        .args(landed.map(|cid| ["--cid", cid]).into_iter().flatten())
+        // No stdio: the caller reads the follow's pipes to their end, and the worker outlives it.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; it only takes
+    // the worker out of the caller's process group, which the caller may stop whole.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    match command.spawn() {
+        Ok(worker) => {
+            say!(
+                "device ark: restart deferred until pid {parent} exits (worker pid {})",
+                worker.id()
+            );
+            AfterLanding::Reported(Report {
+                outcome: "deferred",
+                from: None,
+                to: landed.map(str::to_owned),
+                seconds: 0,
+                reason: Some(format!(
+                    "waits for pid {parent} to exit (worker pid {})",
+                    worker.id()
+                )),
+                cure: None,
+            })
+        }
+        Err(error) => skipped(format!("the deferred worker did not start: {error}")),
+    }
+}
+
+/// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
+/// start tick) to exit, then [`after_landed`]. A parent still running after [`DEFERRED_WAIT`]
+/// is not restarted under: the receipt says so and names the hand command.
+pub(crate) fn after_parent_exit(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    parent: u32,
+    parent_ticks: u64,
+) -> AfterLanding {
+    let begun = Instant::now();
+    while is_same_process(parent, parent_ticks) {
+        if begun.elapsed() >= DEFERRED_WAIT {
+            let reason = format!(
+                "pid {parent} still ran after {} s; nothing restarted under it",
+                DEFERRED_WAIT.as_secs()
+            );
+            if let Some(device) = device_checkout(checkout) {
+                receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                    &device.join(DATA_REL),
+                    "skipped",
+                    Some(reason.clone()),
+                    whole_seconds(begun.elapsed()),
+                );
+            }
+            return AfterLanding::Reported(Report {
+                outcome: "skipped",
+                from: None,
+                to: landed.map(str::to_owned),
+                seconds: whole_seconds(begun.elapsed()),
+                reason: Some(reason),
+                cure: Some("epr device supervise".into()),
+            });
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    after_landed(checkout, trigger, tool, landed)
 }
 
 /// Record one outcome: `(outcome, stale, observed release, seconds, reason, cure)`.
