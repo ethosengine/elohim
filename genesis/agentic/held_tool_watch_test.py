@@ -5672,6 +5672,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         def gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=None,
                  launch_check=None):
             self.assertIsNone(launch_check())
+            self.assertNotIn("EPR_PRODUCER_BIN", env, "an inherited override of a binary under test")
             self.set_head("brit", CID_BRIT2)
             self.set_head("epr", CID_EPR2)
             # What gate tools run: resolveBin's `BRIT_BIN` else PATH, the build-ref and oracle names,
@@ -5681,15 +5682,23 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
                            env=env, check=True, timeout=30)
             return fixture_gate(trusted, worktree, commit, project, env, deadline, stop_reason, runner=runner)
         inherited = {"PATH": f"{self.bin}{os.pathsep}{launcher}{os.pathsep}{os.environ['PATH']}",
-                     "BRIT_BIN": str(self.store / "brit" / CID_BRIT2 / "brit")}
+                     "BRIT_BIN": str(self.store / "brit" / CID_BRIT2 / "brit"),
+                     "EPR_PRODUCER_BIN": str(self.store / "epr" / CID_EPR2 / "epr")}
         with mock.patch.object(self, "gate", gate), mock.patch.dict(os.environ, inherited):
             code, lines = self.supervised()
         self.assertEqual(code, 0, lines)
         self.assertEqual(self.ran.read_text().splitlines(),
                          [f"brit {CID_BRIT}", f"brit-build-ref {CID_BRIT}", f"rakia {CID_BRIT}",
                           f"epr {CID_NEW}"])
-        self.assertTrue(any(f" brit={CID_BRIT} epr={CID_NEW}" in line and " pass E=" in line
+        self.assertTrue(any(f" device tools brit={CID_BRIT} epr={CID_NEW}" in line and " pass E=" in line
                             for line in lines), lines)
+        # The key was read under the same lookup: the closure's `brit` is the verified release.
+        [closure] = [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                     and "HELD_TOOL_CARRY_COMMIT" in (c["env"] or {})]
+        self.assertNotIn("BRIT_BIN", closure["env"])
+        self.assertEqual(closure["env"]["BRIT_PIN_CID"], CID_BRIT)
+        self.assertEqual(shutil.which("brit", path=closure["env"]["PATH"]),
+                         str(self.store / "brit" / CID_BRIT / "brit"))
         self.assertTrue(any(line.endswith(f"device brit head is {CID_BRIT2}, not {CID_BRIT} after the launch")
                             for line in lines), lines)
         self.assertTrue(any(line.endswith(f"the gate ran brit={CID_BRIT} epr={CID_NEW}") for line in lines), lines)
@@ -5722,8 +5731,19 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
 
 class DeviceHeadGatesTest(unittest.TestCase):
     """CARRY_DEVICE_HEAD_GATES is exactly the gate projects whose recipe reaches device-epr.mjs: in its
-    own body, or through a recipe it depends on or names in a `just` call. Fails when a gate recipe
-    starts resolving a tool through the device head and the watcher would still carry it."""
+    own body, through a script its body names that statically imports device-epr.mjs, or through a
+    recipe it depends on or names in a `just` call. Fails when a gate recipe starts resolving a tool
+    through the device head and the watcher would still carry it.
+
+    A tripwire, not a proof. It follows recipe text, dependencies, `just` calls and one level of static
+    import from the scripts a recipe names. It does not follow a script's own imports further, dynamic
+    imports, or what a spawned program (cargo test, pnpm, a Python suite) goes on to run, so a gate
+    that reaches the device head that way is not caught here."""
+
+    # The gate runner's own device-head read is the verdict crossing (emitGateVerdict), accepted as is
+    # by the 2026-12-04 ruling; a recipe that names the runner (`gate`, `test`, `status`) is not counted.
+    ACCEPTED = frozenset({"genesis/orchestrator/gate-runner.mjs"})
+    IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]""")
 
     @staticmethod
     def recipes(justfile):
@@ -5733,16 +5753,58 @@ class DeviceHeadGatesTest(unittest.TestCase):
         return json.loads(dump.stdout)["recipes"]
 
     @staticmethod
-    def reaching(recipes):
-        reach = {name for name, recipe in recipes.items() if "device-epr.mjs" in json.dumps(recipe["body"])}
+    def lines(recipe):
+        """Each body line's text; an interpolation (`{{justfile_directory()}}` and the like) is dropped,
+        so a path written after one reads from the justfile's directory."""
+        return ["".join(part for part in line if isinstance(part, str)) for line in recipe["body"]]
+
+    @classmethod
+    def imports_device_head(cls, directory, repo, recipe):
+        """One level: a .mjs/.js script the body names whose own source statically imports
+        device-epr.mjs."""
+        for line in cls.lines(recipe):
+            for named in re.findall(r"[\w./-]+\.m?js\b", line):
+                script = (directory / named.lstrip("/")).resolve()
+                try:
+                    if str(script.relative_to(repo)) in cls.ACCEPTED:
+                        continue
+                    source = script.read_text(errors="replace")
+                except (ValueError, OSError):
+                    continue
+                if any(os.path.basename(spec) == "device-epr.mjs" for spec in cls.IMPORT.findall(source)):
+                    return True
+        return False
+
+    @classmethod
+    def reaching(cls, recipes, directory, repo):
+        reach = {name for name, recipe in recipes.items()
+                 if any("device-epr.mjs" in line for line in cls.lines(recipe))
+                 or cls.imports_device_head(directory, repo, recipe)}
         while True:
             more = {name for name, recipe in recipes.items() if name not in reach and (
                 any(dep.get("recipe") in reach for dep in recipe.get("dependencies") or [])
-                or any(re.search(rf"\bjust\b[^\n]*\b{re.escape(other)}\b", json.dumps(recipe["body"]))
-                       for other in reach))}
+                or any(re.search(rf"\bjust\b.*\b{re.escape(other)}\b", line)
+                       for line in cls.lines(recipe) for other in reach))}
             if not more:
                 return reach
             reach |= more
+
+    def test_a_recipe_naming_a_script_that_imports_the_resolver_is_caught(self):
+        if not shutil.which("just"):
+            self.skipTest("just is not on PATH")
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "tools").mkdir()
+        (root / "tools/reads-head.mjs").write_text("import { deviceEpr } from './device-epr.mjs';\n")
+        (root / "tools/plain.mjs").write_text("import { join } from 'node:path';\n")
+        (root / "justfile").write_text(
+            "_gate-a:\n    node tools/reads-head.mjs\n"
+            "_gate-b:\n    node \"{{justfile_directory()}}/tools/reads-head.mjs\"\n"
+            "_gate-c:\n    node tools/plain.mjs\n"
+            "_gate-d: _gate-a\n    true\n"
+            "_gate-e:\n    just _gate-b\n")
+        self.assertEqual(self.reaching(self.recipes(root / "justfile"), root, root),
+                         {"_gate-a", "_gate-b", "_gate-d", "_gate-e"})
 
     def test_the_set_is_every_gate_whose_recipe_reaches_the_device_head(self):
         if not shutil.which("just"):
@@ -5761,7 +5823,7 @@ class DeviceHeadGatesTest(unittest.TestCase):
             else:
                 continue
             if justfile not in files:
-                files[justfile] = self.reaching(self.recipes(justfile))
+                files[justfile] = self.reaching(self.recipes(justfile), justfile.parent, root.resolve())
             if recipe in files[justfile]:
                 found.add(project)
         self.assertIn("agentic-tools", found, "the derivation still sees today's case")

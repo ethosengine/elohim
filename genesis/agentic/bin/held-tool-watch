@@ -768,8 +768,11 @@ CARRY_FOLLOW_STOPS = frozenset({
 CARRY_FOLLOW_EQUAL = frozenset({"head-is-checkout", "no-source-change", "already-current"})
 # F1 (ruling 2026-12-04): gate projects whose recipe resolves a tool through the device head
 # (genesis/orchestrator/device-epr.mjs reads current.json at run time), so their verdict would not be
-# the verified pair's. They are never carried until the recipe honours the pin. Kept exact by
-# held_tool_watch_test.DeviceHeadGatesTest, which derives the set from every gate recipe.
+# the verified pair's. They are never carried until the recipe honours the pin.
+# held_tool_watch_test.DeviceHeadGatesTest derives the set from the gate recipes. That derivation is a
+# tripwire, not a proof: it follows recipe text, dependencies, `just` calls and one level of static
+# import from the scripts a recipe names; it does not follow deeper imports, dynamic imports or the
+# scripts a spawned program runs.
 CARRY_DEVICE_HEAD_GATES = frozenset({"agentic-tools"})
 _FOLLOW_REFUSED = re.compile(r"^REFUSED ([A-Za-z0-9._-]+): (.*)$", re.M)
 LAST_CARRY = "held-tool-watch.last-carry.txt"
@@ -1323,11 +1326,13 @@ def _closure_execution_root():
 
 
 def recompute_closure(trusted_root, worktree, commit, project, runner=run_command, timeout=300,
-                      cargo_config=None):
+                      cargo_config=None, base_env=None):
     """Use runner JS and a private non-candidate cwd; the candidate is manifest/tree data.
     `cargo_config`, the code root's committed .cargo/config.toml bytes (None when it has none),
-    is placed in that cwd before the key program runs."""
-    env = dict(os.environ)
+    is placed in that cwd before the key program runs. base_env is the environment the gate child
+    will get (F1: an unattended carry's pinned tools), so the Brit that reads the step fingerprints
+    is the one the gate runs; default the inherited one."""
+    env = dict(os.environ if base_env is None else base_env)
     env["HELD_TOOL_CARRY_PROJECT"] = project
     env["HELD_TOOL_CARRY_TRUSTED_ROOT"] = trusted_root
     env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
@@ -2135,11 +2140,27 @@ def _carry_gate_env(head):
 # so an inherited one would route around the verified release.
 BRIT_CANDIDATE_ENV = ("BRIT_BIN", "BRIT_BUILD_REF_BIN", "BRIT_BUILD_REF", "BRIT_VERIFY_BIN",
                       "BRIT_REBASE_RETAINED_BIN")
+# F1: an inherited variable that would replace a binary under test with another file
+# (genesis/orchestrator/eprfs-produce.sh drives its put with EPR_PRODUCER_BIN, by default the epr the
+# gate built), so the run would no longer be the candidate's source the closure key covers.
+UNDER_TEST_OVERRIDE_ENV = ("EPR_PRODUCER_BIN",)
 
 
 def pin_verified_tools(env, bin_store, heads):
-    """F1: the carried gate runs the Brit and epr releases the follow barrier verified, by their
-    content-addressed store paths, whatever the store's current.json names afterwards. epr: EPR_BIN
+    """F1: the carried gate's device tooling is the Brit and epr releases the follow barrier verified,
+    by their content-addressed store paths, whatever the store's current.json names afterwards.
+
+    Two kinds of executable run in a gate, and this pins only the first:
+      (a) device tooling: the Brit and epr the device store holds, which the gate machinery and a
+          recipe reach as `brit`, `brit-build-ref`, `rakia`, `EPR_BIN || epr` and the launcher;
+      (b) binaries under test: what the gate builds from the candidate's source, such as
+          `$CARGO_TARGET_DIR/debug/epr` (the eprfs and memory-ceremony recipes). The closure key
+          covers their source, so they are the candidate's, not the device's, and are not pinned.
+    So a pass line's "device tools brit=… epr=…" claims (a) only. A recipe that resolves device
+    tooling around this pin (device-epr.mjs) is in CARRY_DEVICE_HEAD_GATES and never carried, and
+    no inherited override of a binary under test (UNDER_TEST_OVERRIDE_ENV) is passed on.
+
+    epr: EPR_BIN
     names the verified binary (the launcher's candidate, and every session act's `EPR_BIN || 'epr'`).
     Brit: the verified release's directory follows just's (R9 keeps just's directory first), and
     every executable in it must then resolve there on that PATH (`brit`, `brit-build-ref`, `rakia`
@@ -2168,7 +2189,7 @@ def pin_verified_tools(env, bin_store, heads):
         found = shutil.which(name, path=path)
         if found != os.path.join(brit_dir, name):
             return f"{name} resolves to {found} before the verified release {brit_cid}"
-    for name in BRIT_CANDIDATE_ENV:
+    for name in BRIT_CANDIDATE_ENV + UNDER_TEST_OVERRIDE_ENV:
         env.pop(name, None)
     env["PATH"] = path
     env["BRIT_PIN_CID"] = brit_cid
@@ -3882,8 +3903,9 @@ class CarryWatch:
             return "idle"
         self.exec_root = exec_root
         # F1: the carry record has no field for the tool pair (a schema field is owed), so the pass
-        # line names the Brit and epr releases a carried gate of this pass runs.
-        tools = (f" brit={self.barrier_heads.get('brit')} epr={self.barrier_heads.get('epr')}"
+        # line names the device tooling a carried gate of this pass runs: the Brit and epr releases
+        # the barrier verified, never the binaries a gate builds and tests (pin_verified_tools).
+        tools = (f" device tools brit={self.barrier_heads.get('brit')} epr={self.barrier_heads.get('epr')}"
                  if self.unattended and self.barrier_heads else "")
         self.line(f"pass E={exec_root} trusted={self.trusted} served watcher={self.served['watcher']} "
                   f"berth={self.served['berth']} imports={self.served['imports']} "
@@ -4289,9 +4311,17 @@ class CarryWatch:
         why = self._add_worktree(worktree, commit, state)
         if why:
             return self.decline(miss, "key", why)
+        # F1: the key is read under the tool lookup the gate child will get. The step fingerprints come
+        # from `brit` (gate-evidence resolveBin: BRIT_BIN, else PATH), which the pin below changes.
+        key_env = None
+        if self.unattended:
+            key_env = dict(os.environ)
+            why = pin_verified_tools(key_env, self.bin_store, self.barrier_heads)
+            if why:
+                return self.decline(miss, "exec-root", f"tools: {why}")
         try:
             computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining(),
-                                         cargo_config=cargo_config)
+                                         cargo_config=cargo_config, base_env=key_env)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return self.decline(miss, "key", f"closure unavailable: {error}")
         if computed != closure:

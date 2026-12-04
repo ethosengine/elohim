@@ -208,17 +208,20 @@ impl Reaper {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // SAFETY: prctl and getppid are async-signal-safe and touch no memory of the parent. The
-        // parent check closes the window in which the test died before the signal was armed.
+        // SAFETY: the closure runs between fork and exec, so it calls only async-signal-safe
+        // functions (prctl, getppid) and allocates nothing: both errors are OS-error values, which
+        // carry no heap data. The parent check closes the window in which the test died before the
+        // signal was armed (ESRCH: the parent process is gone). PR_SET_PDEATHSIG follows the thread
+        // that forked, not the process, so the reaper would be signalled when that thread exits;
+        // every fixture is created and dropped on its test's own thread, so that thread outlives
+        // the fixture and the signal fires only when the test process dies.
         unsafe {
             command.pre_exec(move || {
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
                 if u32::try_from(libc::getppid()).ok() != Some(parent) {
-                    return Err(std::io::Error::other(
-                        "the test exited before its reaper started",
-                    ));
+                    return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
                 }
                 Ok(())
             });
