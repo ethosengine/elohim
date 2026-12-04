@@ -158,6 +158,18 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 
 
+def _script_sha256():
+    with open(os.path.realpath(__file__), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+# C3 R2 (4): this script's own bytes as loaded, read once at import, before any fast-forward.
+try:
+    LOADED_SHA256 = _script_sha256()
+except OSError:
+    LOADED_SHA256 = None
+
+
 # ---------------------------------------------------------------- locations
 
 def main_checkout(root):
@@ -659,6 +671,15 @@ CARRY_STOP_FILE = "held-tool-watch.carry.off"
 CARRY_ON_FILE = "held-tool-watch.carry.on"
 CARRY_EXPIRY_SAID_FILE = "held-tool-watch.carry.expired.said"
 CARRY_LOCK = "held-tool-watch.carry.lock"
+# C3 R2: the supervised watcher (`carry-watch --store-root`). Its code root is a linked worktree
+# of the store's repository on CARRY_ROOT_BRANCH, enrolled by the steward under CARRY_ROOT_KEY.
+CARRY_ROOT_BRANCH = "refs/heads/carry/root"
+CARRY_ROOT_KEY = "elohim.carryRoot"
+CARRY_ABNORMAL_FILE = "held-tool-watch.carry.abnormal"  # consecutive abnormal exits after ready
+CARRY_ABNORMAL_LIMIT = 3
+CARRY_ABNORMAL = ("signer", "unreleased", "cleanup-failed")
+CARRY_CLEAN = ("idle", "declined", "skipped", "carried")
+CARRY_REFRESH_EXIT = 4
 LAST_CARRY = "held-tool-watch.last-carry.txt"
 DECLINE_LEDGER = "held-tool-watch.carry-declines.jsonl"
 WATCH_LOG = "held-tool-watch.log"
@@ -2816,8 +2837,20 @@ class CarryWatch:
     def __init__(self, args, runner, gate_runner, say=print):
         self.args = args
         self.grant = args.grant
-        self.repo = os.path.realpath(args.repo_root or main_checkout(REPO_ROOT))
-        self.status_dir = os.path.dirname(args.stasis_root or stasis_root())
+        # C3 R2 (2, 3): with --store-root (the supervised launch) the code root R is this script's
+        # own checkout, never collapsed onto the main checkout, and the store S keeps the lock,
+        # status, switches, ledgers, receipts and every native call's --root. Without it, S is R.
+        store = getattr(args, "store_root", None)
+        self.unattended = bool(store)
+        if store:
+            self.repo = os.path.realpath(args.repo_root or REPO_ROOT)
+            self.store = os.path.realpath(store)
+            self.status_dir = os.path.dirname(
+                args.stasis_root or os.path.join(self.store, ".eprfs", "status", "stasis"))
+        else:
+            self.repo = os.path.realpath(args.repo_root or main_checkout(REPO_ROOT))
+            self.store = self.repo
+            self.status_dir = os.path.dirname(args.stasis_root or stasis_root())
         self.runner = runner
         self.gate_runner = gate_runner or run_carried_gate
         self.say = say
@@ -2860,28 +2893,36 @@ class CarryWatch:
         return time.time() if self.args.now is None else self.args.now
 
     def epr(self, argv, timeout=60):
-        return self.runner([self.head] + argv, timeout=timeout, cwd=self.repo)
+        return self.runner([self.head] + argv, timeout=timeout, cwd=self.store)
 
     def verify_grant(self):
         """P4/P8/P15: (verified bound, None) or (None, `expired` | `grant`)."""
+        return self.grant_answer()[:2]
+
+    def grant_answer(self):
+        """(bound, kind, read). `read` (C3 R2 (6)) is True only when the device read the grant:
+        verified, or refused (exit 1) with every failed check on the grant's content. A tool
+        failure, an unreadable answer or an `unreadable` check is not a reading of the grant."""
         try:
-            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.repo))
+            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.store))
             data = json.loads(out)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
-            return None, "grant"
+            return None, "grant", False
         if not isinstance(data, dict):
-            return None, "grant"
+            return None, "grant", False
         bound = data.get("verifiedBound")
         if code == 0 and data.get("status") == "verified" and isinstance(bound, dict):
             until = _parse_instant(bound.get("validUntil"))
             if until is not None and isinstance(bound.get("projects"), list):
-                return dict(bound, until=until), None
-        failed = [check.get("check") for check in data.get("checks") or []
+                return dict(bound, until=until), None, True
+        checks = [check for check in data.get("checks") or []
                   if isinstance(check, dict) and not check.get("passed")]
-        return None, "expired" if failed == ["grant has not expired"] else "grant"
+        failed = [check.get("check") for check in checks]
+        read = code == 1 and bool(checks) and all(check.get("basis") == "content" for check in checks)
+        return None, "expired" if failed == ["grant has not expired"] else "grant", read
 
     def intents(self):
-        return _read_intents(self.runner, [self.head] + _peer_intents_argv(), self.repo, self.line)
+        return _read_intents(self.runner, [self.head] + _peer_intents_argv(), self.store, self.line)
 
     def covered_misses(self, data, bound):
         """P5: sibling misses this grant covers, waitUntil ahead, not carried, not declined for G."""
@@ -2925,7 +2966,7 @@ class CarryWatch:
         """One declined claim (N2) for the miss under this grant; the local ledger is only its
         cache, written once the claim is."""
         argv = _declined_claim_argv(miss["intent"], miss["project"], miss["closure"], miss["event"],
-                                    self.grant, reason, self.repo)
+                                    self.grant, reason, self.store)
         try:
             code, _, err = self.epr(argv)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -2949,7 +2990,7 @@ class CarryWatch:
 
     def observe(self, measure, subject):
         try:
-            code, _, err = self.epr(_carry_observe_argv(measure, self.grant, subject, self.repo))
+            code, _, err = self.epr(_carry_observe_argv(measure, self.grant, subject, self.store))
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             code, err = 1, str(error)
         if code != 0:
@@ -3065,7 +3106,7 @@ class CarryWatch:
                 continue
             try:
                 code, _, err = self.runner([berth_bin(), "say", "--session", _carrier_sender(self.grant),
-                                            "--to", session, text], timeout=30, cwd=self.repo)
+                                            "--to", session, text], timeout=30, cwd=self.store)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 continue
             match = _DSEQ.search(err or "")
@@ -3105,7 +3146,7 @@ class CarryWatch:
     def _answerer_eligible(self, session):
         """N5: only an eligible session's reply counts."""
         try:
-            code, out, _ = self.epr(_answerer_argv(session, self.repo))
+            code, out, _ = self.epr(_answerer_argv(session, self.store))
             answer = json.loads(out) if code in (0, 1) else {}
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             return False
@@ -3116,9 +3157,9 @@ class CarryWatch:
 
     def foreign_holder(self):
         """P15's holders: a local landing, a cargo holder other than this grant, an interactive gate."""
-        return (_dev_integration_holder(self.repo, self.runner)
-                or _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
-                or _interactive_gate_holder(self.repo, self.now()))
+        return (_dev_integration_holder(self.store, self.runner)
+                or _cargo_holder(self.store, self.runner, f"grant:{self.grant}")
+                or _interactive_gate_holder(self.store, self.now()))
 
     def stop_word(self, last_check):
         """The running gate's stop reason, or None. A grant that expires while the gate runs does
@@ -3130,26 +3171,139 @@ class CarryWatch:
         if time.monotonic() - last_check[0] >= 1:
             last_check[0] = time.monotonic()
             # The phrases _carrier_stop_kind reads as `yield`.
-            holder = _dev_integration_holder(self.repo, self.runner)
+            holder = _dev_integration_holder(self.store, self.runner)
             if holder:
                 return f"local landing started ({holder})"
-            holder = _cargo_holder(self.repo, self.runner, f"grant:{self.grant}")
+            holder = _cargo_holder(self.store, self.runner, f"grant:{self.grant}")
             if holder:
                 return f"local cargo started ({holder})"
-            holder = _interactive_gate_holder(self.repo, self.now())
+            holder = _interactive_gate_holder(self.store, self.now())
             if holder:
                 return f"interactive gate started ({holder})"
         return None
 
+    # ------------------------------------------------------------ C3 R2: the supervised code root
+
+    def own_bytes_changed(self):
+        """Whether this script's bytes on disk differ from the bytes it was loaded from."""
+        try:
+            same = LOADED_SHA256 is not None and _script_sha256() == LOADED_SHA256
+        except OSError:
+            same = False
+        if not same:
+            self.line("the watcher's own bytes on disk differ from those it runs; exiting 4 to restart on them")
+        return not same
+
+    def _root_git(self, *argv, timeout=60):
+        return self.runner(["git", "--no-optional-locks", *_SAFE_GIT_CONFIG, "-C", self.repo, *argv],
+                           timeout=timeout,
+                           env=_git_read_env())
+
+    def root_head(self):
+        code, out, _ = self._root_git("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        head = (out or "").strip()
+        return head if code == 0 and _OID.match(head) else None
+
+    def fast_forward_root(self, exec_root):
+        """(4): R moved to E (captured by ID), or why it may not be. None when R is at E."""
+        head = self.root_head()
+        if head == exec_root:
+            return None
+        repo = self.repo
+        try:
+            with open(os.path.join(repo, ".git")) as f:
+                marker = f.read().strip()
+            admin = os.path.realpath(os.path.join(repo, marker[len("gitdir: "):]))
+            common = common_git_dir(repo)
+        except (OSError, RuntimeError, ValueError) as error:
+            return f"{repo} is not a linked worktree ({_one_line(error)})"
+        if (not marker.startswith("gitdir: ") or admin == common
+                or common != os.path.realpath(os.path.join(self.store, ".git"))):
+            return f"{repo} is not a linked worktree of the store {self.store}"
+        code, out, _ = self._root_git("config", "--get-all", CARRY_ROOT_KEY)
+        enrolled = {os.path.realpath(value) for value in (out or "").splitlines() if os.path.isabs(value)}
+        if code != 0 or repo not in enrolled:
+            return (f"{repo} is not enrolled as a carry code root (the steward enrols it: "
+                    f"git -C {self.store} config --add {CARRY_ROOT_KEY} {repo})")
+        code, out, _ = self._root_git("symbolic-ref", "-q", "HEAD")
+        if code != 0 or (out or "").strip() != CARRY_ROOT_BRANCH:
+            return f"{repo} is not on {CARRY_ROOT_BRANCH}"
+        for name in ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
+                     "rebase-apply", "sequencer"):
+            if os.path.lexists(os.path.join(admin, name)):
+                return f"{os.path.join(admin, name)} exists (an operation or lock is in progress)"
+        code, out, err = self._root_git("status", "--porcelain", "--untracked-files=no", timeout=120)
+        if code != 0 or (out or "").strip():
+            return f"index or tracked files are not clean: {_one_line(err or out) or f'exit {code}'}"
+        code, _, err = self._root_git("merge-base", "--is-ancestor", "HEAD", exec_root, timeout=120)
+        if code != 0:
+            return f"HEAD {head or '?'} is not an ancestor of E={exec_root}"
+        code, out, err = self._root_git("merge", "--ff-only", "--no-edit", exec_root, timeout=300)
+        if code != 0:
+            return f"fast-forward failed: {_one_line(err or out) or f'exit {code}'}"
+        if self.root_head() != exec_root:
+            return f"HEAD is not E={exec_root} after the fast-forward"
+        self.line(f"code root {repo} fast-forwarded {head} -> {exec_root}")
+        return None
+
+    def abnormal_count(self):
+        try:
+            with open(os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)) as f:
+                return int(f.read().strip() or 0)
+        except (OSError, ValueError):
+            return 0
+
+    def set_abnormal(self, count):
+        """(7): the consecutive abnormal exits after the ready line; 0 removes the record."""
+        path = os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)
+        try:
+            if count:
+                with open(path + ".tmp", "w") as f:
+                    f.write(f"{count}\n")
+                os.replace(path + ".tmp", path)
+            else:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+        except OSError as error:
+            self.line(f"abnormal-exit count not recorded: {_one_line(error)}")
+
+    def start_unattended(self):
+        """(7) then (4), under the carry lock, before any sweep, helper or ready line: None to go
+        on, else the exit code."""
+        count = self.abnormal_count()
+        if count >= CARRY_ABNORMAL_LIMIT:
+            self.line(f"stopped: {count} consecutive abnormal exits after ready; exiting 0. Cure: read "
+                      f"why above, then remove {os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)}")
+            return 0
+        exec_root, why = _pin_exec_root(self.repo, self.runner)
+        if exec_root is None:
+            self.line(f"no execution root at start: {why}")
+            return 1
+        why = self.fast_forward_root(exec_root)
+        if why:
+            self.line(f"code root not fast-forwarded: {why}; exiting 0 (no restart cures this)")
+            return 0
+        if self.own_bytes_changed():
+            return CARRY_REFRESH_EXIT
+        return None
+
     def run_pass(self):
-        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained' or 'signer'."""
+        """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained', 'signer' or
+        'refresh' (C3 R2: the supervised watcher restarts on new bytes)."""
         if self.off():  # P1
             self.line("switched off; exiting")
             return "exit"
+        if self.unattended and self.own_bytes_changed():  # C3 R2 (5)
+            return "refresh"
         exec_root, why = _pin_exec_root(self.repo, self.runner)  # P3
         if exec_root is None:
             self.line(f"no execution root this pass: {why}")
             return "idle"
+        if self.unattended:  # C3 R2 (5): R must be at the dev tip this pass fetched
+            head = self.root_head()
+            if head != exec_root:
+                self.line(f"dev is at {exec_root}, the code root at {head or '?'}; exiting 4 to refresh")
+                return "refresh"
         # W3: equality, not relocation; nothing else of this pass runs while any differs.
         try:
             served, why = served_blobs(self.repo, exec_root, self.runner)
@@ -3160,7 +3314,7 @@ class CarryWatch:
                       f"checkout to E={exec_root} (fast-forward it to origin/dev)")
             return "idle"
         self.served = served
-        if not _grant_holder_kind(self.repo, self.runner):  # P2
+        if not _grant_holder_kind(self.store, self.runner):  # P2
             self.line("berth lists no grant holder kind; pass ends")
             return "idle"
         why = self.refresh_trusted(exec_root)
@@ -3249,7 +3403,7 @@ class CarryWatch:
 
         def claim_argv(seconds):
             return _granted_claim_argv(miss["intent"], project, closure, miss["event"], seconds,
-                                       self.grant, self.exec_root, self.repo)
+                                       self.grant, self.exec_root, self.store)
         try:
             self.protected = True
             try:
@@ -3318,7 +3472,7 @@ class CarryWatch:
         detail = ""
         for _attempt in range(2):
             try:
-                code, out, err = self.epr(_granted_release_argv(commitment, self.grant, self.repo))
+                code, out, err = self.epr(_granted_release_argv(commitment, self.grant, self.store))
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", str(error)
             if code == 0 or _release_already_ended(code, out, err, commitment):
@@ -3471,7 +3625,7 @@ class CarryWatch:
         def release_seat():
             if state["seat"]:
                 self.runner([berth_bin(), "release", "cargo", "--grant", self.grant, "--pid",
-                             str(os.getpid())], timeout=30, cwd=self.repo)
+                             str(os.getpid())], timeout=30, cwd=self.store)
         step("cargo seat release", release_seat)
         if failed:
             self.cleanup_failed = True
@@ -3498,7 +3652,7 @@ class CarryWatch:
         try:
             code, out, err = runner([berth_bin(), "claim", "cargo", "--grant", self.grant, "--pid",
                                      str(os.getpid()), "--ttl", str(max(1, int(pass_s))), "--note",
-                                     f"carry-watch {project}"], timeout=60, cwd=repo)
+                                     f"carry-watch {project}"], timeout=60, cwd=self.store)
         finally:
             self.protected = False
         if code != 0:
@@ -3653,7 +3807,7 @@ class CarryWatch:
             self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
         if exited_at:
             record_error = _write_carrier_record(
-                self.head, repo, commitment, project, computed, commit, code, exited_at,
+                self.head, self.store, commitment, project, computed, commit, code, exited_at,
                 stopped_reason, runner, None if changed else self.exec_root, grant=self.grant,
                 trusted_root=self.trusted)
             if record_error:
@@ -3873,6 +4027,9 @@ class CarryWatch:
             lines.append(f"leftover carry worktree {expected} of run {run} removed")
         for admin in self.prune_module_registrations():
             lines.append(f"module registration whose work tree no longer exists pruned: {admin}")
+        # C3 R2 (8): what start-up leaves, each named by one of the lines above.
+        self.residue_left = sum(line.endswith(("nothing removed", "; kept", "; left")) or " not removed: " in line
+                                for line in lines)
         return lines
 
     def _remove_receipted(self, worktree, registration, admins):
@@ -3928,7 +4085,7 @@ class CarryWatch:
 
     def seat_held(self):
         """This watcher's own cargo seat (grant and pid) is live; an empty list is not a pass."""
-        rows = _json_call(self.runner, [berth_bin(), "who", "cargo"], cwd=self.repo)
+        rows = _json_call(self.runner, [berth_bin(), "who", "cargo"], cwd=self.store)
         rows = [rows] if isinstance(rows, dict) else rows
         for row in rows if isinstance(rows, list) else []:
             if (isinstance(row, dict) and row.get("holder") == f"grant:{self.grant}"
@@ -3995,10 +4152,11 @@ class CarryWatch:
 
 def cmd_carry_watch(args, runner=run_command, gate_runner=None):
     """S0 to S3, then passes. Exit 0 after --passes or an off switch, 3 when another carrier holds
-    the carry lock, 1 when a start condition fails (each names its cure)."""
+    the carry lock, 1 when a start condition fails (each names its cure). Supervised (--store-root,
+    C3 R2): 0 also when no restart cures the stop, 4 to restart on refreshed code."""
     if not isinstance(args.grant, str) or not _CID.match(args.grant):
         print("held-tool-watch carry-watch: --grant needs the grant Commitment's CID")
-        return 1
+        return 0 if getattr(args, "store_root", None) else 1
     watch = CarryWatch(args, None, gate_runner)
     # H6: a private, empty bytecode prefix for this run's Python children, removed when it ends.
     pycache = tempfile.mkdtemp(prefix="held-tool-watch-pycache-")
@@ -4020,8 +4178,15 @@ def _carry_watch_run(args, watch, runner, pycache):
         if not mine:
             watch.line("another carrier holds the carry lock; exiting")
             return 3
+        if watch.unattended:  # C3 R2 (7), (4)
+            stop = watch.start_unattended()
+            if stop is not None:
+                return stop
         for line in watch.prune_carry_residue():  # R12, H5: receipts and Git's prunable condition
             watch.line(line)
+        if watch.residue_left:  # C3 R2 (8), R21
+            watch.line(f"start-up residue left: {watch.residue_left} item(s) named above; "
+                       f"the watcher does not remove them")
         just, version, why = _resolve_just(os.environ.get("PATH"), watch.runner)  # R9
         if just is None or version not in JUST_CLOSED_VERSIONS:
             watch.line(f"just {version or '?'} at {just or '-'} is not one the recipe reader closes"
@@ -4043,6 +4208,16 @@ def _carry_watch_run(args, watch, runner, pycache):
             watch.line(f"no device-head epr — {why}")
             return 1
         watch.line(f"start grant={args.grant} just={version} ({just}) epr={watch.head} pid={os.getpid()}")
+        if watch.unattended:  # C3 R2 (6)
+            _bound, kind, read = watch.grant_answer()
+            if kind is not None and read:
+                watch.line(f"grant {args.grant} refused ({kind}); not ready, exiting 0")
+                return 0
+            if kind is not None:
+                watch.line(f"grant {args.grant} unreadable at start; not ready, exiting 1")
+                return 1
+            watch.line(f"ready under grant {args.grant}")
+            sys.stdout.flush()
         passes = 0
         outcome = None
 
@@ -4061,12 +4236,18 @@ def _carry_watch_run(args, watch, runner, pycache):
             while True:
                 outcome = watch.run_pass()
                 passes += 1
-                if (outcome in ("exit", "retained", "signer", "unreleased", "cleanup-failed") or watch.signalled
+                if watch.unattended and outcome in CARRY_CLEAN and watch.abnormal_count():
+                    watch.set_abnormal(0)  # C3 R2 (7): a clean pass ends a run of abnormal exits
+                if (outcome in ("exit", "retained", "refresh") + CARRY_ABNORMAL or watch.signalled
                         or (args.passes and passes >= args.passes)):
                     break
                 time.sleep(args.every)
         except WatcherSignalled:
             pass
+        except Exception:
+            if watch.unattended:  # C3 R2 (7): an exception after ready is an abnormal exit
+                watch.set_abnormal(watch.abnormal_count() + 1)
+            raise
         finally:
             watch.protected = True
             try:
@@ -4084,7 +4265,13 @@ def _carry_watch_run(args, watch, runner, pycache):
         if watch.signalled:
             watch.line(f"received {watch.signalled}; exiting")
             return 128 + int(getattr(signal, watch.signalled))
-        return 1 if outcome in ("signer", "unreleased", "cleanup-failed") else 0
+        if outcome == "refresh":
+            return CARRY_REFRESH_EXIT
+        if outcome in CARRY_ABNORMAL:
+            if watch.unattended:
+                watch.set_abnormal(watch.abnormal_count() + 1)
+            return 1
+        return 0
 
 
 # ---------------------------------------------------------------- announcing, once, from the record
@@ -4545,6 +4732,7 @@ def parser():
     s.add_argument("--every", type=float, default=60)
     s.add_argument("--passes", type=int, default=0)
     s.add_argument("--repo-root")
+    s.add_argument("--store-root")  # C3 R2: the served store; given, the watcher is supervised
     s.add_argument("--bin-store")
     s.add_argument("--stasis-root")
     s.add_argument("--carry-deadline-s", type=float)
