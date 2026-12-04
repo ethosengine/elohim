@@ -557,7 +557,8 @@ def follow_answer(code, out, err):
     """(outcome, kind, detail, record) of one follow, from the attempt it reports and never from its
     exit status alone: a follow refused before any change exits 0 too. `outcome` is the attempt's
     (`landed`, `unchanged`, `observed`, `refused`), `unfollowed` when the device declares no follow
-    of the tool, or `unreadable`."""
+    of the tool, or `unreadable`. The attempt itself, with the head it ended on, is
+    `record["attempt"]`."""
     if code == 0:
         try:
             record = json.loads(out)
@@ -761,6 +762,10 @@ CARRY_FOLLOW_STOPS = frozenset({
     "health-feedback-failed", "health-feedback-policy-missing", "feedback-peer-moved",
     "feedback-policy-moved", "current-moved", "health-root-invalid",
 })
+# An unchanged follow qualifies only for these reasons, each meaning the device head already is
+# what R declares (bin-follow schema, attempt.kind): R's HEAD is the landed head, R changes none
+# of the tool's sources since it, or R's build is the head itself.
+CARRY_FOLLOW_EQUAL = frozenset({"head-is-checkout", "no-source-change", "already-current"})
 _FOLLOW_REFUSED = re.compile(r"^REFUSED ([A-Za-z0-9._-]+): (.*)$", re.M)
 LAST_CARRY = "held-tool-watch.last-carry.txt"
 DECLINE_LEDGER = "held-tool-watch.carry-declines.jsonl"
@@ -832,6 +837,21 @@ process.stdout.write(JSON.stringify(execRootExpectation({
 })));
 """
 EXEC_ROOT_DECLINE = "governance change vs exec root"
+
+
+def device_head_cid(bin_store, tool):
+    """(cid, why) of `tool`'s device head as its store's current.json names it now (F1)."""
+    if not bin_store:
+        return None, "no bin-store"
+    try:
+        with open(os.path.join(bin_store, tool, "current.json")) as f:
+            current = json.load(f)
+    except (OSError, ValueError) as error:
+        return None, f"{tool} head unreadable: {type(error).__name__}"
+    cid = current.get("cid") if isinstance(current, dict) else None
+    if not isinstance(cid, str) or not _CID.match(cid):
+        return None, f"{tool} head has no valid cid"
+    return cid, None
 
 
 def device_head_epr(bin_store):
@@ -3044,7 +3064,8 @@ class CarryWatch:
         self.env_off = (os.environ.get("HELD_TOOL_WATCH") == "off"
                         or os.environ.get("HELD_TOOL_CARRY") == "off")
         self.head = None
-        self.bin_store = None  # F1: where the device head is resolved again after a follow
+        self.bin_store = None
+        self.barrier_heads = None  # F1: the Brit and epr heads the follow barrier qualified  # F1: where the device head is resolved again after a follow
         self.bound = None
         self.exec_root = None
         self.trusted = os.path.join(self.repo, ".worktrees", EXEC_ROOT_WORKTREE)
@@ -3666,13 +3687,42 @@ class CarryWatch:
         head, why = device_head_epr(self.bin_store)
         return None if head == self.head else (head or f"unreadable ({why})")
 
+    def heads(self):
+        """{tool: cid or 'unreadable (why)'} of every followed tool's device head now (F1)."""
+        heads = {}
+        for tool in CARRY_FOLLOW_TOOLS:
+            cid, why = device_head_cid(self.bin_store, tool)
+            heads[tool] = cid or f"unreadable ({why})"
+        return heads
+
+    def heads_moved(self, expected):
+        """The first line naming a followed tool whose device head is not `expected`'s, else None."""
+        now = self.heads()
+        for tool in CARRY_FOLLOW_TOOLS:
+            if tool in expected and now[tool] != expected[tool]:
+                return f"device {tool} head is {now[tool]}, not {expected[tool]}"
+        return None
+
     def follow_tools(self):
         """F1, after the refresh and before the sweep and any pass: the device head follows each
         tool from R (`--repo R`), S answering health (`--health-repo S`), Brit first, then epr. A
-        restart a landing asks for waits in a worker for this process to exit. None to go on to the
-        passes on an unchanged head, else the exit: 4 once anything was adopted or the head moved,
-        0 for a refusal no restart cures, 1 for any other refusal or an answer it cannot read."""
+        restart a landing asks for waits in a worker for this process to exit.
+
+        A pass may carry only when, for BOTH tools, the follow's own answer says the device head is
+        what R declares: adopted now, or unchanged for a reason that means equal to R
+        (CARRY_FOLLOW_EQUAL); and the store still holds exactly the head each follow established
+        when the barrier ends (a tool not yet followed: the head it held at the barrier's start).
+        None to go on to the passes, with `self.barrier_heads` the pair they are held to; else the
+        exit: 4 once anything was adopted or any head moved (a refusal after its head committed is
+        a move), 0 when the device does not follow or only observes a tool, or for a refusal no
+        restart cures, 1 for any other refusal or an answer it cannot read."""
+        self.barrier_heads = None
+        expected = self.heads()  # each tool's head is held to this until its follow establishes one
         adopted = False
+
+        def moved_line(why):
+            self.line(f"{why} during the follow barrier; no carry; exiting 4 to refresh")
+            return CARRY_REFRESH_EXIT
         for tool in CARRY_FOLLOW_TOOLS:
             argv = [self.head, "bin", "--tool", tool, "follow", "--repo", self.repo, "--health-repo",
                     self.store, "--restart-after", str(os.getpid()), "--json"]
@@ -3686,31 +3736,44 @@ class CarryWatch:
             except (OSError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
             outcome, kind, detail, record = follow_answer(code, out, err)
-            if outcome == "landed":
+            attempt = (record or {}).get("attempt") or {}
+            head = attempt.get("head") if isinstance(attempt.get("head"), str) else None
+            if outcome == "unfollowed":
+                self.line(f"follow {tool}: this device does not follow {tool}; no carry")
+                return 0
+            if outcome == "observed":
+                self.line(f"follow {tool} observed {(record or {}).get('observed') or '?'}: this device "
+                          f"observes {tool} and adopts nothing, so its head is not shown to be R's; no carry "
+                          "this pass; exiting 0 (no restart cures this)")
+                return 0
+            if outcome == "landed" and head:
                 adopted = True
                 restart = (record or {}).get("restart") or {}
-                cid = (record or {}).get("cid") or "?"
-                self.line(f"follow {tool} adopted {cid} (restart {restart.get('outcome', 'none')}"
+                self.line(f"follow {tool} adopted {head} (restart {restart.get('outcome', 'none')}"
                           + (f": {_one_line(restart.get('reason'))}" if restart.get("reason") else "") + ")")
-            elif outcome in ("unchanged", "observed", "unfollowed"):
-                self.line(f"follow {tool} {outcome}" + (f" ({_one_line(kind or detail)})" if kind or detail else ""))
+            elif outcome == "unchanged" and head and kind in CARRY_FOLLOW_EQUAL:
+                self.line(f"follow {tool} unchanged at {head} ({kind})")
             else:
+                if outcome in ("landed", "unchanged"):  # it says nothing this barrier can hold R to
+                    outcome, kind, detail = "unreadable", None, (
+                        f"{outcome} without a head, or for a reason ({kind}) that does not say it "
+                        "equals R")
                 stop = 0 if outcome == "refused" and kind in CARRY_FOLLOW_STOPS else 1
                 self.line(f"follow {tool} refused {kind or 'unreadable'}: {_one_line(detail)}; no carry")
-                moved = self.head_moved()
-                if moved:  # a refusal after the head committed: run on the new head, never the old
-                    self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
-                    return CARRY_REFRESH_EXIT
+                moved = self.heads_moved(expected)
+                if moved:  # a refusal after a head committed: run on the new heads, never the old
+                    return moved_line(moved)
                 self.line(f"stopped by the follow of {tool}; exiting {stop}"
                           + (" (no restart cures this)" if stop == 0 else ""))
                 return stop
-            moved = self.head_moved()
+            expected[tool] = head  # what this follow established, and what the store must keep
+            moved = self.heads_moved(expected)
             if moved:
-                self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
-                return CARRY_REFRESH_EXIT
-        if adopted:
+                return moved_line(moved)
+        if adopted or self.head_moved():
             self.line("device tools adopted; exiting 4 to run on them")
             return CARRY_REFRESH_EXIT
+        self.barrier_heads = expected
         return None
 
     def run_pass(self):
@@ -3734,6 +3797,11 @@ class CarryWatch:
             moved = self.head_moved()  # F1: nothing carries on a head the device has left
             if moved:
                 self.line(f"device head is {moved}, this watcher runs {self.head}; exiting 4 to refresh")
+                return "refresh"
+            # F1: nor on a Brit or epr head other than the pair the follow barrier qualified.
+            moved = self.heads_moved(self.barrier_heads) if self.barrier_heads else None
+            if moved:
+                self.line(f"{moved} since the follow barrier; no carry; exiting 4 to refresh")
                 return "refresh"
         # W3: equality, not relocation; nothing else of this pass runs while any differs.
         try:

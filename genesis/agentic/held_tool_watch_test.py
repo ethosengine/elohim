@@ -261,6 +261,8 @@ class NoStateDir(HeldToolTestCase):
 
 CID_NEW = "bafyreinewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnew"
 CID_OLD = "bafyreioldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldold"
+CID_BRIT = "bafyreibritbritbritbritbritbritbritbritbritbritbritbritbrit"
+CID_BRIT2 = "bafyreibrittwobrittwobrittwobrittwobrittwobrittwobrittwobr"
 HELP_NEW = ("epr session stasis fold ...\nepr session stasis observe --session ID --source watcher:NAME "
             "--tool NAME [--pending-since RFC3339] [--agent ID] [--journal-root DIR]\n")
 HELP_OLD = "epr session stasis fold ...\nepr session stasis status ...\n"
@@ -2087,9 +2089,12 @@ class CarryWatchFixture(CarryFixture):
         # The ack window is waited on a clock that advances by each sleep.
         clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic,
                                 sleep=self.sleep)
-        # F1: each follow the barrier runs, and what the device head answers (default: unchanged).
+        # F1: each follow the barrier runs, and what the device head answers (default: unchanged at
+        # the tool's head, no source change). Brit's head sits beside epr's in the bin store.
         self.follows = []
         self.follow_replies = {}
+        (self.store / "brit").mkdir(parents=True, exist_ok=True)
+        (self.store / "brit" / "current.json").write_text(json.dumps({"cid": CID_BRIT}))
         patch = mock.patch.dict(W["cmd_carry_watch"].__globals__, {
             "time": clock, "_carry_paths_in_use": lambda *_args: False, "run_follow": self.fake_follow})
         patch.start()
@@ -2112,9 +2117,15 @@ class CarryWatchFixture(CarryFixture):
         if callable(reply):
             reply = reply(waiting)
         if reply is None:
-            reply = (0, json.dumps({"followed": False, "why": "no source change",
-                                    "attempt": {"outcome": "unchanged"}}), "")
+            reply = (0, json.dumps({"followed": False, "why": "no source change", "attempt": {
+                "outcome": "unchanged", "kind": "no-source-change", "head": self.tool_head(tool)}}), "")
         return reply
+
+    def tool_head(self, tool):
+        return json.loads((self.store / tool / "current.json").read_text())["cid"]
+
+    def set_head(self, tool, cid):
+        (self.store / tool / "current.json").write_text(json.dumps({"cid": cid}))
 
     def sleep(self, seconds):
         self.now += seconds
@@ -5481,6 +5492,10 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
             "other refusal": ((2, "", "REFUSED git-unavailable: git exited 128\n"), 1, "git-unavailable"),
             "unreadable": ((0, "not json", ""), 1, "unreadable"),
             "no attempt": ((0, json.dumps({"followed": False, "why": "x"}), ""), 1, "unreadable"),
+            "unchanged without a head": ((0, json.dumps({"followed": False, "why": "x", "attempt": {
+                "outcome": "unchanged", "kind": "no-source-change"}}), ""), 1, "unreadable"),
+            "unchanged, not said equal": ((0, json.dumps({"followed": False, "why": "x", "attempt": {
+                "outcome": "unchanged", "kind": "unclassified", "head": CID_BRIT}}), ""), 1, "unreadable"),
         }
         for case, (reply, expected, kind) in cases.items():
             with self.subTest(case=case):
@@ -5503,12 +5518,13 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
 
         def adopt(_waiting):
             (self.store / "epr" / "current.json").write_text(json.dumps({"cid": CID_OLD}))
-            return 0, json.dumps({"followed": True, "cid": CID_OLD, "attempt": {"outcome": "landed"},
-                                  "restart": {"outcome": "deferred"}}), ""
+            return 0, json.dumps({"followed": True, "cid": CID_OLD, "attempt": {
+                "outcome": "landed", "head": CID_OLD}, "restart": {"outcome": "deferred"}}), ""
         self.follow_replies = {"epr": adopt}
         code, lines = self.supervised()
         self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
         self.assertIn(f"held-tool-watch carry-watch: follow epr adopted {CID_OLD} (restart deferred)", lines)
+        self.assertIn("held-tool-watch carry-watch: device tools adopted; exiting 4 to run on them", lines)
         self.assertFalse(any(" pass E=" in line for line in lines), lines)
         self.assertEqual(self.granted_claims(), [])
 
@@ -5523,6 +5539,97 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual(len([line for line in lines if " pass E=" in line]), 1, lines)
         self.assertIn(f"held-tool-watch carry-watch: device head is {new / 'epr'}, this watcher runs {self.head}; "
                       f"exiting 4 to refresh", lines)
+
+    def test_f1_unfollowed_and_observed_never_carry_supervised(self):
+        unfollowed = (0, json.dumps({"followed": False, "why": "this device does not follow bin:epr"}), "")
+        observed = (0, json.dumps({"followed": False, "observed": CID_OLD, "mode": "observe",
+                                   "attempt": {"outcome": "observed", "head": CID_NEW}}), "")
+        for case, (tool, reply, line) in {
+            "unfollowed": ("brit", unfollowed, "held-tool-watch carry-watch: follow brit: this device does not "
+                                               "follow brit; no carry"),
+            "observed": ("epr", observed, f"held-tool-watch carry-watch: follow epr observed {CID_OLD}: this device "
+                                          "observes epr and adopts nothing, so its head is not shown to be R's; no "
+                                          "carry this pass; exiting 0 (no restart cures this)"),
+        }.items():
+            with self.subTest(case=case):
+                self.calls.clear()
+                self.follows.clear()
+                self.follow_replies = {tool: reply}
+                code, lines = self.supervised()
+                self.assertEqual(code, 0, lines)
+                self.assertIn(line, lines)
+                self.assertEqual([f["argv"][3] for f in self.follows], ["brit"] + (["epr"] if tool == "epr" else []))
+                self.assertFalse(any(" pass E=" in line for line in lines), lines)
+                self.assertEqual(self.granted_claims(), [])
+
+    def test_f1_concurrent_brit_movement_never_carries_supervised(self):
+        def brit_moves(_waiting):  # another session replaces Brit while epr follows
+            self.set_head("brit", CID_BRIT2)
+            return None
+        cases = {
+            # Brit unchanged, then replaced while epr follows; epr's own answer is unchanged.
+            "moved during epr's follow": {"epr": lambda w: (brit_moves(w), self.fake_follow_default("epr"))[1]},
+            # Brit's head committed, then its follow refused: a refusal after the head moved.
+            "refused after commit": {"brit": lambda w: (brit_moves(w), (
+                2, "", "REFUSED feedback-peer-moved: the peer moved under the landing\n"))[1]},
+            # Brit answers unchanged at a head the store no longer holds.
+            "answer not the store's": {"brit": (0, json.dumps({"followed": False, "why": "x", "attempt": {
+                "outcome": "unchanged", "kind": "head-is-checkout", "head": CID_BRIT2}}), "")},
+        }
+        for case, replies in cases.items():
+            with self.subTest(case=case):
+                self.set_head("brit", CID_BRIT)
+                self.calls.clear()
+                self.follows.clear()
+                self.follow_replies = replies
+                code, lines = self.supervised()
+                self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
+                self.assertTrue(any(line.startswith("held-tool-watch carry-watch: device brit head is ")
+                                    and line.endswith("during the follow barrier; no carry; exiting 4 to refresh")
+                                    for line in lines), lines)
+                self.assertFalse(any(" pass E=" in line for line in lines), lines)
+                self.assertEqual(self.granted_claims(), [])
+
+    def test_f1_brit_change_refreshes_a_pass_supervised(self):
+        self.on_sleep = lambda: self.set_head("brit", CID_BRIT2)
+        code, lines = self.supervised(passes=3, every=1)
+        self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
+        self.assertEqual(len([line for line in lines if " pass E=" in line]), 1, lines)
+        self.assertIn(f"held-tool-watch carry-watch: device brit head is {CID_BRIT2}, not {CID_BRIT} since the "
+                      "follow barrier; no carry; exiting 4 to refresh", lines)
+
+    def fake_follow_default(self, tool):
+        return (0, json.dumps({"followed": False, "why": "no source change", "attempt": {
+            "outcome": "unchanged", "kind": "no-source-change", "head": self.tool_head(tool)}}), "")
+
+
+class RunFollowTest(unittest.TestCase):
+    """F1: a follow that outlives its backstop leaves nothing running: its whole process group,
+    a grandchild included, is killed before the timeout propagates."""
+
+    def test_timeout_leaves_no_child(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        pidfile = root / "grandchild"
+        argv = ["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait"]
+        waited = []
+        began = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            W["run_follow"](argv, 1.0, str(root), {"PATH": "/usr/bin:/bin"}, waited.append, every=0.2)
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertTrue(waited, "the wait was said while it lasted")
+        grandchild = int(pidfile.read_text())
+
+        def gone(pid):
+            try:
+                with open(f"/proc/{pid}/stat") as f:
+                    return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+            except FileNotFoundError:
+                return True
+        deadline = time.monotonic() + 5
+        while not gone(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(gone(grandchild), "the follow's grandchild still runs")
 
 
 class EnrolledCodeRoot(HeldToolTestCase):
@@ -5846,6 +5953,7 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
 
     OLD = "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     NEW = "bafyreibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    BRIT = "bafyreicccccccccccccccccccccccccccccccccccccccccccccccccccc"
     def setUp(self):
         super().setUp()
         self.bins = self.root / "bin-store"
@@ -5856,22 +5964,29 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
             "#!/bin/sh\n"
             f"printf '%s\\n' \"$PWD $*\" >> {self.log}\n"
             f"mode=$(cat {self.mode}/$3 2>/dev/null || echo unchanged)\n"
+            f"head=$(sed -n 's/.*\"cid\": *\"\\([^\"]*\\)\".*/\\1/p' {self.bins}/$3/current.json)\n"
             f"move() {{ mkdir -p {self.bins}/epr/{self.NEW} && cp \"$0\" {self.bins}/epr/{self.NEW}/epr && "
             f"printf '{{\"cid\":\"{self.NEW}\"}}' > {self.bins}/epr/current.json; }}\n"
             "case $mode in\n"
-            "unchanged) echo '{\"followed\":false,\"why\":\"no source change\",\"attempt\":{\"outcome\":\"unchanged\"}}';;\n"
+            "unchanged) echo '{\"followed\":false,\"why\":\"no source change\",\"attempt\":{\"outcome\":\"unchanged\","
+            "\"kind\":\"no-source-change\",\"head\":\"'$head'\"}}';;\n"
             "refused) echo '{\"followed\":false,\"why\":\"R has local changes\",\"attempt\":{\"outcome\":\"refused\",\"kind\":\"checkout-dirty\"}}';;\n"
             "other) echo 'REFUSED git-unavailable: git exited 128' >&2; exit 2;;\n"
-            "slow) sleep 1; echo '{\"followed\":false,\"why\":\"x\",\"attempt\":{\"outcome\":\"unchanged\"}}';;\n"
-            f"adopt) move; echo '{{\"followed\":true,\"cid\":\"{self.NEW}\",\"attempt\":{{\"outcome\":\"landed\"}},"
+            "slow) sleep 1; echo '{\"followed\":false,\"why\":\"x\",\"attempt\":{\"outcome\":\"unchanged\","
+            "\"kind\":\"head-is-checkout\",\"head\":\"'$head'\"}}';;\n"
+            f"adopt) move; echo '{{\"followed\":true,\"cid\":\"{self.NEW}\",\"attempt\":{{\"outcome\":\"landed\","
+            f"\"head\":\"{self.NEW}\"}},"
             "\"restart\":{\"outcome\":\"deferred\"}}';;\n"
-            "moved) move; echo '{\"followed\":false,\"why\":\"no source change\",\"attempt\":{\"outcome\":\"unchanged\"}}';;\n"
+            "moved) move; echo '{\"followed\":false,\"why\":\"no source change\",\"attempt\":{\"outcome\":\"unchanged\","
+            "\"kind\":\"no-source-change\",\"head\":\"'$head'\"}}';;\n"
             "esac\n")
         head = self.bins / "epr" / self.OLD / "epr"
         head.parent.mkdir(parents=True)
         head.write_text(script)
         head.chmod(0o755)
         (self.bins / "epr" / "current.json").write_text(json.dumps({"cid": self.OLD}))
+        (self.bins / "brit").mkdir()
+        (self.bins / "brit" / "current.json").write_text(json.dumps({"cid": self.BRIT}))
         self.head = str(head)
 
     def watch(self):
@@ -5900,8 +6015,9 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
             self.assertEqual(cwd, str(self.store))
             self.assertIn(f"follow --repo {self.code} --health-repo {self.store} --restart-after {os.getpid()} "
                           f"--json", argv)
-        self.assertEqual(self.lines[-2:], ["held-tool-watch carry-watch: follow brit unchanged (no source change)",
-                                           "held-tool-watch carry-watch: follow epr unchanged (no source change)"])
+        self.assertEqual(self.lines[-2:], [
+            f"held-tool-watch carry-watch: follow brit unchanged at {self.BRIT} (no-source-change)",
+            f"held-tool-watch carry-watch: follow epr unchanged at {self.OLD} (no-source-change)"])
 
     def test_refusal_never_carries(self):
         self.assertEqual(self.barrier(brit="refused"), 0)
@@ -5922,21 +6038,21 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
             f"held-tool-watch carry-watch: following brit from {self.code}: waiting (")]
         self.assertGreaterEqual(len(waiting), 2, self.lines)
         self.assertTrue(all(line.endswith(" s); no carry meanwhile") for line in waiting), waiting)
-        self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: follow epr unchanged (no source change)")
+        self.assertEqual(self.lines[-1], f"held-tool-watch carry-watch: follow epr unchanged at {self.OLD} "
+                                         "(no-source-change)")
 
     def test_head_change_refreshes(self):
-        new = self.bins / "epr" / self.NEW / "epr"
         self.assertEqual(self.barrier(epr="adopt"), W["CARRY_REFRESH_EXIT"])
         self.assertIn(f"held-tool-watch carry-watch: follow epr adopted {self.NEW} (restart deferred)", self.lines)
-        self.assertEqual(self.lines[-1], f"held-tool-watch carry-watch: device head is {new}, this watcher runs "
-                                         f"{self.head}; exiting 4 to refresh")
+        self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: device tools adopted; exiting 4 to run on them")
         # Moved by someone else while Brit was followed: epr is not followed on the old head.
         (self.bins / "epr" / "current.json").write_text(json.dumps({"cid": self.OLD}))
         self.log.unlink()
         self.lines.clear()
         self.assertEqual(self.barrier(brit="moved", epr="unchanged"), W["CARRY_REFRESH_EXIT"])
         self.assertEqual([argv.split()[2] for _, argv in self.follows()], ["brit"])
-        self.assertTrue(self.lines[-1].endswith("exiting 4 to refresh"), self.lines)
+        self.assertEqual(self.lines[-1], f"held-tool-watch carry-watch: device epr head is {self.NEW}, not "
+                                         f"{self.OLD} during the follow barrier; no carry; exiting 4 to refresh")
 
 
 class CarryWatchLogIsLiveTest(unittest.TestCase):
