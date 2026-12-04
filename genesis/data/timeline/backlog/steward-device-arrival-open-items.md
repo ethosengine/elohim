@@ -4095,3 +4095,7 @@ No test ran the watcher's real child environment through the real start check un
 ## Row 198 — an unprepared landing worktree makes a green gate exit 1 (OPEN; owner: shem carry session; 2026-12-04)
 
 A landing worktree that is not prepared (`elohim/brit`, `elohim/rakia`, `sophia` not checked out) makes `just gate <project>` exit 1 on the preflight row even when the gate is green, so the exit and the verdict disagree.
+
+## Row 199 — a carry-plane change that touches device-runtime or an SDK view is an Edge input (OPEN; owner: shem carry session; 2026-12-04)
+
+F1 was refused by the fleet-roll preflight because it changes `elohim/eprfs/device-runtime/src/bin_store/**` and an SDK view schema, so it waits for a fleet roll the steward times. Wanted: run the fleet-roll check when the first commit of such a change exists, and consider whether the follow record belongs in a crate the storage build does not take.
