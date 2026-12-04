@@ -602,7 +602,20 @@ class StatusJson(unittest.TestCase):
     def assert_none_alive(self, fake):
         pids = [int(p) for p in (fake / "pids").read_text().split()] if (fake / "pids").exists() else []
         self.assertTrue(pids, "the fake epr never started; the test proved nothing")
-        self.assertEqual([pid for pid in pids if self.alive(pid)], [])
+        survivors = [pid for pid in pids if self.alive(pid)]
+        self.assertEqual(survivors, [], "\n".join(self.describe(pid) for pid in survivors))
+
+    @staticmethod
+    def describe(pid):
+        """What a surviving pid is, for the failure message: its command line and its stat."""
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmdline = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+            with open(f"/proc/{pid}/stat") as f:
+                stat = f.read().strip()
+        except OSError as error:
+            return f"{pid}: gone while described ({error})"
+        return f"{pid}: cmdline={cmdline!r} stat={stat!r}"
 
     def timed_status(self, budget_s):
         self.local("live")
@@ -733,6 +746,70 @@ class StatusJson(unittest.TestCase):
         kill.assert_called_once_with(proc.pid, signal.SIGKILL)
         self.assertIsNotNone(proc.returncode)
         self.assertFalse(self.alive(proc.pid))
+
+    def hung_child(self, spawns, argv=None):
+        runner = threading.Thread(target=spawns.run, daemon=True, kwargs=dict(capture_output=True), args=(
+            argv or [sys.executable, "-c", f"import time; time.sleep({self.HANG_S})"],))
+        runner.start()
+        while not spawns.procs:
+            time.sleep(0.01)
+        return spawns.procs[0]
+
+    def test_close_returns_only_once_every_member_of_the_group_has_ended(self):
+        # The leader's child is in its group; close must wait for it too, not only for the leader
+        # it reaps (under load the child was found running, SIGKILL pending, after close returned).
+        spawns = _NS["_Spawns"](time.monotonic() + 60)
+        proc = self.hung_child(spawns, ["/bin/sh", "-c", f"sleep {self.HANG_S} & echo $!; wait"])
+        while not _NS["_group_members_running"](proc.pid)[1:]:
+            time.sleep(0.01)
+        members = _NS["_group_members_running"](proc.pid)
+        seen = []
+        real = _NS["_group_members_running"]
+
+        def watched(pgid):
+            seen.append(real(pgid))
+            return seen[-1]
+        with mock.patch.dict(_NS["_Spawns"].close.__globals__, {"_group_members_running": watched}):
+            self.assertEqual(spawns.close(), [])
+        self.assertEqual(seen[-1], [], "close returned with no member of the group running")
+        self.assertEqual([pid for pid in members if self.alive(pid)], [],
+                         "\n".join(self.describe(pid) for pid in members))
+
+    def test_a_group_that_does_not_end_in_time_is_said_never_silent(self):
+        spawns = _NS["_Spawns"](time.monotonic() + 60)
+        proc = self.hung_child(spawns)
+        err = io.StringIO()
+        with mock.patch.dict(_NS["_Spawns"].close.__globals__,
+                             {"_group_members_running": lambda pgid: [4242], "GROUP_EXIT_S": 0.05}), \
+                contextlib.redirect_stderr(err):
+            lines = spawns.close()
+        self.assertEqual(lines, [f"group {proc.pid}: 1 process(es) still running 0.05s after SIGKILL (4242)"])
+        self.assertIn("berth: status --json: a child is not confirmed ended: group", err.getvalue())
+
+    def test_a_child_whose_wait_lock_stays_held_is_said_not_signalled(self):
+        spawns = _NS["_Spawns"](time.monotonic() + 60)
+        proc = self.hung_child(spawns)
+        held = threading.Event()
+        release = threading.Event()
+
+        def hold():
+            with proc._waitpid_lock:
+                held.set()
+                release.wait(30)
+        threading.Thread(target=hold, daemon=True).start()
+        held.wait(30)
+        err = io.StringIO()
+        try:
+            with mock.patch.dict(_NS["_Spawns"].close.__globals__, {"GROUP_EXIT_S": 0.05}), \
+                    contextlib.redirect_stderr(err), mock.patch("os.killpg") as kill:
+                lines = spawns.close()
+        finally:
+            release.set()
+        kill.assert_not_called()
+        self.assertEqual(lines, [f"pid {proc.pid}: not signalled (its wait lock stayed held)"])
+        self.assertIn("not signalled", err.getvalue())
+        os.killpg(proc.pid, signal.SIGKILL)  # this test's own cleanup, now the lock is free
+        proc.wait(10)
 
     def test_a_slow_unrelated_read_leaves_a_siblings_waiting_reading_as_it_is(self):
         self.fake_epr(hang=("stasis",))

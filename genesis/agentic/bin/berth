@@ -294,6 +294,30 @@ PEER_TIMEOUT_S = 10
 # started with PR_SET_PDEATHSIG: it needs a preexec_fn, unsafe beside the reader threads, and on
 # Linux it fires when the spawning thread exits, not berth.
 STATUS_JSON_READ_S = 3.5
+# How long a kill waits for every member of the killed group to have exited (the reader's 5 s holds
+# this beside the 3.5 s budget). A SIGKILLed process ends only once it is scheduled again; on a loaded
+# machine a group member was still running, the signal pending, after its leader was reaped.
+GROUP_EXIT_S = 1.0
+
+
+def _group_members_running(pgid):
+    """Pids in process group `pgid` that have not exited (zombies excluded), read from /proc."""
+    running = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return running
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if len(fields) > 2 and fields[2] == str(pgid) and fields[0] not in ("Z", "X"):
+            running.append(int(entry))
+    return running
 
 
 class _Spawns:
@@ -301,10 +325,14 @@ class _Spawns:
     deadline, runs in its own process group, and is killed with that group when it overruns or when
     the call returns (`close`). A group is signalled only while its leader is a child of this
     process not yet reaped, so its id cannot name anything berth did not start; a record is dropped
-    once reaped. Once closed, nothing new starts."""
+    once reaped. A kill ends only when every member of the group has exited, not just its leader,
+    and the leader stays unreaped (its group id reserved) while that is checked. Once closed, nothing
+    new starts. What could not be signalled, or did not end within GROUP_EXIT_S, is kept in
+    `unconfirmed` and said by `close`: never a silent success."""
 
     def __init__(self, deadline):
         self.deadline, self.procs, self.closed, self.lock = deadline, [], False, threading.Lock()
+        self.unconfirmed = []
 
     def run(self, argv, timeout=None, check=False, capture_output=False, **kw):
         with self.lock:
@@ -333,38 +361,64 @@ class _Spawns:
                 if proc in self.procs:
                     self.procs.remove(proc)
 
-    @staticmethod
-    def _signal_unreaped(proc):
+    def _signal_unreaped(self, proc, until):
         """SIGKILL proc's group if its leader is still our unreaped child (a zombie at worst, whose
-        pid the kernel keeps reserved). Popen reaps under its own wait lock, so holding that lock
-        here means no reap can slip between the check and the signal. True when signalled."""
+        pid the kernel keeps reserved), then wait until `until` for every member of the group to
+        have exited. Popen reaps under its own wait lock, so holding that lock here means no reap
+        can slip between the check and the signal, and the group id cannot be reused while its
+        members are read. True when signalled; anything left unconfirmed is recorded."""
         lock = getattr(proc, "_waitpid_lock", None)
-        if lock is None or not lock.acquire(timeout=1):
-            return False  # cannot exclude a concurrent reap: never signal on a guess
+        if lock is None or not lock.acquire(timeout=max(0.0, until - time.monotonic())):
+            # Cannot exclude a concurrent reap: never signal on a guess, and never in silence.
+            if proc.returncode is None:
+                self._unconfirmed(f"pid {proc.pid}: not signalled (its wait lock stayed held)")
+            return False
         try:
             if proc.returncode is not None:
                 return False
-            os.killpg(proc.pid, signal.SIGKILL)  # the group: a child's own children go with it
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # the group: a child's own children go with it
+            except OSError as error:
+                self._unconfirmed(f"pid {proc.pid}: group kill failed ({error.strerror})")
+                return False
+            running = _group_members_running(proc.pid)
+            while running and time.monotonic() < until:
+                time.sleep(0.005)
+                running = _group_members_running(proc.pid)
+            if running:
+                self._unconfirmed(f"group {proc.pid}: {len(running)} process(es) still running "
+                                  f"{GROUP_EXIT_S:g}s after SIGKILL ({' '.join(map(str, running))})")
             return True
-        except OSError:
-            return False
         finally:
             lock.release()
 
-    def _kill(self, proc):
-        if self._signal_unreaped(proc):
+    def _unconfirmed(self, line):
+        with self.lock:
+            self.unconfirmed.append(line)
+
+    def _kill(self, proc, until=None):
+        until = time.monotonic() + GROUP_EXIT_S if until is None else until
+        if self._signal_unreaped(proc, until):
             try:
-                proc.wait(timeout=1)
+                proc.wait(timeout=max(0.0, until - time.monotonic()))
             except subprocess.TimeoutExpired:
-                pass
+                self._unconfirmed(f"pid {proc.pid}: killed and not reaped within {GROUP_EXIT_S:g}s")
         self._drop_if_reaped(proc)
 
     def close(self):
+        """Kill and reap every child still running, and say what could not be confirmed ended.
+        Returns those lines (empty when every child, and every member of its group, has ended)."""
         with self.lock:
             self.closed = True
             procs = list(self.procs)
+        until = time.monotonic() + GROUP_EXIT_S
         for proc in procs:
-            self._kill(proc)
+            self._kill(proc, until)
+        with self.lock:
+            lines = list(self.unconfirmed)
+        for line in lines:
+            print(f"berth: status --json: a child is not confirmed ended: {line}", file=sys.stderr)
+        return lines
 
 
 # The running `status --json` call's children, per thread: its own thread and the reads it started.
