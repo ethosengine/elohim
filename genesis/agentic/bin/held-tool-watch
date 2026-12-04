@@ -976,7 +976,13 @@ def _read_intents(runner, argv, cwd, say):
 
 
 def _remove_carry_worktree(repo, path, runner=run_command, pool=None):
-    """Remove one validated carry worktree and only its exact linked-worktree cargo slots."""
+    """Remove one validated carry worktree and only its exact linked-worktree cargo slots.
+
+    The attended carry path only (`carry` and its stale sweep). The unattended watcher removes
+    through CarryWatch.remove_carry_owned (G), which binds the removal to a receipt's recorded
+    registration. This one differs because the attended carry has no receipt or recorded
+    registration to bind to: a person runs it, at their own device, on the worktree it names, and
+    its behaviour is kept as it was."""
     parent = os.path.realpath(os.path.join(repo, ".worktrees"))
     target = os.path.realpath(path)
     if os.path.dirname(target) != parent or not os.path.basename(target).startswith("carry-"):
@@ -1832,6 +1838,10 @@ def _release_already_ended(code, out, err, commitment):
     if code != 2 or not isinstance(commitment, str) or not commitment:
         return False
     return f"carry commitment {commitment} {RELEASE_ENDED}" in f"{err or ''}\n{out or ''}"
+
+
+class CarryRemovalRefused(RuntimeError):
+    """G: a check of the one guarded removal path failed; nothing was removed."""
 
 
 def _gitdir_target(admin):
@@ -2828,6 +2838,7 @@ class CarryWatch:
         self.unreleased = False
         # B: a cleanup step that raised (said with its class) fails the pass too.
         self.cleanup_failed = False
+        self.receipt_lines = []  # the start-up prune's lines (G's left registrations among them)
         # H5: the run every receipt names.
         self.run_id = f"{os.getpid()}-{os.urandom(6).hex()}"
         self.served = None  # W3: the served files' blob IDs this pass, as the pass line prints them
@@ -3421,7 +3432,8 @@ class CarryWatch:
 
         def step(label, action):
             try:
-                action()
+                if action():  # a step that said its own failure (with its class) returns True
+                    failed.append(label)
             except Exception as error:  # B: contained, said, and counted against the pass
                 failed.append(label)
                 self.say(carry_line(miss, f"{label} failed: {_raised(error)}"))
@@ -3436,22 +3448,24 @@ class CarryWatch:
                                         f"granted claim release raised {_raised(error)}")
                 raise
         step("granted claim release", release)
-        for path, module in sorted(state.get("modules", {}).items()):
-            def remove_module(path=path, module=module):
-                why = self._remove_module(module)
-                if why:
-                    self.say(carry_line(miss, f"module {path} cleanup failed: {why}"))
-            step(f"module {path} cleanup", remove_module)
         kept = [False]
 
-        def remove_worktree():
-            if worktree and state.get("created") and os.path.exists(worktree):
-                if _carry_paths_in_use(worktree, self.pool):
-                    kept[0] = True
-                    self.say(carry_line(miss, "carry worktree retained: a process still names it"))
-                else:
-                    _remove_carry_worktree(self.repo, worktree, self.runner, self.pool)
-        step("carry worktree cleanup", remove_worktree)
+        def remove_owned():
+            # G: the module registrations and the worktree go through the one guarded path the
+            # start-up prune uses; a check that fails leaves them, and fails the step.
+            if not worktree or not state.get("created"):
+                return False  # F1: nothing of this run's was created
+            if os.path.exists(worktree) and _carry_paths_in_use(worktree, self.pool):
+                kept[0] = True  # its modules stay with it; the receipt says retained
+                self.say(carry_line(miss, "carry worktree retained: a process still names it"))
+                return False
+            modules = {module["admin"]: module for module in state.get("modules", {}).values()}
+            lines, failed_here = self.remove_carry_owned(worktree, state.get("registration"),
+                                                         sorted(modules), modules, self.pool)
+            for line in lines:
+                self.say(carry_line(miss, line))
+            return failed_here
+        step("carry worktree cleanup", remove_owned)
         step("carry receipt cleanup", lambda: self.close_receipt(state, retained=kept[0]))
 
         def release_seat():
@@ -3716,26 +3730,93 @@ class CarryWatch:
                 return "exec-root", f"{path}: module link names another registration than {admin}"
         return None
 
-    def _remove_module(self, module):
-        """Remove one materialised module and its registration in the store; why not, or None."""
-        full, store, admin = module["full"], module["store"], module.get("admin")
-        try:
-            self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "remove", "--force",
-                         full], timeout=300, env=_git_read_env())
-            if os.path.isdir(full) and not os.path.islink(full):
-                shutil.rmtree(full)
-            # A half-made registration is locked ("initializing") and prune keeps it; this one is
-            # the carrier's own (its name was free before the add), so it is removed directly.
-            if admin and os.path.lexists(admin) and os.path.dirname(admin) == os.path.join(store, "worktrees"):
-                shutil.rmtree(admin)
-            if admin and os.path.lexists(admin):
-                self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", store, "worktree", "prune"],
-                            timeout=120, env=_git_read_env())
-            if module.get("admin") and os.path.lexists(module["admin"]):
-                return f"registration {module['admin']} remains"
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            return _one_line(error)
-        return None
+    def remove_carry_owned(self, worktree, registration, admins, modules=None, pool=None):
+        """G: the one removal path of the unattended watcher, used by the start-up prune and by
+        in-pass cleanup alike, for a carry worktree a receipt (or this run's state) records.
+
+        Checks first, removing nothing when one fails (CarryRemovalRefused, naming it):
+        the recorded registration is the one the add makes; the path is `.worktrees/carry-*`, no
+        symlink, its realpath the repository's realpath joined with its components (F3); an
+        existing directory's `.git` is a regular file naming the recorded registration (F2); every
+        listed module registration lies in a module store. Then each module registration whose
+        gitdir is readable and resolves inside the worktree (F4; any other is left, with a line),
+        the worktree (`git worktree remove`, then a plain delete of that same checked, non-link
+        path only), its exact cargo slots, and the recorded registration once its worktree is gone.
+        A module removal error is said with its class and the removal goes on. Returns (lines,
+        failed); any other exception is the caller's to contain."""
+        common = common_git_dir(self.repo)
+        modules_root = os.path.realpath(os.path.join(common, "modules"))
+        worktrees_root = os.path.join(common, "worktrees")
+        expected_registration = os.path.join(worktrees_root, os.path.basename(worktree))
+        if registration != expected_registration:
+            raise CarryRemovalRefused(f"the receipt records registration {registration!r}, not "
+                                      f"{expected_registration}; nothing removed")
+        repo = os.path.normpath(os.path.abspath(self.repo))
+        absolute = os.path.normpath(os.path.abspath(worktree))
+        if (os.path.dirname(absolute) != os.path.join(repo, ".worktrees")
+                or not os.path.basename(absolute).startswith("carry-")):
+            raise CarryRemovalRefused(f"{worktree} is not a carry worktree of this repository; nothing removed")
+        # F3: the path, and every component of it below the repository root, is no symlink.
+        if (os.path.realpath(absolute) != os.path.join(os.path.realpath(repo), os.path.relpath(absolute, repo))
+                or os.path.islink(absolute)):
+            raise CarryRemovalRefused("a symlink is on its path below the repository root; nothing is "
+                                      "followed or removed")
+        if os.path.lexists(absolute):
+            # F2: the directory's `.git` names exactly the registration recorded.
+            gitfile = os.path.join(absolute, ".git")
+            try:
+                if os.path.islink(gitfile) or not os.path.isfile(gitfile):
+                    raise OSError(f"{gitfile} is not a regular file")
+                with open(gitfile) as f:
+                    marker = f.read().strip()
+            except (OSError, UnicodeDecodeError) as error:
+                raise CarryRemovalRefused(f"its .git is missing or unreadable ({_one_line(error)}); left") from error
+            named = marker[8:] if marker.startswith("gitdir: ") else None
+            if named is None or os.path.realpath(os.path.join(absolute, named)) != os.path.realpath(registration):
+                raise CarryRemovalRefused(f"its .git does not name the recorded registration {registration}; left")
+        for admin in admins:
+            if (not isinstance(admin, str) or os.path.basename(os.path.dirname(admin)) != "worktrees"
+                    or not _path_is_within(os.path.realpath(os.path.dirname(admin)), modules_root)):
+                raise CarryRemovalRefused(f"the receipt names a registration outside the module stores: {admin}")
+        inside = absolute + os.sep
+        lines, failed = [], False
+        for admin in admins:
+            if not os.path.lexists(admin) or os.path.islink(admin):
+                continue
+            target = _gitdir_target(admin)
+            if target is None or not os.path.realpath(target).startswith(inside):
+                # F4: unreadable or elsewhere: not this worktree's; left to Git's own prunable rule.
+                lines.append(f"module registration {admin} does not point into {worktree}; left")
+                continue
+            module = (modules or {}).get(admin)
+            try:
+                full = module and os.path.normpath(os.path.abspath(module["full"]))
+                if full and full.startswith(inside) and os.path.realpath(full) == full:
+                    self.runner(["git", *_SAFE_GIT_CONFIG, "--git-dir", module["store"], "worktree", "remove",
+                                 "--force", full], timeout=300, env=_git_read_env())
+                # The registration is this worktree's (F4) and its name was free before the add, so a
+                # half-made (locked) one is removed directly too.
+                if os.path.lexists(admin):
+                    shutil.rmtree(admin)
+                if os.path.lexists(admin):
+                    raise OSError(f"registration {admin} remains")
+            except Exception as error:  # B, G: said with its class; the worktree removal goes on
+                failed = True
+                lines.append(f"module registration {admin} cleanup failed: {_raised(error)}")
+        if os.path.lexists(absolute):
+            self.runner(["git", "-C", self.repo, "worktree", "remove", "--force", absolute], timeout=60)
+            if os.path.lexists(absolute):
+                if os.path.islink(absolute):
+                    raise CarryRemovalRefused(f"{absolute} became a symlink; nothing is followed")
+                shutil.rmtree(absolute)  # the same checked, non-link path only
+        if pool:
+            for slot in _carry_slots(pool, absolute):
+                shutil.rmtree(slot)
+        if os.path.lexists(registration) and not os.path.islink(registration):
+            target = _gitdir_target(registration)
+            if target is not None and os.path.realpath(target).startswith(inside) and not os.path.lexists(target):
+                shutil.rmtree(registration)
+        return lines, failed
 
     def prune_carry_residue(self):
         """R12, H5: at watcher start, under the carry lock. Nothing is selected by name or by a
@@ -3751,6 +3832,7 @@ class CarryWatch:
         add it records as created, whose `.git` names the registration it records, on a path with
         no symlink below the repository root, and only module registrations that point into it."""
         lines = []
+        self.receipt_lines = lines
         receipts = os.path.join(self.status_dir, CARRY_RECEIPTS)
         try:
             names = sorted(os.listdir(receipts))
@@ -3794,74 +3876,19 @@ class CarryWatch:
         return lines
 
     def _remove_receipted(self, worktree, registration, admins):
-        """H5 (a): the worktree a receipt names, and only when it is the one the receipt's add made:
-        no symlink on its path below the repository root (F3) and its `.git` naming the
-        registration the receipt recorded (F2). Then its module registrations, each only while its
-        gitdir is readable and resolves inside that worktree (F4; any other is left to Git's own
-        prunable rule), and the superproject registration that points into it once its directory is
-        gone. Nothing is followed through a symlink. Why not, or None."""
+        """H5 (a): the worktree a receipt names, through the one guarded path (G). Why it was not
+        (wholly) removed, or None; the lines it says (F4's left registrations) are appended."""
         try:
-            common = common_git_dir(self.repo)
-            modules_root = os.path.realpath(os.path.join(common, "modules"))
-            worktrees_root = os.path.join(common, "worktrees")
-        except (OSError, RuntimeError) as error:
-            return f"git directory unreadable: {_one_line(error)}"
-        expected_registration = os.path.join(worktrees_root, os.path.basename(worktree))
-        if registration != expected_registration:
-            return (f"the receipt records registration {registration!r}, not {expected_registration}; "
-                    f"nothing removed")
-        # F3: the path, and every component of it below the repository root, is no symlink.
-        repo = os.path.normpath(os.path.abspath(self.repo))
-        absolute = os.path.normpath(os.path.abspath(worktree))
-        if os.path.realpath(absolute) != os.path.join(os.path.realpath(repo), os.path.relpath(absolute, repo)) \
-                or os.path.islink(absolute):
-            return "a symlink is on its path below the repository root; nothing is followed or removed"
+            lines, failed = self.remove_carry_owned(worktree, registration, admins)
+        except CarryRemovalRefused as refused:
+            return str(refused)
+        except Exception as error:
+            return _raised(error)
+        self.receipt_lines.extend(lines)
+        if failed:
+            return "; ".join(line for line in lines if "cleanup failed" in line)
         if os.path.lexists(worktree):
-            # F2: the directory's `.git` names exactly the registration the receipt recorded.
-            gitfile = os.path.join(worktree, ".git")
-            try:
-                if os.path.islink(gitfile) or not os.path.isfile(gitfile):
-                    raise OSError(f"{gitfile} is not a regular file")
-                with open(gitfile) as f:
-                    marker = f.read().strip()
-            except (OSError, UnicodeDecodeError) as error:
-                return f"its .git is missing or unreadable ({_one_line(error)}); left"
-            named = marker[8:] if marker.startswith("gitdir: ") else None
-            if named is None or os.path.realpath(os.path.join(worktree, named)) != os.path.realpath(registration):
-                return f"its .git does not name the recorded registration {registration}; left"
-        inside = os.path.realpath(worktree) + os.sep
-        for admin in admins:
-            if (not isinstance(admin, str) or os.path.basename(os.path.dirname(admin)) != "worktrees"
-                    or not _path_is_within(os.path.realpath(os.path.dirname(admin)), modules_root)):
-                return f"the receipt names a registration outside the module stores: {admin}"
-            if not os.path.lexists(admin) or os.path.islink(admin):
-                continue
-            target = _gitdir_target(admin)
-            if target is None or not os.path.realpath(target).startswith(inside):
-                continue  # F4: unreadable or elsewhere: left to Git's own prunable rule
-            shutil.rmtree(admin, ignore_errors=True)
-        try:
-            if os.path.lexists(worktree):
-                _remove_carry_worktree(self.repo, worktree, self.runner, None)
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            return _one_line(error)
-        try:
-            registrations = sorted(os.listdir(worktrees_root))
-        except (FileNotFoundError, NotADirectoryError):
-            registrations = []
-        for name in registrations:
-            admin = os.path.join(worktrees_root, name)
-            if os.path.islink(admin):
-                continue  # F3: never followed
-            target = _gitdir_target(admin)
-            if (target is not None and os.path.realpath(target).startswith(inside)
-                    and not os.path.lexists(target)):
-                shutil.rmtree(admin, ignore_errors=True)
-        left = [admin for admin in admins if isinstance(admin, str) and os.path.lexists(admin)
-                and not os.path.islink(admin) and _gitdir_target(admin) is not None
-                and os.path.realpath(_gitdir_target(admin)).startswith(inside)]
-        if os.path.lexists(worktree) or left:
-            return "still present: " + ", ".join(([worktree] if os.path.lexists(worktree) else []) + left)
+            return f"still present: {worktree}"
         return None
 
     def prune_module_registrations(self):

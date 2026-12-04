@@ -682,6 +682,10 @@ class CarryFixture(Fixture, NoStateDir):
             return 0, json.dumps({"commitment": self.commitment}), ""
         if "worktree" in argv and "remove" in argv:
             import shutil
+            gitfile = Path(argv[-1]) / ".git"
+            if gitfile.is_file() and not gitfile.is_symlink():
+                # As git does: the registration the link names goes with the work tree.
+                shutil.rmtree(gitfile.read_text().split(": ", 1)[1].strip(), ignore_errors=True)
             shutil.rmtree(argv[-1], ignore_errors=True)
             return 0, "", ""
         raise AssertionError(f"unexpected call: {argv}")
@@ -2164,6 +2168,7 @@ class CarryWatchFixture(CarryFixture):
             full = Path(argv[-2])
             admin = Path(target) / "worktrees" / full.name
             admin.mkdir(parents=True, exist_ok=True)
+            (admin / "gitdir").write_text(f"{full}/.git\n")  # as git writes it
             full.mkdir(parents=True, exist_ok=True)
             (full / ".git").write_text(f"gitdir: {admin}\n")
             self.module_adds.append(str(full))
@@ -2242,6 +2247,12 @@ class CarryWatchFixture(CarryFixture):
             self.calls.append(record)
             target = Path(argv[-2])
             target.mkdir(parents=True)
+            if target.name.startswith("carry-"):
+                # As git does: the registration <common dir>/worktrees/<name> and the link to it.
+                registration = Path(os.path.realpath(self.repo / ".git")) / "worktrees" / target.name
+                registration.mkdir(parents=True)
+                (registration / "gitdir").write_text(f"{target}/.git\n")
+                (target / ".git").write_text(f"gitdir: {registration}\n")
             for rel, (mode, kind, oid) in self.trees.get(argv[-1], {}).items():
                 if kind == "blob":
                     (target / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -3369,6 +3380,8 @@ class CarryWatchTest(CarryWatchFixture):
                 admin = Path(argv[argv.index("--git-dir") + 1]) / "worktrees" / "sophia"
                 admin.mkdir(parents=True)
                 (admin / "locked").write_text("initializing\n")
+                # As git's add_worktree: `gitdir` is written right after `locked`, before the link.
+                (admin / "gitdir").write_text(f"{argv[-2]}/.git\n")
                 signal.raise_signal(signal.SIGTERM)
             return holder(argv, **kw)
         self.runner = runner
@@ -4000,8 +4013,10 @@ class CarryWatchTest(CarryWatchFixture):
                 return 128, "", "fatal: could not create work tree dir"
             return holder(argv, **kw)
         self.runner = runner
-        _code, lines = self.run_watch()
+        code, lines = self.run_watch()
         self.assert_declined("key", lines)
+        self.assertEqual(code, 0, "nothing of this run's was created, so no cleanup is attempted or failed")
+        self.assertNotIn("cleanup failed", "\n".join(lines))
         self.assertTrue((self.carry_worktree() / "theirs.txt").exists(), lines)
         self.assertFalse((self.receipts_dir() / f"{name}.json").exists(), "nothing of this run's remains")
 
@@ -4060,6 +4075,13 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertIn(f"its .git does not name the recorded registration {self.registration('carry-bbbbbbbbbbbb-eprfs')}; "
                       f"left", text)
 
+    def test_g_a_receipt_naming_a_worktree_that_is_not_a_carry_worktree_removes_nothing(self):
+        # Its .git names the registration the receipt records, so only the carry-path check stops it.
+        tree = self.receipted("dev-landing")
+        lines, text = self.start_only()
+        self.assertTrue((tree / "package.json").exists(), lines)
+        self.assertIn(f"{tree} is not a carry worktree of this repository; nothing removed", text)
+
     def test_f3_a_symlinked_carry_path_is_refused_and_never_followed(self):
         target = self.repo / ".worktrees" / "carry-eeeeeeeeeeee-eprfs"
         target.mkdir(parents=True)
@@ -4093,6 +4115,89 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertTrue(elsewhere.exists(), "elsewhere: not this worktree's")
         self.assertFalse(tree.exists(), lines)
 
+
+    # ---------------------------------------------------------------- G: one guarded removal path
+
+    def test_g_in_pass_cleanup_leaves_and_reports_a_directory_whose_git_names_another_registration(self):
+        def relinked(_trusted, worktree):
+            (worktree / ".git").write_text(f"gitdir: {self.registration('carry-other')}\n")
+        self.during_gate = relinked
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(self.carry_worktree().exists(), lines)
+        self.assertIn("carry worktree cleanup failed: CarryRemovalRefused: its .git does not name the recorded "
+                      f"registration {self.registration(self.carry_worktree().name)}; left", text)
+
+    def test_g_in_pass_cleanup_leaves_the_target_of_a_substituted_symlink_untouched(self):
+        other = self.repo / ".worktrees" / "carry-ffffffffffff-eprfs"
+
+        def substituted(_trusted, worktree):
+            other.mkdir(parents=True)
+            (other / "package.json").write_text("another carry's\n")
+            # Its .git (read through the link) names the recorded registration, so only F3 stops it.
+            (other / ".git").write_text(f"gitdir: {self.registration(worktree.name)}\n")
+            shutil.rmtree(worktree)
+            worktree.symlink_to(other)
+        self.during_gate = substituted
+        code, lines = self.run_watch()
+        self.assertEqual(code, 1, lines)
+        self.assertTrue((other / "package.json").exists(), lines)
+        self.assertTrue(self.carry_worktree().is_symlink())
+        self.assertIn("carry worktree cleanup failed: CarryRemovalRefused: a symlink is on its path below the "
+                      "repository root; nothing is followed or removed", "\n".join(lines))
+
+    def test_g_in_pass_cleanup_leaves_a_module_registration_whose_gitdir_points_outside(self):
+        elsewhere = self.root / "elsewhere"
+        moved = {}
+
+        def repointed(_trusted, worktree):
+            admin = self.repo / ".git/modules/sophia/worktrees/sophia"
+            elsewhere.mkdir()
+            (elsewhere / ".git").write_text(f"gitdir: {admin}\n")
+            (admin / "gitdir").write_text(f"{elsewhere}/.git\n")
+            moved["admin"] = admin
+        self.during_gate = repointed
+        _code, lines = self.run_watch()
+        self.assertTrue(moved["admin"].exists(), lines)
+        self.assertIn(f"module registration {moved['admin']} does not point into {self.carry_worktree()}; left",
+                      "\n".join(lines))
+        self.assertNotIn(str(self.carry_worktree() / "sophia"), self.module_removes)
+        self.assertFalse(self.carry_worktree().exists(), "the worktree itself is still removed")
+
+    def test_g_a_refused_git_removal_deletes_only_the_checked_path_and_its_recorded_registration(self):
+        holder = self.runner
+        refused = []
+
+        def runner(argv, **kw):
+            argv = [str(a) for a in argv]
+            if (argv[0] == "git" and "--git-dir" not in argv and "worktree" in argv and "remove" in argv
+                    and Path(argv[-1]).name.startswith("carry-")):
+                refused.append(argv[-1])
+                return 128, "", "fatal: working trees containing submodules cannot be moved or removed"
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(refused, [str(self.carry_worktree())], "git was asked about the checked path itself")
+        self.assertFalse(self.carry_worktree().exists(), lines)
+        self.assertFalse(self.registration(self.carry_worktree().name).exists(), "its recorded registration goes too")
+
+    def test_g_a_module_removal_error_fails_the_pass_with_its_class_named(self):
+        holder = self.runner
+
+        def runner(argv, **kw):
+            argv = [str(a) for a in argv]
+            if "--git-dir" in argv and "remove" in argv and argv[-1].endswith("/sophia"):
+                raise RuntimeError("module store locked")
+            return holder(argv, **kw)
+        self.runner = runner
+        code, lines = self.run_watch()
+        text = "\n".join(lines)
+        self.assertEqual(code, 1, lines)
+        self.assertIn("cleanup failed: RuntimeError: module store locked", text)
+        self.assertIn("a cleanup step of this pass failed (above); exiting non-zero", text)
+        self.assertFalse(self.carry_worktree().exists(), "the worktree removal goes on")
 
     # ---------------------------------------------------------------- W10: P3, P4
 
