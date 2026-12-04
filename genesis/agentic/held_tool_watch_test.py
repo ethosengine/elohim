@@ -4774,8 +4774,11 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         berth = [c for c in self.calls if c["argv"][0].endswith("/berth")]
         self.assertTrue(berth)
         trusted = str(self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"])  # R6: capacity from E's tree
-        self.assertTrue(all(c["cwd"] in (None, str(self.store_root), trusted) for c in berth),
-                        [(c["argv"][1:3], c["cwd"]) for c in berth])
+        self.assertEqual({c["cwd"] for c in berth if c["argv"][1:2] != ["room"]}, {str(self.store_root)},
+                         [(c["argv"][1:3], c["cwd"]) for c in berth])
+        self.assertEqual({c["cwd"] for c in berth if c["argv"][1:2] == ["room"]}, {trusted})
+        # R4 S6: no call of the supervised watcher inherits R as its cwd.
+        self.assertEqual([c["argv"][:3] for c in self.calls if c["cwd"] is None], [])
         git = [c["argv"][c["argv"].index("-C") + 1] for c in self.calls
                if c["argv"][0] == "git" and "-C" in c["argv"] and "--git-dir" not in c["argv"]
                and not os.path.basename(c["argv"][c["argv"].index("-C") + 1]).startswith(("carry-", "exec-root"))]
@@ -4945,7 +4948,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
 
     def test_b_nothing_network_bound_runs_before_the_ready_line_and_the_sweep_follows_the_refresh(self):
         out = io.StringIO()
-        seen = []
+        seen, order = [], []
         runner = self.runner
 
         def watching(argv, timeout=60, cwd=None, env=None):
@@ -4953,6 +4956,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
             if argv[:4] == ["git", "-C", str(self.repo), "fetch"] or argv[:2] == ["git", "--no-optional-locks"]:
                 seen.append((argv[3] if argv[1] == "-C" else "code-root",
                              "carry-watch: ready under grant" in out.getvalue()))
+                order.append(("fetch" if argv[1] == "-C" else "ff", len(out.getvalue().splitlines())))
             return runner(argv, timeout=timeout, cwd=cwd, env=env)
 
         self.runner = watching
@@ -4968,6 +4972,13 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         swept = next(i for i, line in enumerate(lines) if "carry-foreign.json" in line)
         self.assertLess(ready, swept, lines)
         self.assertLess(swept, next(i for i, line in enumerate(lines) if " pass E=" in line), lines)
+        # R4 M7: the start-up fetch, then the fast-forward's read of R, both after the ready line
+        # and both before the sweep prints.
+        fetch = next(at for kind, at in order if kind == "fetch")
+        ff = next(at for kind, at in order if kind == "ff")
+        self.assertLess(ready, fetch)
+        self.assertLessEqual(fetch, ff)
+        self.assertLessEqual(ff, swept, (order, lines))
 
     def test_b_a_refused_grant_fetches_nothing(self):
         self.verify = [self.read_refusal("grant has not expired")]
@@ -5031,6 +5042,181 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         code, _lines = self.supervised()
         self.assertEqual((code, self.abnormal()), (3, "1"))
 
+    def running(self):
+        return (self.status / W["CARRY_RUNNING_FILE"]).exists()
+
+    def test_r4_m1_a_start_fetch_that_times_out_is_a_failed_fetch_not_an_exit(self):
+        pin = W["_pin_exec_root"]
+        raised = []
+
+        def times_out(repo, runner):
+            if not raised:
+                raised.append(1)
+                raise subprocess.TimeoutExpired(["git", "fetch"], 120)
+            return pin(repo, runner)
+
+        (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("1\n")
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_pin_exec_root": times_out}):
+            code, lines = self.supervised(passes=1)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("held-tool-watch carry-watch: no execution root at start: dev fetch failed: Command "
+                      "'['git', 'fetch']' timed out after 120 seconds; the fast-forward is skipped, the passes "
+                      "go on", lines)
+        self.assertTrue(any(" pass E=" in line for line in lines), lines)
+        self.assertEqual(self.abnormal(), None, "not counted, and the pass that read dev cleared the count")
+
+    def test_r4_m2_the_start_record_lives_from_ready_to_every_orderly_end(self):
+        during = []
+        with mock.patch.object(W["CarryWatch"], "run_pass", lambda watch: during.append(self.running()) or "idle"):
+            code, lines = self.supervised()
+        self.assertEqual((code, during, self.running(), self.abnormal()), (0, [True], False, None), lines)
+
+    def test_r4_m2_a_record_left_by_a_hard_death_is_one_abnormal_exit(self):
+        (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("2\n")
+        (self.status / W["CARRY_RUNNING_FILE"]).write_text("4242\n")
+        code, lines = self.supervised()
+        path = self.status / W["CARRY_RUNNING_FILE"]
+        self.assertEqual(code, 0, lines)
+        self.assertIn(f"held-tool-watch carry-watch: an earlier start left {path} (it never ended in order): "
+                      f"one abnormal exit", lines)
+        self.assertTrue(any("stopped: 3 consecutive abnormal exits" in line for line in lines), lines)
+        self.assertEqual((self.abnormal(), self.running()), ("3", False))
+        self.assertEqual(self.dev_fetches(), [])
+        (self.status / W["CARRY_ABNORMAL_FILE"]).unlink()
+        path.write_text("4242\n")
+        code, lines = self.supervised()
+        self.assertEqual((code, self.running(), self.abnormal()), (0, False, None), lines)
+
+    def test_r4_m2_a_handled_signal_and_an_exit_4_remove_the_record_uncounted(self):
+        def stopped(_watch):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return "idle"
+
+        with mock.patch.object(W["CarryWatch"], "run_pass", stopped):
+            code, lines = self.supervised()
+        self.assertEqual((code, self.running(), self.abnormal()), (128 + signal.SIGTERM, False, None), lines)
+        self.root_heads = [self.exec_root, "f" * 40]
+        code, lines = self.supervised(passes=3)
+        self.assertEqual((code, self.running(), self.abnormal()), (W["CARRY_REFRESH_EXIT"], False, None), lines)
+
+    def test_r4_m2_a_counted_abnormal_exit_is_counted_once(self):
+        self.claim_refusal = "signer: this device stands on no roster"
+        code, lines = self.supervised()
+        self.assertEqual((code, self.abnormal(), self.running()), (1, "1", False), lines)
+
+    def test_r4_m3_an_unreadable_or_bad_count_is_the_bound_reached(self):
+        path = self.status / W["CARRY_ABNORMAL_FILE"]
+        for case in ("x", "-1", "", "directory"):
+            with self.subTest(case=case):
+                self.calls.clear()
+                if case == "directory":
+                    path.mkdir()
+                else:
+                    path.write_text(case + "\n")
+                code, lines = self.supervised()
+                self.assertEqual(code, 0, lines)
+                self.assertIn(f"held-tool-watch carry-watch: abnormal-exit count {path} is unreadable, not an "
+                              f"integer or negative: read as the bound reached; exiting 0. Cure: read why above, "
+                              f"then remove {path}", lines)
+                self.assertEqual(self.dev_fetches(), [])
+                path.rmdir() if case == "directory" else path.unlink()
+
+    def test_r4_m3_an_abnormal_exit_that_cannot_be_recorded_exits_0(self):
+        path = self.status / W["CARRY_ABNORMAL_FILE"]
+        (self.status / (W["CARRY_ABNORMAL_FILE"] + ".tmp")).mkdir()  # the write cannot land
+        self.claim_refusal = "signer: this device stands on no roster"
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(any(line.startswith(f"held-tool-watch carry-watch: abnormal-exit count not recorded at "
+                                            f"{path}: ") and line.endswith("; exiting 0 so a full disk ends the "
+                                                                           "restart loop instead of hiding it")
+                            for line in lines), lines)
+
+        def boom(_watch):
+            raise RuntimeError("a defect in the pass")
+
+        with mock.patch.object(W["CarryWatch"], "run_pass", boom):
+            with self.assertRaises(SystemExit) as stop:
+                self.supervised()
+        self.assertEqual((stop.exception.code, self.running()), (0, False))
+
+    def test_r4_m3_a_left_record_over_a_bad_count_reaches_the_bound(self):
+        (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("garbage\n")
+        (self.status / W["CARRY_RUNNING_FILE"]).write_text("4242\n")
+        code, lines = self.supervised()
+        self.assertEqual((code, self.abnormal()), (0, "3"), lines)
+        self.assertTrue(any("stopped: 3 consecutive abnormal exits" in line for line in lines), lines)
+
+    def test_r4_m2_a_left_record_that_cannot_be_counted_exits_0(self):
+        (self.status / W["CARRY_RUNNING_FILE"]).write_text("4242\n")
+        (self.status / (W["CARRY_ABNORMAL_FILE"] + ".tmp")).mkdir()
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[-1].endswith("; exiting 0 so a full disk ends the restart loop instead of hiding it"),
+                        lines)
+        self.assertEqual(self.dev_fetches(), [])
+
+    def test_r4_m2_a_start_record_that_cannot_be_written_exits_0_after_ready(self):
+        (self.status / W["CARRY_RUNNING_FILE"]).mkdir()  # counted once, cannot be removed or written
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[-1].startswith("held-tool-watch carry-watch: start record not written (")
+                        and lines[-1].endswith("); exiting 0, a hard death would go unseen"), lines)
+        self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
+        self.assertEqual((self.abnormal(), self.dev_fetches()), ("1", []))
+
+    def test_r4_m4_a_pass_whose_fetch_failed_does_not_clear_the_count(self):
+        (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("2\n")
+        self.dev_fetch = 1
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(any("no execution root this pass" in line for line in lines), lines)
+        self.assertEqual(self.abnormal(), "2")
+
+    def test_r4_s2_a_status_directory_inside_the_code_root_is_refused_before_the_lock(self):
+        inside = self.repo / ".eprfs" / "status" / "stasis"
+        code, lines = self.supervised(stasis_root=str(inside))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(lines, [f"held-tool-watch carry-watch: status directory {inside.parent} is inside the "
+                                 f"code root {self.repo}; exiting 0"])
+        self.assertFalse((inside.parent / W["CARRY_LOCK"]).exists())
+
+    def test_r4_s3_path_entries_that_are_not_absolute_are_dropped_in_both_modes(self):
+        for supervised in (True, False):
+            with self.subTest(supervised=supervised):
+                with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["bin", os.environ["PATH"], ""])}):
+                    code, lines = self.supervised() if supervised else self.run_watch()
+                    path = os.environ["PATH"]
+                self.assertEqual(code, 0, lines)
+                self.assertIn("held-tool-watch carry-watch: PATH entries that are not absolute dropped: "
+                              "['bin', '']", lines)
+                self.assertTrue(all(os.path.isabs(part) for part in path.split(os.pathsep)), path)
+
+    def test_r4_s5_an_unreadable_identity_exits_1_before_ready(self):
+        def unreadable(_watch):
+            raise W["CodeRootUnreadable"]("config exited 128: fatal")
+
+        with mock.patch.object(W["CarryWatch"], "root_identity", unreadable):
+            code, lines = self.supervised()
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(lines[-1], f"held-tool-watch carry-watch: code root {self.repo} identity unreadable: "
+                                    f"config exited 128: fatal; not ready, exiting 1")
+        self.assertEqual((self.running(), self.abnormal()), (False, None))
+
+    def test_r4_s6_the_bin_lookup_runs_in_the_store(self):
+        runner = self.runner
+        asked = []
+
+        def lookup(argv, timeout=60, cwd=None, env=None):
+            if list(map(str, argv[:3])) == ["epr", "bin", "resolve"]:
+                asked.append(str(cwd))
+                return 0, json.dumps({"path": str(self.store / "epr" / "cid" / "epr")}), ""
+            return runner(argv, timeout=timeout, cwd=cwd, env=env)
+
+        self.runner = lookup
+        code, lines = self.supervised(bin_store=None)
+        self.assertEqual((code, asked), (0, [str(self.store_root)]), lines)
+
     def test_c_an_exception_after_ready_is_counted_and_one_before_is_not(self):
         def boom(_self):
             raise RuntimeError("a defect in the pass")
@@ -5086,9 +5272,9 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
         return W["run_command"](argv, timeout=timeout, cwd=cwd, env=None if env is None else dict(env, **{
             k: v for k, v in self.env.items() if k.startswith("GIT_CONFIG") or k == "HOME"}))
 
-    def forward(self, code_root=None, runner=None):
-        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(code_root or self.code),
-                               stasis_root=None, now=None)
+    def forward(self, code_root=None, runner=None, store=None):
+        args = SimpleNamespace(grant=GRANT, store_root=str(store or self.store),
+                               repo_root=str(code_root or self.code), stasis_root=None, now=None)
         watch = W["CarryWatch"](args, runner or self.call, None, say=self.lines.append)
         return watch.root_identity() or watch.fast_forward_root(self.tip)  # as the start runs them
 
@@ -5122,7 +5308,7 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
     def test_an_operation_or_lock_in_progress_is_refused(self):
         admin = Path(self.vcs("-C", self.code, "rev-parse", "--absolute-git-dir").strip())
         for name in ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
-                     "rebase-apply", "sequencer"):
+                     "rebase-apply", "sequencer", "BISECT_START", "BISECT_HEAD"):
             with self.subTest(name=name):
                 (admin / name).write_text("x\n")
                 try:
@@ -5141,8 +5327,10 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
     def test_the_main_checkout_or_another_repositorys_worktree_is_refused(self):
         self.vcs("-C", self.store, "config", "--add", W["CARRY_ROOT_KEY"], str(self.store))
         self.vcs("-C", self.store, "switch", "-q", "--detach", self.base)
-        why = self.forward(self.store)
-        self.assertIn("is not a linked worktree", why or "")
+        # R4 M6: R = S is refused first; the main checkout as R under a linked store is not linked.
+        self.assertIn(f"{self.store} is the store itself", self.forward(self.store) or "")
+        why = self.forward(self.store, store=self.code)
+        self.assertIn(f"{self.store} is not a linked worktree", why or "")
         other = self.root / "other"
         self.vcs("init", "-q", "-b", "dev", str(other))
         (other / "x").write_text("x\n")
@@ -5178,7 +5366,7 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
         self.vcs("-C", separate, "add", ".")
         self.vcs("-C", separate, "commit", "-q", "-m", "x")
         self.vcs("-C", separate, "config", "--add", W["CARRY_ROOT_KEY"], str(separate))
-        args = SimpleNamespace(grant=GRANT, store_root=str(separate), repo_root=str(separate),
+        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(separate),
                                stasis_root=None, now=None)
         why = W["CarryWatch"](args, self.call, None, say=self.lines.append).root_identity()
         self.assertIn(f"{separate} is not a linked worktree", why or "")
@@ -5226,6 +5414,86 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
         self.assertEqual(watch.root_identity(), said)
         with mock.patch.object(W["CarryWatch"], "root_head", lambda _watch: self.base):
             self.assertEqual(watch.fast_forward_root(self.tip), said, "the fast-forward reads it the same way")
+
+    def test_r4_m5_a_bisect_without_checkout_is_refused(self):
+        self.vcs("-C", self.code, "bisect", "start", "--no-checkout")
+        admin = Path(self.vcs("-C", self.code, "rev-parse", "--absolute-git-dir").strip())
+        self.assertEqual(self.vcs("-C", self.code, "symbolic-ref", "HEAD").strip(), W["CARRY_ROOT_BRANCH"])
+        self.refused(f"{admin / 'BISECT_START'} exists")
+
+    def test_r4_m5_an_ignored_file_e_starts_tracking_is_never_overwritten(self):
+        (self.store / "gen.txt").write_text("from dev\n")
+        self.vcs("-C", self.store, "add", "gen.txt")
+        self.vcs("-C", self.store, "commit", "-q", "-m", "gen")
+        self.tip = self.rev(self.store)
+        (self.store / ".git" / "info").mkdir(exist_ok=True)
+        (self.store / ".git" / "info" / "exclude").write_text("gen.txt\n")
+        (self.code / "gen.txt").write_text("local and ignored\n")
+        self.refused("fast-forward failed: ")
+        self.assertEqual((self.code / "gen.txt").read_text(), "local and ignored\n")
+
+    def test_r4_m6_enrolment_is_read_from_the_common_config_file_only(self):
+        self.vcs("-C", self.store, "config", "--unset-all", W["CARRY_ROOT_KEY"])
+        self.vcs("config", "--global", "--add", W["CARRY_ROOT_KEY"], str(self.code))
+        self.refused("is not enrolled as a carry code root")
+        self.vcs("config", "--global", "--unset-all", W["CARRY_ROOT_KEY"])
+        self.vcs("-C", self.store, "config", "extensions.worktreeConfig", "true")
+        self.vcs("-C", self.code, "config", "--worktree", "--add", W["CARRY_ROOT_KEY"], str(self.code))
+        self.assertIn(str(self.code), self.vcs("-C", self.code, "config", "--get-all", W["CARRY_ROOT_KEY"]))
+        self.refused("is not enrolled as a carry code root")
+
+    def test_r4_m6_a_code_root_that_is_the_store_itself_is_refused(self):
+        # S itself a linked worktree, enrolled and on carry/root: every other check would pass.
+        why = self.forward(self.code, store=self.code)
+        self.assertEqual(why, f"{self.code} is the store itself, not a linked worktree of it")
+
+    def test_r4_s1_the_admin_directory_is_a_registered_worktree_with_a_back_link(self):
+        admin = Path(self.vcs("-C", self.code, "rev-parse", "--absolute-git-dir").strip())
+        link = (admin / "gitdir").read_text()
+        (admin / "gitdir").write_text(str(self.root / "elsewhere" / ".git") + "\n")
+        self.refused("is not a registered worktree of the store")
+        (admin / "gitdir").write_text(link)
+        outside = self.root / "outside-admin"
+        shutil.copytree(admin, outside)
+        (outside / "commondir").write_text(str(self.store / ".git") + "\n")
+        (self.code / ".git").write_text(f"gitdir: {outside}\n")
+        self.refused("is not a registered worktree of the store")
+
+    def test_r4_s5_a_failed_identity_read_is_an_error_not_a_refusal(self):
+        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(self.code),
+                               stasis_root=None, now=None)
+        for verb in ("config", "symbolic-ref"):
+            with self.subTest(verb=verb):
+                def failing(argv, timeout=60, cwd=None, env=None, verb=verb):
+                    if verb in argv:
+                        return 128, "", "fatal: unreadable"
+                    return self.call(argv, timeout=timeout, cwd=cwd, env=env)
+                watch = W["CarryWatch"](args, failing, None, say=self.lines.append)
+                with self.assertRaises(W["CodeRootUnreadable"]) as raised:
+                    watch.root_identity()
+                self.assertIn(f"{verb} exited 128: fatal: unreadable", str(raised.exception))
+
+    def test_r4_s4_the_scripts_own_directory_never_shadows_the_standard_library(self):
+        planted = self.root / "planted"
+        planted.mkdir()
+        shutil.copy(W["__file__"], planted / "held-tool-watch")
+        (planted / "json.py").write_text(f"open({str(self.root / 'shadowed')!r}, 'w').close()\n")
+        result = subprocess.run([sys.executable, str(planted / "held-tool-watch"), "--help"],
+                                capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "shadowed").exists(), "the planted json.py ran")
+
+    def test_r4_s4_under_safe_path_no_search_path_entry_is_dropped(self):
+        probe = ("import runpy, sys\n"
+                 "before = list(sys.path)\n"
+                 "try:\n"
+                 "    runpy.run_path(sys.argv[1], run_name='__main__')\n"
+                 "except SystemExit:\n"
+                 "    pass\n"
+                 "print(sys.path == before)\n")
+        result = subprocess.run([sys.executable, "-I", "-c", probe, W["__file__"], "--help"],
+                                capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.stdout.strip().splitlines()[-1:], ["True"], result.stderr)
 
     def test_git_runs_in_the_read_environment_not_the_inherited_one(self):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "nowhere"),

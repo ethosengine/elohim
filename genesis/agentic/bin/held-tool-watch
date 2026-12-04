@@ -126,6 +126,10 @@ device where no session has started since its last restart; Codex sessions (thei
 not read, only Claude Code's). The runner is not supervised by the device's ark: `epr device run`
 declares only bin-store tools, and this script is not one.
 """
+import sys
+
+if __name__ == "__main__" and not sys.flags.safe_path:  # C3 R4 S4: the script's own directory
+    del sys.path[0]  # never shadows a standard-library module (the watcher imports no other)
 import argparse
 import contextlib
 import datetime
@@ -138,7 +142,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -677,6 +680,7 @@ CARRY_ROOT_BRANCH = "refs/heads/carry/root"
 CARRY_ROOT_KEY = "elohim.carryRoot"
 CARRY_ABNORMAL_FILE = "held-tool-watch.carry.abnormal"  # consecutive abnormal exits after ready
 CARRY_ABNORMAL_LIMIT = 3
+CARRY_RUNNING_FILE = "held-tool-watch.carry.running"  # C3 R4 M2: started, not yet ended in order
 CARRY_ABNORMAL = ("signer", "unreleased", "cleanup-failed")
 CARRY_CLEAN = ("idle", "declined", "skipped", "carried")
 CARRY_REFRESH_EXIT = 4
@@ -2837,6 +2841,10 @@ class WatcherSignalled(BaseException):
     A BaseException, so no handler for a failed call mistakes it for one."""
 
 
+class CodeRootUnreadable(Exception):
+    """C3 R4 S5: an identity read failed for a reason a restart may cure (exit 1, not a refusal)."""
+
+
 class CarryWatch:
     """One grant-bound carrier on this device: S0 to S3 once, then one pass per --every seconds,
     each considering at most one sibling miss (P1 to P18 of the C1 cut)."""
@@ -2885,6 +2893,8 @@ class CarryWatch:
         # W7: a signal outside the gate unwinds the pass; under the gate it stops the gate.
         self.signalled = None
         self.protected = False
+        self.running = False  # C3 R4 M2: the start record is written
+        self.read_dev = False  # C3 R4 M4: this pass's fetch of dev succeeded
 
     # ------------------------------------------------------------ small reads
 
@@ -3222,19 +3232,31 @@ class CarryWatch:
         """Follow-up A, on every supervised start whether or not R must move: None when R is a
         linked worktree of S's repository, enrolled, and on carry/root; else why not."""
         repo = self.repo
+        if repo == self.store:  # C3 R4 M6
+            return f"{repo} is the store itself, not a linked worktree of it"
         try:
-            self._root_admin()
+            admin = self._root_admin()
             common, store_common = common_git_dir(repo), common_git_dir(self.store)
+            with open(os.path.join(admin, "gitdir")) as f:  # C3 R4 S1: the registration's back-link
+                back = os.path.realpath(f.read().strip())
         except (OSError, RuntimeError, ValueError) as error:
             return f"{repo} is not a linked worktree ({_one_line(error)})"
         if common != store_common:
             return f"{repo} is not a linked worktree of the store {self.store}"
-        code, out, _ = self._root_git("config", "--get-all", CARRY_ROOT_KEY)
+        if os.path.dirname(admin) != os.path.join(common, "worktrees") or back != os.path.join(repo, ".git"):
+            return f"{repo} is not a registered worktree of the store {self.store} (admin {admin})"
+        # C3 R4 M6: the repository's own config file only; no global, system or worktree value.
+        code, out, err = self._root_git("config", "--file", os.path.join(common, "config"), "--get-all",
+                                        CARRY_ROOT_KEY)
+        if code not in (0, 1):  # C3 R4 S5: 1 is "absent"; anything else is a failed read
+            raise CodeRootUnreadable(f"config exited {code}: {_one_line(err) or '-'}")
         enrolled = {os.path.realpath(value) for value in (out or "").splitlines() if os.path.isabs(value)}
         if code != 0 or repo not in enrolled:
             return (f"{repo} is not enrolled as a carry code root (the steward enrols it: "
                     f"git -C {self.store} config --add {CARRY_ROOT_KEY} {repo})")
-        code, out, _ = self._root_git("symbolic-ref", "-q", "HEAD")
+        code, out, err = self._root_git("symbolic-ref", "-q", "HEAD")
+        if code not in (0, 1):  # 1 is "HEAD is not a branch"
+            raise CodeRootUnreadable(f"symbolic-ref exited {code}: {_one_line(err) or '-'}")
         if code != 0 or (out or "").strip() != CARRY_ROOT_BRANCH:
             return f"{repo} is not on {CARRY_ROOT_BRANCH}"
         return None
@@ -3250,7 +3272,7 @@ class CarryWatch:
         except (OSError, ValueError) as error:
             return f"{self.repo} is not a linked worktree ({_one_line(error)})"
         for name in ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
-                     "rebase-apply", "sequencer"):
+                     "rebase-apply", "sequencer", "BISECT_START", "BISECT_HEAD"):  # C3 R4 M5: bisect
             if os.path.lexists(os.path.join(admin, name)):
                 return f"{os.path.join(admin, name)} exists (an operation or lock is in progress)"
         code, out, err = self._root_git("status", "--porcelain", "--untracked-files=no", timeout=120)
@@ -3259,7 +3281,8 @@ class CarryWatch:
         code, _, err = self._root_git("merge-base", "--is-ancestor", "HEAD", exec_root, timeout=120)
         if code != 0:
             return f"HEAD {head or '?'} is not an ancestor of E={exec_root}"
-        code, out, err = self._root_git("merge", "--ff-only", "--no-edit", exec_root, timeout=300)
+        code, out, err = self._root_git("merge", "--ff-only", "--no-edit", "--no-overwrite-ignore", exec_root,
+                                        timeout=300)  # C3 R4 M5
         if code != 0:
             return f"fast-forward failed: {_one_line(err or out) or f'exit {code}'}"
         if self.root_head() != exec_root:
@@ -3268,14 +3291,51 @@ class CarryWatch:
         return None
 
     def abnormal_count(self):
+        """C3 R4 M3: None when the record is unreadable, not an integer or negative."""
         try:
             with open(os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)) as f:
-                return int(f.read().strip() or 0)
-        except (OSError, ValueError):
+                count = int(f.read().strip())
+        except FileNotFoundError:
             return 0
+        except (OSError, ValueError):
+            return None
+        return count if count >= 0 else None
 
-    def set_abnormal(self, count):
-        """(7): the consecutive abnormal exits after the ready line; 0 removes the record."""
+    def count_abnormal(self):
+        """One more abnormal exit (an unreadable count reads as the bound); False when it could not
+        be recorded, and the caller then exits 0 (C3 R4 M3)."""
+        count = self.abnormal_count()
+        return self.set_abnormal(CARRY_ABNORMAL_LIMIT if count is None else count + 1,
+                                 "; exiting 0 so a full disk ends the restart loop instead of hiding it")
+
+    def mark_running(self, running):
+        """C3 R4 M2: the start record, written at the ready line, removed at every orderly end."""
+        path = os.path.join(self.status_dir, CARRY_RUNNING_FILE)
+        if running:
+            with open(path, "w") as f:
+                f.write(f"{os.getpid()}\n")
+        else:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        self.running = running
+
+    @contextlib.contextmanager
+    def running_record(self):
+        """C3 R4 M2: once the record is written, an exception is one abnormal exit (unrecordable: exit
+        0, M3) and every end Python sees removes the record; only a hard death leaves it."""
+        try:
+            yield
+        except Exception as error:
+            if self.running and not self.count_abnormal():
+                raise SystemExit(0) from error
+            raise
+        finally:
+            if self.running:
+                self.mark_running(False)
+
+    def set_abnormal(self, count, then=""):
+        """(7): the consecutive abnormal exits after the ready line; 0 removes the record. False when
+        the record could not be written."""
         path = os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)
         try:
             if count:
@@ -3286,11 +3346,26 @@ class CarryWatch:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         except OSError as error:
-            self.line(f"abnormal-exit count not recorded: {_one_line(error)}")
+            self.line(f"abnormal-exit count not recorded at {path}: {_one_line(error)}{then}")
+            return False
+        return True
 
     def stop_on_abnormal(self):
-        """(7), first under the carry lock: 0 when the abnormal exits reached the limit, else None."""
+        """(7), first under the carry lock: 0 when the abnormal exits reached the limit, else None.
+        C3 R4: a start record left by an earlier start is one abnormal exit (M2); an unreadable count
+        is the bound reached (M3)."""
+        running = os.path.join(self.status_dir, CARRY_RUNNING_FILE)
+        if os.path.lexists(running):
+            self.line(f"an earlier start left {running} (it never ended in order): one abnormal exit")
+            if not self.count_abnormal():
+                return 0
+            self.mark_running(False)
         count = self.abnormal_count()
+        if count is None:
+            path = os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)
+            self.line(f"abnormal-exit count {path} is unreadable, not an integer or negative: read as the "
+                      f"bound reached; exiting 0. Cure: read why above, then remove {path}")
+            return 0
         if count >= CARRY_ABNORMAL_LIMIT:
             self.line(f"stopped: {count} consecutive abnormal exits after ready; exiting 0. Cure: read "
                       f"why above, then remove {os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)}")
@@ -3307,18 +3382,31 @@ class CarryWatch:
         if kind is not None:
             self.line(f"grant {grant} unreadable at start; not ready, exiting 1")
             return 1
-        why = self.root_identity()
+        try:
+            why = self.root_identity()
+        except CodeRootUnreadable as error:  # C3 R4 S5
+            self.line(f"code root {self.repo} identity unreadable: {error}; not ready, exiting 1")
+            return 1
         if why:
             self.line(f"code root not fast-forwarded: {why}; exiting 0 (no restart cures this)")
             return 0
         self.line(f"ready under grant {grant}")
         sys.stdout.flush()
+        try:
+            self.mark_running(True)  # C3 R4 M2
+        except OSError as error:
+            self.line(f"start record not written ({_one_line(error)}); exiting 0, a hard death would go "
+                      f"unseen")
+            return 0
         return None
 
     def refresh_unattended(self):
         """Follow-up B, after the ready line: fetch, E by ID, fast-forward, then the byte check, with
         no helper or cleanup between them. None to go on to the sweep and passes, else the exit."""
-        exec_root, why = _pin_exec_root(self.repo, self.runner)
+        try:
+            exec_root, why = _pin_exec_root(self.repo, self.runner)
+        except (OSError, subprocess.SubprocessError) as error:  # C3 R4 M1: a timeout is a failed fetch
+            exec_root, why = None, f"dev fetch failed: {_one_line(error)}"
         if exec_root is None:  # not an exit: each pass fetches again, and idles or exits 4 by it
             self.line(f"no execution root at start: {why}; the fast-forward is skipped, the passes go on")
             return None
@@ -3339,6 +3427,7 @@ class CarryWatch:
         if self.unattended and self.own_bytes_changed():  # C3 R2 (5)
             return "refresh"
         exec_root, why = _pin_exec_root(self.repo, self.runner)  # P3
+        self.read_dev = exec_root is not None  # C3 R4 M4
         if exec_root is None:
             self.line(f"no execution root this pass: {why}")
             return "idle"
@@ -4224,8 +4313,20 @@ def _carry_watch_run(args, watch, runner, pycache):
     os.environ.update(scrubbed)
     # W7: the carrier's own calls each lead their own process group, stopped whole on a signal.
     watch.runner = _explicit_env(run_command_grouped if runner is run_command else runner)
+    path = os.environ.get("PATH", "").split(os.pathsep)
+    if not all(os.path.isabs(part) for part in path):  # C3 R4 S3: before any tool lookup
+        os.environ["PATH"] = os.pathsep.join(part for part in path if os.path.isabs(part))
+        watch.line(f"PATH entries that are not absolute dropped: {[p for p in path if not os.path.isabs(p)]}")
+    if watch.unattended:
+        explicit = watch.runner  # C3 R4 S6: a call that names no cwd runs in S, never in R
+        watch.runner = lambda argv, timeout=60, cwd=None, env=None: explicit(
+            argv, timeout=timeout, cwd=cwd or watch.store, env=env)
+        status = os.path.realpath(watch.status_dir)
+        if os.path.commonpath([status, watch.repo]) == watch.repo:  # C3 R4 S2
+            watch.line(f"status directory {status} is inside the code root {watch.repo}; exiting 0")
+            return 0
     os.makedirs(watch.status_dir, exist_ok=True)
-    with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine:  # S1
+    with file_lock(os.path.join(watch.status_dir, CARRY_LOCK), 0) as mine, watch.running_record():  # S1
         if not mine:
             watch.line("another carrier holds the carry lock; exiting")
             return 3
@@ -4258,14 +4359,10 @@ def _carry_watch_run(args, watch, runner, pycache):
         watch.line(f"start grant={args.grant} just={version} ({just}) epr={watch.head} pid={os.getpid()}")
         if watch.unattended:  # C3 follow-up B: ready, then refresh, then the sweep
             stop = watch.ready_unattended(args.grant)
-            if stop is None:
-                try:
-                    stop = watch.refresh_unattended()
-                    if stop is None:
-                        _carry_start_sweep(watch)
-                except Exception:  # C3 R2 (7): after the ready line, an exception is abnormal
-                    watch.set_abnormal(watch.abnormal_count() + 1)
-                    raise
+            if stop is None:  # from here an exception is one abnormal exit (running_record)
+                stop = watch.refresh_unattended()
+                if stop is None:
+                    _carry_start_sweep(watch)
             if stop is not None:
                 return stop
         passes = 0
@@ -4286,7 +4383,7 @@ def _carry_watch_run(args, watch, runner, pycache):
             while True:
                 outcome = watch.run_pass()
                 passes += 1
-                if watch.unattended and outcome in CARRY_CLEAN and watch.abnormal_count():
+                if watch.unattended and outcome in CARRY_CLEAN and watch.read_dev and watch.abnormal_count():
                     watch.set_abnormal(0)  # C3 R2 (7): a clean pass ends a run of abnormal exits
                 if (outcome in ("exit", "retained", "refresh") + CARRY_ABNORMAL or watch.signalled
                         or (args.passes and passes >= args.passes)):
@@ -4294,10 +4391,6 @@ def _carry_watch_run(args, watch, runner, pycache):
                 time.sleep(args.every)
         except WatcherSignalled:
             pass
-        except Exception:
-            if watch.unattended:  # C3 R2 (7): an exception after ready is an abnormal exit
-                watch.set_abnormal(watch.abnormal_count() + 1)
-            raise
         finally:
             watch.protected = True
             try:
@@ -4318,8 +4411,8 @@ def _carry_watch_run(args, watch, runner, pycache):
         if outcome == "refresh":
             return CARRY_REFRESH_EXIT
         if outcome in CARRY_ABNORMAL:
-            if watch.unattended:
-                watch.set_abnormal(watch.abnormal_count() + 1)
+            if watch.unattended and not watch.count_abnormal():
+                return 0  # C3 R4 M3
             return 1
         return 0
 
