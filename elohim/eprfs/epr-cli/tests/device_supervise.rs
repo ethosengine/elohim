@@ -40,6 +40,8 @@ use std::{
 const READY: &str = "fixture-ready";
 
 struct Fixture {
+    /// First, so it drops before the directory it watches is removed.
+    _reaper: Reaper,
     _temp: tempfile::TempDir,
     base: PathBuf,
     repo: PathBuf,
@@ -173,6 +175,67 @@ impl Drop for Fixture {
     }
 }
 
+/// Every process a story starts under its fixture's directory (the ark, its children, a
+/// deferred restart worker) leaves with the story, even when the test process is killed: the
+/// supervisor detaches from its caller by design (setsid), so the test cannot hold it in a
+/// process group. The reaper is the test's own child, with SIGTERM as its parent-death signal; on
+/// SIGTERM (that, or its drop) it sends SIGTERM to every process whose command line names the
+/// fixture's directory, so an ark stops its own children in order, and SIGKILL to any left five
+/// seconds later. The directory reaches it through the environment, never its own argv.
+struct Reaper(Child);
+
+const REAPER: &str = r#"
+root="$FIXTURE_ROOT/"
+trap 'kill "$nap" 2>/dev/null
+/usr/bin/pkill -TERM -f -- "$root"
+i=0
+while [ "$i" -lt 50 ] && /usr/bin/pgrep -f -- "$root" >/dev/null; do sleep 0.1; i=$((i + 1)); done
+/usr/bin/pkill -KILL -f -- "$root"
+exit 0' TERM
+while :; do sleep 3600 & nap=$!; wait "$nap"; done
+"#;
+
+impl Reaper {
+    fn start(root: &Path) -> Reaper {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id();
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", REAPER])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("FIXTURE_ROOT", root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: prctl and getppid are async-signal-safe and touch no memory of the parent. The
+        // parent check closes the window in which the test died before the signal was armed.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if u32::try_from(libc::getppid()).ok() != Some(parent) {
+                    return Err(std::io::Error::other(
+                        "the test exited before its reaper started",
+                    ));
+                }
+                Ok(())
+            });
+        }
+        Reaper(command.spawn().expect("start the fixture's reaper"))
+    }
+}
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", &self.0.id().to_string()])
+            .status();
+        let _ = self.0.wait();
+    }
+}
+
 /// Ingest resolves a tool's version by running it; the fixture answers for it.
 struct IdentityRunner;
 impl Runner for IdentityRunner {
@@ -233,6 +296,7 @@ fn fixture_bare(ark: PathBuf) -> Fixture {
     // resident is declared as the workspace base's own `epr` tool, because the bin store
     // ingests only the tools it knows how to identify; its bytes here are a copy of bash.
     Fixture {
+        _reaper: Reaper::start(&base),
         _temp: temp,
         base,
         repo,
@@ -2166,6 +2230,15 @@ fn carrier_restart_survives_parent_exit() {
     // A release that never comes up: the worker's restart fails and the receipt says so.
     let (w, row) = deferred("w", &|cid| lane.never_serves(cid), ark3, child4);
     assert_eq!(row["outcome"], "not-ready", "{row}");
+    // The ark gives up on a child that never serves, or the worker's wait does first; a wait that
+    // fires names its bound, its value and the time waited.
+    let reason = row["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason == "ark exited"
+            || (reason.starts_with("not ready: peer (readiness budget 42000 ms from its spawn")
+                && reason.contains("; waited ")),
+        "{row}"
+    );
     assert_eq!(row["to"], w.as_str(), "{row}");
     assert_eq!(fx.current().0, w, "nothing is reverted");
 }

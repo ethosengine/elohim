@@ -1719,21 +1719,33 @@ fn wait_landed(
                 continue;
             }
             waiting.push(child.name.as_str());
-            let deadline = match spawned.get(&child.name) {
-                Some(first) => first.saturating_add(budget(child)),
-                None => started.started_at_epoch_ms.saturating_add(unseen),
+            // Each bound that can fire is named with its value, so a failure says its cause.
+            let (deadline, bound) = match spawned.get(&child.name) {
+                Some(first) => (
+                    first.saturating_add(budget(child)),
+                    format!("readiness budget {} ms from its spawn", budget(child)),
+                ),
+                None => (
+                    started.started_at_epoch_ms.saturating_add(unseen),
+                    format!("first-spawn wait {unseen} ms from the ark's start"),
+                ),
             };
             if now >= deadline {
-                overdue.push(child.name.as_str());
+                overdue.push(format!("{} ({bound})", child.name));
             }
         }
         if waiting.is_empty() {
             return Ok(begun.elapsed());
         }
         if !overdue.is_empty() {
+            let elapsed = begun.elapsed();
             return Err((
-                begun.elapsed(),
-                format!("not ready: {}", overdue.join(", ")),
+                elapsed,
+                format!(
+                    "not ready: {}; waited {} ms",
+                    overdue.join(", "),
+                    millis(elapsed)
+                ),
             ));
         }
         thread::sleep(Duration::from_millis(200));
