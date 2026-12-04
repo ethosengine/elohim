@@ -2062,3 +2062,188 @@ fn carry_watch_refuses_a_script_that_is_a_directory_or_a_fifo() {
     assert!(made.success());
     refused();
 }
+
+/// A code root's watcher pass stand-in: what the served checkout's stand-in prints, plus the script
+/// path it was started as, so a test sees which checkout's pass ran.
+const CODE_ROOT_STUB: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+print(json.dumps({"script": sys.argv[0], "argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ)}))
+"#;
+
+#[test]
+fn carry_watch_with_a_code_root_execs_that_roots_pass_against_the_served_store() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let store = f.root().canonicalize().unwrap();
+    let served_script = store.join("genesis/agentic/bin/held-tool-watch");
+    let start_line = |out: &Output| {
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        stderr
+            .lines()
+            .find(|line| line.starts_with("carry watch: exec /"))
+            .unwrap_or_else(|| panic!("a start line: {stderr}"))
+            .to_string()
+    };
+
+    // Without --code-root: the served checkout's pass, the same argv and start line as before.
+    let out = f
+        .command(&["flow", "carry", "watch", "--grant", &grant])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ran["argv"], json!(["carry-watch", "--grant", grant]));
+    assert_eq!(ran["cwd"], store.to_string_lossy().as_ref());
+    let line = start_line(&out);
+    let python = line["carry watch: exec ".len()..]
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        line,
+        format!(
+            "carry watch: exec {python} {} carry-watch --grant {grant} in {}",
+            served_script.display(),
+            store.display()
+        )
+    );
+
+    // With --code-root R: R's own pass, run in R, told the served store S.
+    let code = TempDir::new().unwrap();
+    carry_local::write(
+        code.path(),
+        "genesis/agentic/bin/held-tool-watch",
+        CODE_ROOT_STUB,
+    );
+    let code_root = code.path().to_string_lossy().into_owned();
+    let canonical_code = code.path().canonicalize().unwrap();
+    let out = f
+        .command(&[
+            "flow",
+            "carry",
+            "watch",
+            "--grant",
+            &grant,
+            "--code-root",
+            &code_root,
+            "--every",
+            "60",
+        ])
+        .env("GIT_DIR", "/nowhere/.git")
+        .env("PYTHONPATH", "/nowhere/python")
+        .env("CARRY_WATCH_UNDECLARED", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        ran["argv"],
+        json!([
+            "carry-watch",
+            "--grant",
+            grant,
+            "--store-root",
+            store.to_string_lossy(),
+            "--every",
+            "60"
+        ])
+    );
+    assert_eq!(ran["cwd"], canonical_code.to_string_lossy().as_ref());
+    assert_eq!(
+        ran["script"],
+        canonical_code
+            .join("genesis/agentic/bin/held-tool-watch")
+            .to_string_lossy()
+            .as_ref()
+    );
+    // The kept environment is unchanged by the flag.
+    let env = ran["env"].as_object().unwrap();
+    assert_eq!(env["PYTHONDONTWRITEBYTECODE"], "1");
+    for dropped in ["GIT_DIR", "PYTHONPATH", "CARRY_WATCH_UNDECLARED"] {
+        assert!(
+            !env.contains_key(dropped),
+            "{dropped} reached the watcher pass"
+        );
+    }
+    let line = start_line(&out);
+    assert!(
+        line.contains(&format!("--store-root {}", store.display())),
+        "{line}"
+    );
+    assert!(
+        line.contains(&format!("in code root {code_root}")),
+        "{line}"
+    );
+}
+
+#[test]
+fn carry_watch_refuses_a_code_root_that_is_relative_missing_or_without_the_pass() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let watch = |root: &str| {
+        f.command(&[
+            "flow",
+            "carry",
+            "watch",
+            "--grant",
+            &grant,
+            "--code-root",
+            root,
+        ])
+        .output()
+        .unwrap()
+    };
+    let refused = |out: Output, needle: &str| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{needle}: {stderr}");
+        assert!(stderr.contains(needle), "{needle}: {stderr}");
+        assert!(out.stdout.is_empty(), "no pass ran: {needle}");
+    };
+
+    refused(
+        watch("relative/checkout"),
+        "--code-root `relative/checkout` is not an absolute path",
+    );
+
+    let scratch = TempDir::new().unwrap();
+    let missing = scratch.path().join("missing");
+    refused(
+        watch(&missing.to_string_lossy()),
+        "is not an existing directory",
+    );
+    let file = scratch.path().join("file");
+    std::fs::write(&file, b"not a checkout").unwrap();
+    refused(
+        watch(&file.to_string_lossy()),
+        "is not an existing directory",
+    );
+
+    // An existing directory without the pass: the same check the served checkout gets.
+    let empty = TempDir::new().unwrap();
+    let empty_root = empty.path().to_string_lossy().into_owned();
+    refused(
+        watch(&empty_root),
+        &format!("the code root {empty_root} has no genesis/agentic/bin/held-tool-watch"),
+    );
+
+    // The pass is a symlink, even to the served checkout's regular file.
+    let bin = empty.path().join("genesis/agentic/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(
+        f.root().join("genesis/agentic/bin/held-tool-watch"),
+        bin.join("held-tool-watch"),
+    )
+    .unwrap();
+    refused(watch(&empty_root), "is a symlink");
+}
