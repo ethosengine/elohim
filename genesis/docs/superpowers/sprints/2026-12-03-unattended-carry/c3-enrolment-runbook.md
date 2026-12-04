@@ -98,11 +98,21 @@ and the section "What the first run must show" lists those expectations as thing
    whose Exit column holds a number. Then make the measurements the last section lists, and
    report them and the watcher's lines to the steward. If something the table expects does not
    happen (for example no restart after exit 4), change nothing: stop the watcher and report.
-   The watcher flushes only its ready line. Its other lines reach the log when its buffer fills
-   or when it exits, so a log that is quiet after the ready line does not show that no pass ran.
-   Setting `PYTHONUNBUFFERED` does not change this: `epr flow carry watch` hands the watcher only
-   `HOME`, `PATH`, `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_POOL_ROOT` and the `XDG_` variables.
-   This is a defect of the watcher as built, found in the same trial, and its repair is owed.
+   A watcher from before the line-buffering repair of 2026-12-04 flushes only its ready line. Its
+   other lines reach the log when its buffer fills or when it exits, so with that watcher a log
+   that is quiet after the ready line does not show that no pass ran. Setting `PYTHONUNBUFFERED`
+   does not change it: `epr flow carry watch` hands the watcher only `HOME`, `PATH`,
+   `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_POOL_ROOT` and the `XDG_` variables. The repaired
+   watcher writes each line as it prints it. The defect was found in the same trial.
+6. **Agent.** Make the session that will answer proposals able to answer. The watcher sends its
+   proposal as a berth note to the agent sessions moored on this device, and counts a reply
+   only from a session that holds an actor claim. Run `epr flow carry answerer` in the session
+   that will reply: it must print `eligible: true`. When it prints `eligible: false` with the
+   reason `no-actor-claim`, run `epr actor claim --as agent:carrier@<this session's model>`
+   and check again. In the first trial the carrier's session checked the proposal and replied
+   `carry-ack #<n>` inside the window, the reply was not counted for this reason, and the
+   watcher declined the miss as `unanswered`. A declined miss is not proposed again under the
+   same grant: the lander has to post the misses again, as a new intent.
 
 A grant ends after at most 24 hours. The watcher then stops by itself. To carry again, stop the
 old declaration with the command below, then repeat steps 3 and 4 with a new grant; steps 1 and
