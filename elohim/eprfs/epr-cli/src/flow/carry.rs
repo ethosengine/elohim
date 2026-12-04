@@ -663,8 +663,9 @@ fn append_carry_records(
 /// sees a claim that lapsed as it was written, and this reader never counts it as live or, by
 /// ruling R1, as a carry. A live claim this device holds on the same miss is released in the same
 /// batch. Grant checks are not applied, since a decline records a refusal; the grant must only
-/// parse. A second decline of the same miss event under the same grant appends nothing and
-/// returns the first, with `appended: false`.
+/// parse. A decline is one gate's: a second decline of the same miss event, project, closure and
+/// grant appends nothing and returns the first, with `appended: false`. One misses event posts
+/// every project of its intent, so another project of the same event is its own decline.
 ///
 /// The native Commitment beside it is `Revoked` and is tagged `dev-landing:carry-declined`, so it
 /// is never read as a carry claim a carrier record could name.
@@ -722,6 +723,8 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
                 claim.carrier.is_none()
                     && claim.declined.is_some()
                     && claim.miss == request.miss
+                    && claim.project == request.project
+                    && claim.closure == request.closure
                     && claim.grant.as_deref() == Some(request.grant.grant)
             })
             .map(|claim| (claim, event)),

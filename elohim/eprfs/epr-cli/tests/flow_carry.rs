@@ -1118,6 +1118,97 @@ fn peer_intents_lists_this_devices_declines_per_miss() {
     );
 }
 
+/// One misses event posts every project of its intent, so a decline is one gate's: declining
+/// project B after project A of the same event under the same grant records B, each reads back
+/// on its own miss, a second decline of A appends nothing, and another grant is its own decline.
+#[test]
+fn declines_of_two_projects_in_one_miss_event_are_each_recorded() {
+    const OTHER: &str = "elohim-storage";
+    const OTHER_CLOSURE: &str = "fedcba";
+    let f = Local::new();
+    let (clause, grant) = f.grant(an_hour());
+    f.serve();
+    let intent = elohim_epr_rea::atom_cid(&"intent of two gates".to_string()).unwrap();
+    let change = format!("I{}", "ab".repeat(20));
+    let miss = f.append(carry_local::event(
+        intent,
+        vec![
+            "dev-landing:misses".into(),
+            change.clone(),
+            "reason:misses".into(),
+            "measure:dev-landing@1".into(),
+            "value:1".into(),
+            format!("env:change={change}"),
+            format!("env:commit={COMMIT}"),
+            format!("env:ref={MISS_REF}"),
+            format!("env:miss={PROJECT}={CLOSURE},{OTHER}={OTHER_CLOSURE}"),
+        ],
+    ));
+    let (intent_text, miss_text, root) = (intent.to_string(), miss.to_string(), f.root_text());
+    let decline = |project: &str, closure: &str, grant: &str, reason: &str| {
+        f.ok(&[
+            "flow",
+            "intend",
+            "--carry",
+            &intent_text,
+            "--project",
+            project,
+            "--closure",
+            closure,
+            "--miss",
+            &miss_text,
+            "--grant",
+            grant,
+            "--declined",
+            reason,
+            "--json",
+            "--root",
+            &root,
+        ])
+    };
+    let a = decline(PROJECT, CLOSURE, &grant, "unanswered");
+    assert_eq!(a["appended"], true, "{a:#}");
+    let b = decline(OTHER, OTHER_CLOSURE, &grant, "stopped");
+    assert_eq!(
+        b["appended"], true,
+        "B is its own decline, not A's receipt: {b:#}"
+    );
+    assert_eq!(b["project"], OTHER, "{b:#}");
+    assert_eq!(b["closure"], OTHER_CLOSURE, "{b:#}");
+    assert_ne!(b["event"], a["event"], "{b:#}");
+
+    let intents = f.intents();
+    let row = |project: &str| {
+        intents["misses"]
+            .as_array()
+            .expect("peer intents lists misses")
+            .iter()
+            .find(|row| row["event"] == miss_text.as_str() && row["project"] == project)
+            .unwrap_or_else(|| panic!("{project} on {miss_text} is listed: {intents:#}"))
+            .clone()
+    };
+    for (project, reason) in [(PROJECT, "unanswered"), (OTHER, "stopped")] {
+        let listed = row(project)["declined"].clone();
+        assert_eq!(
+            listed,
+            json!([{"grant": grant, "reason": reason, "at": listed[0]["at"]}]),
+            "{project}"
+        );
+    }
+
+    // A second decline of A under the same grant is still the first.
+    let before = f.records().len();
+    let again = decline(PROJECT, CLOSURE, &grant, "stopped");
+    assert_eq!(again["appended"], false);
+    assert_eq!(again["event"], a["event"]);
+    assert_eq!(again["declined"], "unanswered");
+    assert_eq!(f.records().len(), before);
+    // Another grant is its own decline of A.
+    let other = decline(PROJECT, CLOSURE, &clause, "grant");
+    assert_eq!(other["appended"], true);
+    assert_eq!(other["grant"], clause.as_str());
+}
+
 #[test]
 fn answerer_accepts_a_live_claimed_session_and_names_each_refusal() {
     let f = Local::new();
