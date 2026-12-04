@@ -4059,3 +4059,39 @@ brit 0.3.20 `cherry-pick` refuses a conflicting commit and leaves nothing to res
 ## Row 189 — the genesis pipeline on dev reads UNSTABLE on two standing causes (OPEN; owner: the steward for the storage URL, the threshold unassigned; 2026-12-04)
 
 The genesis pipeline on dev reads UNSTABLE on two standing causes that no push changes: `OPERATOR_STEWARD_STORAGE_URL` is unset in the operator-bindings seeding step, and the a2o report's skipped-step threshold of zero counts scenarios held for an unavailable substrate (7,391 skipped, 0 failed in elohim-genesis dev #1809; the threshold line also in #1808). Evidence read by a CI observer at medium confidence; the storage URL is an operator setting.
+
+## Row 190 — a gate with no toolchain pin keys on the device's default rustc (OPEN; owner: shem carry session; 2026-12-04)
+
+Two devices with different rustup defaults cannot carry such a gate (stop 11 of the third trial, plan `genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md`). Wanted: the key reads the pool-policy pin, or omits `rustc` for gates that compile nothing; it re-keys gates, so batch it with F3.
+
+## Row 191 — the lander does not read a carried verdict as carried (OPEN; owner: shem carry session; 2026-12-04)
+
+Admission answers `steward-device` with no grant, so the carry record and the execution-root check add nothing on the lander today.
+
+## Row 192 — a failed end check only marks the carrier record as candidate machinery (OPEN; owner: shem carry session; 2026-12-04)
+
+The gate's verdict is already recorded, and with `GATE_CARRY_ADMIT` at its default `shadow` the lander does not enforce the admission answer. For the steward's ruling on enforcement.
+
+## Row 193 — a carried gate that did not run vetoes later verdicts (OPEN; owner: shem carry session; 2026-12-04)
+
+A carried gate that did not run (a held slot, exit 73) is recorded as an unstopped non-zero exit and vetoes later verdicts for that grant, project, commit and closure. It needs a not-run outcome owned by the supervisor; with F3 slice 1.
+
+## Row 194 — a candidate cannot be rebased onto a moved dev without posting dev's gates (OPEN; owner: shem carry session; 2026-12-04)
+
+The hand-over selects gates from the pushed ref's own range, and the trial ref only moves forward, so a candidate cannot be rebased onto a moved dev without posting dev's gates.
+
+## Row 195 — the start check's refusal of a bytecode prefix does not name the failed condition (OPEN; owner: shem carry session; 2026-12-04)
+
+The start check refuses the watcher's bytecode prefix without saying which condition failed.
+
+## Row 196 — a loaded carrier can see the peer not ready within the first-spawn wait (OPEN; owner: shem carry session; 2026-12-04)
+
+A carrier whose cores are all busy can see the peer not ready within the 60 s first-spawn wait after a restart (1 of 2 loaded runs). Open: whether the story should assert ready or the record, and whether the wait should scale.
+
+## Row 197 — a seam tested with a stub on one side (OPEN; owner: shem carry session; 2026-12-04)
+
+No test ran the watcher's real child environment through the real start check until stop 12, and the same seam may be stubbed elsewhere (the end check, the lander's admission). Wanted: one test per seam that uses the real program on both sides.
+
+## Row 198 — an unprepared landing worktree makes a green gate exit 1 (OPEN; owner: shem carry session; 2026-12-04)
+
+A landing worktree that is not prepared (`elohim/brit`, `elohim/rakia`, `sophia` not checked out) makes `just gate <project>` exit 1 on the preflight row even when the gate is green, so the exit and the verdict disagree.
