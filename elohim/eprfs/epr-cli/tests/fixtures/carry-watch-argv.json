@@ -240,5 +240,29 @@
       "--every",
       "60"
     ]
+  },
+  {
+    "name": "launch-supervised",
+    "contract": "launch",
+    "argv": [
+      "carry-watch",
+      "--grant",
+      "@GRANT@",
+      "--store-root",
+      "@STORE@",
+      "--every",
+      "60"
+    ]
+  },
+  {
+    "name": "launch-supervised-default-every",
+    "contract": "launch",
+    "argv": [
+      "carry-watch",
+      "--grant",
+      "@GRANT@",
+      "--store-root",
+      "@STORE@"
+    ]
   }
 ]

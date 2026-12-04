@@ -2644,6 +2644,13 @@ def _carry_watch_argv(grant, every):
     return ["flow", "carry", "watch", "--grant", grant, "--every", str(int(every))]
 
 
+def _carry_watch_launch_argv(grant, store_root, every=None):
+    """The launch argv after the script path, as `epr flow carry watch --code-root R` builds it
+    (C3 follow-up C): the supervised watcher, told the served store."""
+    every = [] if every is None else ["--every", str(int(every))]
+    return ["carry-watch", "--grant", grant, "--store-root", store_root, *every]
+
+
 def _verify_grant_argv(grant, root):
     return ["flow", "carry", "verify-grant", grant, "--json", "--root", root]
 
@@ -3203,20 +3210,24 @@ class CarryWatch:
         code, out, _ = self._root_git("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
         return (out or "").strip() if code == 0 else None
 
-    def fast_forward_root(self, exec_root):
-        """(4): R moved to E (captured by ID), or why it may not be. None when R is at E."""
-        head = self.root_head()
-        if head == exec_root:
-            return None
+    def _root_admin(self):
+        """R's own administrative directory, read from its `.git` file; raises when R has none."""
+        with open(os.path.join(self.repo, ".git")) as f:
+            marker = f.read().strip()
+        if not marker.startswith("gitdir: "):
+            raise ValueError("its .git names no gitdir")
+        return os.path.realpath(os.path.join(self.repo, marker[len("gitdir: "):]))
+
+    def root_identity(self):
+        """Follow-up A, on every supervised start whether or not R must move: None when R is a
+        linked worktree of S's repository, enrolled, and on carry/root; else why not."""
         repo = self.repo
         try:
-            with open(os.path.join(repo, ".git")) as f:
-                marker = f.read().strip()
-            admin = os.path.realpath(os.path.join(repo, marker[len("gitdir: "):]))
+            self._root_admin()
             common, store_common = common_git_dir(repo), common_git_dir(self.store)
         except (OSError, RuntimeError, ValueError) as error:
             return f"{repo} is not a linked worktree ({_one_line(error)})"
-        if not marker.startswith("gitdir: ") or common != store_common:
+        if common != store_common:
             return f"{repo} is not a linked worktree of the store {self.store}"
         code, out, _ = self._root_git("config", "--get-all", CARRY_ROOT_KEY)
         enrolled = {os.path.realpath(value) for value in (out or "").splitlines() if os.path.isabs(value)}
@@ -3226,6 +3237,18 @@ class CarryWatch:
         code, out, _ = self._root_git("symbolic-ref", "-q", "HEAD")
         if code != 0 or (out or "").strip() != CARRY_ROOT_BRANCH:
             return f"{repo} is not on {CARRY_ROOT_BRANCH}"
+        return None
+
+    def fast_forward_root(self, exec_root):
+        """(4): R, already found to be the enrolled carry root (root_identity), moved to E (captured
+        by ID), or why it may not be. None when R is at E."""
+        head = self.root_head()
+        if head == exec_root:
+            return None
+        try:
+            admin = self._root_admin()
+        except (OSError, ValueError) as error:
+            return f"{self.repo} is not a linked worktree ({_one_line(error)})"
         for name in ("index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
                      "rebase-apply", "sequencer"):
             if os.path.lexists(os.path.join(admin, name)):
@@ -3241,7 +3264,7 @@ class CarryWatch:
             return f"fast-forward failed: {_one_line(err or out) or f'exit {code}'}"
         if self.root_head() != exec_root:
             return f"HEAD is not E={exec_root} after the fast-forward"
-        self.line(f"code root {repo} fast-forwarded {head} -> {exec_root}")
+        self.line(f"code root {self.repo} fast-forwarded {head} -> {exec_root}")
         return None
 
     def abnormal_count(self):
@@ -3265,18 +3288,40 @@ class CarryWatch:
         except OSError as error:
             self.line(f"abnormal-exit count not recorded: {_one_line(error)}")
 
-    def start_unattended(self):
-        """(7) then (4), under the carry lock, before any sweep, helper or ready line: None to go
-        on, else the exit code."""
+    def stop_on_abnormal(self):
+        """(7), first under the carry lock: 0 when the abnormal exits reached the limit, else None."""
         count = self.abnormal_count()
         if count >= CARRY_ABNORMAL_LIMIT:
             self.line(f"stopped: {count} consecutive abnormal exits after ready; exiting 0. Cure: read "
                       f"why above, then remove {os.path.join(self.status_dir, CARRY_ABNORMAL_FILE)}")
             return 0
-        exec_root, why = _pin_exec_root(self.repo, self.runner)
-        if exec_root is None:
-            self.line(f"no execution root at start: {why}")
+        return None
+
+    def ready_unattended(self, grant):
+        """Follow-up B: the grant (6), then R's identity (A), then the ready line, flushed. Nothing
+        slow or network-bound runs before it. None when ready, else the exit code."""
+        _bound, kind, read = self.grant_answer()
+        if kind is not None and read:
+            self.line(f"grant {grant} refused ({kind}); not ready, exiting 0")
+            return 0
+        if kind is not None:
+            self.line(f"grant {grant} unreadable at start; not ready, exiting 1")
             return 1
+        why = self.root_identity()
+        if why:
+            self.line(f"code root not fast-forwarded: {why}; exiting 0 (no restart cures this)")
+            return 0
+        self.line(f"ready under grant {grant}")
+        sys.stdout.flush()
+        return None
+
+    def refresh_unattended(self):
+        """Follow-up B, after the ready line: fetch, E by ID, fast-forward, then the byte check, with
+        no helper or cleanup between them. None to go on to the sweep and passes, else the exit."""
+        exec_root, why = _pin_exec_root(self.repo, self.runner)
+        if exec_root is None:  # not an exit: each pass fetches again, and idles or exits 4 by it
+            self.line(f"no execution root at start: {why}; the fast-forward is skipped, the passes go on")
+            return None
         why = self.fast_forward_root(exec_root)
         if why:
             self.line(f"code root not fast-forwarded: {why}; exiting 0 (no restart cures this)")
@@ -4164,6 +4209,14 @@ def cmd_carry_watch(args, runner=run_command, gate_runner=None):
         shutil.rmtree(pycache, ignore_errors=True)
 
 
+def _carry_start_sweep(watch):
+    for line in watch.prune_carry_residue():  # R12, H5: receipts and Git's prunable condition
+        watch.line(line)
+    if watch.residue_left:  # C3 R2 (8), R21
+        watch.line(f"start-up residue left: {watch.residue_left} item(s) named above; "
+                   f"the watcher does not remove them")
+
+
 def _carry_watch_run(args, watch, runner, pycache):
     # S0: from here every child gets the scrubbed environment, explicitly.
     scrubbed = carry_watch_env(os.environ, pycache)
@@ -4176,15 +4229,12 @@ def _carry_watch_run(args, watch, runner, pycache):
         if not mine:
             watch.line("another carrier holds the carry lock; exiting")
             return 3
-        if watch.unattended:  # C3 R2 (7), (4)
-            stop = watch.start_unattended()
+        if watch.unattended:  # C3 R2 (7)
+            stop = watch.stop_on_abnormal()
             if stop is not None:
                 return stop
-        for line in watch.prune_carry_residue():  # R12, H5: receipts and Git's prunable condition
-            watch.line(line)
-        if watch.residue_left:  # C3 R2 (8), R21
-            watch.line(f"start-up residue left: {watch.residue_left} item(s) named above; "
-                       f"the watcher does not remove them")
+        else:
+            _carry_start_sweep(watch)
         just, version, why = _resolve_just(os.environ.get("PATH"), watch.runner)  # R9
         if just is None or version not in JUST_CLOSED_VERSIONS:
             watch.line(f"just {version or '?'} at {just or '-'} is not one the recipe reader closes"
@@ -4206,16 +4256,18 @@ def _carry_watch_run(args, watch, runner, pycache):
             watch.line(f"no device-head epr — {why}")
             return 1
         watch.line(f"start grant={args.grant} just={version} ({just}) epr={watch.head} pid={os.getpid()}")
-        if watch.unattended:  # C3 R2 (6)
-            _bound, kind, read = watch.grant_answer()
-            if kind is not None and read:
-                watch.line(f"grant {args.grant} refused ({kind}); not ready, exiting 0")
-                return 0
-            if kind is not None:
-                watch.line(f"grant {args.grant} unreadable at start; not ready, exiting 1")
-                return 1
-            watch.line(f"ready under grant {args.grant}")
-            sys.stdout.flush()
+        if watch.unattended:  # C3 follow-up B: ready, then refresh, then the sweep
+            stop = watch.ready_unattended(args.grant)
+            if stop is None:
+                try:
+                    stop = watch.refresh_unattended()
+                    if stop is None:
+                        _carry_start_sweep(watch)
+                except Exception:  # C3 R2 (7): after the ready line, an exception is abnormal
+                    watch.set_abnormal(watch.abnormal_count() + 1)
+                    raise
+            if stop is not None:
+                return stop
         passes = 0
         outcome = None
 

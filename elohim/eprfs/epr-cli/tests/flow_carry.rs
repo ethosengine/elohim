@@ -1378,6 +1378,10 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
     for case in cases.as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         contracts.insert(case["contract"].as_str().unwrap().to_string());
+        if case["contract"] == "launch" {
+            // Not an epr argv: the watcher's launch argv, held to run_watch's by the code-root test.
+            continue;
+        }
         if name == "carrier-record-granted-stopped" {
             // One carrier record per claim: the stopped run records on a second granted claim.
             let (code, second, stderr) = f.claim(&second_intent, &second_miss, PROJECT, &grant);
@@ -1429,9 +1433,11 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
             _ => {}
         }
     }
-    let expected: BTreeSet<String> = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N9", "record"]
-        .map(str::to_string)
-        .into();
+    let expected: BTreeSet<String> = [
+        "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N9", "launch", "record",
+    ]
+    .map(str::to_string)
+    .into();
     assert_eq!(contracts, expected);
 }
 
@@ -2157,6 +2163,55 @@ fn carry_watch_with_a_code_root_execs_that_roots_pass_against_the_served_store()
             "--every",
             "60"
         ])
+    );
+    // The same argv, after the python and script path, is the fixture row the watcher's own builder
+    // (`_carry_watch_launch_argv`) regenerates, with and without --every.
+    let launch = |name: &str| -> Value {
+        let cases: Value =
+            serde_json::from_str(include_str!("fixtures/carry-watch-argv.json")).unwrap();
+        let row = cases
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap_or_else(|| panic!("fixture row {name}"));
+        assert_eq!(row["contract"], "launch", "{name}");
+        row["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| {
+                Value::from(
+                    arg.as_str()
+                        .unwrap()
+                        .replace("@GRANT@", &grant)
+                        .replace("@STORE@", &store.to_string_lossy()),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(ran["argv"], launch("launch-supervised"));
+    let default_every = f
+        .command(&[
+            "flow",
+            "carry",
+            "watch",
+            "--grant",
+            &grant,
+            "--code-root",
+            &code_root,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        default_every.status.success(),
+        "{}",
+        String::from_utf8_lossy(&default_every.stderr)
+    );
+    let default_every: Value = serde_json::from_slice(&default_every.stdout).unwrap();
+    assert_eq!(
+        default_every["argv"],
+        launch("launch-supervised-default-every")
     );
     assert_eq!(ran["cwd"], canonical_code.to_string_lossy().as_ref());
     assert_eq!(

@@ -1947,6 +1947,10 @@ class CarryWatchArgvContractTest(HeldToolTestCase):
             ("carry-show", "N7", W["_carry_show_argv"]("@MISS@", "eprfs", "abcdef", commit, "@GRANT@")),
             ("peer-intents", "N4", W["_peer_intents_argv"]()),
             ("carry-watch", "N9", W["_carry_watch_argv"]("@GRANT@", 60)),
+            # C3 follow-up C: the launch argv `epr flow carry watch --code-root R` builds, after the
+            # python and script path; flow_carry.rs holds run_watch's argv to these two rows.
+            ("launch-supervised", "launch", W["_carry_watch_launch_argv"]("@GRANT@", "@STORE@", 60)),
+            ("launch-supervised-default-every", "launch", W["_carry_watch_launch_argv"]("@GRANT@", "@STORE@")),
         ]
         fixture = HERE.parents[1] / "elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json"
         expected = json.loads(fixture.read_text())
@@ -4658,6 +4662,12 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.verify_code = None
         self.verify_raw = None  # (exit, stdout) the grant read answers with
         self.status = self.store_root / ".eprfs" / "status"
+        # Follow-up A: the fixture repository stands in for an enrolled carry root; the identity
+        # checks themselves run against real repositories in SupervisedCodeRootFastForwardTest.
+        self.identity = None
+        identity = mock.patch.object(W["CarryWatch"], "root_identity", lambda _watch: self.identity)
+        identity.start()
+        self.addCleanup(identity.stop)
 
     def runner(self, argv, timeout=60, cwd=None, env=None):
         argv = [str(v) for v in argv]
@@ -4740,11 +4750,13 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
     def test_p_the_launchers_argv_parses_with_and_without_the_store(self):
         # The launch argv of `epr flow carry watch` (carry/c3-native 0ccee4a2): after the script,
         # `carry-watch --grant G --store-root S [--every N]`; without --code-root, no --store-root.
-        args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--store-root", str(self.store_root),
-                                         "--every", "60"])
+        launch = W["_carry_watch_launch_argv"](GRANT, str(self.store_root), 60)
+        self.assertEqual(launch, ["carry-watch", "--grant", GRANT, "--store-root", str(self.store_root),
+                                  "--every", "60"])
+        args = W["parser"]().parse_args(launch)
         self.assertEqual((args.run, args.grant, args.store_root, args.every, args.passes, args.repo_root),
                          (W["cmd_carry_watch"], GRANT, str(self.store_root), 60.0, 0, None))
-        args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--store-root", str(self.store_root)])
+        args = W["parser"]().parse_args(W["_carry_watch_launch_argv"](GRANT, str(self.store_root)))
         self.assertEqual((args.store_root, args.every), (str(self.store_root), 60))
         args = W["parser"]().parse_args(["carry-watch", "--grant", GRANT, "--every", "60"])
         self.assertEqual((args.run, args.store_root, args.every), (W["cmd_carry_watch"], None, 60.0))
@@ -4877,35 +4889,99 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual(len(self.dev_fetches()), 1, "only the start-up fetch ran")
         self.assertEqual(self.granted_claims(), [])
 
-    def test_p_own_bytes_changed_at_start_exits_4_before_the_sweep_and_ready(self):
+    def test_p_own_bytes_changed_at_start_exits_4_after_the_fast_forward_before_the_sweep(self):
+        # Follow-up B: the byte check follows the fast-forward, after the ready line; the sweep and
+        # the passes never start, and an exit 4 after ready leaves the abnormal count alone.
         self.foreign_receipt()
+        (self.status / W["CARRY_ABNORMAL_FILE"]).write_text("1\n")
         with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_script_sha256": lambda: "0" * 64}):
             code, lines = self.supervised()
         self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
-        self.assertFalse(any("carry receipt" in line or " start grant=" in line or "ready" in line
-                             for line in lines), lines)
-        self.assertEqual(self.epr_calls("flow", "carry", "verify-grant"), [])
+        self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
+        self.assertEqual(lines[-1], "held-tool-watch carry-watch: the watcher's own bytes on disk differ from "
+                                    "those it runs; exiting 4 to restart on them")
+        self.assertFalse(any("carry receipt" in line or " pass E=" in line for line in lines), lines)
+        self.assertEqual((len(self.dev_fetches()), self.abnormal()), (1, "1"))
 
     def test_p_passes_complete_keeps_exit_0_supervised(self):
         code, lines = self.supervised(passes=2, every=1)
         self.assertEqual(code, 0, lines)
         self.assertEqual(self.abnormal(), None)
 
-    def test_f_a_refused_fast_forward_exits_0_before_the_sweep(self):
+    def test_f_a_refused_fast_forward_exits_0_after_ready_before_the_sweep(self):
         self.root_heads = ["f" * 40]
         self.foreign_receipt()
         code, lines = self.supervised()
         self.assertEqual(code, 0, lines)
-        self.assertTrue(any(line.startswith("held-tool-watch carry-watch: code root not fast-forwarded: ")
-                            and line.endswith("; exiting 0 (no restart cures this)") for line in lines), lines)
-        self.assertFalse(any("carry receipt" in line or "ready" in line for line in lines), lines)
+        self.assertTrue(lines[-1].startswith("held-tool-watch carry-watch: code root not fast-forwarded: ")
+                        and lines[-1].endswith("; exiting 0 (no restart cures this)"), lines)
+        self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
+        self.assertFalse(any("carry receipt" in line or " pass E=" in line for line in lines), lines)
 
-    def test_f_a_failed_start_fetch_exits_1(self):
+    def test_f_a_failed_start_fetch_is_not_an_exit_the_passes_go_on(self):
         self.dev_fetch = 1
+        code, lines = self.supervised(passes=2, every=1)
+        self.assertEqual(code, 0, lines)
+        said = ("held-tool-watch carry-watch: no execution root at start: dev fetch failed: dev fetch refused; "
+                "the fast-forward is skipped, the passes go on")
+        self.assertIn(said, lines)
+        self.assertLess(lines.index(f"held-tool-watch carry-watch: ready under grant {GRANT}"), lines.index(said))
+        self.assertEqual(len([line for line in lines if "no execution root this pass" in line]), 2, lines)
+        self.assertEqual(len(self.dev_fetches()), 3, "the start-up fetch and one in each pass")
+        self.assertEqual([c for c in self.root_calls if "rev-parse" in c], [], "no fast-forward was tried")
+
+    def test_a_an_unenrolled_code_root_refuses_to_start_even_at_e(self):
+        # Follow-up A: R is already at E (root_heads), so nothing would move; the identity check runs
+        # anyway, after the grant and before the ready line, and nothing else follows it.
+        self.identity = f"{self.repo} is not enrolled as a carry code root (the steward enrols it: ...)"
+        self.foreign_receipt()
         code, lines = self.supervised()
-        self.assertEqual(code, 1, lines)
-        self.assertIn("held-tool-watch carry-watch: no execution root at start: dev fetch failed: "
-                      "dev fetch refused", lines)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(lines[-1], f"held-tool-watch carry-watch: code root not fast-forwarded: {self.identity}; "
+                                    f"exiting 0 (no restart cures this)")
+        self.assertFalse(any("carry-watch: ready" in line or "carry receipt" in line for line in lines), lines)
+        self.assertEqual((self.dev_fetches(), self.root_calls), ([], []))
+        self.assertEqual(len(self.epr_calls("flow", "carry", "verify-grant")), 1, "the grant was read first")
+
+    def test_b_nothing_network_bound_runs_before_the_ready_line_and_the_sweep_follows_the_refresh(self):
+        out = io.StringIO()
+        seen = []
+        runner = self.runner
+
+        def watching(argv, timeout=60, cwd=None, env=None):
+            argv = [str(v) for v in argv]
+            if argv[:4] == ["git", "-C", str(self.repo), "fetch"] or argv[:2] == ["git", "--no-optional-locks"]:
+                seen.append((argv[3] if argv[1] == "-C" else "code-root",
+                             "carry-watch: ready under grant" in out.getvalue()))
+            return runner(argv, timeout=timeout, cwd=cwd, env=env)
+
+        self.runner = watching
+        self.foreign_receipt()
+        with contextlib.redirect_stdout(out):
+            code = W["cmd_carry_watch"](self.args(store_root=str(self.store_root), stasis_root=None),
+                                        runner=watching, gate_runner=self.gate)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(seen)
+        self.assertEqual([what for what, ready in seen if not ready], [], seen)
+        ready = lines.index(f"held-tool-watch carry-watch: ready under grant {GRANT}")
+        swept = next(i for i, line in enumerate(lines) if "carry-foreign.json" in line)
+        self.assertLess(ready, swept, lines)
+        self.assertLess(swept, next(i for i, line in enumerate(lines) if " pass E=" in line), lines)
+
+    def test_b_a_refused_grant_fetches_nothing(self):
+        self.verify = [self.read_refusal("grant has not expired")]
+        code, lines = self.supervised()
+        self.assertEqual((code, self.dev_fetches(), self.root_calls), (0, [], []), lines)
+
+    def test_b_an_exception_in_the_start_refresh_after_ready_is_counted(self):
+        def boom(_self, _exec_root):
+            raise RuntimeError("a defect in the fast-forward")
+
+        with mock.patch.object(W["CarryWatch"], "fast_forward_root", boom):
+            with self.assertRaises(RuntimeError):
+                self.supervised()
+        self.assertEqual(self.abnormal(), "1")
 
     def test_e_start_up_residue_left_is_one_stable_line(self):
         receipt = self.foreign_receipt()
@@ -5014,7 +5090,7 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
         args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(code_root or self.code),
                                stasis_root=None, now=None)
         watch = W["CarryWatch"](args, runner or self.call, None, say=self.lines.append)
-        return watch.fast_forward_root(self.tip)
+        return watch.root_identity() or watch.fast_forward_root(self.tip)  # as the start runs them
 
     def refused(self, says, code_root=None, runner=None):
         why = self.forward(code_root, runner)
@@ -5104,7 +5180,7 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
         self.vcs("-C", separate, "config", "--add", W["CARRY_ROOT_KEY"], str(separate))
         args = SimpleNamespace(grant=GRANT, store_root=str(separate), repo_root=str(separate),
                                stasis_root=None, now=None)
-        why = W["CarryWatch"](args, self.call, None, say=self.lines.append).fast_forward_root(self.tip)
+        why = W["CarryWatch"](args, self.call, None, say=self.lines.append).root_identity()
         self.assertIn(f"{separate} is not a linked worktree", why or "")
 
     def test_a_relative_enrolment_does_not_count(self):
@@ -5121,6 +5197,35 @@ class SupervisedCodeRootFastForwardTest(HeldToolTestCase):
                 return 1, "", "fatal: not possible to fast-forward"
             return self.call(argv, timeout=timeout, cwd=cwd, env=env)
         self.refused("fast-forward failed: fatal: not possible to fast-forward", runner=merge_fails)
+
+    def test_identity_is_checked_when_the_root_is_already_at_e(self):
+        # Follow-up A: nothing has to move, and the root is still refused unless it is the enrolled
+        # carry root on carry/root; the fast-forward alone would have said nothing.
+        self.assertIsNone(self.forward(), self.lines)
+        self.assertEqual(self.rev(self.code), self.tip)
+        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(self.code),
+                               stasis_root=None, now=None)
+        watch = W["CarryWatch"](args, self.call, None, say=self.lines.append)
+        self.assertIsNone(watch.root_identity())
+        self.vcs("-C", self.store, "config", "--unset-all", W["CARRY_ROOT_KEY"])
+        self.assertIn("is not enrolled as a carry code root", watch.root_identity() or "")
+        self.assertIsNone(watch.fast_forward_root(self.tip))
+        self.vcs("-C", self.store, "config", "--add", W["CARRY_ROOT_KEY"], str(self.code))
+        self.vcs("-C", self.code, "switch", "-q", "-c", "elsewhere")
+        self.assertIn(f"is not on {W['CARRY_ROOT_BRANCH']}", watch.root_identity() or "")
+
+    def test_a_dot_git_file_naming_no_gitdir_is_not_a_linked_worktree(self):
+        bogus = self.root / "bogus"
+        bogus.mkdir()
+        (bogus / ".git").write_text("not a gitdir line\n")
+        self.vcs("-C", self.store, "config", "--add", W["CARRY_ROOT_KEY"], str(bogus))
+        args = SimpleNamespace(grant=GRANT, store_root=str(self.store), repo_root=str(bogus),
+                               stasis_root=None, now=None)
+        watch = W["CarryWatch"](args, self.call, None, say=self.lines.append)
+        said = f"{bogus} is not a linked worktree (its .git names no gitdir)"
+        self.assertEqual(watch.root_identity(), said)
+        with mock.patch.object(W["CarryWatch"], "root_head", lambda _watch: self.base):
+            self.assertEqual(watch.fast_forward_root(self.tip), said, "the fast-forward reads it the same way")
 
     def test_git_runs_in_the_read_environment_not_the_inherited_one(self):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "nowhere"),
