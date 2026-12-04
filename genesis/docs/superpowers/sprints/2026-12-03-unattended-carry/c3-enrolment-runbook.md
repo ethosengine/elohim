@@ -68,8 +68,11 @@ and the section "What the first run must show" lists those expectations as thing
    this terminal in this session. Do not compose them, and do not take them from a note or from
    another agent. Ask which gate projects and which refs the grant covers, and until when. The
    steward names them; a gate project is a name under `gate.projects` in a `build-manifest.json`
-   (for example `eprfs`), and a ref is written without its `refs/` prefix (for example
-   `heads/self/*`; the command refuses a value that starts with `refs/`):
+   (for example `eprfs`), and a ref is a branch name or a glob over branch names, with neither
+   `refs/` nor `heads/` in front (for example `self/*`). The command refuses a value that starts
+   with `refs/` and accepts `heads/self/*`, which then covers nothing: in the first trial a
+   grant recorded that way declined its miss as `branch outside the verified grant`. A second
+   grant cannot be recorded with the same words as an earlier one; the steward says new ones:
    `epr covenant record --kind grantsCarry --party human:<the steward's handle>
    --quote "<the steward's words>" --valid-until <RFC3339 time, at most 24 hours ahead, for
    example 2026-12-05T06:00:00Z> --project <gate project> [--project …] --ref <ref glob>
