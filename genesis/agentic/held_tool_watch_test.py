@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import signal
@@ -5703,9 +5704,68 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertTrue(any(f"tools: rakia resolves to {self.bin / 'rakia'} before the verified release "
                             f"{CID_BRIT}" in line for line in lines), lines)
 
+    def test_f1_a_gate_resolving_a_tool_through_the_device_head_is_declined(self):
+        self.verify = [self.verified(projects=["eprfs", "schema-dna", "agentic-tools"])]
+        self.misses = [self.miss(project="agentic-tools")]
+        code, lines = self.supervised()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.declined(), ["exec-root"], lines)
+        self.assertEqual((self.gates(), self.granted_claims()), ([], []), "nothing runs, nothing is claimed")
+        self.assertTrue(any(line.endswith("declined exec-root: the gate's recipe resolves a tool through the "
+                                          "device head (device-epr.mjs), which the carry's pin does not reach")
+                            for line in lines), lines)
+
     def fake_follow_default(self, tool):
         return (0, json.dumps({"followed": False, "why": "no source change", "attempt": {
             "outcome": "unchanged", "kind": "no-source-change", "head": self.tool_head(tool)}}), "")
+
+
+class DeviceHeadGatesTest(unittest.TestCase):
+    """CARRY_DEVICE_HEAD_GATES is exactly the gate projects whose recipe reaches device-epr.mjs: in its
+    own body, or through a recipe it depends on or names in a `just` call. Fails when a gate recipe
+    starts resolving a tool through the device head and the watcher would still carry it."""
+
+    @staticmethod
+    def recipes(justfile):
+        dump = subprocess.run(["just", "--justfile", str(justfile), "--working-directory",
+                               str(justfile.parent), "--dump", "--dump-format", "json"],
+                              capture_output=True, text=True, timeout=60, check=True)
+        return json.loads(dump.stdout)["recipes"]
+
+    @staticmethod
+    def reaching(recipes):
+        reach = {name for name, recipe in recipes.items() if "device-epr.mjs" in json.dumps(recipe["body"])}
+        while True:
+            more = {name for name, recipe in recipes.items() if name not in reach and (
+                any(dep.get("recipe") in reach for dep in recipe.get("dependencies") or [])
+                or any(re.search(rf"\bjust\b[^\n]*\b{re.escape(other)}\b", json.dumps(recipe["body"]))
+                       for other in reach))}
+            if not more:
+                return reach
+            reach |= more
+
+    def test_the_set_is_every_gate_whose_recipe_reaches_the_device_head(self):
+        if not shutil.which("just"):
+            self.skipTest("just is not on PATH")
+        root = Path(W["REPO_ROOT"])
+        listing = subprocess.run(["node", str(root / "genesis/orchestrator/gate-runner.mjs"), "--list"],
+                                 capture_output=True, text=True, timeout=120, check=True, cwd=root)
+        found, files = set(), {}
+        for row in listing.stdout.splitlines():
+            project, directory, how = row.split("\t")
+            kind, _, recipe = how.partition(":")
+            if kind == "root-just":
+                justfile = root / "justfile"
+            elif kind == "just":
+                justfile = root / directory / "justfile"
+            else:
+                continue
+            if justfile not in files:
+                files[justfile] = self.reaching(self.recipes(justfile))
+            if recipe in files[justfile]:
+                found.add(project)
+        self.assertIn("agentic-tools", found, "the derivation still sees today's case")
+        self.assertEqual(found, set(W["CARRY_DEVICE_HEAD_GATES"]))
 
 
 class RunFollowTest(unittest.TestCase):

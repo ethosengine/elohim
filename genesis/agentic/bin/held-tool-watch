@@ -766,6 +766,11 @@ CARRY_FOLLOW_STOPS = frozenset({
 # what R declares (bin-follow schema, attempt.kind): R's HEAD is the landed head, R changes none
 # of the tool's sources since it, or R's build is the head itself.
 CARRY_FOLLOW_EQUAL = frozenset({"head-is-checkout", "no-source-change", "already-current"})
+# F1 (ruling 2026-12-04): gate projects whose recipe resolves a tool through the device head
+# (genesis/orchestrator/device-epr.mjs reads current.json at run time), so their verdict would not be
+# the verified pair's. They are never carried until the recipe honours the pin. Kept exact by
+# held_tool_watch_test.DeviceHeadGatesTest, which derives the set from every gate recipe.
+CARRY_DEVICE_HEAD_GATES = frozenset({"agentic-tools"})
 _FOLLOW_REFUSED = re.compile(r"^REFUSED ([A-Za-z0-9._-]+): (.*)$", re.M)
 LAST_CARRY = "held-tool-watch.last-carry.txt"
 DECLINE_LEDGER = "held-tool-watch.carry-declines.jsonl"
@@ -3930,6 +3935,9 @@ class CarryWatch:
             detail = f": {_one_line(shown.get('reason'))}" if shown.get("reason") else ""
             self.say(carry_line(miss, f"skipped: carry show {reason or 'unreadable'}{detail}"))
             return "skipped"
+        if project in CARRY_DEVICE_HEAD_GATES:  # F1: nothing pins what this gate's recipe runs
+            return self.decline(miss, "exec-root", "the gate's recipe resolves a tool through the device "
+                                                   "head (device-epr.mjs), which the carry's pin does not reach")
         if p90 > bound["until"] - self.now():
             return self.decline(miss, "expired", f"p90 {p90}s exceeds the grant's remaining time")
         answer = self.seek_answer(miss)  # P7
