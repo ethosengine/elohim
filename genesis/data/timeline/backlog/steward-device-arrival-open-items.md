@@ -4055,3 +4055,7 @@ A killed supervised story test left its fixture `ark run` and `epr lsp serve` ru
 ## Row 188 — brit 0.3.20 `cherry-pick` leaves nothing to resolve on a conflict (OPEN; owner: shem carry session; 2026-12-04)
 
 brit 0.3.20 `cherry-pick` refuses a conflicting commit and leaves nothing to resolve (`--status`: no active cherry-pick), so replaying a branch across conflicts needs a Git fallback.
+
+## Row 189 — the genesis pipeline on dev reads UNSTABLE on two standing causes (OPEN; owner: the steward for the storage URL, the threshold unassigned; 2026-12-04)
+
+The genesis pipeline on dev reads UNSTABLE on two standing causes that no push changes: `OPERATOR_STEWARD_STORAGE_URL` is unset in the operator-bindings seeding step, and the a2o report's skipped-step threshold of zero counts scenarios held for an unavailable substrate (7,391 skipped, 0 failed in elohim-genesis dev #1809; the threshold line also in #1808). Evidence read by a CI observer at medium confidence; the storage URL is an operator setting.
