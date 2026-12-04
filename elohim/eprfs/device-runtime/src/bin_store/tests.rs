@@ -99,6 +99,10 @@ struct State {
     build_success: bool,
     identity_spawn_errno: Option<i32>,
     identity_spawn_failures: usize,
+    /// `git rev-parse --path-format=absolute --git-common-dir`; absent, `<root>/.git`.
+    common_dir: Option<PathBuf>,
+    /// Checkouts whose `git status` reads dirty, whatever `dirty` says of the rest.
+    dirty_in: Vec<PathBuf>,
 }
 struct Fake {
     state: Arc<Mutex<State>>,
@@ -118,12 +122,19 @@ impl Runner for Fake {
                 "rev-parse" => {
                     out = if a[1] == "--show-toplevel" {
                         self.root.display().to_string()
+                    } else if a.iter().any(|arg| arg == "--git-common-dir") {
+                        s.common_dir
+                            .clone()
+                            .unwrap_or_else(|| self.root.join(".git"))
+                            .display()
+                            .to_string()
                     } else {
                         s.head.clone()
                     }
                 }
                 "status" => {
-                    out = if s.dirty {
+                    let dirty_here = c.cwd.as_ref().is_some_and(|cwd| s.dirty_in.contains(cwd));
+                    out = if s.dirty || dirty_here {
                         " M src/lib.rs".into()
                     } else {
                         String::new()
@@ -2541,6 +2552,121 @@ fn test_follow_does_nothing_when_epr_sources_did_not_change() {
         "no epr source change since the landed head"
     );
 }
+/// F1: a carrier follows from its code root R and asks its device questions of the main
+/// checkout S. A stale or dirty S never stops a clean, published R from landing; a dirty or
+/// unpublished R refuses whatever S holds; a head that moves during S's health refuses; and a
+/// health root that is not R's main checkout is refused before anything runs.
+#[test]
+fn follow_selects_r_checks_s() {
+    let f = Fixture::new("epr");
+    let r = f.tmp.path().to_path_buf();
+    let s = f.path("main");
+    fs::create_dir_all(s.join(".git")).unwrap();
+    let s = s.canonicalize().unwrap();
+    let a = f.release("a");
+    f.land(&a).unwrap();
+    {
+        let mut state = f.state.lock().unwrap();
+        state.head = "b".repeat(40);
+        state.common_dir = Some(s.join(".git"));
+        // S is behind and dirty: it neither selects nor builds, so it never refuses.
+        state.dirty_in = vec![s.clone()];
+    }
+    let b = f.release("b");
+    let store = f.store.clone().with_health_root(&r, &s).unwrap();
+    f.state.lock().unwrap().calls.clear();
+    let value = store.follow(&r, None).unwrap();
+    assert_eq!(value["attempt"], json!({"outcome": "landed"}), "{value}");
+    assert_eq!(value["cid"], b.cid.as_str());
+    assert_eq!(f.store.head("current"), Some(b.cid.clone()));
+    {
+        let state = f.state.lock().unwrap();
+        let cwd = |args: &[&str]| -> Vec<PathBuf> {
+            state
+                .calls
+                .iter()
+                .filter(|c| {
+                    c.args
+                        .starts_with(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+                })
+                .filter_map(|c| c.cwd.clone())
+                .collect()
+        };
+        assert_eq!(cwd(&["flow", "report", "scope"]), vec![s.clone()]);
+        assert_eq!(cwd(&["peer", "serve", "--check"]), vec![s.clone()]);
+        let check = state
+            .calls
+            .iter()
+            .find(|c| {
+                c.args
+                    .starts_with(&["peer".into(), "serve".into(), "--check".into()])
+            })
+            .unwrap();
+        assert!(check
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--root" && Path::new(&w[1]) == s));
+        let status = cwd(&["status"]);
+        assert!(
+            !status.is_empty() && status.iter().all(|p| *p == r),
+            "{status:?}"
+        );
+    }
+    let record: Value = files::read_json(&f.store.root.join("follow.json")).unwrap();
+    assert_eq!(
+        record["source"],
+        r.display().to_string(),
+        "follow.json names R"
+    );
+
+    // A dirty R refuses, with the attempt's own outcome, though its exit would be zero.
+    {
+        let mut state = f.state.lock().unwrap();
+        state.head = "c".repeat(40);
+        state.dirty_in = vec![r.clone()];
+    }
+    f.release("c");
+    let value = store.follow(&r, None).unwrap();
+    assert_eq!(value["followed"], false);
+    assert_eq!(value["attempt"]["outcome"], "refused", "{value}");
+    assert_eq!(value["attempt"]["kind"], "checkout-dirty");
+    // An unpublished R refuses too.
+    {
+        let mut state = f.state.lock().unwrap();
+        state.dirty_in.clear();
+        state.published = false;
+    }
+    let value = store.follow(&r, None).unwrap();
+    assert_eq!(value["attempt"]["kind"], "unpublished", "{value}");
+    assert_eq!(f.store.head("current"), Some(b.cid.clone()));
+    // The head moves while S answers health: the landing refuses and current is the mover's.
+    {
+        let mut state = f.state.lock().unwrap();
+        state.published = true;
+        state.health_move = Some(a.cid.clone());
+    }
+    assert_eq!(store.follow(&r, None).unwrap_err().kind, "current-moved");
+    assert_eq!(f.store.head("current"), Some(a.cid.clone()));
+
+    // Anything but R's main checkout is refused as a health root.
+    let elsewhere = f.path("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert_eq!(
+        f.store
+            .clone()
+            .with_health_root(&r, &elsewhere)
+            .err()
+            .unwrap()
+            .kind,
+        "health-root-invalid"
+    );
+    f.state.lock().unwrap().common_dir = Some(f.path("bare.git"));
+    fs::create_dir_all(f.path("bare.git")).unwrap();
+    assert_eq!(
+        f.store.clone().with_health_root(&r, &s).err().unwrap().kind,
+        "health-root-invalid"
+    );
+}
 #[test]
 fn test_brit_multibin_ingest_uses_canonical_sums_rcid() {
     let f = Fixture::new("brit");
@@ -4761,6 +4887,22 @@ fn f2_machine_output_contracts_validate_real_outputs_and_reject_missing_fields()
                 !validator.is_valid(&bad),
                 "{name} accepts unexpected fields"
             );
+        }
+        if name == "bin-follow" {
+            // F1: `attempt` is optional, so an older epr's answer still validates; a refusal
+            // names its kind; and nothing beyond the outcome and kind is part of it.
+            let refused = json!({"followed": false, "why": "dirty",
+                "attempt": {"outcome": "refused", "kind": "checkout-dirty"}});
+            assert!(validator.is_valid(&refused), "{name}: a refusal's attempt");
+            assert!(validator.is_valid(&json!({"followed": false, "why": "dirty"})));
+            for bad in [
+                json!({"followed": false, "why": "x", "attempt": {"outcome": "refused"}}),
+                json!({"followed": false, "why": "x", "attempt": {"outcome": "pending"}}),
+                json!({"followed": false, "why": "x",
+                    "attempt": {"outcome": "unchanged", "id": "1-2-3"}}),
+            ] {
+                assert!(!validator.is_valid(&bad), "{name} accepts {bad}");
+            }
         }
     }
 }

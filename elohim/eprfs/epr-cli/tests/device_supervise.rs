@@ -1898,6 +1898,143 @@ fn without_the_lease_a_follow_lands_and_restarts_nothing() {
     );
 }
 
+/// F1: a carrier's follow restarts nothing under its own caller. With `--restart-after P` the
+/// follow lands, answers at once with a deferred restart and leaves the ark and its child alone
+/// while P runs; a worker in its own session waits for P to exit and then restarts as the follow
+/// would have, under the same lease claim and with the same receipt. Without the lease it
+/// restarts nothing and the receipt says so; a release that never comes up is a failed restart
+/// in the receipt. The landing stands each time. P is a real process in its own process group,
+/// and its whole group is killed, as a supervisor stops a watcher.
+#[test]
+fn carrier_restart_survives_parent_exit() {
+    use std::os::unix::process::CommandExt;
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    let repo = fx.repo.to_str().unwrap();
+    let (ark, child) = ready_child(fx, "the resident on X");
+    let field = |pid: u64, index: usize| -> u64 {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+        after
+            .split_whitespace()
+            .nth(index)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let deferred = |tag: &str, prepare: &dyn Fn(&str), ark: u64, child: u64| -> (String, Value) {
+        let (_, cid) = lane.next(tag);
+        prepare(&cid);
+        let mut parent = Command::new("sleep")
+            .arg("600")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = parent.id();
+        let followed = fx.epr(&[
+            "bin",
+            "--tool",
+            "epr",
+            "follow",
+            "--repo",
+            repo,
+            "--health-repo",
+            repo,
+            "--restart-after",
+            &pid.to_string(),
+        ]);
+        let said = text(&followed);
+        assert!(followed.status.success(), "{said}");
+        let record: Value = serde_json::from_slice(&followed.stdout).unwrap();
+        assert_eq!(record["attempt"]["outcome"], "landed", "{record}");
+        assert_eq!(record["restart"]["outcome"], "deferred", "{record}");
+        assert_eq!(fx.current().0, cid, "the landing stands");
+        let worker: u64 = record["restart"]["reason"]
+            .as_str()
+            .and_then(|r| {
+                r.rsplit_once("worker pid ")?
+                    .1
+                    .strip_suffix(')')?
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or_else(|| panic!("the worker's pid: {record}"));
+        // Field 3 after the command is the process group, 4 the session: the worker leads its own.
+        assert_eq!(field(worker, 3), worker, "the worker leads its own session");
+        assert_ne!(
+            field(worker, 2),
+            u64::from(pid),
+            "and is outside the caller's group"
+        );
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(
+            fx.status()["pid"].as_u64().unwrap(),
+            ark,
+            "nothing restarts under P"
+        );
+        assert!(alive(child));
+        let before = rows(fx).len();
+        // The whole group this test made for P, which P leads.
+        let killed = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        parent.wait().unwrap();
+        let row = wait_for("the worker's receipt", || rows(fx).get(before).cloned());
+        wait_for("the worker to end", || {
+            (!alive(worker)).then_some(json!(true))
+        });
+        (cid, row)
+    };
+
+    // The lease is held: after P exits the worker restarts the ark onto Y.
+    let (y, row) = deferred("y", &|_| {}, ark, child);
+    assert_eq!(row["trigger"], "follow", "{row}");
+    assert_eq!(row["outcome"], "ready", "{row}");
+    assert_eq!(row["to"], y.as_str(), "{row}");
+    let (ark2, child2) = ready_child(fx, "the resident on Y");
+    assert_ne!(ark2, ark, "the worker restarted the ark");
+    assert_eq!(running_release(child2), y);
+
+    // No session resolves the lease: the worker restarts nothing and says so.
+    fs::write(fx.base.join("berth-no-session"), "").unwrap();
+    let (z, row) = deferred("z", &|_| {}, ark2, child2);
+    assert_eq!(row["outcome"], "skipped", "{row}");
+    assert_eq!(fx.status()["pid"].as_u64().unwrap(), ark2);
+    assert_eq!(running_release(child2), y);
+    fs::remove_file(fx.base.join("berth-no-session")).unwrap();
+
+    // The ark stays where it is, and a child it starts again resolves the device head at that
+    // start: killed, the resident comes back executing Z under the same ark. A carry watcher's
+    // exit 4 after an adoption relies on exactly this.
+    let killed = Command::new("kill")
+        .args(["-KILL", &child2.to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let child3 = wait_for("the resident started again", || {
+        let status = fx.status();
+        let peer = &status["processes"][0];
+        (status["pid"].as_u64() == Some(ark2)
+            && peer["ready"] == true
+            && peer["pid"].as_u64().is_some_and(|pid| pid != child2))
+        .then(|| peer["pid"].clone())
+    })
+    .as_u64()
+    .unwrap();
+    assert_eq!(
+        running_release(child3),
+        z,
+        "the restarted child executes the head"
+    );
+
+    // A release that never comes up: the worker's restart fails and the receipt says so.
+    let (w, row) = deferred("w", &|cid| lane.never_serves(cid), ark2, child3);
+    assert_eq!(row["outcome"], "not-ready", "{row}");
+    assert_eq!(row["to"], w.as_str(), "{row}");
+    assert_eq!(fx.current().0, w, "nothing is reverted");
+}
+
 /// A release whose child never prints its ready line: the follow waits out that child's own
 /// readiness on ark's clock. The landing happened, so the follow exits 0 and its record carries
 /// the restart's outcome; the device's degradation is said once on stderr with the cure, and
