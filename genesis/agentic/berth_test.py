@@ -11,7 +11,9 @@ import runpy
 import shutil
 import subprocess
 import sys
+import signal
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -703,6 +705,51 @@ class StatusJson(unittest.TestCase):
                                 deadline=time.monotonic() - 1, budget_s=3.5)
         self.assertEqual((rows, gaps), ([], [{"source": "siblings", "reason": "sibling scan did not finish within 3.5s"}]))
         self.assertEqual(len(_sibling_scanner(self.b, view=self.view, read_peer=False, unavailable=gaps)), 1)
+
+    def test_close_never_signals_a_child_already_reaped(self):
+        # A reaped child's pid, and so its group id, can name an unrelated process by the time
+        # close runs: such a child must never be signalled, and its record goes when it is reaped.
+        spawns = _NS["_Spawns"](time.monotonic() + 60)
+        spawns.run([sys.executable, "-c", "pass"], capture_output=True)
+        self.assertEqual(spawns.procs, [])
+        reaped = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        reaped.wait()
+        spawns.procs.append(reaped)
+        with mock.patch("os.killpg") as kill:
+            spawns.close()
+        kill.assert_not_called()
+
+    def test_close_kills_the_group_of_a_child_still_running(self):
+        spawns = _NS["_Spawns"](time.monotonic() + 60)
+        runner = threading.Thread(target=spawns.run, daemon=True,
+                                  args=([sys.executable, "-c", f"import time; time.sleep({self.HANG_S})"],))
+        runner.start()
+        while not spawns.procs:
+            time.sleep(0.01)
+        [proc] = spawns.procs
+        real = os.killpg
+        with mock.patch("os.killpg", side_effect=real) as kill:
+            spawns.close()
+        kill.assert_called_once_with(proc.pid, signal.SIGKILL)
+        self.assertIsNotNone(proc.returncode)
+        self.assertFalse(self.alive(proc.pid))
+
+    def test_a_slow_unrelated_read_leaves_a_siblings_waiting_reading_as_it_is(self):
+        self.fake_epr(hang=("stasis",))
+        self.sibling()
+        watch = _NS["_held_watch"]()
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(400))
+        text = watch["open_line"](dict(device="d", session="remote", agent="main", tool="Bash", since=since))
+        inbox = Path(self.b._inbox_dir())
+        inbox.mkdir(parents=True)
+        (inbox / "notes.jsonl").write_text(json.dumps({
+            "cid": "c1", "at": 940, "from_device": "did:key:sibling", "session": "held-tool-watch",
+            "to": None, "text": text}) + "\n")
+        (inbox / "offset.json").write_text("{}")
+        result, _ = self.timed_status(5)
+        self.assertEqual(result["unavailable"], [self.late("stasis", "native stasis read", 5)])
+        [sibling] = result["siblings"]
+        self.assertEqual((sibling["presence"]["state"], sibling["presence"]["evidence"]), ("waiting", "held-note"))
 
     def test_the_command_leaves_no_child_of_epr_alive_after_it_exits(self):
         fake = self.fake_epr(hang=("stasis", "leases", "status"))

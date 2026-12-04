@@ -287,13 +287,21 @@ POLL_S = 1.0  # how often a steward claim re-reads the lease view (each read par
 PEER_TIMEOUT_S = 10
 # Every read one `status --json` spawns, together: its reader (`epr`'s BERTH_TIMEOUT) waits 5 s for
 # the whole answer, so the reads start at once and what has not answered by this is abandoned.
+# Residuals, accepted (carry-1203 re-check): local file reads (moorings, notes, journals, the channel
+# store's bulk read) and the final sort are synchronous and not deadline-checked; a reader that
+# SIGKILLs berth runs no cleanup, so reads then in flight end only on their own bound; import-time
+# layout discovery and the `_lib` epr resolver start processes outside `_Spawns`. Children are not
+# started with PR_SET_PDEATHSIG: it needs a preexec_fn, unsafe beside the reader threads, and on
+# Linux it fires when the spawning thread exits, not berth.
 STATUS_JSON_READ_S = 3.5
 
 
 class _Spawns:
     """The children one `status --json` call starts. Each gets at most what is left of the call's
     deadline, runs in its own process group, and is killed with that group when it overruns or when
-    the call returns (`close`), so nothing it started outlives it. Once closed, nothing new starts."""
+    the call returns (`close`). A group is signalled only while its leader is a child of this
+    process not yet reaped, so its id cannot name anything berth did not start; a record is dropped
+    once reaped. Once closed, nothing new starts."""
 
     def __init__(self, deadline):
         self.deadline, self.procs, self.closed, self.lock = deadline, [], False, threading.Lock()
@@ -313,20 +321,43 @@ class _Spawns:
         except subprocess.TimeoutExpired:
             self._kill(proc)
             raise
+        finally:
+            self._drop_if_reaped(proc)
         if check and proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, argv, out, err)
         return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
+    def _drop_if_reaped(self, proc):
+        if proc.returncode is not None:
+            with self.lock:
+                if proc in self.procs:
+                    self.procs.remove(proc)
+
     @staticmethod
-    def _kill(proc):
+    def _signal_unreaped(proc):
+        """SIGKILL proc's group if its leader is still our unreaped child (a zombie at worst, whose
+        pid the kernel keeps reserved). Popen reaps under its own wait lock, so holding that lock
+        here means no reap can slip between the check and the signal. True when signalled."""
+        lock = getattr(proc, "_waitpid_lock", None)
+        if lock is None or not lock.acquire(timeout=1):
+            return False  # cannot exclude a concurrent reap: never signal on a guess
         try:
+            if proc.returncode is not None:
+                return False
             os.killpg(proc.pid, signal.SIGKILL)  # the group: a child's own children go with it
+            return True
         except OSError:
-            pass
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
+            return False
+        finally:
+            lock.release()
+
+    def _kill(self, proc):
+        if self._signal_unreaped(proc):
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+        self._drop_if_reaped(proc)
 
     def close(self):
         with self.lock:
@@ -4063,6 +4094,16 @@ def _status_json(b, no_peer, deadline, budget_s, reads):
     # The sibling scan needs the lease view; it runs while the slower reads are still out.
     siblings = sibling_moorings(b, view=view, read_peer=False, unavailable=sibling_gaps,
                                 deadline=deadline, budget_s=budget_s)
+    # Read now, from what the lease view and the note cache already hold: a later wait on a read
+    # these rows do not depend on (peer status, stasis) must not turn them into "unknown".
+    readings = presence_readings(b, {}, siblings, view, held=held_read, deadline=deadline)
+    for row in siblings:
+        result["siblings"].append(dict(
+            device=row["device"], session=row["session"],
+            runtime=None if row["runtime"] == "?" else row["runtime"],
+            task=None if row["task"] == "-" else row["task"],
+            writes=row["write_set"], seenS=int(now - row["at"]),
+            presence=readings[(row["device"], row["session"])]))
     if not no_peer:
         if view and view.get("standing") == "device":
             status, status_late = reads["status"].answer(deadline)
@@ -4097,14 +4138,6 @@ def _status_json(b, no_peer, deadline, budget_s, reads):
                                    pendingS=held["pendingS"])
                 row["presence"] = presence
     result["unavailable"] += sibling_gaps
-    readings = presence_readings(b, {}, siblings, view, held=held_read, deadline=deadline)
-    for row in siblings:
-        result["siblings"].append(dict(
-            device=row["device"], session=row["session"],
-            runtime=None if row["runtime"] == "?" else row["runtime"],
-            task=None if row["task"] == "-" else row["task"],
-            writes=row["write_set"], seenS=int(now - row["at"]),
-            presence=readings[(row["device"], row["session"])]))
     return result
 
 
