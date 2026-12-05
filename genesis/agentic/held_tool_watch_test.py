@@ -6665,6 +6665,62 @@ class CarriedGradeOffKeyTest(unittest.TestCase):
         self.assertEqual(keys["off"], keys["unset"])
 
 
+class GateShapedPreLaunchKeyTest(unittest.TestCase):
+    """Slice (b): the start check keys the candidate a second time as the carried gate will (its child
+    env, no carry execution env) and declines in seconds when the two differ, naming both values and the
+    differing fields. Attempt 1 of carry-trial-7: a watcher with no rustup default ran a green gate for
+    1110 s whose key no claim named. Fails on the base, which returned the execution-shaped key."""
+
+    def _env(self, rustup_home=None):
+        env = {k: v for k, v in os.environ.items() if k not in ("GATE_EVIDENCE", "RUSTUP_TOOLCHAIN")}
+        if rustup_home:
+            env["RUSTUP_HOME"] = rustup_home
+        return env
+
+    def _head(self):
+        for tool in ("node", "brit", "git", "rustup"):
+            if not shutil.which(tool):
+                self.skipTest(f"{tool} is not on PATH")
+        root = W["REPO_ROOT"]
+        code, out, err = W["run_command"](["git", "-C", root, "status", "--porcelain"], timeout=30)
+        if code != 0 or out.strip():
+            self.skipTest("the checkout is not clean, so the eprfs source closure is dirty")
+        code, out, err = W["run_command"](["git", "-C", root, "rev-parse", "HEAD"], timeout=30)
+        self.assertEqual(code, 0, err)
+        return root, out.strip()
+
+    def test_no_rustup_default_declines_naming_both_keys_and_the_rustc_field(self):
+        root, head = self._head()
+        home = os.environ.get("RUSTUP_HOME") or os.path.expanduser("~/.rustup")
+        if not os.path.isdir(os.path.join(home, "toolchains")):
+            self.skipTest("no rustup toolchains directory")
+        with tempfile.TemporaryDirectory() as bare:
+            os.symlink(os.path.join(home, "toolchains"), os.path.join(bare, "toolchains"))
+            with open(os.path.join(bare, "settings.toml"), "w") as f:
+                f.write('version = "12"\nprofile = "default"\n')
+            with self.assertRaises(W["GateKeyDiffers"]) as raised:
+                W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._env(bare))
+        error = raised.exception
+        self.assertRegex(error.key, r"^[0-9a-f]{64}$")
+        self.assertIn("rustc", error.differs)
+        self.assertIn(error.key[:12], str(error))
+        self.assertIn(error.gate_key[:12] if error.gate_key else "no key", str(error))
+
+    def test_with_the_device_default_the_two_reads_agree(self):
+        root, head = self._head()
+        self.assertRegex(W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._env()),
+                         r"^[0-9a-f]{64}$")
+
+    def test_a_differing_gate_key_from_the_program_raises_before_any_launch(self):
+        key, other = "a" * 64, "b" * 64
+        runner = lambda argv, **kw: (0, json.dumps({"key": key, "line": "", "gateKey": other,
+                                                     "gateLine": "", "differs": ["rustc"]}), "")
+        with self.assertRaises(W["GateKeyDiffers"]) as raised:
+            W["recompute_closure"](W["REPO_ROOT"], W["REPO_ROOT"], "f" * 40, "eprfs", runner)
+        self.assertEqual(str(raised.exception),
+                         f"the gate would compute {other[:12]}, the start check {key[:12]}; fields differ: rustc")
+
+
 class DeviceHeadGatesTest(unittest.TestCase):
     """CARRY_DEVICE_HEAD_GATES is exactly the gate projects whose recipe reaches device-epr.mjs: in its
     own body, through a script its body names that statically imports device-epr.mjs, or through a

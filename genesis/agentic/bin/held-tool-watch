@@ -813,7 +813,18 @@ try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}'); } catch {}
 const executionEnv = carryExecutionEnv(env, cargoEnv, process.env.HELD_TOOL_CARRY_CARGO_HOME);
 const execution = { cwd: process.env.HELD_TOOL_CARRY_EXECUTION_ROOT, env: executionEnv };
 const evidence = gateEvidence(project, { env, root: candidate, commit, cargoEnv, execution, warn: () => {} });
-process.stdout.write(JSON.stringify({ key: evidence.key || null, line: evidence.line || '' }));
+// Slice (b): the key again as the carried gate will read it. gate-runner hands gateEvidence its child
+// env with no carry execution env, so the native evaluator runs under that env alone (a toolchain the
+// device declares only through RUSTUP_TOOLCHAIN is not in it). The cwd stays the trusted fence; the
+// candidate's cargo config was already held equal to the code root's.
+const asGate = gateEvidence(project, { env, root: candidate, commit, cargoEnv,
+  execution: { cwd: process.env.HELD_TOOL_CARRY_EXECUTION_ROOT, env }, warn: () => {} });
+const fields = m => { try { return JSON.parse(m); } catch { return null; } };
+const a = fields(evidence.material), b = fields(asGate.material);
+const differs = a && b ? [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()
+  .filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])) : [];
+process.stdout.write(JSON.stringify({ key: evidence.key || null, line: evidence.line || '',
+  gateKey: asGate.key || null, gateLine: asGate.line || '', differs }));
 """
 
 _GOVERNANCE_PROGRAM = r"""
@@ -1487,7 +1498,24 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     if not isinstance(key, str) or not _CLOSURE.match(key):
         why = data.get("line") if isinstance(data, dict) else ""
         raise RuntimeError(f"closure unavailable: {_one_line(why) or 'no key'}")
+    if "gateKey" in data:  # an older key program (a stub runner) reports no gate-shaped read
+        gate_key = data.get("gateKey")
+        if not isinstance(gate_key, str) or not _CLOSURE.match(gate_key):
+            raise GateKeyDiffers(key, None, data.get("differs") or [], data.get("gateLine") or "")
+        if gate_key != key:
+            raise GateKeyDiffers(key, gate_key, data.get("differs") or [], data.get("gateLine") or "")
     return key
+
+
+class GateKeyDiffers(RuntimeError):
+    """Slice (b): the carried gate would key the candidate otherwise than the start check did (or could
+    not key it: no rustc resolves under its env). Declined before launch, in seconds, not after a gate."""
+
+    def __init__(self, key, gate_key, differs, line=""):
+        self.key, self.gate_key, self.differs = key, gate_key, list(differs)
+        fields = ", ".join(self.differs) or "none named"
+        gate = gate_key[:12] if gate_key else f"no key ({_one_line(line) or 'unavailable'})"
+        super().__init__(f"the gate would compute {gate}, the start check {key[:12]}; fields differ: {fields}")
 
 
 def candidate_governance_change(trusted_root, worktree, project, checkout_env, runner=run_command,
@@ -3201,8 +3229,14 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 say(carry_line(miss, f"{CARGO_CONFIG_UNREADABLE}: {_one_line(error)}"))
                 continue
             remaining = max(1, pass_s - (time.monotonic() - started))
-            computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining,
-                                         cargo_config=cargo_config)
+            try:
+                computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining,
+                                             cargo_config=cargo_config)
+            except GateKeyDiffers as error:
+                reason = f"closure mismatch: announced {announced[:12]}; {error}"
+                decline_once(status_dir, repo, miss, reason, runner)
+                say(carry_line(miss, reason))
+                continue
             if computed != announced:
                 reason = f"closure mismatch: announced {announced[:12]}, computed {computed[:12]}"
                 decline_once(status_dir, repo, miss, reason, runner)
@@ -4978,6 +5012,8 @@ class CarryWatch:
         try:
             computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining(),
                                          cargo_config=cargo_config, base_env=key_env)
+        except GateKeyDiffers as error:
+            return self.decline(miss, "key", f"announced {closure[:12]}; {error}")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return self.decline(miss, "key", f"closure unavailable: {error}")
         if computed != closure:
