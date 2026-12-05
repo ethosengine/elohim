@@ -4946,6 +4946,44 @@ class CarryPreflightAndStopNoticeTest(CarryWatchFixture):
         self.assertIn("could not append event to", said)
         self.assertFalse(Path(unappendable).exists())
 
+    def test_a_lock_timeout_diagnostic_before_a_real_append_reads_as_written(self):
+        # The real writer under a lock a live process holds (this test's own: pid and /proc start,
+        # as file-lock.mjs records a holder): it waits out its 10 s, prints `[file-lock] … proceeding
+        # unlocked` on stderr, then appends. That stderr is not a failure; the notice is on the log.
+        run = self.root / "locked-run.jsonl"
+        run.write_text(json.dumps({"kind": "run-open"}) + "\n")
+        stat = Path(f"/proc/{os.getpid()}/stat").read_text()
+        start = stat[stat.rindex(")") + 2:].split(" ")[19]
+        Path(f"{run}.lock").write_text(json.dumps({"pid": os.getpid(), "start": start}))
+        fixture_gate = self.gate
+        stderr = []
+        runner = self.runner
+
+        def gate(*args, **kwargs):
+            result = fixture_gate(*args, **kwargs)
+            return result[:4] + (str(run),) + result[5:]
+
+        def heard(argv, timeout=60, cwd=None, env=None, binary=False):
+            code, out, err = runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
+            if [str(a) for a in argv[:1]] == ["node"] and len(argv) > 2 and str(argv[2]) == "event":
+                stderr.append(err)
+            return code, out, err
+        self.gate_stop = "landing"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            W["cmd_carry_watch"](self.args(), runner=heard, gate_runner=gate)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(stderr), 1, lines)
+        self.assertIn("[file-lock]", stderr[0])
+        self.assertIn("proceeding unlocked", stderr[0])
+        events = [json.loads(line) for line in run.read_text().splitlines() if line.strip()]
+        self.assertEqual([(e["kind"], (e.get("notice") or {}).get("class")) for e in events[-1:]],
+                         [("notice", "carry-stopped")], events)
+        self.assertFalse(any("stop notice not written" in line for line in lines), lines)
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "yield")
+        self.assertEqual(self.declined(), ["stopped"], lines)
+
     def test_defensive_a_notice_writer_that_cannot_be_spawned_never_changes_the_settlement(self):
         # Defensive, synthetic: the spawn itself raises (no node, an I/O error).
         self.gate_stop, self.notice_reply = "landing", OSError(5, "Input/output error")

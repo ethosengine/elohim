@@ -5024,9 +5024,13 @@ class CarryWatch:
                                         "--json", json.dumps(event)], timeout=30, cwd=self.trusted)
         except Exception as error:  # best-effort: the settlement already stands
             code, err = None, _raised(error)
-        # gate-live's `event` exits 0 when its append fails and says so on stderr (one
-        # `[gate-live] could not append …` line); it prints nothing when the append succeeds.
-        if code != 0 or (err or "").strip():
+        # gate-live's `event` exits 0 when its append fails: its CLI catch prints the failure as one
+        # `[gate-live] <why>` stderr line (`[gate-live] could not append event to …`). Other stderr is
+        # not a failure: file-lock.mjs says `[file-lock] … proceeding unlocked` on a lock timeout and
+        # then appends.
+        failed = [line for line in (err or "").splitlines() if line.startswith("[gate-live] ")]
+        if code != 0 or failed:
+            err = failed[0] if failed else err
             self.say(carry_line(miss, f"stop notice not written to the live log: "
                                       f"{_one_line(err) or f'exit {code}'}"))
 
