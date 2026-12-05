@@ -67,7 +67,14 @@ const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
 /// --cross` adds [`ARTIFACT_PRODUCE_MEASURE`] and nothing else writes it. A device holding such
 /// records under a policy that does not cross them is told so at `serve` start and in `status`;
 /// berth and gate measures are left out because some of their kinds stay local by design.
-const CROSSING_INTENT_MEASURES: [&str; 1] = [ARTIFACT_PRODUCE_MEASURE];
+const CROSSING_INTENT_MEASURES: [&str; 2] = [ARTIFACT_PRODUCE_MEASURE, DEV_LANDING_MEASURE];
+
+/// The landing plane's measure. Of its kinds only a carry grant (the grant or void Cite) and a
+/// carrier record are crossing intent here: a sibling's lander admits a carried verdict only from
+/// those two, so a policy that omits them leaves every carried verdict unadmissible there. Its other
+/// kinds are left out, as berth and gate measures are.
+const DEV_LANDING_MEASURE: &str = "dev-landing@1";
+const DEV_LANDING_INTENT_KINDS: [&str; 2] = ["grant", "carried"];
 
 /// This device's own crossing-intent records in the flow store at `root` that `allow` withholds.
 fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<WithheldCrossing>> {
@@ -76,10 +83,14 @@ fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<
     let events = store
         .events()
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
-    Ok(allow.withheld(
+    let mut withheld = allow.withheld(
         events.iter().map(|(_, event)| event),
         &CROSSING_INTENT_MEASURES,
-    ))
+    );
+    withheld.retain(|row| {
+        row.measure != DEV_LANDING_MEASURE || DEV_LANDING_INTENT_KINDS.contains(&row.kind.as_str())
+    });
+    Ok(withheld)
 }
 
 /// One line per withheld measure and kind, naming the policy file that omits it and the cure.
@@ -3849,6 +3860,46 @@ mod status_contract {
     }
 
     #[test]
+    // Carry-trial-7: a daemon serving a policy copy older than dev withheld this device's grant and
+    // carrier records, so the lander folded no grant and refused every carried verdict, and nothing
+    // said so. The stale policy now names both kinds; a landing kind it omits stays unnamed.
+    fn a_policy_that_omits_carry_grant_or_carrier_records_is_named() {
+        use super::*;
+        let root = tempfile::tempdir().expect("root");
+        let mut store = elohim_epr_rea::SidecarFlowStore::open(root.path()).expect("store");
+        for event in [
+            crossing_record(DEV_LANDING_MEASURE, "grant", None, "g"),
+            crossing_record(DEV_LANDING_MEASURE, "carried", None, "c1"),
+            crossing_record(DEV_LANDING_MEASURE, "carried", None, "c2"),
+            crossing_record(DEV_LANDING_MEASURE, "carry", None, "claim"),
+            crossing_record(DEV_LANDING_MEASURE, "carry-declined", None, "local"),
+        ] {
+            store.append(FlowRecord::Event(event)).expect("append");
+        }
+        let stale = CrossingAllowList::new([(DEV_LANDING_MEASURE, ["carry"])]);
+        assert_eq!(
+            withheld_crossings(root.path(), &stale).expect("withheld"),
+            vec![
+                WithheldCrossing {
+                    measure: DEV_LANDING_MEASURE.into(),
+                    kind: "carried".into(),
+                    events: 2,
+                },
+                WithheldCrossing {
+                    measure: DEV_LANDING_MEASURE.into(),
+                    kind: "grant".into(),
+                    events: 1,
+                },
+            ]
+        );
+        let current =
+            CrossingAllowList::new([(DEV_LANDING_MEASURE, ["carry", "grant", "carried"])]);
+        assert!(withheld_crossings(root.path(), &current)
+            .expect("withheld")
+            .is_empty());
+    }
+
+    #[test]
     // The repository's own policy crosses every crossing-intent measure the CLI writes: a new
     // one added to the code without its policy row fails here, before a device runs it.
     fn the_repository_policy_crosses_every_crossing_intent_measure() {
@@ -3861,6 +3912,15 @@ mod status_contract {
         assert!(allow
             .withheld([&record], &CROSSING_INTENT_MEASURES)
             .is_empty());
+        for kind in DEV_LANDING_INTENT_KINDS {
+            let record = crossing_record(DEV_LANDING_MEASURE, kind, None, kind);
+            assert!(
+                allow
+                    .withheld([&record], &CROSSING_INTENT_MEASURES)
+                    .is_empty(),
+                "{kind}"
+            );
+        }
     }
 }
 
