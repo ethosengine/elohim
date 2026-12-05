@@ -158,11 +158,12 @@ impl Store {
             || witness["observed"]["mode"] != mode
             || witness["observed"]["pairQualified"] != pair
         {
+            let counterpart = peer_snapshot["cid"].as_str().unwrap_or("unavailable");
             return Err(Refusal::new(
                 "health-feedback-failed",
                 format!(
-                    "{mode} qualification did not pass: {}",
-                    witness["summary"].as_str().unwrap_or("invalid witness")
+                    "{mode} qualification did not pass for {} {cid} with installed {} {counterpart}: {}",
+                    self.tool, peer.tool, witness["summary"].as_str().unwrap_or("invalid witness")
                 ),
             ));
         }

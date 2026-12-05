@@ -1088,6 +1088,22 @@ fn check_build_env(descriptor: &MethodDescriptor) -> ArtifactResult<()> {
     }
 }
 
+/// Diagnostic for an off-revision sibling release. Only a clean checkout has a comparable key.
+pub(crate) fn local_epr_input(repo: &Path) -> ArtifactResult<String> {
+    let descriptor = describe::descriptor(&Options {
+        repo: repo.into(),
+        project: Some("eprfs".into()),
+        bin: Some("epr".into()),
+        features: Some("blob-store".into()),
+        rustflags: Some(String::new()),
+        sources: Some("elohim/eprfs/bin-build-view.json#bin-build".into()),
+        crate_dir: Some("elohim/eprfs/epr-cli".into()),
+        ..Default::default()
+    })?;
+    let key = clean_key(repo, &descriptor)?;
+    Ok(key.input.to_string())
+}
+
 fn key(options: &Options) -> ArtifactResult<ExitCode> {
     let descriptor = read_descriptor(options)?;
     check_build_env(&descriptor)?;

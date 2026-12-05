@@ -494,12 +494,30 @@ impl Store {
                     continue;
                 }
                 if self.run(&spec).is_ok_and(|o| o.success) {
+                    if self.peer_first {
+                        let binary = target.join("debug/epr");
+                        let exercise =
+                            CommandSpec::new(binary.to_string_lossy(), ["doctor", "--exercise"]);
+                        if !self.run(&exercise)?.success {
+                            return Err(Refusal::new(
+                                "exercise-failed",
+                                "locally built EPR failed doctor --exercise",
+                            ));
+                        }
+                    }
                     return self.ingest(
                         &target.join("debug/epr"),
                         &IngestOptions {
                             source_commit: Some(commit.into()),
                             tree_clean: Some(true),
-                            gate_run: Some(gate.into()),
+                            gate_run: Some(
+                                if self.peer_first {
+                                    "local-locked-build"
+                                } else {
+                                    gate
+                                }
+                                .into(),
+                            ),
                             payload_formats: Some("blob-store-v1,directory-v1".into()),
                             ..Default::default()
                         },
@@ -710,6 +728,27 @@ impl Store {
             self.follow_unrecorded(repo, closure, noted, &FollowBuild::Builder)
         })
     }
+    fn same_source_paths(&self, repo: &Path, old: &str, commit: &str) -> bool {
+        let paths = self.source_paths(repo);
+        let mut args = vec!["diff", "--quiet", old, commit, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        self.git_ok(repo, &args)
+    }
+
+    /// Whether the installed complete release covers this published descendant's source.
+    pub fn installed_covers(&self, repo: &Path, commit: &str) -> Result<bool> {
+        let landed: Value =
+            files::read_json(&self.root.join("current.json")).unwrap_or(Value::Null);
+        let Some(old) = landed["commit"].as_str() else {
+            return Ok(false);
+        };
+        Ok(self
+            .committed_current()
+            .is_some_and(|cid| self.admissible(&cid))
+            && self.descends(repo, old, commit)?
+            && self.same_source_paths(repo, old, commit))
+    }
+
     fn follow_unrecorded(
         &self,
         repo: &Path,
@@ -770,17 +809,12 @@ impl Store {
                 "HEAD does not descend from the landed head",
             ));
         }
-        if self.tool == "epr" && inventory_complete {
-            let paths = self.source_paths(repo);
-            let mut args = vec!["diff", "--quiet", old, commit, "--"];
-            args.extend(paths.iter().map(String::as_str));
-            if self.git_ok(repo, &args) {
-                return Ok(noted.settle(
-                    Unchanged,
-                    "no-source-change",
-                    "no epr source change since the landed head",
-                ));
-            }
+        if self.tool == "epr" && inventory_complete && self.same_source_paths(repo, old, commit) {
+            return Ok(noted.settle(
+                Unchanged,
+                "no-source-change",
+                "no epr source change since the landed head",
+            ));
         }
         if state["clean"] != true {
             return Ok(noted.settle(

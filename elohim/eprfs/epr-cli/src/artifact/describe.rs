@@ -1,7 +1,7 @@
 //! Cargo method discovery; shared mesh and standalone descriptor shape.
 use super::*;
 
-pub(super) fn describe(options: &Options) -> ArtifactResult<ExitCode> {
+pub(super) fn descriptor(options: &Options) -> ArtifactResult<MethodDescriptor> {
     let project = Options::required(&options.project, "--project")?;
     let bin = Options::required(&options.bin, "--bin")?;
     let rustflags = Options::required(&options.rustflags, "--rustflags")?;
@@ -193,6 +193,11 @@ pub(super) fn describe(options: &Options) -> ArtifactResult<ExitCode> {
     let gaps = cargo_project::checklist(repo, &descriptor, &mut missing);
     preflight::print_gaps(&gaps);
     preflight::refuse(missing)?;
+    Ok(descriptor)
+}
+
+pub(super) fn describe(options: &Options) -> ArtifactResult<ExitCode> {
+    let descriptor = descriptor(options)?;
     let (_, config) = cargo_config_lines(&options.repo, &descriptor)?;
     let (effective, _) = effective_selection(&descriptor, &config)?;
     let text = serde_json::to_string_pretty(&descriptor)?;

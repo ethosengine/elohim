@@ -280,6 +280,15 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         Store::from_environment(tool, &registry)?
     };
     let store = store.with_runner(std::sync::Arc::new(crate::git::DeviceRunner));
+    #[cfg(feature = "peer")]
+    let store = if *tool == "epr"
+        && matches!(verb, "bootstrap" | "follow" | "source-state")
+        && std::env::var(sibling::FOLLOW_SIBLING_ENV).as_deref() == Ok("1")
+    {
+        store.with_peer_first()
+    } else {
+        store
+    };
     // Only the verbs that land read the device manifest for the landing policy.
     let store = if matches!(verb, "land" | "follow" | "bootstrap") {
         payload_store_configured(store, tool)?.with_peer_serving(peer_serving_policy(
@@ -451,7 +460,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
             }
             // The first arrival of a device that cannot build is the case the draw is for.
             let drawn = if closure.is_none() {
-                sibling::before_landing(&store, tool, &repo, build_role.may_build())?
+                sibling::before_landing(&store, tool, &repo, build_role.may_build(), true)?
             } else {
                 sibling::Drawn::for_tool(tool)
             };
@@ -485,7 +494,13 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                     }
                     // A closure the caller supplied is the bytes to follow; nothing is drawn.
                     let drawn = if follow.mode.applies() && closure.is_none() {
-                        sibling::before_landing(&store, tool, &repo, build_role.may_build())?
+                        sibling::before_landing(
+                            &store,
+                            tool,
+                            &repo,
+                            build_role.may_build(),
+                            follow.pin.is_none(),
+                        )?
                     } else {
                         sibling::Drawn::for_tool(tool)
                     };
@@ -494,6 +509,39 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                         .follow_declared_for_build(&repo, closure, follow, &build)
                     {
                         Ok(mut value) => {
+                            if *tool == "epr" {
+                                if !drawn.attempts.is_empty() {
+                                    value["siblingMiss"] = json!(drawn.attempts);
+                                }
+                                let source = if drawn.record.is_some() && value["followed"] == true
+                                {
+                                    Some("sibling")
+                                } else if !drawn.attempts.is_empty()
+                                    && value["gateRun"] == "local-locked-build"
+                                {
+                                    Some("local-build")
+                                } else if value["followed"] == true
+                                    || matches!(
+                                        value["why"].as_str(),
+                                        Some(
+                                            "no epr source change since the landed head"
+                                                | "the landed head is this checkout's HEAD"
+                                        )
+                                    )
+                                {
+                                    Some("installed")
+                                } else {
+                                    None
+                                };
+                                if let Some(source) = source {
+                                    value["releaseSource"] = json!(source);
+                                    value["selectedRelease"] = json!(current_cid(&store));
+                                    eprintln!(
+                                        "follow: {source} EPR release {}",
+                                        value["selectedRelease"]
+                                    );
+                                }
+                            }
                             if let (Some(record), Some(map)) = (drawn.record, value.as_object_mut())
                             {
                                 map.insert("sibling".into(), record);
@@ -755,7 +803,7 @@ pub(crate) mod sibling {
         /// The sibling device(s) whose offers were read, or the generic builder source.
         draw_from: String,
         /// Sibling-path gaps retained for the final refusal as well as the immediate line.
-        attempts: Vec<String>,
+        pub(super) attempts: Vec<String>,
     }
 
     impl Default for Drawn {
@@ -976,6 +1024,7 @@ pub(crate) mod sibling {
         tool: &str,
         repo: &Path,
         may_build: bool,
+        current_allowed: bool,
     ) -> Result<Drawn, Refusal> {
         let layout = elohim_device_runtime::layout::resolve();
         let has_pool = layout.as_ref().is_ok_and(|l| l.cargo_pool().is_some());
@@ -997,7 +1046,9 @@ pub(crate) mod sibling {
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| refused("source-mismatch", "no source HEAD"))?;
-        if store.holds_verified_for(&commit) {
+        if store.holds_verified_for(&commit)
+            || (current_allowed && store.installed_covers(repo, &commit)?)
+        {
             eprintln!("follow: epr for {commit} is already held; nothing to draw or build");
             return Ok(Drawn::for_tool(tool));
         }
@@ -1072,6 +1123,7 @@ pub(crate) mod sibling {
         tool: &str,
         _repo: &Path,
         _may_build: bool,
+        _current_allowed: bool,
     ) -> Result<Drawn, Refusal> {
         Ok(Drawn::for_tool(tool))
     }
@@ -1096,10 +1148,50 @@ pub(crate) mod sibling {
             .map_err(|e| Draw::Gap(format!("no-record: {e}")))?;
         let offers = offers(&found.rows, &found.device, commit);
         if offers.is_empty() {
-            return Err(Draw::Gap(format!(
-                "no-offer: no admitted sibling recorded a crossed Produce of epr and bin-launch \
-                 stamped with a release for {commit}"
-            )));
+            let mut candidates: Vec<_> = found
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.device != found.device
+                        && row.release.as_deref().is_some_and(names_one_release)
+                        && row
+                            .release_bin
+                            .as_ref()
+                            .is_some_and(|bin| BINS.contains(&bin.as_str()))
+                })
+                .collect();
+            candidates.sort_by(|a, b| b.at.cmp(&a.at));
+            let launchers: std::collections::BTreeSet<_> = candidates
+                .iter()
+                .filter(|row| row.release_bin.as_deref() == Some("bin-launch"))
+                .map(|row| (&row.device, &row.commit, &row.release))
+                .collect();
+            let why = if candidates.iter().any(|row| row.commit == commit) {
+                format!("incomplete pair: no single sibling release holds both epr and bin-launch for {commit}")
+            } else if let Some(row) = candidates.iter().find(|row| {
+                row.release_bin.as_deref() == Some("epr")
+                    && launchers.contains(&(&row.device, &row.commit, &row.release))
+            }) {
+                let offered = row.input.as_deref().unwrap_or("unmeasured");
+                let why = format!("off-revision release {} from {} at {} (native input {offered}); checkout requires exact commit {commit}", row.release.as_deref().unwrap_or_default(), row.device, row.commit);
+                eprintln!("follow: {why}");
+                let comparison = match crate::artifact::local_epr_input(repo) {
+                    Ok(input) if Some(&input) == row.input.as_ref() => {
+                        format!("checkout native input {input} matches")
+                    }
+                    Ok(input) if row.input.is_some() => {
+                        format!("native input mismatch: checkout {input}, sibling {offered}")
+                    }
+                    Ok(input) => format!("checkout native input {input}; sibling input unmeasured"),
+                    Err(error) => format!("checkout native input unavailable: {error}"),
+                };
+                format!("{why}; {comparison}")
+            } else if let Some(row) = candidates.first() {
+                format!("incomplete pair: sibling {} at {} has no matching epr and bin-launch; checkout requires {commit}", row.device, row.commit)
+            } else {
+                format!("peer unavailable: no admitted sibling release for {commit} in the custody records")
+            };
+            return Err(Draw::Gap(format!("no-offer: {why}")));
         }
         let payload_dir = crate::peer::payload_store_dir(&crate::peer::Options::default())
             .map_err(|e| Draw::Gap(format!("payload-store: {e}")))?;
@@ -1403,12 +1495,16 @@ pub(crate) mod sibling {
                 offer.device
             )));
         }
-        let dir = incoming.join(format!("sibling-{}", offer.release));
-        // A previous partial draw is replaced, never trusted.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", dir.display())))?;
+        // Concurrent prep and the detached arrival worker must never remove each other's bytes.
+        std::fs::create_dir_all(incoming)
+            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
+        let staging = tempfile::Builder::new()
+            .prefix("sibling-")
+            .tempdir_in(incoming)
+            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
+        let dir = staging.path();
         let started = std::time::Instant::now();
+        let mut received_bytes = 0;
         let result = (|| {
             for (bin, output) in &offer.outputs {
                 let dest = dir.join(bin);
@@ -1416,7 +1512,7 @@ pub(crate) mod sibling {
                 std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
                     .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", dest.display())))?;
             }
-            let fetched = store.release_cid_of(&dir).map_err(Draw::Refused)?;
+            let fetched = store.release_cid_of(dir).map_err(Draw::Refused)?;
             let mismatch = |made: &str| {
                 Draw::Refused(refused(
                     "sibling-release-mismatch",
@@ -1433,6 +1529,7 @@ pub(crate) mod sibling {
                 let path = dir.join(bin);
                 let bytes = std::fs::read(&path)
                     .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", path.display())))?;
+                received_bytes += bytes.len() as u64;
                 staged(bin, &bytes).map_err(|why| {
                     Draw::Gap(format!(
                         "statement-understated: {bin} of release {} from {}: what its drawn \
@@ -1482,7 +1579,6 @@ pub(crate) mod sibling {
             }
             Ok(release.provenance.gate_run)
         })();
-        let _ = std::fs::remove_dir_all(&dir);
         let gate_run = result?;
         let seconds = started.elapsed().as_secs_f64();
         eprintln!(
@@ -1493,6 +1589,7 @@ pub(crate) mod sibling {
             "device": offer.device,
             "release": offer.release,
             "outputs": offer.outputs,
+            "peerBytes": received_bytes,
             "gateRun": gate_run,
             "seconds": seconds,
         }))

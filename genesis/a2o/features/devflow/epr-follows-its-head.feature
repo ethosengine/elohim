@@ -61,6 +61,11 @@ Feature: Matthew's workspace follows its landed epr head
   Background:
     Given Matthew's workspace has an isolated device directory and source history
 
+  Scenario: A second peer-first follow reuses the landed pair
+    Given clean build A is the landed epr head
+    When this device follows its landed checkout with peer-first enabled
+    Then the selected release is build A and the follow drew nothing
+
   Scenario: A new session runs the landed head everywhere
     Given clean build A is the landed epr head
     When clean build B lands from the next source commit

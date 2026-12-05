@@ -423,6 +423,7 @@ pub struct Store {
     registry: Registry,
     runner: Arc<dyn Runner>,
     peer_serving: PeerServing,
+    peer_first: bool,
     payload_store_format: Option<String>,
     now: Arc<dyn Fn() -> String + Send + Sync>,
     #[cfg(test)]
@@ -449,6 +450,7 @@ impl Store {
             registry: registry.clone(),
             runner: Arc::new(SystemRunner),
             peer_serving: PeerServing::default(),
+            peer_first: false,
             payload_store_format: None,
             now: Arc::new(files::now),
             #[cfg(test)]
@@ -477,6 +479,11 @@ impl Store {
     /// The caller derives it from the device's manifest; the store never reads that format.
     pub fn with_peer_serving(mut self, peer_serving: PeerServing) -> Self {
         self.peer_serving = peer_serving;
+        self
+    }
+    /// Select compiler-free EPR source inspection and exercise any local fallback for this follow.
+    pub fn with_peer_first(mut self) -> Self {
+        self.peer_first = true;
         self
     }
     /// Supply the linkage-free marker name of this device's existing payload store. `None`

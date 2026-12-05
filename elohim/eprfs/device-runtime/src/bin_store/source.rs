@@ -804,6 +804,45 @@ impl Store {
     }
     /// Source closure from Cargo metadata, falling back conservatively to the entire checkout.
     pub fn source_paths(&self, repo: &Path) -> Vec<String> {
+        if self.peer_first {
+            // A consumer may have no compiler. The audited bin-build view is tracked
+            // alongside the code, and the view itself participates in the comparison.
+            let file = "elohim/eprfs/bin-build-view.json";
+            let view: Option<Value> = self
+                .git(repo, &["show", &format!("HEAD:{file}")])
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok());
+            let Some(sources) = view
+                .as_ref()
+                .and_then(|v| v.pointer("/steps/bin-build/inputs/sources"))
+                .and_then(Value::as_array)
+                .filter(|s| !s.is_empty())
+            else {
+                return vec![".".into()];
+            };
+            let mut paths =
+                std::collections::BTreeSet::from([file.to_string(), "elohim/eprfs".into()]);
+            for source in sources {
+                let Some(source) = source.as_str() else {
+                    return vec![".".into()];
+                };
+                let path = source.strip_suffix("/**").unwrap_or(source);
+                if path.is_empty()
+                    || path.contains(['*', '?', '[', ':'])
+                    || !Path::new(path)
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    || !repo.join(path).exists()
+                {
+                    return vec![".".into()];
+                }
+                let package = path
+                    .strip_suffix("/src")
+                    .filter(|p| repo.join(p).join("Cargo.toml").is_file());
+                paths.insert(package.unwrap_or(path).to_string());
+            }
+            return paths.into_iter().collect();
+        }
         // Resolve for the host that builds epr only: unfiltered, an offline resolve needs every
         // platform's crates (android_system_properties, …) that no host build downloads, so cargo
         // exits 101 and every candidate reads as a dirty build of the whole tree.

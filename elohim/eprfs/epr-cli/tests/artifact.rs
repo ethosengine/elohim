@@ -1460,7 +1460,14 @@ fn a_follow_under_the_knob_draws_a_siblings_release_for_head_before_building() {
         line.contains("follow: drawing epr from a sibling first: "),
         "{line}"
     );
-    assert!(line.contains("no-offer"), "{line}");
+    assert!(line.contains("off-revision release"), "{line}");
+    assert!(line.contains("0123456789abcdef"), "{line}");
+    store
+        .append(FlowRecord::Event(stamped("epr", &head)))
+        .unwrap();
+    let partial = stderr_of(&b);
+    assert!(partial.contains("incomplete pair"), "{partial}");
+    assert!(nothing_staged(&b));
 
     // A's release for B's HEAD, recorded before env:requires-doc existed (as a51dacfc8's puts
     // were: the CID, not the document): row 12 reads it as unmeasured, fetches nothing, and the

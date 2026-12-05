@@ -131,7 +131,7 @@ function noSource(module, pin, candidates) {
     `git submodule update --init -- ${module}, or bring a checkout that holds it`);
 }
 
-export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
+export function prep({ peer = false, root = ROOT, spawn = spawnSync, exists = existsSync,
   select = projectsForChanges, preflight = runPreflight, declaredPins = declaredPinStores,
   distChecks = DIST_CHECKS, tmp = tmpdirRepository, log = console.log } = {}) {
   const attempt = ([command, ...args]) => {
@@ -158,7 +158,7 @@ export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
     // from the manifests that are here; when it or the change list cannot be read, all are required.
     let early = null;
     let modules = checkSubmodules({ root, spawn });
-    if (modules.missing?.length) {
+    if (!peer && modules.missing?.length) {
       let before = null;
       try {
         const list = currentChangeList({ root, spawn });
@@ -176,7 +176,9 @@ export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
     // Where a pinned commit can come from, after the main checkout: every sibling worktree.
     const others = () => siblingCheckouts(root, spawn).filter(path => path !== main);
     const initModule = module => {
-      const first = attempt(submoduleCommand(module, { main, exists }));
+      const first = peer && main && !exists(join(main, module, '.git'))
+        ? `local submodule objects unavailable: ${join(main, module)}`
+        : attempt(submoduleCommand(module, { main, exists }));
       if (!first) return;
       // Row 11 (a): the main checkout's copy lacks the pin ("unable to read tree"). Try each
       // sibling worktree's copy as the local source, and say which one served it.
@@ -184,7 +186,12 @@ export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
       if (!pin) throw new Error(`${first}; and the pin of ${module} could not be read`);
       const candidates = others();
       const source = pinSource(module, pin, { candidates, spawn, exists });
-      if (!source) throw noSource(module, pin, [main, ...candidates].filter(Boolean));
+      if (!source) {
+        if (!peer) throw noSource(module, pin, [main, ...candidates].filter(Boolean));
+        log(`[prep] ${module}: pinned commit unavailable locally; initializing from its configured remote`);
+        execute(['brit', 'submodule', 'update', '--init', module]);
+        return;
+      }
       log(`[prep] ${module}: the main checkout lacks pin ${pin.slice(0, 12)}; using ${source}`);
       // The failed first attempt leaves a submodule repository behind, and a second `update --init`
       // reuses it rather than cloning from the new source: fetch the pin into it first.
@@ -270,8 +277,12 @@ export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
     }
     if (!list.exact) log('[prep] origin/dev does not resolve here, so only the tip commit\'s paths are known: no check is skipped by the change list');
     const rows = preflight({ root, projects, changed: list.exact ? changed : null, spawn, onRow: result => log(formatRow(result)) });
-    failed = rows.some(result => result.level === 'REFUSED');
-    log(`[prep] preflight ${failed ? 'REFUSED' : 'clear'}${rows.some(result => result.level === 'WARN') ? ' (warnings above)' : ''}`);
+    const blockers = rows.filter(result => result.level === 'REFUSED');
+    failed = blockers.some(result => !peer || result.check !== 'ark');
+    if (peer && blockers.some(result => result.check === 'ark')) {
+      log('[prep] Ark is unavailable to the shift gate; continuing runtime arrival with the native supervisor');
+    }
+    log(`[prep] ${peer ? 'gate preflight' : 'preflight'} ${blockers.length ? 'REFUSED' : 'clear'}${rows.some(result => result.level === 'WARN') ? ' (warnings above)' : ''}`);
   } catch (error) {
     failed = true;
     log(`[prep] REFUSED: ${error.message}`);
@@ -282,9 +293,64 @@ export function prep({ root = ROOT, spawn = spawnSync, exists = existsSync,
   log(executable
     ? '[prep] ok: .husky/_/pre-push is executable'
     : '[prep] REFUSED: .husky/_/pre-push is missing or not executable; run pnpm install with Husky enabled');
-  return failed || refused.length || !executable ? 1 : 0;
+  if (failed || refused.length || !executable) return 1;
+  return peer ? peerArrival(root, spawn, log) : 0;
+}
+
+export function peerArrival(root, spawn = spawnSync, log = console.log) {
+  const epr = process.env.EPR_BIN || 'epr';
+  const env = { ...process.env, EPR_FOLLOW_SIBLING: '1', EPR_BERTH_BIN: join(root, 'genesis/agentic/bin/berth') };
+  const run = (args, opts = {}) => spawn(epr, args, { cwd: root, env, stdio: 'inherit', ...opts });
+  // Arrival otherwise queues its own detached followers, including Brit.
+  const arrived = run(['device', 'arrive', '--root', root], {
+    env: { ...env, BIN_STORE_SKIP_TOOLS: [env.BIN_STORE_SKIP_TOOLS, 'epr', 'brit'].filter(Boolean).join(',') },
+  });
+  if (arrived.status !== 0) return 1;
+  if (run(['device', 'supervise', '--handover']).status !== 0) {
+    log('[prep] peer supervision unavailable (see prerequisite above); checking held and sibling releases');
+  }
+  function bin(verb, tool = 'epr') {
+    const result = run(['bin', verb, '--tool', tool, '--repo', root, '--json'], {
+      stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8',
+    });
+    if (result.status !== 0) throw new Error(result.error?.message || `epr bin ${verb} failed`);
+    return JSON.parse(result.stdout);
+  }
+  try {
+    const before = bin('status');
+    const recorder = before.candidates?.find(candidate => candidate.cid === (before.resolvedCid || before.head));
+    if (recorder?.sourceCommit?.startsWith('668a11d22')) {
+      const brit = bin('status', 'brit');
+      const producer = brit.candidates?.find(candidate => candidate.cid === brit.head);
+      if (producer?.version === 'brit 0.3.20') {
+        log(`[prep] installed EPR ${recorder.sourceCommit} and ${producer.version} fail recorder qualification; verified upgrade order: Brit 0.3.16, EPR b5d0d6f7c, Brit 0.3.20`);
+      }
+    }
+    const seed = before.head ? null : bin('bootstrap');
+    const result = bin('follow');
+    if (result.followed === false && !['no epr source change since the landed head',
+      "the landed head is this checkout's HEAD"].includes(result.why)) throw new Error(result.why);
+    const current = bin('status');
+    if (!current.verifiedCurrent || !current.head) throw new Error('EPR head failed verification');
+    bin('install-launcher');
+    const selected = seed?.cid === current.head ? seed : result;
+    const source = selected.sibling ? 'admitted sibling' : selected.releaseSource ||
+      (selected.gateRun === 'local-locked-build' ? 'local-build' : selected.gateRun || 'installed');
+    log(`[prep] EPR release source: ${source}; ${current.head}`);
+    if (selected.sibling?.peerBytes !== undefined) log(`[prep] received ${selected.sibling.peerBytes} peer bytes`);
+    if (current.behind) log(`[prep] this session remains pinned to ${current.sessionCid}`);
+    const status = run(['device', 'status', '--root', root]);
+    if (status.status !== 0) return 1;
+    log('[prep] workspace usable');
+    return 0;
+  } catch (error) {
+    log(`[prep] REFUSED: ${error.message}`);
+    return 1;
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = prep();
+  const profile = process.argv[2] || 'isolated';
+  if (!['peer', 'isolated'].includes(profile)) throw new Error('prep profile must be isolated or peer');
+  process.exitCode = prep({ peer: profile === 'peer' });
 }

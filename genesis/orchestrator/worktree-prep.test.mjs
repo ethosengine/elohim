@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentChangeList, currentChanges, mainCheckout, neededSubmodule, prep, submoduleCommand } from './worktree-prep.mjs';
+import { currentChangeList, currentChanges, mainCheckout, neededSubmodule, peerArrival, prep, submoduleCommand } from './worktree-prep.mjs';
 import { ATTESTED_OUTSIDE_INPUTS, ATTESTED_SUBMODULES, attestedNeed, checkSubmodules, checkTmpdir, oneHopDependents, runPreflight, tmpdirRepository, WORKSPACE_INSTALL } from './gate-preflight.mjs';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -175,7 +175,7 @@ test('missing local base uses HEAD changes; unreadable range fails closed', () =
 
 test('root dev prep dispatches the prep entrypoint', () => {
   const justfile = readFileSync(new URL('../../justfile', import.meta.url), 'utf8');
-  assert.match(justfile, /prep\) exec node "\{\{ root \}\}\/genesis\/orchestrator\/worktree-prep\.mjs" ;;/);
+  assert.match(justfile, /prep\) exec node "\{\{ root \}\}\/genesis\/orchestrator\/worktree-prep\.mjs" "\{\{ profile \}\}" ;;/);
 });
 
 const PIN = 'f9787c9e'.padEnd(40, '0');
@@ -612,4 +612,52 @@ test('prep says first that TMPDIR is inside a repository, names an empty placeho
   quiet.options.select = () => [];
   assert.equal(prep(quiet.options), 0);
   assert.ok(!quiet.logs.some(line => line.includes('TMPDIR')));
+});
+
+test('peer prep uses this worktree and reports a usable runtime after a qualified follow', () => {
+  const calls = [];
+  const messages = [];
+  const spawn = (_command, args, opts) => {
+    calls.push({ args, opts });
+    if (args[1] === 'status') return ok(JSON.stringify({head: 'qualified', verifiedCurrent: true}));
+    if (args[1] === 'follow') return ok(JSON.stringify({
+      followed: true, selectedRelease: 'qualified', releaseSource: 'sibling',
+      sibling: {peerBytes: 123},
+    }));
+    return ok('{}');
+  };
+  assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 0);
+  assert.deepEqual(calls.map(({args}) => args[1]), ['arrive', 'supervise', 'status', 'follow', 'status', 'install-launcher', 'status']);
+  for (const { opts } of calls) {
+    assert.equal(opts.cwd, '/linked');
+    assert.equal(opts.env.EPR_BERTH_BIN, '/linked/genesis/agentic/bin/berth');
+    assert.equal(opts.env.EPR_FOLLOW_SIBLING, '1');
+  }
+  assert.match(calls[0].opts.env.BIN_STORE_SKIP_TOOLS, /epr,brit/);
+  assert.match(messages.join(' '), /admitted sibling; qualified.*123 peer bytes.*workspace usable/);
+});
+
+test('a refused follow never reports workspace readiness', () => {
+  const messages = [];
+  const spawn = (_command, args) => args[1] === 'follow'
+    ? ok(JSON.stringify({followed: false, why: 'epr sources are dirty in this checkout'}))
+    : ok(JSON.stringify({head: 'held'}));
+  assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 1);
+  assert.match(messages.at(-1), /REFUSED.*dirty/);
+});
+
+test('peer prep explains the observed recorder bridge to an older installed EPR', () => {
+  const messages = [];
+  const spawn = (_command, args) => {
+    if (args[0] === 'bin' && args[1] === 'status') {
+      const candidate = args.includes('brit')
+        ? {cid: 'producer', version: 'brit 0.3.20'}
+        : {cid: 'recorder', sourceCommit: '668a11d22'};
+      return ok(JSON.stringify({head: candidate.cid, candidates: [candidate]}));
+    }
+    if (args[1] === 'follow') return {status: 1};
+    return ok();
+  };
+  assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 1);
+  assert.match(messages[0], /668a11d22.*brit 0\.3\.20.*Brit 0\.3\.16, EPR b5d0d6f7c, Brit 0\.3\.20/);
 });

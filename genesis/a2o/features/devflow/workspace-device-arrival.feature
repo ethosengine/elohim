@@ -112,6 +112,7 @@ Feature: A workspace arrives as one of its person's devices, and a refusal names
   Scenario: A locally usable workspace permits degraded enhancements and exits zero
     Given the core arrival conditions are met on this workspace
     Then every line reads ok, degraded or unknown and the preflight exits zero
+    And the "fold attested" line is degraded and names "epr flow memory index fold"
 
   Scenario: Every place this device keeps its things is named with the reason it was chosen
     Given this workspace names its own place for executables

@@ -1116,3 +1116,18 @@ Then("peer status's epr line says the follow was refused and names the head it k
     )
   );
 });
+
+When('this device follows its landed checkout with peer-first enabled', function () {
+  const state = fixture(this);
+  state.last = storeOk(state, ['follow', '--repo', state.repo], { EPR_FOLLOW_SIBLING: '1' });
+});
+
+Then('the selected release is build A and the follow drew nothing', function () {
+  const state = fixture(this);
+  assert.ok(state.last);
+  const result = object(JSON.parse(state.last.stdout));
+  assert.equal(result.releaseSource, 'installed');
+  assert.equal(result.selectedRelease, state.cidA);
+  assert.equal(result.followed, false);
+  assert.equal(result.sibling, undefined);
+});

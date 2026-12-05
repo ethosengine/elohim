@@ -331,12 +331,12 @@ test target="changed" scope="":
       *) echo "test target must be changed|app|a2o|mesh|seeder|storage|doorway|node|sophia" >&2; exit 2 ;;
     esac
 
-# Prepare the workspace or manage the single-peer local stack. Safe default: status.
+# Prepare the workspace or manage its local stack. On an enrolled device, use just dev prep peer to follow EPR from admitted siblings.
 dev action="status" profile="isolated" seed="false" build="false" *extra="":
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ action }}" in
-      prep) exec node "{{ root }}/genesis/orchestrator/worktree-prep.mjs" ;;
+      prep) exec node "{{ root }}/genesis/orchestrator/worktree-prep.mjs" "{{ profile }}" ;;
       shift)
         shift_args=("{{ profile }}")
         [[ "{{ profile }}" == "isolated" ]] && shift_args=(status)
