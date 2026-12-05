@@ -26,7 +26,7 @@
 // concurrent update`, `refusing to write`) are expected outcomes, never a gate failure.
 
 import { rawModes } from './gate-grade.mjs';
-import { COMPILER_GATE_INPUTS, EPRFS_PROGRAMS, isManifestPath, isSiblingGovernancePath, manifestsAt } from './gate-governance-paths.mjs';
+import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, isManifestPath, isSiblingGovernancePath, manifestsAt } from './gate-governance-paths.mjs';
 export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
@@ -453,10 +453,14 @@ function sortedObject(value) {
   return value;
 }
 
+function recipePrograms(project) {
+  return project.run?.kind === 'root-just' && Object.hasOwn(RECIPE_PROGRAMS, project.run.recipe)
+    ? RECIPE_PROGRAMS[project.run.recipe]
+    : [];
+}
+
 function programInputs(project) {
-  return project.run?.kind === 'root-just' && project.run.recipe === '_gate-eprfs'
-    ? [...COMPILER_GATE_INPUTS, ...EPRFS_PROGRAMS]
-    : COMPILER_GATE_INPUTS;
+  return [...COMPILER_GATE_INPUTS, ...recipePrograms(project)];
 }
 
 /**
@@ -1205,7 +1209,7 @@ export function gateKeyMaterials(project, {
     const recipe = recipeAt(project, root, commit, spawn);
     const runner = manifestBlob(root, commit, 'genesis/orchestrator/run-local-gate.sh', spawn);
     const compilerTools = programInputs(project).map(path => ({ path, oid: manifestBlob(root, commit, path, spawn) }));
-    const missingProgram = compilerTools.find(row => EPRFS_PROGRAMS.includes(row.path) && !row.oid);
+    const missingProgram = compilerTools.find(row => recipePrograms(project).includes(row.path) && !row.oid);
     if (missingProgram) return { error: `unavailable (program ${missingProgram.path} absent at ${String(commit).slice(0, 9)})` };
     const dirTree = project.dir === '.'
       ? gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null

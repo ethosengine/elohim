@@ -324,10 +324,13 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
 test('GATE_RECORD=off skips the eprfs recipe ingest and crossing producer put', () => {
   // A sampled re-execution runs `just gate eprfs` with GATE_RECORD=off. The recipe's own tail would
   // otherwise ingest into the device bin store and cross an `epr artifact put`, both authoritative.
+  // The recipe runs genesis/orchestrator/eprfs-ingest.sh (F3 slice 1); the guard lives there.
   const justfile = readFileSync(resolve(import.meta.dirname, '../../justfile'), 'utf8');
   const start = justfile.indexOf('\n_eprfs-ingest-around mode:');
   assert.ok(start >= 0, 'the _eprfs-ingest-around recipe exists');
-  const recipe = justfile.slice(start, justfile.indexOf('\n\n', start + 1));
+  assert.match(justfile.slice(start, justfile.indexOf('\n\n', start + 1)), /bash genesis\/orchestrator\/eprfs-ingest\.sh \{\{mode\}\}/);
+  const recipe = readFileSync(resolve(import.meta.dirname, 'eprfs-ingest.sh'), 'utf8')
+    .split('\n').filter(line => !line.trimStart().startsWith('#')).join('\n');
   const guard = recipe.indexOf('"${GATE_RECORD:-on}" == off');
   assert.ok(guard >= 0, 'the recipe checks GATE_RECORD');
   for (const write of ['bin --tool epr ingest', 'eprfs-produce.sh']) {

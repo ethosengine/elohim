@@ -12,6 +12,7 @@ import { tmpdir as x2bTmpdir } from 'node:os';
 import { dirname as x2bDirname, join as x2bJoin, resolve as x2bResolve } from 'node:path';
 import { deviceRoot as x2bDeviceRoot } from './gate-evidence.mjs';
 import { decideReuse as x2bDecideReuse } from './gate-runner.mjs';
+import { SIBLING_REUSE_GOVERNANCE_PATHS as X2B_GOVERNANCE } from './gate-governance-paths.mjs';
 import { rawCid as x2bRawCid } from './scripts/brit-attest.mjs';
 
 const X2B_BASE = '077e8500a5c126cce817b5ffdd217a3411d3fd4f';
@@ -59,7 +60,10 @@ function x2bLander(t, { modules = true } = {}) {
   const files = {};
   const inventory = JSON.parse(x2bRead(x2bJoin(X2B_CHECKOUT, declared), 'utf8'));
   const pinned = ['programs', 'data'].flatMap(key => Object.keys(inventory[key] || {}));
-  for (const path of [declared, reader, ...pinned]) {
+  // Every literal governance path is a bootstrap input the inventory requires in E's tree, so one
+  // this checkout adds (a gate script a recipe now runs) is part of the lander's machinery too.
+  const governed = X2B_GOVERNANCE.filter(path => !path.includes('*'));
+  for (const path of [...new Set([declared, reader, ...pinned, ...governed])]) {
     let text;
     try { text = x2bRead(x2bJoin(X2B_CHECKOUT, path), 'utf8'); } catch { continue; }
     const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, env: X2B_BASE_ENV, encoding: 'utf8', maxBuffer: 1 << 28 });

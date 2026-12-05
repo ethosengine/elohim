@@ -802,60 +802,14 @@ _gate-agentic-tools:
 _gate-epr-ts:
     cd elohim/sdk/epr-ts && pnpm build && pnpm test
 
-# elohim/eprfs is its own native workspace with no per-project justfile; the
-# recipe lives here so the manifest's typed contract has a real target.
-# Check published version collisions before building, without Cargo registry credentials.
-# Ingest is a write: it delivers a candidate only after every check passed. The source state
-# and HEAD it records are read before the checks, so an edit made while they run reads dirty.
-# The bins are built from this checkout before the tests: `bin_build_view` reads the dep-info
-# (`debug/epr.d`) beside the epr bin, which `cargo test` never rewrites, and the slot is shared by
-# every claude/* worktree, so without this the test judged whichever checkout last built the bin.
-# The ingest's build after the tests stays: `cargo test` runs with the published blob-store
-# feature and uplifts its test-profile epr over `debug/epr`; that second build, a fresh no-op
-# (well under a second), puts back the bytes the ingest delivers.
-# The test step passes `--no-fail-fast`: it runs every test binary and reports all failures in one run
-# (2026-11-26: an integration stack failed this gate three times, on three different tests, 15 to 20
-# minutes each, because cargo test stops after the first failing binary).
+# The eprfs gate. Its steps, and why they run in that order, are in the script (F3 slice 1: one
+# audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
 _gate-eprfs:
-    @before="$("$CARGO_TARGET_DIR/debug/epr" bin --tool epr source-state 2>/dev/null || "${EPR_BIN:-epr}" bin --tool epr source-state 2>/dev/null || echo none)"; \
-      tested_head="$(git rev-parse HEAD)"; \
-      export ARK_BIN="${CARGO_TARGET_DIR:-$(pwd)/elohim/target}/debug/ark"; \
-      set -- --workspace; \
-      if [ -n "${GATE_CARGO_PACKAGES:-}" ]; then set --; for package in $GATE_CARGO_PACKAGES; do set -- "$@" -p "$package"; done; fi; \
-      (cd elohim/eprfs && bash "{{justfile_directory()}}/genesis/orchestrator/gate-steps.sh" \
-        fmt -- cargo fmt --check \
-        ::: precheck -- python3 "{{justfile_directory()}}/scripts/ci/publish_eprfs.py" --precheck \
-        ::: lint -- node "{{justfile_directory()}}/genesis/orchestrator/cargo-lint.mjs" "$@" --all-targets -- -D warnings \
-        ::: bins -- cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store \
-        ::: ark -- cargo build --manifest-path ../Cargo.toml -p elohim-ark --bin ark \
-        ::: test -- cargo test --no-fail-fast "$@" --features elohim-epr-cli/blob-store -- --skip live_corpus_ \
-        ::: nofeature -- cargo test --no-fail-fast -p elohim-epr-cli --features peer --lib -- no_blob_store_build_) || exit $?; \
-      EPRFS_SOURCE_BEFORE="$before" EPRFS_TESTED_HEAD="$tested_head" just _eprfs-ingest-around build
+    bash genesis/orchestrator/gate-eprfs.sh
 
-# The eprfs live-corpus legs (backlog steward-device-arrival-open-items row 7): the `live_corpus_*`
-# tests read the documentation tree, the memory directory, every CLAUDE.md and every `.epr-meta`
-# manifest. `_gate-eprfs` skips them (`--skip live_corpus_`), so a documentation commit leaves the
-# workspace key alone; this project keys on those reads (their `gate-reads(eprfs-live-corpus)`
-# lines) and runs in the eprfs slot with the same `--workspace` feature set, so a warm slot
-# compiles only these five test binaries. Each binary must pass at least one live leg: a rename or
-# a filter drift fails here instead of passing on zero tests.
+# The eprfs live-corpus legs (backlog steward-device-arrival-open-items row 7); see the script.
 _gate-eprfs-live-corpus:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    cd elohim/eprfs
-    log="$(mktemp)"
-    trap 'rm -f "$log"' EXIT
-    for target in flow_cites flow_scope live_manifest_integrity feedback_judge feedback_readings; do
-      cargo test --workspace --features elohim-epr-cli/blob-store --test "$target" -- live_corpus_ 2>&1 | tee "$log"
-      status=${PIPESTATUS[0]}
-      [ "$status" -eq 0 ] || exit "$status"
-      ran=$(grep -cE '^test live_corpus_[A-Za-z0-9_]+ \.\.\. ok$' "$log" || true)
-      if [ "${ran:-0}" -lt 1 ]; then
-        echo "[gate] eprfs-live-corpus: --test $target passed no live_corpus_ test; a rename or a filter drift would skip the live legs" >&2
-        exit 1
-      fi
-      echo "[gate] eprfs-live-corpus: --test $target passed $ran live leg(s)"
-    done
+    bash genesis/orchestrator/gate-eprfs-live-corpus.sh
 
 # Native seam guidance's non-Rust contracts: the declaration and method schemas hold every
 # declaration the opt-in binding names, and the hook adapter stays private and fails visibly.
@@ -868,75 +822,17 @@ _gate-seam-guidance-contracts:
 # a receipt: the receipt carries the test verdict for this exact epr source closure across
 # commits, but not the bytes, so without it the pushed commit has no candidate to land.
 _eprfs-deliver:
-    @just _eprfs-ingest-around build
+    bash genesis/orchestrator/eprfs-ingest.sh build
 
-# Run `cargo test --workspace` (test, then the build) or build the device binaries (build), then
-# ingest debug/epr at HEAD into the device store as a dev-context candidate, and offer that release
-# to this person's other devices (genesis/orchestrator/eprfs-produce.sh: describe, key and a
-# crossed `artifact put` of these same bytes; a refusal prints one line and the gate stays green).
-# gate-runner gives each linked worktree a -wt-<basename> target suffix, so another
-# worktree cannot replace this tested artifact before the staging copy below.
-# Accepted residual: a concurrent rebuild in this same worktree can still replace debug/epr.
-# "Clean" is judged over epr's own source closure (epr bin source-state), not the whole
-# tree: hooks keep `.claude/data` ledgers dirty in the main checkout. Before the slot's first
-# build there is no debug/epr to judge with, so the device's own epr reads the "before" state.
+# Test (test) or build (build), then ingest debug/epr at HEAD and offer it to this person's other
+# devices; see the script.
 _eprfs-ingest-around mode:
-    @before="${EPRFS_SOURCE_BEFORE:-$("$CARGO_TARGET_DIR/debug/epr" bin --tool epr source-state 2>/dev/null || "${EPR_BIN:-epr}" bin --tool epr source-state 2>/dev/null || echo none)}"; \
-      tested_head="${EPRFS_TESTED_HEAD:-$(git rev-parse HEAD)}"; \
-      if [[ "{{mode}}" == test ]]; then \
-        set -- --workspace; \
-        if [ -n "${GATE_CARGO_PACKAGES:-}" ]; then set --; for package in $GATE_CARGO_PACKAGES; do set -- "$@" -p "$package"; done; fi; \
-        (cd elohim/eprfs && cargo test --no-fail-fast "$@" --features elohim-epr-cli/blob-store) || exit $?; \
-      fi; \
-      (cd elohim/eprfs && cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store) || exit $?; \
-      after="$("$CARGO_TARGET_DIR/debug/epr" bin --tool epr source-state 2>/dev/null || echo none)"; \
-      tree_clean=false; \
-      if [[ "$before" == "$after" && "$before" == *'"clean":true'* ]]; then tree_clean=true; fi; \
-      if [[ "${GATE_RECORD:-on}" == off ]]; then \
-        echo "[gate] epr dev-context ingest and producer put skipped (GATE_RECORD=off: a re-execution records nothing)"; \
-      elif [[ -x "$CARGO_TARGET_DIR/debug/epr" ]]; then \
-        if ingested="$("$CARGO_TARGET_DIR/debug/epr" bin --tool epr ingest "$CARGO_TARGET_DIR/debug/epr" \
-          --source-commit "$tested_head" --tree-clean "$tree_clean" \
-          --gate-run "${GATE_RUN_KIND:-local-gate}")"; then \
-          bash "{{justfile_directory()}}/genesis/orchestrator/eprfs-produce.sh" "$tested_head" "$tree_clean" "$ingested" \
-            || echo "[gate] epr producer put skipped (the producer exited $?; gate remains green)"; \
-        else echo "[gate] epr dev-context ingest skipped (store refused; gate remains green)"; fi; \
-      else \
-        echo "[gate] epr dev-context ingest skipped ($CARGO_TARGET_DIR/debug/epr was not built)"; \
-      fi
+    bash genesis/orchestrator/eprfs-ingest.sh {{mode}}
 
-# Exercise the agent journey against the same native binary just built in the
-# manifest-selected pool slot; the Cucumber profile owns isolated local fixtures.
+# Exercise the agent journey against the same native binary just built in the manifest-selected
+# pool slot; the steps are in the script (F3 slice 1, ruling H5).
 _gate-memory-ceremony:
-    # Station six round (a) (2026-09-11): genesis/scripts/memory_balance.py, its shell wrapper
-    # and its unittest are deleted. The paired burden/benefit measure is native —
-    # elohim/eprfs/epr-cli/src/flow/memory/footprint.rs (METHOD_VERSION bounded-memory-balance-v1),
-    # gated below by --test flow_memory_footprint, whose pinned normalized digest is asserted
-    # unconditionally and does not need the Python oracle to be present.
-    # One build command, the same package set as the eprfs gate's ingest (`_eprfs-ingest-around`),
-    # and `--workspace` on the tests below, the same feature set as `_gate-eprfs`: this gate shares
-    # the eprfs slot, and a `-p elohim-epr-cli` build resolves features differently, so it
-    # recompiled the workspace and its test binaries after the eprfs gate had just built them
-    # (measured 2026-11-17: about 790 s of this gate's 1152 s).
-    # The hooks suite's session-envelope fixture copies bin-launch from beside debug/epr.
-    cargo build --manifest-path elohim/eprfs/Cargo.toml -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store
-    # Station five (2026-09-10): the recall executor and the identity-closed corrections view are
-    # native. These two binaries carry the 60 Python recall cases (54 counterparts + 6 retired as
-    # out-of-process artefacts); the Python suite and its scripts are gone.
-    cargo test --manifest-path elohim/eprfs/Cargo.toml --workspace --test flow_memory_recall --test flow_concerns_corrections --test flow_memory_footprint --test flow_memory_recall_golden --test flow_memory_recall_lens --test flow_memory_recall_sample --test flow_report --test flow_report_fold_lag
-    # Governed-discovery station 4 (final review, ruling I3): the native semantic provider's own
-    # suites — the fold, the semantic and lexical routes, first-screen fusion, the pinned embedder
-    # and the index declarations — run in the gate that covers the station.
-    cargo test --manifest-path elohim/eprfs/Cargo.toml --workspace --test flow_memory_recall_fold --test flow_memory_recall_semantic --test flow_memory_recall_fusion --test flow_memory_recall_lexical --test flow_memory_recall_embedder --test flow_memory_recall_index
-    # Station four (2026-09-10): the memory-index projection router and the relocated memory
-    # lenses. Station six round (b) (2026-09-11) removed the kit leg from every hook, so these
-    # now pin the INVERTED contract: a drift signal is a fold and only a fold, and the index
-    # projection STANDS DOWN rather than falling back. Nothing else ran .claude/hooks/__tests__ —
-    # the same verification-that-never-runs shape pre-push names for .claude/scripts/_lib/__tests__.
-    EPR_BIN="$CARGO_TARGET_DIR/debug/epr" python3 -m unittest discover -s .claude/hooks/__tests__ -p '*_test.py'
-    python3 .epr-meta/elohim/lenses/memory/__tests__/memory_coherence_audit_test.py
-    cd genesis/a2o && EPR_BIN="$CARGO_TARGET_DIR/debug/epr" pnpm exec cucumber-js --profile ceremony
-    cd genesis/a2o && EPR_BIN="$CARGO_TARGET_DIR/debug/epr" pnpm exec cucumber-js --profile collective-memory
+    bash genesis/orchestrator/gate-memory-ceremony.sh
 
 _gate-seam-contracts:
     cd crates/seam-contracts && bash "{{justfile_directory()}}/genesis/orchestrator/gate-steps.sh" fmt -- cargo fmt --check \

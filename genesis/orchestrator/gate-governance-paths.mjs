@@ -9,15 +9,29 @@ export const COMPILER_GATE_INPUTS = [
   'genesis/agentic/bin/pool-lib.sh',
 ];
 
-// _gate-eprfs also invokes these repository programs. Key the recipe that runs them,
-// and use the same paths when checking the working tree and sibling governance.
-export const EPRFS_PROGRAMS = ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'];
+// _gate-eprfs runs these repository programs: its script, the ingest it calls, and the programs
+// those run. Key the recipe that runs them, and use the same paths when checking the working tree
+// and sibling governance.
+export const EPRFS_PROGRAMS = [
+  'scripts/ci/publish_eprfs.py',
+  'genesis/orchestrator/eprfs-produce.sh',
+  'genesis/orchestrator/gate-eprfs.sh',
+  'genesis/orchestrator/eprfs-ingest.sh',
+];
+
+// Every root-just recipe whose body is a repository script (F3 slice 1, ruling H5): the recipe's
+// key covers the programs it runs, whatever else the justfile holds.
+export const RECIPE_PROGRAMS = Object.freeze({
+  '_gate-eprfs': Object.freeze([...EPRFS_PROGRAMS]),
+  '_gate-eprfs-live-corpus': Object.freeze(['genesis/orchestrator/gate-eprfs-live-corpus.sh']),
+  '_gate-memory-ceremony': Object.freeze(['genesis/orchestrator/gate-memory-ceremony.sh']),
+});
 
 // D5: "the space never rides what it upgrades". A sibling verdict cannot judge candidate
 // bytes that change the gate, its crossing substrate, admission, or measure vocabulary.
 export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   ...COMPILER_GATE_INPUTS,
-  ...EPRFS_PROGRAMS,
+  ...new Set(Object.values(RECIPE_PROGRAMS).flat()),
   'genesis/orchestrator/attested-list.mjs',
   'genesis/orchestrator/file-lock.mjs',
   'genesis/orchestrator/enrich-sample.mjs',

@@ -2,7 +2,7 @@
 //
 // `bin_build_view` (elohim/eprfs/epr-cli/tests) reads the dep-info cargo writes beside `epr`, and
 // cargo writes it only when the bin is built as a top-level target. The device recipe
-// (`_gate-eprfs` in the root justfile) got a `bins` step for that on 2026-11-17, with the test.
+// (`_gate-eprfs` in the root justfile, now genesis/orchestrator/gate-eprfs.sh) got a `bins` step for that on 2026-11-17, with the test.
 // The pipeline's tests stage did not, so `elohim-eprfs/dev` failed on that one test in every run
 // ("no dep-info at …/target/debug/epr.d") and held the orchestrator's baseline, while every
 // device gate stayed green. Found 2026-11-19 from the Jenkins log, two days later.
@@ -16,13 +16,15 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = rel => readFileSync(resolve(ROOT, rel), 'utf8');
 
-/** The `_gate-eprfs` recipe's text, from its name to the blank line that ends it. */
+/** The eprfs gate's text: the script the root justfile's `_gate-eprfs` runs (F3 slice 1). */
 function gateRecipe() {
   const justfile = read('justfile');
-  const start = justfile.indexOf('\n_gate-eprfs:');
+  const start = justfile.indexOf('\n_gate-eprfs:\n');
   assert.ok(start >= 0, 'the root justfile has a _gate-eprfs recipe');
   const end = justfile.indexOf('\n\n', start + 1);
-  return justfile.slice(start, end < 0 ? undefined : end);
+  assert.equal(justfile.slice(start, end < 0 ? undefined : end).trim(),
+    '_gate-eprfs:\n    bash genesis/orchestrator/gate-eprfs.sh', 'the recipe runs the gate script and nothing else');
+  return read('genesis/orchestrator/gate-eprfs.sh');
 }
 
 /** The command of the recipe's `<name> -- <command>` step (gate-steps.sh's form). */

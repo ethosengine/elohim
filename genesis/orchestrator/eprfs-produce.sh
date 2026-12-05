@@ -5,7 +5,7 @@
 #
 #   eprfs-produce.sh <tested-head> <tree-clean> <ingest-json>
 #
-# Called by the root justfile's `_eprfs-ingest-around` in the same shell environment its
+# Called by eprfs-ingest.sh (the root justfile's `_eprfs-ingest-around`) in the same shell environment its
 # `cargo build` ran in, after the baseline ingest has established the release identity. For each
 # of epr and bin-launch it runs `epr artifact describe` and `epr artifact key` against this tested
 # checkout, then annotates that already-held release in place with those keys labelled as producer

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 
-// Mirrors the root justfile's `_gate-eprfs` recipe. Only Cargo workspace-wide steps can
+// Mirrors the eprfs gate's steps (genesis/orchestrator/gate-eprfs.sh, the root justfile's `_gate-eprfs`). Only Cargo workspace-wide steps can
 // honestly attribute their closure key to every member; the other steps cover different tools.
 export const EPRFS_RECIPE_STEP_COVERAGE = Object.freeze({
   fmt: 'workspace',

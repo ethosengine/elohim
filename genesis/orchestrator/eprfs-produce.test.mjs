@@ -1,12 +1,12 @@
 // The eprfs gate's producer leg (backlog steward-device-arrival row 1, native-throughput DoD 1):
-// after the gate builds and ingests epr and bin-launch, `_eprfs-ingest-around` offers that release
+// after the gate builds and ingests epr and bin-launch, `_eprfs-ingest-around` (eprfs-ingest.sh) offers that release
 // to the person's other devices with `epr artifact describe` -> `key` -> `put --release
 // --release-bin --cross` of the gate's own bytes. A put never fails the gate. This runs the ACTUAL
 // root justfile recipe against a stub `cargo` and a stub `epr` that record their argv, inside a
 // scratch repository.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -40,6 +40,7 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['epr', ...args]) + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 if (args[0] === 'bin' && args[3] === 'source-state') {
+  appendFileSync(process.env.STUB_LOG + '.readers', require('node:fs').realpathSync(process.argv[1]) + '\\n');
   console.log(JSON.stringify({ clean: !process.env.STUB_DIRTY }));
 } else if (args[0] === 'bin' && args[3] === 'ingest') {
   console.log(JSON.stringify({ cid: ${JSON.stringify(RELEASE)}, bins: ${JSON.stringify(OUTPUTS)} }));
@@ -139,6 +140,12 @@ function fixture(t, { policy } = {}) {
   mkdirSync(join(repo, "elohim/eprfs"), { recursive: true });
   mkdirSync(stubs);
   writeFileSync(join(repo, "elohim/eprfs/bin-build-view.json"), '{"steps":{"bin-build":{}}}\n');
+  // The recipe runs the checkout's own scripts from its root (F3 slice 1): the real ones, copied in.
+  // device-epr.mjs is not: with no device head here, the source-state reader is the stub epr on PATH.
+  mkdirSync(join(repo, "genesis/orchestrator"), { recursive: true });
+  for (const script of ["eprfs-ingest.sh", "eprfs-produce.sh"]) {
+    copyFileSync(join(ROOT, "genesis/orchestrator", script), join(repo, "genesis/orchestrator", script));
+  }
   if (policy !== undefined) {
     mkdirSync(join(repo, "genesis/agentic"), { recursive: true });
     writeFileSync(join(repo, "genesis/agentic/pool-policy.json"),
@@ -157,7 +164,9 @@ function fixture(t, { policy } = {}) {
   return { dir, repo, stubs, target, head, log: join(dir, "calls.log") };
 }
 
-function run(f, mode, extra = {}) {
+// `argv`: run the ingest script itself with gate-eprfs.sh's four arguments (mode, the source state
+// read before the checks, the tested head, the reader); omitted, the justfile recipe runs it.
+function run(f, mode, extra = {}, argv = null) {
   const env = {};
   // A controlled build environment: nothing of the caller's CARGO_*/RUST* leaks in, and nothing
   // of its C family either: an eprfs-workspace gate exports CFLAGS_/CXXFLAGS_<triple> (row 29.2),
@@ -177,11 +186,14 @@ function run(f, mode, extra = {}) {
     EPRFS_C_BASELINE_CHECK: join(f.stubs, "c-baseline.mjs"),
     ...extra,
   });
-  const r = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo,
-    "_eprfs-ingest-around", mode], { env, encoding: "utf8", timeout: 60000 });
+  const r = argv
+    ? spawnSync("bash", ["genesis/orchestrator/eprfs-ingest.sh", mode, ...argv], { cwd: f.repo, env, encoding: "utf8", timeout: 60000 })
+    : spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo,
+      "_eprfs-ingest-around", mode], { env, encoding: "utf8", timeout: 60000 });
   const calls = existsSync(f.log)
     ? readFileSync(f.log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls };
+  const readers = existsSync(f.log + ".readers") ? readFileSync(f.log + ".readers", "utf8").trim().split("\n").filter(Boolean) : [];
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls, readers };
 }
 
 const verb = (calls, ...prefix) => calls.findIndex((c) => prefix.every((p, i) => c[i] === p));
@@ -331,12 +343,43 @@ test("a_head_move_before_key_computation_records_no_annotation_and_still_puts_bo
 
 test("a_head_other_than_the_tested_one_is_not_offered", (t) => {
   const f = fixture(t);
-  const r = run(f, "build", { EPRFS_TESTED_HEAD: "0".repeat(40) });
+  // gate-eprfs.sh hands over the head it read before its checks; this one is not HEAD.
+  const r = run(f, "build", {}, ['{"clean":true}', "0".repeat(40), join(f.stubs, "epr")]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(skipped(r.stdout), [
     `[gate] epr producer put skipped (HEAD ${f.head.slice(0, 12)} is not the tested head 000000000000; gate remains green)`,
   ]);
   assert.ok(!r.calls.some((c) => c[1] === "artifact"));
+});
+
+// F3 ruling H2: one reader, resolved once to a real path, reads the source state before and after;
+// never the just-built debug/epr after and another epr before.
+test("one_reader_resolved_once_reads_the_source_state_at_both_ends", (t) => {
+  const f = fixture(t);
+  const r = run(f, "build");
+  assertOffered(f, r);
+  assert.deepEqual(r.readers, [realpathSync(join(f.stubs, "epr")), realpathSync(join(f.stubs, "epr"))]);
+  const handed = fixture(t);
+  const other = join(handed.dir, "reader-epr");
+  copyFileSync(join(handed.stubs, "epr"), other);
+  chmodSync(other, 0o755);
+  const g = run(handed, "build", {}, ['{"clean":true}', handed.head, other]);
+  assertOffered(handed, g);
+  assert.deepEqual(g.readers, [realpathSync(other)], "the after-read uses the reader gate-eprfs.sh resolved");
+});
+
+// F3 ruling H1: a carried run builds (the build is part of its verdict) and then neither ingests
+// nor produces, keyed on GATE_RUN_KIND=carried, with GATE_RECORD left as it is.
+test("a_carried_run_builds_and_neither_ingests_nor_produces", (t) => {
+  const f = fixture(t);
+  const r = run(f, "build", { GATE_RUN_KIND: "carried" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.calls.some((c) => c[0] === "cargo" && c[1] === "build"), "the bins are built");
+  assert.ok(!r.calls.some((c) => c[0] === "epr"), r.calls.map((c) => c.join(" ")).join("\n"));
+  assert.deepEqual(r.readers, [], "a carried run resolves no source-state reader");
+  assert.match(r.stdout, /^\[gate\] epr dev-context ingest and producer put skipped \(GATE_RUN_KIND=carried: /m);
+  const failed = run(fixture(t), "build", { GATE_RUN_KIND: "carried", STUB_CARGO_FAIL: "1" });
+  assert.equal(failed.status, 101, "a carried build failure is still the gate's verdict");
 });
 
 test("negative_control_a_failed_build_fails_the_gate_and_offers_nothing", (t) => {
@@ -414,7 +457,7 @@ test("an_overridden_c_baseline_check_is_named_once_in_the_gate_log", (t) => {
   const r = run(f, "build", C_LEVEL);
   assertOffered(f, r);
   assert.deepEqual(overridden(r.stdout), [
-    `[gate] epr producer C baseline check overridden: EPRFS_C_BASELINE_CHECK=${stub} (not ${join(ROOT, "genesis/orchestrator/c-baseline.mjs")})`,
+    `[gate] epr producer C baseline check overridden: EPRFS_C_BASELINE_CHECK=${stub} (not ${join(f.repo, "genesis/orchestrator/c-baseline.mjs")})`,
   ]);
   // Said before the check runs, so a withheld or missing check is read beside it too.
   const absent = join(f.dir, "no-such-c-baseline.mjs");
@@ -566,4 +609,49 @@ test("the_producer_is_off_when_asked", (t) => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(skipped(r.stdout), ["[gate] epr producer put skipped (EPRFS_PRODUCER=off; gate remains green)"]);
   assert.ok(!r.calls.some((c) => c[1] === "artifact"));
+});
+
+// F3 slice 1, behaviour table D: the eprfs gate script runs every step after a red one, ends with
+// the first red step's code, and ingests nothing. The real gate-eprfs.sh and gate-steps.sh run
+// against the stub cargo and epr, a lint that fails with 101 and a precheck that passes.
+test("a_red_lint_runs_every_step_exits_with_its_code_and_ingests_nothing", (t) => {
+  const f = fixture(t);
+  for (const script of ["gate-eprfs.sh", "gate-steps.sh"]) {
+    copyFileSync(join(ROOT, "genesis/orchestrator", script), join(f.repo, "genesis/orchestrator", script));
+  }
+  writeFileSync(join(f.repo, "genesis/orchestrator/cargo-lint.mjs"),
+    "import { appendFileSync } from 'node:fs';\n"
+    + "appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo-lint', ...process.argv.slice(2)]) + '\\n');\n"
+    + "process.exit(101);\n");
+  mkdirSync(join(f.repo, "scripts/ci"), { recursive: true });
+  writeFileSync(join(f.repo, "scripts/ci/publish_eprfs.py"),
+    "import json, os, sys\n"
+    + "with open(os.environ['STUB_LOG'], 'a') as log: log.write(json.dumps(['precheck', *sys.argv[1:], sys.flags.isolated, sys.flags.no_site]) + '\\n')\n");
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
+  }
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+    STUB_EPR: join(f.stubs, "epr") });
+  const r = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
+    { env, encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, 101, r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.split("\n").filter((l) => l.startsWith("gate-steps: running ")),
+    ["fmt", "precheck", "lint", "bins", "ark", "test", "nofeature"].map((name) => `gate-steps: running ${name}`));
+  assert.deepEqual(r.stderr.split("\n").filter((l) => l.startsWith("gate-steps: ")),
+    ["gate-steps: lint failed with exit code 101"]);
+  const calls = readFileSync(f.log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(calls.find((c) => c[0] === "precheck"), ["precheck", "--precheck", 1, 1], "python3 -I -S");
+  assert.deepEqual(calls.filter((c) => c[0] === "cargo").map((c) => c.slice(1, 3)),
+    [["fmt", "--check"], ["build", "-p"], ["build", "--manifest-path"], ["test", "--no-fail-fast"], ["test", "--no-fail-fast"]]);
+  assert.ok(!calls.some((c) => c[0] === "epr" && c[3] === "ingest"), "no ingest after a red step");
+  assert.ok(!r.stdout.includes("[gate] epr"), r.stdout);
+  // The source state was read once, before the checks, by the one reader (the stub epr on PATH).
+  assert.deepEqual(readFileSync(f.log + ".readers", "utf8").trim().split("\n"), [realpathSync(join(f.stubs, "epr"))]);
+  // A carried run resolves no reader at all: nothing through the device head, nothing to ingest.
+  rmSync(f.log + ".readers");
+  const carried = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
+    { env: { ...env, GATE_RUN_KIND: "carried" }, encoding: "utf8", timeout: 60000 });
+  assert.equal(carried.status, 101, carried.stdout + carried.stderr);
+  assert.ok(!existsSync(f.log + ".readers"), "a carried gate reads no source state");
 });

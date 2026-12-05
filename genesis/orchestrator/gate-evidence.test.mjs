@@ -1708,7 +1708,9 @@ test('X1 inventories gate recipes through the row-141 walk and classifies the wa
   assert.equal(result.status, 0, result.stderr);
   const dump = JSON.parse(result.stdout);
   for (const [recipe, expected] of Object.entries({
-    '_gate-eprfs': ['scripts/ci/publish_eprfs.py', 'genesis/orchestrator/eprfs-produce.sh'],
+    '_gate-eprfs': ['genesis/orchestrator/gate-eprfs.sh'],
+    '_gate-eprfs-live-corpus': ['genesis/orchestrator/gate-eprfs-live-corpus.sh'],
+    '_gate-memory-ceremony': ['genesis/orchestrator/gate-memory-ceremony.sh'],
     '_gate-address-profile-lint': ['scripts/ci/address-profile-lint.sh', 'scripts/ci/address-profile-lint.test.sh'],
     '_gate-pipeline-list-fresh': ['genesis/orchestrator/scripts/generate-pipeline-list.mjs'],
     '_gate-reach-drift': ['genesis/seeder/scripts/check-reach-drift.mjs'],
@@ -3031,12 +3033,29 @@ test('X1 each eprfs program edit changes its gate key and participates in the di
   const inspect = readEvidenceFixture(t, { gateProject });
   const initial = inspect().result;
   assert.match(initial.key, /^[a-f0-9]{64}$/, initial.line);
-  for (const path of ['genesis/orchestrator/eprfs-produce.sh', 'scripts/ci/publish_eprfs.py']) {
+  for (const path of ['genesis/orchestrator/eprfs-produce.sh', 'scripts/ci/publish_eprfs.py',
+    'genesis/orchestrator/gate-eprfs.sh', 'genesis/orchestrator/eprfs-ingest.sh']) {
     const { result, calls } = inspect({ oids: { [path]: 'new-program-oid' } });
     assert.match(result.key, /^[a-f0-9]{64}$/, result.line);
     assert.notEqual(result.key, initial.key, path);
     assert.match(inspect({ oids: { [path]: null } }).result.line, /unavailable \(program/);
     assert.ok(calls.some(call => isStatus(call.bin, call.args) && call.args.includes(path)));
+  }
+});
+
+// F3 slice 1, ruling H5: a recipe moved into a script keys on that script, and only that recipe does.
+test('each extracted recipe script moves its own gate key and no other recipe\'s', t => {
+  const keyed = (recipe, oids = {}) => readEvidenceFixture(t, {
+    gateProject: { ...project, run: { ...project.run, kind: 'root-just', recipe } },
+  })({ oids }).result;
+  for (const [recipe, path] of [['_gate-eprfs-live-corpus', 'genesis/orchestrator/gate-eprfs-live-corpus.sh'],
+    ['_gate-memory-ceremony', 'genesis/orchestrator/gate-memory-ceremony.sh']]) {
+    const initial = keyed(recipe);
+    assert.match(initial.key, /^[a-f0-9]{64}$/, initial.line);
+    assert.notEqual(keyed(recipe, { [path]: 'new-program-oid' }).key, initial.key, path);
+    assert.match(keyed(recipe, { [path]: null }).line, /unavailable \(program/);
+    const other = keyed('_gate-eprfs');
+    assert.equal(keyed('_gate-eprfs', { [path]: 'new-program-oid' }).key, other.key, `${path} keys only ${recipe}`);
   }
 });
 
