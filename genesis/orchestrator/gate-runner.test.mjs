@@ -1876,7 +1876,11 @@ describe('manifest-driven local gate registry', () => {
       assert.equal(rustc({ ...launch, ...cargoEnv }).stdout, pinned.stdout, JSON.stringify(launch));
     }
     // And what the recipe runs under: run-local-gate.sh exports the pin over the launch default.
-    const child = gateChildEnv(none, { ...process.env, RUSTUP_TOOLCHAIN: 'stable' });
+    // The launch carries no slot of its own: under a gate (orchestrator-tree) this process inherits
+    // that gate's CARGO_TARGET_DIR, which a child of a no-cargo project passes through unchanged.
+    const launch = { ...process.env, RUSTUP_TOOLCHAIN: 'stable' };
+    delete launch.CARGO_TARGET_DIR;
+    const child = gateChildEnv(none, launch);
     const run = spawnSync('bash', [resolve(ROOT, 'genesis/orchestrator/run-local-gate.sh'),
       ROOT, 'no-cargo', '.', 'root-just', '_gate-selftest-env', '', '', 'dev', ''], { encoding: 'utf8', env: child });
     assert.equal(run.status, 0, run.stderr);
