@@ -30,9 +30,16 @@ os.environ["EPR_BIN"] = "/nonexistent-berth-test-epr"
 # A standalone berth, never this machine's device: with the variable unset the envelope guard
 # falls back to the real device key, and the real `epr` refuses fixture sessions such as "dev".
 # CI has no device key, so this only bit on a device. Tests that need a key patch it in.
-os.environ["ELOHIM_DEVICE_KEY_FILE"] = os.path.join(tempfile.mkdtemp(), "no-device", "ed25519.seed")
+_TEST_STATE = tempfile.mkdtemp()
+os.environ["ELOHIM_DEVICE_KEY_FILE"] = os.path.join(_TEST_STATE, "no-device", "ed25519.seed")
 
-_NS = runpy.run_path(str(Path(__file__).parent / "bin/berth"))
+# Device discovery is disabled for this suite. Give the in-process CLI and its
+# subprocesses the checkout under test and a private substitute for device state.
+_TEST_LAYOUT = {"CLAUDE_PROJECT_DIR": str(REPO), "CLAUDE_CONFIG_DIR": _TEST_STATE}
+with mock.patch.dict(os.environ, _TEST_LAYOUT):
+    _NS = runpy.run_path(str(Path(__file__).parent / "bin/berth"))
+
+
 Berth = _NS["Berth"]
 BerthUsage = _NS["BerthUsage"]
 render_status = _NS["render_status"]
@@ -60,6 +67,9 @@ _presence_patch = mock.patch.dict(_sibling_scanner.__globals__, {"presence_sourc
 def setUpModule():
     # These fixtures exercise their own BERTH_DIR, including direct main() calls.
     # A gate worker's guardian proxy belongs to the enclosing workload instead.
+    layout = mock.patch.dict(os.environ, _TEST_LAYOUT)
+    layout.start()
+    unittest.addModuleCleanup(layout.stop)
     _peer_status_patch.start()
     _sibling_patch.start()  # only SiblingMoorings opts into scanning its temporary flow store
     _miss_patch.start()  # individual miss-watch tests restore the real native query
@@ -2712,14 +2722,14 @@ class BerthInboxTest(unittest.TestCase):
         self.assertEqual(len(self.berth.reader_inbox(self.SESSION, "main")), len(texts))
 
     def test_a_deeply_nested_body_is_ordinary_text_and_does_not_stall_the_reader(self):
-        # Deep enough to exhaust the JSON decoder's recursion (RecursionError, not ValueError).
+        # Some JSON decoders accept this depth. Exercise both the real input and a decoder refusal.
         nested = '{"kind": "gate-red@1", "x": ' + "[" * 30000 + "]" * 30000 + "}"
         deep = "{" + "[" * 30000 + "]" * 30000 + "}"
-        with self.assertRaises(RecursionError):
-            json.loads(nested)
-        # The classifier parses nothing over its size bound, and catches the error under it too.
         with mock.patch.dict(_NS["_gate_live_note"].__globals__, {"GATE_NOTE_MAX": 10 ** 6}):
             self.assertFalse(_NS["_gate_live_note"](nested))
+            with mock.patch.object(json, "loads", side_effect=RecursionError) as decoder:
+                self.assertFalse(_NS["_gate_live_note"](nested))
+                decoder.assert_called_once_with(nested)
         self.assertFalse(_NS["_gate_live_note"](nested))
         self.append(self.folded("deep-1", 1001, to=self.SESSION, text=nested),
                     self.folded("deep-2", 1002, to=self.SESSION, text=deep),
@@ -4783,9 +4793,10 @@ fi
         self.env = {k: v for k, v in os.environ.items() if k not in (
             "ELOHIM_SESSION_ID", "CLAUDE_SESSION_ID", "BERTH_CLASS", "BERTH_TTL", "MEASURE_ON_DEV_BERTH",
             "MESH_STOP_FORCE", "BERTH_FENCED")}
+        (root / "just").symlink_to(shutil.which("just"))
         self.env.update({"BERTH_DIR": str(self.berth_dir), "EPR_BIN": "/nonexistent-epr",
                          "ELOHIM_DEVICE_KEY_FILE": str(root / "no-device" / "ed25519.seed"),
-                         "PATH": f"{REPO / 'genesis/agentic/bin'}:/usr/local/bin:/usr/bin:/bin",
+                         "PATH": f"{REPO / 'genesis/agentic/bin'}:{root}:/usr/local/bin:/usr/bin:/bin",
                          "EPR_UNDER_TEST": "1", "EPR_PROC_ROOT": str(root / "no-proc"), "MESH_DIR": str(root / "no-mesh")})
 
     def just(self, *args, **env):

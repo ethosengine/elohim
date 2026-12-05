@@ -8246,26 +8246,45 @@ class CarryPoolFamilyPruneTest(HeldToolTestCase):
     # own unsuffixed family is "in use", so the worktree and the family are kept.
     def test_a_process_under_the_carry_family_marks_it_in_use(self):
         family = os.path.join(self.pool, "family", f"carry-{self.C12}-eprfs")
-        probe = W["_carry_paths_in_use"]
-        self.assertFalse(probe(self.worktree, self.pool))
-        bindir = os.path.join(family, "elohim__eprfs", "dev", "debug")
-        exe = os.path.join(bindir, "sleeper")
-        # An ELF of its own under the family (this device's /bin/sleep is a coreutils shebang script).
-        shutil.copy(os.path.realpath(shutil.which("coreutils") or "/usr/bin/coreutils"), exe)
-        for name, kwargs in (("cwd", {"cwd": family, "args": ["sleep", "30"]}),
-                             ("CARGO_TARGET_DIR", {"args": ["sleep", "30"],
-                                                   "env": {**os.environ, "CARGO_TARGET_DIR": os.path.join(family, "x")}}),
-                             ("exe", {"args": [exe, "--coreutils-prog=sleep", "30"]})):
+        proc = Path(self.pool, "proc")
+        proc.mkdir()
+        # Keep real process state and restrict the inventory to this fixture's processes.
+        (proc / str(os.getpid())).symlink_to(f"/proc/{os.getpid()}")
+
+        def in_use(worktree):
+            return W["_carry_paths_in_use"](worktree, self.pool, str(proc))
+
+        self.assertFalse(in_use(self.worktree))
+        exe = os.path.join(self.slot(), "debug", "sleeper")
+        shutil.copy(os.path.realpath(sys.executable), exe)
+        target_env = {**os.environ, "CARGO_TARGET_DIR": os.path.join(family, "x")}
+        cases = (("cwd", sys.executable, {"cwd": family}),
+                 ("CARGO_TARGET_DIR", sys.executable, {"env": target_env}),
+                 ("exe", exe, {}))
+        for name, binary, kwargs in cases:
             with self.subTest(by=name):
-                args = kwargs.pop("args")
-                sleeper = subprocess.Popen(args, **kwargs)
+                sleeper = subprocess.Popen([binary, "-I", "-S", "-c", "import time; time.sleep(30)"], **kwargs)
+                entry = proc / str(sleeper.pid)
                 try:
-                    self.assertTrue(probe(self.worktree, self.pool), name)
+                    entry.symlink_to(f"/proc/{sleeper.pid}")
+                    self.assertTrue(in_use(self.worktree), name)
                 finally:
                     sleeper.kill()
                     sleeper.wait()
-        self.assertFalse(probe(self.worktree, self.pool))
-        self.assertFalse(probe(os.path.join(self.pool, "not-a-carry"), self.pool))
+                    entry.unlink(missing_ok=True)
+        self.assertFalse(in_use(self.worktree))
+        self.assertFalse(in_use(os.path.join(self.pool, "not-a-carry")))
+
+        # A foreign process the device cannot inspect must keep the assets.
+        readlink = os.readlink
+
+        def denied_cwd(path, *args, **kwargs):
+            if path == str(proc / str(os.getpid()) / "cwd"):
+                raise PermissionError(path)
+            return readlink(path, *args, **kwargs)
+
+        with mock.patch.object(os, "readlink", side_effect=denied_cwd):
+            self.assertTrue(in_use(self.worktree))
 
     def test_a_worktree_name_that_is_not_its_own_family_name_prunes_nothing(self):
         for base in (f"carry-{self.C12}-EPRFS", f"carry-{self.C12}-eprfs-", f"carry-{self.C12}-eprfs_",
