@@ -39,6 +39,17 @@ fi
 if [[ "${1:-}" != --verify* ]]; then
   cargo build --quiet --locked --manifest-path "$style_root/genesis/orchestrator/rust-style/Cargo.toml"
 fi
+if [[ "${1:-}" == --prepare-v2 ]]; then
+  shift
+  if [[ "${1:-}" == --export-method || "${1:-}" == --method-cid ]]; then
+    exec "${style_binary}-v2" "$@"
+  fi
+  if [[ "${1:-}" == --paired ]]; then
+    shift
+    exec "${style_binary}-v2" --root "$style_root" --against "$style_binary" "$@"
+  fi
+  exec "${style_binary}-v2" --root "$style_root" "$@"
+fi
 if [[ "${1:-}" == "--acceptance" ]]; then
   shift
   [[ $# == 1 ]] || { echo '--acceptance requires one fixture name' >&2; exit 2; }
@@ -62,7 +73,7 @@ style_hooks_leg=(
   hooks -- python3 "$style_root/genesis/orchestrator/rust-style/hook_test.py"
 )
 style_check_leg=(
-  check -- bash -c 'cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" && "$CARGO_TARGET_DIR/debug/epr-rust-style" --root "$1" "${@:2}"' _ "$style_root"
+  check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" && rust_style_check_with_shadow "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" "${@:2}"' _ "$style_root"
 )
 case "${1:-}" in
   --verify-checker)
@@ -83,4 +94,8 @@ case "${1:-}" in
     exit $?
     ;;
 esac
-exec "$style_target/debug/epr-rust-style" --root "$style_root" "$@"
+if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
+  rust_style_check_with_shadow "$style_root" "$style_binary" "$@"
+else
+  exec "$style_binary" --root "$style_root" "$@"
+fi

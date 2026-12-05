@@ -54,13 +54,87 @@ fn fixture() -> (tempfile::TempDir, String) {
     (dir, base)
 }
 fn run(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_epr-rust-style"))
+    let authoritative = Command::new(env!("CARGO_BIN_EXE_epr-rust-style"))
         .arg("--root")
         .arg(root)
         .arg("--json")
         .args(args)
         .output()
+        .unwrap();
+    if args
+        .iter()
+        .all(|arg| !matches!(*arg, "--path" | "--export-discipline"))
+    {
+        let prepared = run_prepared(root, args);
+        assert_eq!(
+            authoritative.status.code(),
+            prepared.status.code(),
+            "{args:?}"
+        );
+        if !authoritative.stdout.is_empty() {
+            let old: serde_json::Value = serde_json::from_slice(&authoritative.stdout).unwrap();
+            let new: serde_json::Value = serde_json::from_slice(&prepared.stdout).unwrap();
+            assert_eq!(old, new["scopes"][0]["report"], "{args:?}");
+        }
+    }
+    authoritative
+}
+
+fn run_prepared(root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_epr-rust-style-v2"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
         .unwrap()
+}
+
+#[test]
+fn one_preparation_serves_overlapping_scopes() {
+    let (dir, base) = fixture();
+    let root = dir.path();
+    write(root, "crate/src/lib.rs", "#[allow(unused)] fn added() {}\n");
+    let head = commit(root);
+    let prepared = run_prepared(
+        root,
+        &[
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--scope",
+            ".",
+            "--scope",
+            "crate",
+            "--scope",
+            "crate/src",
+            "--scope",
+            "elsewhere",
+        ],
+    );
+    assert_eq!(prepared.status.code(), Some(1));
+    let reports: serde_json::Value = serde_json::from_slice(&prepared.stdout).unwrap();
+    assert_eq!(reports["preparations"], 1);
+    assert_eq!(reports["parsed_sources"], 2);
+    for scope in reports["scopes"].as_array().unwrap() {
+        let old = run(
+            root,
+            &[
+                "--base",
+                &base,
+                "--head",
+                &head,
+                "--scope",
+                scope["scope"].as_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            Some(scope["status"].as_i64().unwrap() as i32),
+            old.status.code()
+        );
+        let old: serde_json::Value = serde_json::from_slice(&old.stdout).unwrap();
+        assert_eq!(old, scope["report"]);
+    }
 }
 
 #[test]
