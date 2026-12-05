@@ -411,6 +411,8 @@ The lander did not admit the verdict as carried. It reused it under the ordinary
 - A read-only read on Shem (an Opus agent; no carrier-side read): Shem's flow store holds no `dev-landing:grant` and no `dev-landing:carried` record from any device, while 45 `dev-landing:carry` claims, 195 misses and the verdict from the carrier did fold, with no drops, and both missing kinds are on the crossing list. The grant Cite is written with the Commitment by `epr covenant record --kind grantsCarry`; the carrier record by `epr flow carry record`. Lead, not verified on the carrier: they were written to a store its peer process does not serve (`served_store_guard` lets any root through when the head table records no served store). The carrier's session then reported, at about 20:15Z: its main checkout's flow store holds records of both kinds, its code root's store holds none, its peer status names no served store, and its log has no failed carrier-record write. That fits the lead and is its report, not a reading from Shem.
 - Admission has answered `exec-root` only in tests that place hand-built folded Cites in the store, and in the one-device replay above. No test sends a real Cite through the peer channel.
 
+Correction, 2026-12-05 after 20:15Z: the cause is found and the lead above was wrong; the next section, under “Admission, corrected”, names it.
+
 Under `GATE_CARRY_ADMIT=on` this landing would have run `eprfs` itself. The default stays `shadow`, and enforcement is the steward's ruling; this gap is one more thing that ruling waits on.
 
 The missing station, in mintable shape:
@@ -441,3 +443,88 @@ Waiting on the steward, surfaced and not acted on:
 - a carry grant for the ThinkPad, if he wants a second carrier, spoken at its terminal;
 - whether to relax the AppArmor user-namespace restriction on the ThinkPad;
 - the brit recorder-drain item, the routing of the EPR receipt-reader bundle, and the question on backlog row 204.
+
+## Admission found, the runner batch and four integration reds, 2026-12-05 (20:15Z to 22:30Z)
+
+The same conventions hold as in the section above: receipts and logs are under `genesis/local-dev/carry-1203/` on Shem, times are UTC, and what another device reported by berth note is marked as its report. No checklist box moves here.
+
+### Admission, corrected
+
+The cause the section above left open is found, and the lead it named (the served-store guard) was wrong. The carrier's peer daemon was running a stale copy of the peer policy (rules `c9bebac0`) that did not list the `dev-landing:grant` and `dev-landing:carried` record kinds. Neither the grant Cite nor the carrier record crossed to Shem, so Shem's `epr flow carry admit-verdict` answered `no-grant`. The steward approved a restart of the daemon at the carrier's terminal (the carrier's report: same arguments, the daemon's policy copy refreshed from the checkout, rules `321674cd` loaded). After it Shem's flow store held 8 grant and 10 carried records.
+
+Asked by hand on Shem after that restart (the carrier's note puts the restart at about 20:27Z; the orchestrator's own record of the asks reads 20:26Z, so the two clocks are within a minute and the order is restart, then asks):
+
+| ask | answer | time |
+|---|---|---|
+| native `epr flow carry admit-verdict` | `exec-root-unverified`: every grant check passed; execution root `6026299ac6` | 945 ms |
+| `grantAdmission` in `genesis/orchestrator/gate-grant.mjs`, run from a checkout whose bootstrap inventory equals the execution root's | `admit: true, reason: exec-root` (“committed machinery matches the execution root”) | 7,783 ms |
+
+Not yet shown: a real push printing that admit line. The shadow's budget was 1 s per ask and 2 s in total, below both readings; `459460581b` in the batch below gives the first sibling ask its own 12 s. `GATE_CARRY_ADMIT` stays `shadow`, and moving it is the steward's ruling. The missing station of the section above is therefore half met: both records now cross and the lander's check admits by hand; the gate's admit line within its budget on a real push is still owed. The batch's own landing could not show it, because no sibling's verdict stood in for any of its gates.
+
+### The runner batch
+
+Branch `runner/batch-2`, twelve commits on dev `c0d0b51b81`, head `518e533250`.
+
+| commit | from | what |
+|---|---|---|
+| `4116665c34` | Shem | the native closure evaluator runs under the gate's pinned toolchain |
+| `130efbfeda` | ThinkPad | the style checker's scoped comparison parity and baseline evidence are pinned |
+| `771315f9a8` | ThinkPad | the successor checker prepares comparisons once and runs in shadow; v1 stays authoritative |
+| `23cab0618d` | ThinkPad | tests for debt moved across the excluded boundary and for strict binding parity |
+| `8472880ad4` | ThinkPad | the shadow gets its own workspace and a time bound; a timeout keeps the v1 verdict |
+| `e1c4ac56c8` | ThinkPad | Jenkins gets a shadow switch; an obsolete method object is retired |
+| `459460581b` | Shem | the admission shadow gives the first sibling ask in a gate process 12 s, outside the own 2 s total |
+| `e1face438b` | ethosengine | the watcher's start check computes the key under the environment the carried gate will run with; the key read is bounded at 180 s and a differing key declines with reason `key` |
+| `9506021c47` | Shem | integration fix (a) below |
+| `624bed8486` | Shem | integration fix (b) |
+| `04f6e2a2f4` | Shem | integration fix (c) |
+| `518e533250` | Shem | integration fix (d) |
+
+`e1face438b` was accepted at its third revision. Codex refused the first two (`receipts/carry-prelaunch-key-review.md`, `-recheck.md`); the second refusal was that the attended key read left `EPR_BIN` unset while the launch set it, so the two calls could use different evaluators.
+
+### Four integration reds no single lane could see
+
+Each lane's own gates were green. Each red came from two lanes meeting on one head.
+
+a. **`agentic-tools`, the pre-check on `e1face438b` (red at 20:51:10Z).** Ethosengine's new test asserted that a watcher without `RUSTUP_HOME` computes a different key. Shem's toolchain fix in the same batch makes the two keys equal. The test now asserts what holds on every device: under one environment the watcher names the key the gate computes, or declines before launch (`9506021c47`).
+
+b. **`orchestrator`, the first landing attempt (head `9506021c47`, started 20:55:32Z, refused 21:04:14Z, nothing pushed).** `prepush-read-shadow.test.mjs` matched the hook's gate-runner call line exactly; the shadow commits put `RUST_STYLE_SHADOW_V2=0` in that line (`624bed8486`, `logs/dev-landing-runner-batch.log`). The miss was the integrator's: selected orchestrator test files had been run on the head, not the whole gate.
+
+c. **`orchestrator-tree` lint, the pre-check on `624bed8486` (from 21:05:26Z).** The ThinkPad's `[skip rust-style shadow]` check took the orchestrator Jenkinsfile's plan `script {}` block to 11,152 bytes against its 11,000-byte hard limit, the class that kills the job at compile before any stage runs. The check moved into `rust-style-ci.sh` with a `--print-shadow` test, and the block is back to 10,883 bytes (`04f6e2a2f4`).
+
+d. **`orchestrator-tree` tests, the pre-check on `04f6e2a2f4` (from 21:12:47Z).** The shadow crate sits under `genesis/orchestrator/rust-style/`, which `cargo-bridge` and `jenkins-bridge` read, so their pinned read-set digests in `gate-input-audit.test.mjs` moved by exactly three files (`518e533250`). Consequence: a change to the shadow crate re-keys both bridge gates.
+
+On `518e533250`, `orchestrator` and `orchestrator-tree` passed from 21:27:37Z and 21:37:07Z, and `cargo-bridge` and `jenkins-bridge` from 21:47:18Z and 21:48:38Z (`logs/runner-batch2-prechecks4.*`, `prechecks5.*`).
+
+The rule for hand-overs, sent to both peers: run the whole suite of every selected gate on the hand-over head, at least `just gate orchestrator` and `just gate orchestrator-tree`. The integrator prints the full selection and, before pushing, runs each selected gate not yet seen green on the assembled head.
+
+The style shadow's cold build exceeded its 119 s bound twice on Shem (`logs/runner-batch1-prechecks.log`; the printed line reads `timed out after 120s`). It failed safe and v1 stayed authoritative. Whether a cold build fits on a CI runner is unmeasured.
+
+### The landing of the runner batch
+
+Landed as one push from Shem (`logs/dev-landing-runner-batch2.log`): start 21:49:47Z, `PRE-PUSH GATE: ALL CLEAR (2206s)`, push exit 0 at 22:28:38Z, settle 22:28:43Z `landed dev=518e533250b9 tool=brit held=10s released=ok`. Eleven gates were selected.
+
+| gate | result | note |
+|---|---|---|
+| `eprfs` | passed in 1,345 s | own run; no attestation existed for this closure |
+| `agentic-tools` | passed in 568 s | own run; not enabled for reuse |
+| `eprfs-live-corpus` | passed in 119 s | own run |
+| `cargo-bridge`, `rust-style`, `address-profile-lint`, `cargo-coverage` | 39 s, 39 s, 24 s, 6 s | own runs; not enabled for reuse |
+| `orchestrator`, `orchestrator-tree`, `jenkins-bridge`, `rust-style-checker` | 11 s, 10 s, 29 s, 10 s | reused from the hand runs on the same head, each with `admit (shadow, own): admit own-device` in about 0.8 s |
+
+So the pre-checks the integrator ran by hand were not paid twice for the four gates enabled for reuse. Nothing was carried: the hook printed `[carry] shadow: nothing carried: eprfs: second-seat: builds with 6 jobs, not 1 (operator)`, and no hand-over preceded this push, so `eprfs` ran its full time on Shem. Two readings from the log for later rows: `eprfs narrow (shadow)` chose the full workspace because `genesis/orchestrator/rust-style/DISTRIBUTION.md` counts as a shared compile input, and the `eprfs` read-shadow and grade were skipped when their 15,000 ms budget ran out.
+
+### The peers' lanes
+
+**ThinkPad** (uid 1000, not root), as its session reports. The first full `just gate eprfs` exited 1 in 1,821.78 s with five reds in three test targets, all test defects and no product defect: launcher fixtures assumed multicall coreutils names; a `PATH` scrub hid an nvm-installed node in the device-arrival tests; a flow-note fixture built its expected time with a -06:00 offset where the product emits Z. The fixture-only fixes are `9a242cb7f`: the three affected targets 44 of 44, then the whole gate green in 1,391.47 s. Not landed. Its next lane, set at 22:20Z, is the Jenkins runners as carriers (a live red in the reader of the archived build graph, key equality between a runner and a device, and a design note); it does not mint or use a grant or a credential. Its served checkout is stale and stays so until the steward decides; it holds no grant.
+
+**Ethosengine**, carrier follow-ups in Rust on `self/carrier-rust-followups`. The `exec-root-unverified` text now names the execution root. `epr peer serve` and `status` count withheld `dev-landing` grant and carried records, as advice only. The carry record gains an optional `notPublished: no-stage|end-check|publish-failed`, and admission refuses such a record as `carrier-not-published`. Codex refused revision 1, because an end-check record written with candidate machinery was refused as `candidate-machinery` and blocked a later published run (`receipts/carrier-rust-followups-review.md`). It refused revision 2, because the unpublished label exempted candidate machinery before the same-run check, so a contradicting clean record could pass (`receipts/carrier-rust-followups-recheck.md`). Codex approved revision 3 (`0426f7d4a`, `receipts/carrier-rust-followups-recheck2.md`): an unpublished record that names the verdict, by carry claim when the verdict states one and otherwise by second, refuses as `carrier-not-published` before a clean record is accepted. One follow-up is recorded and not blocking: bind a verdict that states no carry claim. It is the next landing, rebased on `518e533250`.
+
+### Not landed, and what waits
+
+- the DNA cache fix (`fix/ci-sweettest-target-keyed-2`), which needs a second `[edge:roll]` word from the steward; the roll of `3897ee1376` has not reached the fleet;
+- the `GATE_CARRY_ADMIT` default, the steward's ruling;
+- a second carrier grant, for the ThinkPad, spoken at its terminal;
+- replacing the watch verb's forwarding code with a blocked-set synchronous loop;
+- the F1 bootstrap gap: a carrier whose `epr` predates F1's follow form cannot heal itself;
+- the style shadow's cold build against its bound.
