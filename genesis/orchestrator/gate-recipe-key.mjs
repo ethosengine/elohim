@@ -116,6 +116,15 @@ const TAKES_VALUE = new Set(['--alias-style', '--ceiling', '--chooser', '--color
   '--dotenv-command', '--dotenv-filename', '--dotenv-path', '--dump-format', '--evaluate-format', '--group',
   '--indentation', '--jobs', '--justfile', '--justfile-name', '--list-heading', '--list-prefix', '--shell',
   '--shell-arg', '--tempdir', '--timestamp-format', '--working-directory', '--completions']);
+/** The `just --version` line whose nested name lookup the recipe key has observed and closed. */
+export const PINNED_JUST = 'just 1.58.0';
+
+/** The reason and cure when the just on PATH is not the pinned one. */
+export function justPinMismatch(version) {
+  return `just on PATH is ${version || 'of unknown version'}, not the pinned ${PINNED_JUST} `
+    + `(cure: put ${PINNED_JUST} first on PATH)`;
+}
+
 const NO_RECIPE = new Set(['--command', '--clean', '--init', '--man', '--changelog', '--help', '--version', '--completions']);
 const POSIX_SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox']);
 const RESERVED = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', '!', '{', '}', '[[', ']]']);
@@ -757,7 +766,8 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
     return [name, sha(json(record))];
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
-  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, programs: memberPrograms(dump, reached, dirname(file)) };
+  // `justVersion` is the raw `just --version` line, for messages only; the digest keys on its hash.
+  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, justVersion, programs: memberPrograms(dump, reached, dirname(file)) };
 }
 
 const sanitizedEnv = env => Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('JUST_')));
@@ -1147,7 +1157,13 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const listing = read(root, ['ls-tree', '-z', revision], run);
       const found = (listing || '').split('\0').map(row => row.slice(row.indexOf('\t') + 1))
         .filter(name => /^\.?justfile$/iu.test(name)).map(name => posix.join(dir, name));
-      if (found.length !== 1 || found[0] !== file || closure.global.just !== sha(json('just 1.58.0')) ||
+      // The one version whose name lookup was observed; another just on PATH is named with its cure,
+      // because nothing else says why every nested-Just gate stops reusing (Ethosengine, 2026-12-05:
+      // /usr/local/bin/just 1.59.0 ahead of the pinned 1.58.0 reddened five recipe-key tests on dev).
+      if (closure.global.just !== sha(json(PINNED_JUST)) && closure.global.just !== sha('null')) {
+        unresolved.add(justPinMismatch(closure.justVersion));
+      }
+      if (found.length !== 1 || found[0] !== file || closure.global.just !== sha(json(PINNED_JUST)) ||
           Object.entries(options.env || process.env).some(([key, value]) => key.startsWith('JUST_') && value)) {
         unresolved.add('nested Just lookup is ambiguous or unverified');
         for (const candidate of found) if (candidate !== file) paths.add(candidate);
