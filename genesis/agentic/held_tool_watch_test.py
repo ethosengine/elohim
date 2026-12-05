@@ -2605,6 +2605,19 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.gates(), [])
         self.assertEqual(self.records(), [])
 
+    def test_slice_b_rev3_the_key_is_read_under_the_environment_the_gate_is_launched_with(self):
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        [key] = [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                 and "HELD_TOOL_CARRY_COMMIT" in (c["env"] or {})]
+        [gate] = [c for c in self.calls if c["argv"][:2] == ["just", "gate"]]
+        added_by_key_read = lambda name: name.startswith("HELD_TOOL_CARRY_")
+        added_at_launch = {W["CARRY_STAGE_ENV"], "GATE_LIVE_RUN"}
+        key_env = {k: v for k, v in key["env"].items() if not added_by_key_read(k)}
+        gate_env = {k: v for k, v in gate["env"].items() if k not in added_at_launch}
+        self.assertEqual(key_env, gate_env)
+        self.assertEqual(key_env["EPR_BIN"], gate_env["EPR_BIN"])
+
     def test_a_clean_pass_claims_under_the_grant_and_records_exec_root_with_the_grant(self):
         # W10: the disk reads are counted, so a pass that kept promotion but dropped the end check
         # (or ran it without the materialised modules) fails here.
@@ -6663,6 +6676,78 @@ class CarriedGradeOffKeyTest(unittest.TestCase):
                 for label, env in (("unset", base), ("off", dict(base, GATE_GRADE="off")))}
         self.assertRegex(keys["unset"], r"^[0-9a-f]{64}$")
         self.assertEqual(keys["off"], keys["unset"])
+
+
+class GateShapedPreLaunchKeyTest(unittest.TestCase):
+    """Slice (b): before launch the watcher keys the candidate exactly as the carried gate will
+    (gate-runner's gateEvidence call: its child env, no carry execution env) and compares that key with
+    the announced one, so a device whose gate would key otherwise declines in seconds. Attempt 1 of
+    carry-trial-7 (no RUSTUP_HOME in the watcher) ran a green 1110 s gate whose key no claim named.
+    The announced key here is the lander's, read the gate's way by this test's own program."""
+
+    LANDER = r"""
+import { pathToFileURL } from 'url';
+const root = process.argv[1];
+const load = p => import(pathToFileURL(`${root}/${p}`).href);
+const { loadGateRegistry } = await load('genesis/orchestrator/pipeline-registry.mjs');
+const { gateChildEnv } = await load('genesis/orchestrator/gate-runner.mjs');
+const { gateEvidence } = await load('genesis/orchestrator/gate-evidence.mjs');
+const project = loadGateRegistry(root).get('eprfs');
+const env = gateChildEnv(project, process.env, root, { warn: () => {} });
+delete env.GATE_EVIDENCE;
+let cargoEnv = {}; try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}'); } catch {}
+const commit = process.argv[2];
+process.stdout.write(gateEvidence(project, { env, root, commit, cargoEnv, warn: () => {} }).key || '');
+"""
+
+    def _base_env(self):
+        return {k: v for k, v in os.environ.items() if k not in ("GATE_EVIDENCE", "RUSTUP_TOOLCHAIN")}
+
+    def _setup(self):
+        for tool in ("node", "brit", "git", "rustup"):
+            if not shutil.which(tool):
+                self.skipTest(f"{tool} is not on PATH")
+        root = W["REPO_ROOT"]
+        code, out, err = W["run_command"](["git", "-C", root, "status", "--porcelain"], timeout=30)
+        if code != 0 or out.strip():
+            self.skipTest("the checkout is not clean, so the eprfs source closure is dirty")
+        code, out, err = W["run_command"](["git", "-C", root, "rev-parse", "HEAD"], timeout=30)
+        self.assertEqual(code, 0, err)
+        head = out.strip()
+        code, announced, err = W["run_command"](
+            ["node", "--input-type=module", "-e", self.LANDER, root, head], timeout=300, env=self._base_env())
+        self.assertEqual(code, 0, err)
+        self.assertRegex(announced, r"^[0-9a-f]{64}$")
+        return root, head, announced
+
+    def test_the_watcher_names_the_key_the_gate_computes(self):
+        root, head, announced = self._setup()
+        computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._base_env())
+        self.assertEqual(computed, announced)
+
+    def test_without_rustup_home_the_gate_key_differs_and_is_named(self):
+        root, head, announced = self._setup()
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in self._base_env().items() if k != "RUSTUP_HOME"}
+            env["HOME"] = home
+            try:
+                computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env)
+            except W["GateKeyDiffers"]:
+                return  # no key at all under that env: declined before launch
+        self.assertNotEqual(computed, announced)
+
+    def test_a_program_without_a_gate_key_declines_and_a_differing_start_key_is_named(self):
+        start, gate = "a" * 64, "b" * 64
+        runner = lambda argv, **kw: (0, json.dumps({"key": start, "line": "", "gateKey": None,
+                                                     "gateLine": "rustc unavailable", "differs": []}), "")
+        with self.assertRaises(W["GateKeyDiffers"]) as raised:
+            W["recompute_closure"](W["REPO_ROOT"], W["REPO_ROOT"], "f" * 40, "eprfs", runner)
+        self.assertIn("rustc unavailable", str(raised.exception))
+        runner = lambda argv, **kw: (0, json.dumps({"key": start, "line": "", "gateKey": gate,
+                                                     "gateLine": "", "differs": ["native"]}), "")
+        computed = W["recompute_closure"](W["REPO_ROOT"], W["REPO_ROOT"], "f" * 40, "eprfs", runner)
+        self.assertEqual(computed, gate)
+        self.assertEqual(computed.detail(), f"; start check {start[:12]}, fields differ: native")
 
 
 class DeviceHeadGatesTest(unittest.TestCase):
