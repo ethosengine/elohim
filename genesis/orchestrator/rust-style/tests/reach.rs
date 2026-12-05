@@ -125,6 +125,116 @@ fn repeat_scans_do_not_demand_repeated_paydown() {
 }
 
 #[test]
+fn scoped_reports_preserve_finding_identity_multiplicity_and_paydown() {
+    let (dir, _) = fixture();
+    let root = dir.path();
+    let left = "crate/src/lib.rs";
+    let right = "crate/second/src/lib.rs";
+    write(
+        root,
+        "crate/second/Cargo.toml",
+        "[package]\nname='second'\nversion='0.1.0'\n",
+    );
+    let repeated = "#[allow(dead_code)] #[allow(dead_code)] fn kept() {}\n";
+    write(
+        root,
+        left,
+        &format!("{repeated}#[allow(unused)] fn removed() {{}}\n"),
+    );
+    write(root, right, "#[allow(unused)] fn replaced() {}\n");
+    let base = commit(root);
+    write(root, left, repeated);
+    write(root, right, "#[allow(dead_code)] fn replaced() {}\n");
+    let head = commit(root);
+    write(
+        root,
+        left,
+        &format!("{repeated}#[allow(unused_variables)] fn dirty() {{}}\n"),
+    );
+    write(root, right, "pub fn repaired() {}\n");
+
+    for (scope, owner, path, baseline, revision, debt, identities, exit) in [
+        (
+            "crate/src",
+            "crate",
+            left,
+            &base,
+            Some(head.as_str()),
+            [3, 2],
+            vec![("kept", "dead_code"), ("kept", "dead_code")],
+            0,
+        ),
+        (
+            "crate/second",
+            "crate/second",
+            right,
+            &base,
+            Some(head.as_str()),
+            [1, 1],
+            vec![("replaced", "dead_code")],
+            1,
+        ),
+        (
+            "crate/second",
+            "crate/second",
+            right,
+            &head,
+            Some(head.as_str()),
+            [1, 1],
+            vec![("replaced", "dead_code")],
+            0,
+        ),
+        (
+            "crate/src",
+            "crate",
+            left,
+            &base,
+            None,
+            [3, 3],
+            vec![
+                ("kept", "dead_code"),
+                ("kept", "dead_code"),
+                ("dirty", "unused_variables"),
+            ],
+            1,
+        ),
+        (
+            "crate/second",
+            "crate/second",
+            right,
+            &base,
+            None,
+            [1, 0],
+            vec![],
+            0,
+        ),
+    ] {
+        let mut args = vec!["--base", baseline, "--scope", scope];
+        if let Some(commit) = revision {
+            args.extend(["--head", commit]);
+        }
+        let output = run(root, &args);
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "scope {scope}, baseline {baseline}, revision {revision:?}"
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["base"], *baseline);
+        assert_eq!(report["crates"][owner]["before"], debt[0]);
+        assert_eq!(report["crates"][owner]["after"], debt[1]);
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), identities.len());
+        for (finding, (item, attribute)) in findings.iter().zip(identities) {
+            assert_eq!(finding["path"], path);
+            assert_eq!(finding["rule"], "RS-GOV-04");
+            assert_eq!(finding["scope"], item);
+            assert_eq!(finding["attribute"], format!("allow ({attribute})"));
+        }
+    }
+}
+
+#[test]
 fn strict_module_requires_zero_while_siblings_can_retain_debt() {
     let (dir, _) = fixture();
     let root = dir.path();
