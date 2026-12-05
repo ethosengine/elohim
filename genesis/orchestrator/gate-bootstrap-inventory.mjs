@@ -147,6 +147,12 @@ export function auditedPrograms() {
 
 // H3/finding 4: the cargo, rustc, rustdoc and rustup settings a cargo gate's launch environment may
 // carry once run-local-gate.sh has applied its own (gate-bootstrap-inventory.json lookup.cargo.environment).
+// This closes those families only. It is not a closed allow-list: any other name (CC, CXX, AR, linker
+// names, LD_LIBRARY_PATH, PKG_CONFIG_PATH, OPENSSL_*, SCCACHE_*) passes unenumerated, and device compiler
+// selection is trusted like PATH. What closes a carried launch environment is the watcher's keep-list
+// (held-tool-watch CARRY_WATCH_KEEP). The lander runs this inventory under gitEnv() (gate-evidence.mjs
+// execRootRefusal): it verifies the committed machinery, not the carrier's effective environment, which is
+// the carrier's own statement.
 function cargoEnvironmentRows(env, project, declared, unresolved) {
   const spec = declaration.lookup.cargo?.environment;
   if (!spec) {

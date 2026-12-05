@@ -511,7 +511,7 @@
         ],
         "pinned": "RUSTUP_TOOLCHAIN",
         "site": "A cargo, rustc, rustdoc or rustup setting in the launch environment selects configuration, wrappers, flags or a toolchain outside the committed machinery. Effective is the launch environment as run-local-gate.sh leaves it: RUSTC_WRAPPER cleared, RUSTFLAGS set when the project declares rustflags, CARGO_TARGET_DIR from the pool slot, then the declared cargo environment (pool-policy cargo_env_overrides and declared_targets, the project's run.cargo.env), whose values are machinery rows. Of the rest only the device's homes and pool root may be set. A declared name must be one of `declared` or the C flags declared_targets derives; the declared environment must pin RUSTUP_TOOLCHAIN, so rustup ignores toolchain files and its default.",
-        "external": "C compiler selection (CC, CXX, AR and their flags) resolves like PATH: a trusted-device assumption, never certified here; the carrier's scrubbed environment carries none of them."
+        "external": "Device compiler selection (CC, CXX, AR, linker names, LD_LIBRARY_PATH, PKG_CONFIG_PATH, OPENSSL_*, SCCACHE_* and their flags) is trusted like PATH. This rule closes only the cargo, rustc, rustdoc and rustup families above; it is not a closed allow-list for other names, which pass it unenumerated. What closes a carried launch environment is the watcher's keep-list (held-tool-watch CARRY_WATCH_KEEP), which carries none of them. The lander's inventory run (gate-evidence.mjs execRootRefusal, under gitEnv()) verifies the committed machinery, not the carrier's effective environment, which is the carrier's own statement."
       }
     },
     "launcher": {

@@ -2788,6 +2788,32 @@ class CarryWatchTest(CarryWatchFixture):
             if any(name.startswith("GIT_") and name != "GIT_NO_LAZY_FETCH" for name in env):
                 self.assertNotEqual(call["argv"][:2], ["just", "gate"])
 
+    def test_f3_the_keep_list_closes_the_launch_environment_the_inventory_leaves_open(self):
+        """Item-3 review finding 3. gate-bootstrap-inventory.mjs closes only the cargo, rustc,
+        rustdoc and rustup families; other names (compiler and linker selection, library and
+        package lookups, TLS and cache-wrapper settings) pass it unenumerated. What closes a carried
+        launch environment is this keep-list: each kept name is listed with its reason, and none of
+        those other names survives the scrub."""
+        self.assertEqual(W["CARRY_WATCH_KEEP"], (
+            "HOME",                    # the user's own files the tools read (git, rustup, pnpm)
+            "PATH",                    # tool lookup, a trusted-device assumption
+            "CARGO_HOME",              # the device's cargo home (registry, its config, held at both ends)
+            "RUSTUP_HOME",             # the device's toolchains; the pin selects among them
+            "CARGO_TARGET_POOL_ROOT",  # the device's pool, where the gate's slot is resolved
+        ))
+        self.assertEqual(W["CARRY_WATCH_KEEP_PREFIXES"], ("XDG_",))  # the device's config, key and caches
+        unlisted = ["CC", "CXX", "AR", "LD", "CPP", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CC_x86_64_unknown_linux_gnu",
+                    "TARGET_CC", "HOST_CC", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", "RUSTC_LINKER",
+                    "LD_LIBRARY_PATH", "LD_PRELOAD", "LIBRARY_PATH", "PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR",
+                    "OPENSSL_DIR", "OPENSSL_LIB_DIR", "OPENSSL_STATIC", "SCCACHE_DIR", "SCCACHE_BUCKET",
+                    "RUSTC_WRAPPER", "RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR"]
+        environ = {name: "/planted" for name in unlisted}
+        environ.update({"HOME": "/h", "PATH": "/usr/bin", "XDG_CONFIG_HOME": "/x"})
+        env = W["carry_watch_env"](environ, str(self.root / "pycache"))
+        self.assertEqual(sorted(set(unlisted) & set(env)), [])
+        self.assertEqual(sorted(env), sorted(["HOME", "PATH", "XDG_CONFIG_HOME", "PYTHONDONTWRITEBYTECODE",
+                                              "PYTHONPYCACHEPREFIX", "GIT_NO_LAZY_FETCH"]))
+
     def test_r11_a_slow_intents_read_within_its_budget_is_used_and_said(self):
         # 45 s: past _json_call's default 30 s, which would have timed out and seen no miss.
         self.intents_seconds = 45
