@@ -738,14 +738,11 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         if observed.is_some() && !same_second(record) {
             differs.push("carrier record's builtAt is the verdict's observedAt".to_string());
         }
-        // A verdict that states no carry claim is not refused here, so one published in the same
-        // second by the same signer still pairs with this record. A carried verdict names its
-        // claim, because the watcher passes it to the publisher. Refusing an unnamed verdict
-        // when the record comes from a granted claim is still owed.
-        if carry
-            .as_deref()
-            .is_some_and(|carry| carry != record.carry.to_string())
-        {
+        // A carried verdict names its claim, because the watcher passes it to the publisher; and
+        // every record here comes from a granted claim (it names this grant). So a verdict that
+        // names no claim pairs with none: at another second it could otherwise borrow a clean
+        // record's agreement (Codex follow-up on rev 3).
+        if carry.as_deref() != Some(record.carry.to_string().as_str()) {
             differs.push("carrier record is on the verdict's carry claim".to_string());
         }
         if differs.is_empty() {
@@ -1107,6 +1104,7 @@ mod tests {
                 format!("env:commit={}", record.commit),
                 "env:success=true".into(),
                 format!("env:grant={grant}"),
+                format!("env:carry={}", record.carry),
                 format!(
                     "env:agentId={}",
                     record.agent_id.as_deref().unwrap_or_default()

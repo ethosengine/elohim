@@ -220,6 +220,18 @@ fn as_emitted(observed: &str) -> String {
     )
 }
 
+/// `verdict` as a carried run publishes it: naming its carry claim `claim` (`env:carry`), as the
+/// watcher passes `--carry` to the publisher.
+fn naming(mut v: FlowEvent, claim: &Cid) -> FlowEvent {
+    v.classified_as.push(format!("env:carry={claim}"));
+    v
+}
+
+/// The carry claim every [`Carried`] record is on.
+fn carried_claim() -> Cid {
+    atom_cid(&"the carry claim Commitment".to_string()).unwrap()
+}
+
 /// The lander's own misses event for this commit, posted on `git_ref`.
 fn miss(git_ref: &str) -> FlowEvent {
     event(
@@ -328,11 +340,7 @@ impl Carried {
         if let Some(device) = &self.via {
             slots.push(format!("via:{device}"));
         }
-        event(
-            atom_cid(&"the carry claim Commitment".to_string()).unwrap(),
-            "2026-11-20T00:00:00Z",
-            slots,
-        )
+        event(carried_claim(), "2026-11-20T00:00:00Z", slots)
     }
 }
 
@@ -1046,10 +1054,13 @@ fn scene(
             window.1,
             &a.did(),
         ),
-        verdict(
-            Some(&grant_text()),
-            Some(&rfc3339(observed)),
-            Some(&a.did()),
+        naming(
+            verdict(
+                Some(&grant_text()),
+                Some(&rfc3339(observed)),
+                Some(&a.did()),
+            ),
+            &carried_claim(),
         ),
     ];
     events.extend(carried.iter().map(|record| {
@@ -1274,7 +1285,10 @@ fn carrier_record_verb_pairs_stopped_and_clean_runs_before_admission() {
         let clean_claim = append_carry_claim_for_miss(f.root(), "clean landing intent", miss);
         let observed = Utc::now();
         let at = rfc3339(observed);
-        append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+        append(
+            f.root(),
+            [naming(verdict(Some(&grant), Some(&at), None), &clean_claim)],
+        );
 
         write_carrier_record(&f, &stopped_claim, &grant, None, -15, Some("yield"), &at);
         write_carrier_record(&f, &clean_claim, &grant, Some(&at), 0, None, &at);
@@ -1289,7 +1303,13 @@ fn carrier_record_verb_pairs_stopped_and_clean_runs_before_admission() {
         let stopped_claim = append_carry_claim_named(f.root(), "zero-exit stopped intent");
         let observed = Utc::now();
         let at = rfc3339(observed);
-        append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+        append(
+            f.root(),
+            [naming(
+                verdict(Some(&grant), Some(&at), None),
+                &stopped_claim,
+            )],
+        );
 
         write_carrier_record(
             &f,
@@ -1387,7 +1407,10 @@ fn an_end_check_record_on_candidate_machinery_refuses_only_its_own_run() {
     );
     let later = rfc3339(Utc::now());
     write_carrier_record(&f, &second, &grant, Some(&later), 0, None, &later);
-    append(f.root(), [verdict(Some(&grant), Some(&later), None)]);
+    append(
+        f.root(),
+        [naming(verdict(Some(&grant), Some(&later), None), &second)],
+    );
     assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
 
@@ -1398,7 +1421,10 @@ fn a_carrier_record_without_not_published_still_admits_as_before() {
     let grant = f.grant(Utc::now() + TimeDelta::hours(1));
     let claim = append_carry_claim_named(f.root(), "published landing intent");
     let at = rfc3339(Utc::now());
-    append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+    append(
+        f.root(),
+        [naming(verdict(Some(&grant), Some(&at), None), &claim)],
+    );
     write_carrier_record(&f, &claim, &grant, Some(&at), 0, None, &at);
     assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
@@ -1444,6 +1470,29 @@ fn an_unpublished_record_for_the_same_run_refuses_even_beside_an_agreeing_clean_
     carried.classified_as.push(format!("env:carry={claim}"));
     append(f.root(), [carried]);
     assert_reason(&f.admit(&["--own"]), false, "carrier-not-published");
+}
+
+#[test]
+// A verdict that names no carry claim pairs with no record: at another second than a clean
+// exec-root record under the same grant, it does not borrow that record's agreement.
+fn a_verdict_naming_no_carry_claim_at_another_second_is_not_admitted() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let claim = append_carry_claim_for_miss(f.root(), "clean landing intent", miss_cid);
+    let earlier = rfc3339(Utc::now() - TimeDelta::seconds(30));
+    let at = rfc3339(Utc::now());
+    write_carrier_record(&f, &claim, &grant, Some(&earlier), 0, None, &earlier);
+    append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        [
+            "carrier record's builtAt is the verdict's observedAt",
+            "carrier record is on the verdict's carry claim"
+        ]
+    );
 }
 
 #[test]
@@ -1509,7 +1558,10 @@ fn a_local_grant_checked_at_exit_supplies_the_execution_root_for_the_lander() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), now + TimeDelta::seconds(2), None)
                 .built(now)
                 .event(),
@@ -1546,7 +1598,10 @@ fn a_run_that_exited_inside_the_window_is_admitted_after_the_local_grant_expires
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), exited, None).event(),
         ],
     );
@@ -1588,7 +1643,10 @@ fn a_clause_with_no_agent_id_is_refused_as_grant_not_verified() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), now, None).event(),
         ],
     );
@@ -1612,7 +1670,10 @@ fn a_checkout_without_an_actor_log_answers_without_creating_one() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), now, None).event(),
         ],
     );
@@ -1631,7 +1692,10 @@ fn a_locally_voided_grant_admits_no_verdict() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), now, None).event(),
             grant_void(grant, &f.did, now, None),
         ],
@@ -1774,7 +1838,10 @@ fn no_grant_when_the_named_grant_has_no_record_here_or_a_verdict_claims_a_carry_
         b.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -1808,7 +1875,10 @@ fn no_recorded_time_when_a_carried_verdict_carries_no_observed_at() {
                 around_now().1,
                 &a.did(),
             ),
-            verdict(Some(&grant_text()), None, Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), None, Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -1833,7 +1903,10 @@ fn grant_not_verified_when_the_grant_does_not_cover_the_project_or_names_another
                 until,
                 &a.did(),
             ),
-            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -1985,7 +2058,10 @@ fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
                 until,
                 &a.did(),
             ),
-            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -2007,7 +2083,10 @@ fn target_refused_when_the_grant_or_the_miss_names_a_shared_branch() {
                 until,
                 &a.did(),
             ),
-            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -2033,7 +2112,10 @@ fn no_target_when_no_miss_names_the_commit() {
                 until,
                 &a.did(),
             ),
-            verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -2197,8 +2279,12 @@ fn a_verdict_omitting_its_grant_is_judged_under_its_carrier_records_grant() {
                 until,
                 &a.did(),
             ),
-            // No env:grant, no env:carry: the recorder omitted them.
-            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+            // No env:grant: the recorder omitted it. (A verdict naming no carry claim pairs with
+            // no record, so the claim is named.)
+            naming(
+                verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -2221,7 +2307,10 @@ fn a_verdict_omitting_its_grant_is_judged_under_its_carrier_records_grant() {
                 now - TimeDelta::hours(2),
                 &a.did(),
             ),
-            verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+            naming(
+                verdict(None, Some(&rfc3339(now)), Some(&a.did())),
+                &carried_claim(),
+            ),
             agreeing(&a, now).event(),
         ],
     );
@@ -2265,7 +2354,10 @@ fn the_local_reading_creates_only_the_session_store_lock_when_a_device_has_none(
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), now, None).event(),
         ],
     );
@@ -2376,7 +2468,10 @@ fn a_local_revocation_is_judged_as_of_the_carriers_exit() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), exited, None).event(),
         ],
     );
@@ -2395,7 +2490,10 @@ fn a_local_revocation_is_judged_as_of_the_carriers_exit() {
         f.root(),
         [
             miss(MISS_REF),
-            verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+                &carried_claim(),
+            ),
             Carried::new(Some(&commitment), exited, None).event(),
         ],
     );
@@ -2427,7 +2525,10 @@ fn an_own_carry_claim_without_its_carrier_record_is_never_own_device() {
         f.root(),
         [
             carry_claim_from(miss_cid, None),
-            verdict(Some(&commitment), Some(&rfc3339(now)), None),
+            naming(
+                verdict(Some(&commitment), Some(&rfc3339(now)), None),
+                &carried_claim(),
+            ),
         ],
     );
     assert_reason(&f.admit(&["--own"]), false, "no-carrier-record");
@@ -2482,7 +2583,10 @@ fn built_at_and_observed_at_are_compared_as_instants_at_the_verdicts_precision()
             around_now().1,
             &a.did(),
         ),
-        verdict(Some(&grant_text()), Some(&observed), Some(&a.did())),
+        naming(
+            verdict(Some(&grant_text()), Some(&observed), Some(&a.did())),
+            &carried_claim(),
+        ),
     ];
     events.push(record.event());
     append(b.root(), events);
@@ -2497,7 +2601,10 @@ fn a_verdict_with_no_agent_id_is_not_compared_on_its_signer() {
     let mut record = agreeing(&a, now);
     record.agent_id = "the signer the carrier read".into();
     record.built_at = Some(rfc3339(now));
-    let mut unsigned = verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did()));
+    let mut unsigned = naming(
+        verdict(Some(&grant_text()), Some(&rfc3339(now)), Some(&a.did())),
+        &carried_claim(),
+    );
     unsigned
         .classified_as
         .retain(|slot| !slot.starts_with("env:agentId="));
