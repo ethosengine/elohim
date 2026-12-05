@@ -309,7 +309,15 @@ def resolve_policy(project, checkout=None):
                GIT_CONFIG_GLOBAL=os.devnull)
 
     def git(*args):
-        argv = ["git", "--no-optional-locks", "-C", main, *args]
+        # Global and system configuration stay out (GIT_CONFIG_GLOBAL=/dev/null, NOSYSTEM), so
+        # the device's own safe.directory declaration is out too, and Git refuses a checkout owned
+        # by another uid than berth's ("dubious ownership"). Berth declares trust itself, for the
+        # one exact path it resolved: command-line configuration is protected configuration, so
+        # Git honours safe.directory there. This adds no trust: berth is already executing as code
+        # from this checkout, so whoever owns the checkout already controls what runs. A Git too
+        # old to honour command-scope safe.directory keeps failing with the same dubious-ownership
+        # error, which is the safe direction, and the policy status line already names it.
+        argv = ["git", "-c", f"safe.directory={main}", "--no-optional-locks", "-C", main, *args]
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired(argv, LAYOUT_TIMEOUT_S)

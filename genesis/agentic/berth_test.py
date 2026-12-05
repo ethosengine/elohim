@@ -1035,6 +1035,68 @@ class EnrolledPolicyTest(unittest.TestCase):
                 finally:
                     saved.rename(metadata)
 
+    @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0,
+                         "needs uid 0 to own a checkout as another uid (the carrier's shape)")
+    def test_an_enrolled_checkout_owned_by_another_uid_resolves_and_admits(self):
+        # The carrier runs berth as uid 0 over a checkout owned by its workspace user; Git's own
+        # ownership check refused every lookup ("dubious ownership"), so every claim refused.
+        self.enroll()
+        other = 4242
+        for directory, _, files in os.walk(self.main):
+            os.chown(directory, other, other)
+            for name in files:
+                os.chown(os.path.join(directory, name), other, other, follow_symlinks=False)
+        path, error, enrolled = self.resolve(str(self.main), str(self.main))
+        self.assertEqual((path, error, enrolled), (str(self.code / self.policy), None, True))
+        state = Path(tempfile.mkdtemp(prefix="berth state "))
+        self.addCleanup(shutil.rmtree, state, True)
+        with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
+            berth = Berth(str(state), policy_path=path)
+        self.assertEqual(berth.capacities["cargo"], 2)
+        self.assertFalse(berth.claim_preflight("cargo"), "a claim is admitted under the enrolled policy")
+
+    def test_berth_trusts_exactly_its_resolved_checkout_and_keeps_git_isolation(self):
+        self.enroll()
+        real_run = subprocess.run
+        calls = []
+
+        def observed(argv, *args, **kwargs):
+            calls.append((list(argv), dict(kwargs.get("env") or {})))
+            return real_run(argv, *args, **kwargs)
+        with mock.patch.object(subprocess, "run", side_effect=observed):
+            path, error, enrolled = self.resolve(str(self.main), str(self.code))
+        self.assertEqual((path, error, enrolled), (str(self.code / self.policy), None, True))
+        self.assertEqual(len(calls), 3, calls)
+        main = os.path.realpath(self.main)
+        for argv, env in calls:
+            with self.subTest(argv=argv[3:6]):
+                trust = [argv[i + 1] for i, word in enumerate(argv[:-1])
+                         if word == "-c" and argv[i + 1].startswith("safe.directory")]
+                self.assertEqual(trust, [f"safe.directory={main}"], "one exact path, never a wildcard")
+                self.assertEqual(argv[:3], ["git", "-c", f"safe.directory={main}"])
+                self.assertFalse([word for word in argv if word.startswith("--config-env")], argv)
+                self.assertEqual(env.get("GIT_CONFIG_GLOBAL"), os.devnull)
+                self.assertEqual(env.get("GIT_CONFIG_NOSYSTEM"), "1")
+                self.assertFalse([key for key in env if key.startswith("GIT_CONFIG_") and
+                                  key not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")], env)
+
+    def test_the_users_own_git_configuration_still_has_no_effect(self):
+        # A global or XDG config that Git would die on, or that includes another file, changes
+        # nothing: berth reads neither.
+        self.enroll()
+        home = Path(tempfile.mkdtemp(prefix="berth home "))
+        self.addCleanup(shutil.rmtree, home, True)
+        hostile = home / "hostile.gitconfig"
+        hostile.write_text("[elohim]\n\tcarryRoot = /forged\n[safe]\n\tdirectory = *\nthis is not git config\n")
+        (home / ".gitconfig").write_text(f'[alias]\n\twt = worktree list\n[includeIf "gitdir:/"]\n\tpath = {hostile}\n'
+                                         f"[include]\n\tpath = {hostile}\n")
+        (home / ".config" / "git").mkdir(parents=True)
+        (home / ".config" / "git" / "config").write_text("not git config either\n")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+                                          "GIT_CONFIG_GLOBAL": str(hostile)}):
+            path, error, enrolled = self.resolve(str(self.main), str(self.main))
+        self.assertEqual((path, error, enrolled), (str(self.code / self.policy), None, True))
+
     def test_enrollment_lookup_names_its_own_timeout(self):
         with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["git"], 3)):
             path, error, _ = self.resolve(str(self.main), str(self.main))
