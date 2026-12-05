@@ -597,12 +597,17 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // watcher's exact arguments, run through the real verbs). Computed against dev 077e8500a5: each read
   // set with that one path removed equals the digest it had; elohim-storage, steward-node and
   // elohim-ark did not move.
+  // 2026-12-05 (style-checker shadow): cargo-bridge and jenkins-bridge each gained three reads, the
+  // successor crate's genesis/orchestrator/rust-style/shadow/{Cargo.lock,Cargo.toml,src/main.rs}, which
+  // sit under the rust-style directory those two already read. Computed against dev c0d0b51b81: each
+  // read set differs from that dev's by those three paths and nothing was removed; elohim-storage,
+  // steward-node and elohim-ark did not move. So a change to the shadow crate re-keys both bridges.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '374a2ce1ef3774fbc504262cf16ba5d263d08b971fcbaa3c63a7d541c755b034'],
-    ['jenkins-bridge', '57d2142cd12871516027a406389386e12ebe0b3b8fc959a684118b9a8447fe4b'],
+    ['cargo-bridge', '243900d362b540ff7617427808b0a1a3efeb75c3db286b7ab0f1a5e378d8b7cf'],
+    ['jenkins-bridge', 'f287bf6976505fcfcbf3037e0e5f884368447fcf46355a61ea9c0d3a99caef84'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
