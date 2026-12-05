@@ -129,6 +129,21 @@ test('one ci: verdict per attestable pipeline; dispatched and manifest-less skip
   assert.deepEqual(skipped.map(s => s.pipeline), ['elohim-genesis', 'elohim-sophia']);
 });
 
+test('an upstream skip in orchestrator #2573 preserves the sibling verdict and the skip cause', () => {
+  const g = structuredClone(graph);
+  g.results.elohim = { success: false, result: 'SKIPPED-BY-UPSTREAM-FAILURE', upstream: 'elohim-holochain', level: 1 };
+  const { planned, skipped } = planAttestations(g, ctx);
+  assert.deepEqual(planned.map(p => p.step), ['ci:elohim-edge']);
+  assert.deepEqual(skipped.find(s => s.pipeline === 'elohim'),
+    { pipeline: 'elohim', why: 'result SKIPPED-BY-UPSTREAM-FAILURE', upstream: 'elohim-holochain' });
+  for (const status of ['SKIPPED-PRODUCER-NOT-STARTED', 'NOT_PROVISIONED']) {
+    g.results.elohim.result = status;
+    assert.deepEqual(planAttestations(g, ctx).planned.map(p => p.step), ['ci:elohim-edge']);
+  }
+  g.results.elohim.result = 'UNRECOGNIZED';
+  assert.throws(() => planAttestations(g, ctx), /invalid results.elohim.result: "UNRECOGNIZED"/);
+});
+
 test('archived Jenkins buildNumber strings become numeric provenance', () => {
   const { planned } = planAttestations({ ...graph, buildNumber: '2179' }, ctx);
   assert.equal(JSON.parse(flag(planned[0].args, '--hardware')).orchestratorBuild, 2179);

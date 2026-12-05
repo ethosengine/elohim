@@ -34,6 +34,11 @@ import { pathToFileURL } from 'node:url';
 import { loadPipelineRegistry } from '../pipeline-registry.mjs';
 
 const ATTESTED = new Set(['SUCCESS', 'UNSTABLE', 'FAILURE', 'ABORTED']);
+// These are valid graph outcomes, but none describes a completed execution to attest.
+const UNATTESTED = new Set([
+  'DISPATCHED', 'NOT_DISPATCHED', 'NOT_BUILT', 'ERROR', 'SKIPPED', 'NOT_PROVISIONED',
+  'SKIPPED-BY-UPSTREAM-FAILURE', 'SKIPPED-PRODUCER-NOT-STARTED',
+]);
 const SUCCEEDED = new Set(['SUCCESS', 'UNSTABLE']);
 export const NOTES_PREFIX = 'refs/notes/brit/build/';
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -330,7 +335,8 @@ export function validateGraph(graph) {
   if (!object(graph.results)) throw new Error('invalid results: map required');
   if (graph.executionOrder !== undefined && (!Array.isArray(graph.executionOrder) || graph.executionOrder.some(p => typeof p !== 'string' || !p))) throw new Error('invalid executionOrder');
   for (const [pipeline, r] of Object.entries(graph.results)) {
-    if (!object(r) || !new Set([...ATTESTED, 'DISPATCHED', 'NOT_DISPATCHED', 'NOT_BUILT', 'ERROR', 'SKIPPED']).has(r.result)) throw new Error(`invalid results.${pipeline}: result record required`);
+    if (!object(r)) throw new Error(`invalid results.${pipeline}: result record required`);
+    if (!ATTESTED.has(r.result) && !UNATTESTED.has(r.result)) throw new Error(`invalid results.${pipeline}.result: ${JSON.stringify(r.result)}`);
     if (r.buildNumber != null && !buildNumber(r.buildNumber)) throw new Error(`invalid results.${pipeline}.buildNumber`);
     if (r.duration != null && (typeof r.duration !== 'number' || !Number.isFinite(r.duration) || r.duration < 0)) throw new Error(`invalid results.${pipeline}.duration`);
     if (r.url != null && typeof r.url !== 'string') throw new Error(`invalid results.${pipeline}.url`);
@@ -353,7 +359,7 @@ export function planAttestations(graph, ctx) {
     const r = results[pipeline];
     const result = r?.result ?? 'NOT_DISPATCHED';
     if (!ATTESTED.has(result)) {
-      skipped.push({ pipeline, why: result === 'DISPATCHED' ? 'fire-and-forget: no verdict yet' : `result ${result}` });
+      skipped.push({ pipeline, ...(typeof r?.upstream === 'string' ? { upstream: r.upstream } : {}), why: result === 'DISPATCHED' ? 'fire-and-forget: no verdict yet' : `result ${result}` });
       continue;
     }
     const manifest = ctx.manifestBytes(pipeline);
