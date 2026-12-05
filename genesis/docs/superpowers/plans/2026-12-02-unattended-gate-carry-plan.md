@@ -192,3 +192,111 @@ The order of what is owed:
 4. The lander reading a carried verdict as carried.
 5. The watcher under the supervisor (C3 enrolment).
 6. Then the parent proof on `eprfs`.
+
+## The night after: what F3 slice 1 and the joint head established, 2026-12-05
+
+The receipts and logs named below are under `genesis/local-dev/carry-1203/` on Shem, which is gitignored. Times are UTC. Anything not read from a receipt, log or commit is marked.
+
+### The runner fix landed
+
+The slot preflight fix landed on dev as `e8d5e3dab0`, pushed 00:29:51Z with brit through the gated hook. It is the split ruled on 2026-12-04: Python runs isolated, a failed or empty enumeration refuses, no path stamps a slot owner without invalidating, a symlink on the delete path blocks the gate, and an environment stop before the recipe reports the gate as not run with no verdict.
+
+The fourth review (`receipts/runner-preflight-final.md`) still requested changes. It found the split clean, ordinary publication safe and the pins matching, and kept one objection: in a carried run a failed, empty or malformed enumeration now exits 73 where dev swallowed the failure, so the unchanged watcher records an unstopped non-zero exit and the carrier judge vetoes later verdicts for that grant, project, commit and closure. The orchestrator ruled to land with that objection standing, for three reasons:
+
+1. Direction. On dev the same case runs the recipe over fingerprints it failed to forget and can cross a green; a veto is the safe side, and its cost is one grant, project, commit and closure identity.
+2. Reach. The path runs only for a gate with a cargo slot. The two gates a carrier could run then (`schema-dna`, `reach-drift`) are root-justfile recipes with none, read from their manifests, so no carried run can reach it until `eprfs` is covered.
+3. The cure the reviewer asks for, a not-run outcome the supervisor owns, is an item of F3 slice 1, the slice that makes `eprfs` covered. Isolating carried runs here would mean keeping the swallowed failure for them.
+
+Landing facts: the gate phase took 71 s with `GATE_EVIDENCE=reuse` (`address-profile-lint` ran in 29 s; `orchestrator` and `orchestrator-tree` were reused from greens recorded 17 and 7 minutes earlier at the same head in another worktree, 870 s paid once before the push). The `dev-integration` lease claim took 246 s: it was first REFUSED as unconfirmed by the third device, and became effective 229 s into the override wait (log `logs/dev-landing-runner.log`). The lease wait was three times the gate time. The third device's part is unconfirmed.
+
+### F1 cannot land alone
+
+F1 (the carrier's tool heads following the enrolled code root) changes `elohim/eprfs/device-runtime/src/bin_store/**`, an Edge input, so the fleet-roll preflight refuses the push without `[edge:roll]`. The orchestrator had ruled that F1 lands unchanged before it ran that check. The check now runs by hand on the candidate head before any assembly.
+
+### The third device and the joint head
+
+The ThinkPad (did:key `z6MkgHju…xMbu`) handed over `refs/heads/self/thinkpad-peer-arrival` at 00:46Z to 00:51Z: `4c461777d7` on dev `e8d5e3dab0`, one commit, "peer artifacts qualified before EPR is built on an enrolled device" (16 files, `device-runtime` `bin_store`, `epr-cli`, worktree prep and the root justfile's `dev prep` dispatch). It is also an Edge input. It posted 14 misses; its own `eprfs` and `orchestrator` gates fail there for host reasons (multi-call coreutils fixtures, a fixed `PATH`). No grant existed for it on Shem and only two gates were covered, so nothing was carried. Shem ran 12 of the 14 as its own gate runs in the prepared integration worktree, one at a time, with no reuse and no fixes. That is not a grant and not a landing; the ThinkPad may reuse the greens under the ordinary sibling rule. All exited 0 (`logs/thinkpad/summary.txt`; the summary has no row for `eprfs-live-corpus`, whose log records evidence and shows no failure; `elohim-storage` and `steward-node` were not run):
+
+| gate | seconds |
+|---|---|
+| `address-profile-lint` | 32 |
+| `gherkin-prepush-lint` | 18 |
+| `rust-style-checker` | 302 |
+| `orchestrator` | 1007 |
+| `orchestrator-tree` | 554 |
+| `jenkins-bridge` | 320 |
+| `cargo-bridge` | 338 |
+| `genesis` | 70 |
+| `genesis-a2o` | 325 |
+| `elohim-ark` | 244 |
+| `eprfs` | 1607 |
+| `eprfs-live-corpus` | not in the summary |
+
+The two devices agreed a plan, which is not approval to roll: one push from Shem holding the ThinkPad commit and then F1, one `[edge:roll]`, and every gate run at the joint head. The joint head is `16355c1832` on `carry/joint-roll-1`. The branch holds 17 commits over `e8d5e3dab0`: the ThinkPad commit, F1's commits replayed after it, and `16355c1832` on top, which makes `Store::installed_covers` decide from one read of `current.json`, so the installed commit and the release CID come from one snapshot (the ThinkPad asked for exactly this). It has no test, because no seam exists without a real race.
+
+The gates at the joint head, from `logs/joint/summary.txt` (the file has no end marker and I could not tell which of the ThinkPad's selected gates were still to run; `elohim-ark`, `cargo-bridge`, `jenkins-bridge`, `elohim-storage`, `steward-node`, `epr-app-package` and `epr-storage` have no row there):
+
+| gate | exit | seconds |
+|---|---|---|
+| `eprfs` | 0 | 1348 |
+| `address-profile-lint` | 0 | 29 |
+| `gherkin-prepush-lint` | 0 | 18 |
+| `schema-dna` | 0 | 16 |
+| `schema-validate` | 0 | 20 |
+| `schema-codegen` | 0 | 32 |
+| `domain-types` | 0 | 75 |
+| `storage-client-ts` | 0 | 38 |
+| `epr-ts` | 0 | 19 |
+| `seam-guidance-contracts` | 0 | 4 |
+| `dialogue-stasis` | 1 | 119 |
+| `memory-ceremony` | 0 | 438 |
+| `agentic-shift` | 0 | 345 |
+| `agentic-tools` | 0 | 356 |
+| `rust-style` | 0 | 50 |
+| `rust-style-checker` | 0 | 302 |
+| `eprfs-live-corpus` | 0 | 163 |
+| `genesis` | 0 | 71 |
+| `genesis-a2o` | 0 | 280 |
+| `orchestrator` | 0 | 602 |
+| `orchestrator-tree` | 0 | 562 |
+
+`dialogue-stasis` is red at the joint head; see the backlog row on its concurrent turn-ended events. The roll waits on the steward's word.
+
+### F3 slice 1
+
+`carry/f3-slice1` is on F1 (`d0df68b7d3`), 14 commits at the time of writing, head `c028f34606`:
+
+- `f48ac2adb8` the cargo lookup travels with the expectation, and the watcher holds it at both ends.
+- `0f63f2e56b` the `eprfs`, live-corpus and memory-ceremony recipes run committed scripts.
+- `daff194621` a carried gate stages its verdict; the carrier publishes it only after the end check.
+- `83324eec1d` refuse cargo configurations that include or do not parse; one home rule, held at both ends.
+- `3f790f652e` a test-only guard for a grandchild reaped between `/proc`'s open and read.
+- `68077c8d9c` publication checks the candidate's tested source, a carried red is never netted out, the record states the settlement's end.
+- `ff12194ee0` a carried verdict names its carry claim and grant, so admission pairs it with that claim's record.
+- `0b07216219` `eprfs` is covered under recursive recipe contracts, with cargo checked at the commit and in the launch environment.
+- `fce1d1ee73` the real `eprfs` endpoint test runs on a checkout made as `refresh_trusted` makes one.
+- `dbae3809a1` the coverage floor: `eprfs`, `reach-drift` and `schema-dna` stay COVERED.
+- `d176c5b35b` every gate keys and runs on the pool-policy toolchain pin, not the device's rustup default.
+- `23dbc663ed` an `eprfs` source reader found as a bin-store launcher reads with the release it selects.
+- `2684c12850` the coverage floor is read as the watcher reads it, and in `gitEnv()`.
+- `c028f34606` the inventory's environment rule closes the cargo and rust families only; the keep-list closes the launch.
+
+What changed in the design after review:
+
+- (a) The supervising code owns what crosses. Under a carried run the gate runner stages its verdict, and the watcher has E's runner publish it only after the end check, under the conditions of the ruling. This closes row 192 for carried runs without changing the `GATE_CARRY_ADMIT` default.
+- (b) Cargo configuration is checked at both ends. Includes and unparsable files refuse, and one home rule serves both ends.
+- (c) Recursive recipe contracts make `eprfs` COVERED, with `schema-dna` and `reach-drift`, and a floor test holds the three.
+- (d) Every gate keys and runs on the pool-policy toolchain pin, which closes the stop of 2026-12-04 (row 190).
+- (e) The carried verdict names its carry claim and grant.
+
+Costs: every non-cargo gate re-keys once; a device without the pin blocks on every gate; a carried `eprfs` run builds cold in its own pool family.
+
+Method: the slice was reviewed commit by commit by a read-only reviewer while the implementer continued, four receipts for the slice (`f3-item1-review`, `f3-staged-verdict-review`, `f3-fixes-recheck`, `f3-item3-review`; the orchestrator's note counts five but names these four), each ruled within the hour. The runner fix took three whole-branch rounds before its split.
+
+The reviews' last open findings, as ruled: the floor test must use the watcher's real environment (done in `2684c12850`); the fallback `epr` must not be resolved by `realpath` of a launcher (done in `23dbc663ed`); and the environment rule says that the keep-list closes the launch and that the lander's check verifies committed machinery, not the carrier's effective environment (`c028f34606`). The slice is not landed. Owed in it: one full local rehearsal of a carried `eprfs` run with the watcher's real environment, ending in admission and reuse.
+
+### The rehearsal's first stops
+
+These come from the orchestrator's brief and were not re-read from a log. Before the gate ran, the watcher's capacity check declined at 83% of `/projects` used (it admits under 80%). The pool's `land` family held 98.5 GB of cold slots from landing worktrees of 25 November; `cargo-pool prune family land` freed them and the volume fell to 69%. A real carrier also needs a mooring visible in `berth status --json` and its device on the participant roster.
+
+<!-- REHEARSAL RESULT: to be filled by the orchestrator before landing -->

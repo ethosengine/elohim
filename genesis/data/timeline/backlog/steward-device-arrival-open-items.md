@@ -4099,3 +4099,43 @@ A landing worktree that is not prepared (`elohim/brit`, `elohim/rakia`, `sophia`
 ## Row 199 — a carry-plane change that touches device-runtime or an SDK view is an Edge input (OPEN; owner: shem carry session; 2026-12-04)
 
 F1 was refused by the fleet-roll preflight because it changes `elohim/eprfs/device-runtime/src/bin_store/**` and an SDK view schema, so it waits for a fleet roll the steward times. Wanted: run the fleet-roll check when the first commit of such a change exists, and consider whether the follow record belongs in a crate the storage build does not take.
+
+## Row 200 — a lease claim waited 246 s where the gates took 71 s (OPEN; owner: shem carry session; 2026-12-05)
+
+On 2026-12-05 the `dev-integration` claim for `e8d5e3dab0` took 246 s (first REFUSED as unconfirmed by the third device, effective 229 s into the override wait) against a 71 s gate phase (`logs/dev-landing-runner.log`). The third device's part is unconfirmed. Would close it: the third device's acknowledgement time read from its side, and a decision on whether an unconfirmed device holds the lease for the override wait.
+
+## Row 201 — subagent commits carry the session's model in their trailers (OPEN; owner: shem carry session; 2026-12-05)
+
+A subagent commit carries the session's model in its trailers though the agent ran as another model: an unmeasured attribution case. Would close it: the runtime adapter observes the subagent's model (`epr session commit-trailers`), or the case is declared unmeasured in the habit `acts-attributed-to-participants`.
+
+## Row 202 — the slot preflight invalidates only the declared workspace's packages (OPEN; owner: shem carry session; 2026-12-05)
+
+`run-local-gate.sh` enumerates the declared workspace with `--no-deps` and invalidates those package names, while the `eprfs` recipe also builds the parent workspace's Ark and path dependencies (review finding, `receipts/f3-item3-review.md`). Exposure is limited by commit-named carry worktrees. Would close it: invalidate the parent workspace's and path dependencies' packages, or declare the limit.
+
+## Row 203 — a same-second verdict that states no carry claim still pairs with a carrier record (OPEN; owner: shem carry session; 2026-12-05)
+
+Closing it needs `judge` in `carrier.rs` to refuse an unclaimed verdict when the record is from a granted claim. It is a Rust change that re-keys `eprfs` (`receipts/f3-fixes-recheck.md`, finding 2).
+
+## Row 204 — a device that reds after a green for the same key keeps the green for its own reuse (OPEN; owner: shem carry session; 2026-12-05)
+
+Existing behaviour in `gate-evidence.mjs` (retained same-signer greens over reds), so a contradicted green can support the carrier's own dev landing under `shadow`. An ordinary-gate question for the steward, not a carry question.
+
+## Row 205 — dialogue-stasis lost one of 12 concurrent turn-ended events (OPEN; owner: shem carry session; 2026-12-05)
+
+`test_concurrent_invocations_allocate_unique_sequences` saw 11 of 12 at the joint head (`logs/joint/summary.txt`, exit 1, 119 s); 2 of its last 20 local runs failed. Possibly a real race in the sense hook. Would close it: the race found or ruled out, and the test green over a run of 20.
+
+## Row 206 — the pool's land family grows without eviction (OPEN; owner: shem carry session; 2026-12-05)
+
+98.5 GB on 2026-12-05 (from landing worktrees of 25 November) and 247 GB on 2026-11-27; `enforce` evicted nothing, and a carrier at 80% of `/projects` declines every request (it declined at 83%). Pruned with `cargo-pool prune family land`, volume to 69%. Would close it: a disposition for the family in `pool-policy.json`, or the landing script prunes on settle.
+
+## Row 207 — a carried cargo gate builds cold in a per-worktree pool family (OPEN; owner: shem carry session; 2026-12-05)
+
+Nothing is yet known to remove the carry worktree or its pool family afterwards; to be confirmed by the rehearsal. This is an unattended carrier's disk. Would close it: the rehearsal's observation of what remains, and a removal on settle.
+
+## Row 208 — the lander does not read a carried verdict as carried: the verdict now names its claim and grant (OPEN; owner: shem carry session; 2026-12-05)
+
+Cross-reference to row 191. Since `ff12194ee0` a carried verdict names its carry claim and grant, which is what the lander would read. The lander-side read is still owed; it has run only in `gate-x2b-lander.test.mjs`.
+
+## Row 209 — the one-shot carry command is unusable from a main checkout (OPEN; owner: shem carry session; 2026-12-05)
+
+It passes a main checkout as the trusted root and refuses there on materialised submodules (`held-tool-watch`, before recipe launch). Safe, but the command cannot be used from a main checkout. Would close it: a trusted-root form that accepts a main checkout, or the command's documentation saying to use a worktree.
