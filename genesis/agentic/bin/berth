@@ -4313,7 +4313,7 @@ def render_status(b):
     lines = ["BERTH (this workspace as one blade — moorings · leases · capacity)"]
     if b.policy_error:
         lines.append(f"  policy: unavailable — {b.policy_error}")
-    elif b.policy_path:
+    elif b.policy_path and os.path.isfile(b.policy_path):
         lines.append(f"  policy: {b.policy_path}")
     ms = b.moorings()
     if not ms:

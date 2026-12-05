@@ -859,6 +859,14 @@ class StatusJson(unittest.TestCase):
             self.cli("--json", "--no-peer")
             self.assertEqual(self.cli(), before)
 
+    def test_text_status_reports_the_policy_source_when_present(self):
+        self.local("live")
+        path = self.root / "enrolled" / "pool-policy.json"
+        path.parent.mkdir()
+        path.write_text('{}\n')
+        self.b.policy_path = str(path)
+        self.assertIn(f"  policy: {path}\n", self.cli())
+
 
 class LocationResolutionTest(unittest.TestCase):
     """berth finds its store and policy through the device layout, never by a guess of its own."""
