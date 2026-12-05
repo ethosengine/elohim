@@ -5,6 +5,19 @@ style_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$style_root/genesis/orchestrator/rust-style-build-env.sh"
 rust_style_build_environment "$style_root" || exit $?
 cd "$style_root"
+# `[skip rust-style shadow]` in the HEAD commit message turns the successor's shadow off for this
+# build; the v1 gate runs as usual. Read here and not in the Jenkinsfile: its plan script block is
+# at the CPS method-size limit (the jenkinsfile lint refused 11,152 bytes against 11,000 on
+# 2026-12-05 when the check sat there). `--print-shadow` prints the setting the check step will see.
+style_message="$(git log -1 --format=%B 2>/dev/null || true)"
+if grep -qiF '[skip rust-style shadow]' <<<"$style_message"; then
+  export RUST_STYLE_SHADOW_V2=0
+  echo 'Rust style shadow disabled for this commit. The v1 gate runs as usual.' >&2
+fi
+if [[ "${1:-}" == --print-shadow ]]; then
+  printf '%s\n' "${RUST_STYLE_SHADOW_V2:-1}"
+  exit 0
+fi
 if [[ -n "${CHANGE_TARGET:-}" ]]; then
   style_base="refs/remotes/origin/$CHANGE_TARGET"
 elif [[ "${BRANCH_NAME:-}" != dev && "${BRANCH_NAME:-}" != main ]]; then

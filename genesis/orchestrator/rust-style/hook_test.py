@@ -323,6 +323,30 @@ class CiBaseline(unittest.TestCase):
             git("update-ref", "-d", "refs/remotes/origin/dev")
             self.assertEqual(selected("feature/style").returncode, 2)
 
+    def test_the_commit_tag_turns_the_shadow_off_and_an_explicit_zero_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = install_wrapper(root, "rust-style-ci.sh")
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            def commit(message):
+                git("-c", "user.name=Style fixture", "-c", "user.email=style@example.invalid",
+                    "commit", "-qm", message, "--allow-empty")
+            def shadow(**extra):
+                env = {k: v for k, v in os.environ.items() if k != "RUST_STYLE_SHADOW_V2"}
+                env.update(extra)
+                result = subprocess.run(["bash", str(script), "--print-shadow"], cwd=root, env=env,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip()
+            commit("fixture")
+            self.assertEqual(shadow(), "1")
+            self.assertEqual(shadow(RUST_STYLE_SHADOW_V2="0"), "0")
+            commit("fix: a change [Skip Rust-Style Shadow]")
+            self.assertEqual(shadow(), "0")
+            self.assertEqual(shadow(RUST_STYLE_SHADOW_V2="1"), "0")
+
     def test_integration_baseline_moves_forward_to_the_method_bootstrap(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -2614,11 +2614,6 @@ spec:
                             env.SKIP_CI = 'true'
                         }
 
-                        if (commitMsg =~ /(?i)\[skip rust-style shadow\]/) {
-                            env.RUST_STYLE_SHADOW_V2 = '0'
-                            echo 'Rust style shadow disabled for this commit. The v1 gate runs as usual.'
-                        }
-
                         // [build:*] tags — meaningful on every trigger type. The tag lives in
                         // git history; the orchestrator MUST honor it whenever it reads HEAD,
                         // not only on the first webhook delivery (which may be NOT_BUILT due
