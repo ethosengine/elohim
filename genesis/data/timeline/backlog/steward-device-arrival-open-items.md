@@ -4130,12 +4130,32 @@ Existing behaviour in `gate-evidence.mjs` (retained same-signer greens over reds
 
 ## Row 207 — a carried cargo gate builds cold in a per-worktree pool family (OPEN; owner: shem carry session; 2026-12-05)
 
-Nothing is yet known to remove the carry worktree or its pool family afterwards; to be confirmed by the rehearsal. This is an unattended carrier's disk. Would close it: the rehearsal's observation of what remains, and a removal on settle.
+Since F3 slice 1 (`ef5d6f4a09`) the pool family of a carry is removed after its worktree, in that order, through the pool's guarded removal, with three accepted cache-only residuals and busy assets left in place (`receipts/f3-final-review.md`). What remains is the cold build per carried commit (a carried `eprfs` run took 2562 s and 3383 s in the rehearsal). Would close it: the first real carry's observation that `carry-<12hex>-eprfs` disappears after settlement, and a decision on whether carried commits may share a warm family.
 
 ## Row 208 — the lander does not read a carried verdict as carried: the verdict now names its claim and grant (OPEN; owner: shem carry session; 2026-12-05)
 
-Cross-reference to row 191. Since `ff12194ee0` a carried verdict names its carry claim and grant, which is what the lander would read. The lander-side read is still owed; it has run only in `gate-x2b-lander.test.mjs`.
+Cross-reference to row 191. Since `8168a491bb` (on dev in `ef5d6f4a09`) a carried verdict names its carry claim and grant, which is what the lander reads. Under `GATE_CARRY_ADMIT=on` or `on-own` the lander's admission reads it and pairs it with the claim's record; the default `shadow` is unchanged and decides nothing. That read has run only in tests and in the rehearsal (a correct refusal of a red, `carrier-exit-nonzero`). Would close it: an admitted carried green end to end, and the steward's ruling on the setting.
 
 ## Row 209 — the one-shot carry command is unusable from a main checkout (OPEN; owner: shem carry session; 2026-12-05)
 
 It passes a main checkout as the trusted root and refuses there on materialised submodules (`held-tool-watch`, before recipe launch). Safe, but the command cannot be used from a main checkout. Would close it: a trusted-root form that accepts a main checkout, or the command's documentation saying to use a worktree.
+
+## Row 210 — the admission budget is 20 s and was measured at 3 s under one build (OPEN; owner: shem carry session; 2026-12-05)
+
+An enforced admission ask has a 20 s budget, fail-closed, read from logs; the default shadow ask stays 1 s per ask and 2 s in all and cannot change reuse (`receipts/f3-final-review.md`, `gate-grant.mjs`). The orchestrator's brief reports 3 s measured under one build; the final review asked for a timing with both cargo seats busy and real folded history, and that is not measured. Would close it: the first real carry's timed `grantAdmission` call, and a budget that follows it.
+
+## Row 211 — three gates key on the device's rustup default (OPEN; owner: shem carry session; 2026-12-05)
+
+`dna-extern-lints` removes the pin through a null override in `pool-policy.json`, and its keys and runs resolve the device default; the WASM legs of `seam-contracts` and `elohim-address` do the same (the pool policy's own note). Keys differ between devices whose rustup defaults differ. Would close it: a manifest-declared toolchain, which needs a rakia build-manifest schema change.
+
+## Row 212 — a gate prints a REFUSED preflight line and runs on anyway (OPEN; owner: shem carry session; 2026-12-05)
+
+On 2026-12-05 `elohim-app` printed `REFUSED element-dists: unbuilt element package(s) a selected gate imports: elohim-core elohim-imagodei elohim-qahal` and ran on, to a red 208 s later (`logs/joint/elohim-app.log`; the rerun after the element builds was green in 526 s). Would close it: a REFUSED row in the preflight stops the gate before its recipe.
+
+## Row 213 — 17 projects reran on the roll landing as "not enabled for reuse" (OPEN; owner: shem carry session; 2026-12-05)
+
+The hook for `3897ee1376` reran, with seconds as run: `seam-guidance-contracts` 5, `gherkin-prepush-lint` 17, `schema-validate` 19, `address-profile-lint` 29, `schema-codegen` 31, `storage-client-ts` 33, `rust-style` 37, `cargo-bridge` 47, `domain-types` 49, `epr-app-package` 81, `epr-storage` 81, `dialogue-stasis` 121, `genesis-a2o` 302, `agentic-shift` 364, `agentic-tools` 366, `memory-ceremony` 527, `elohim-app` 562 (`logs/dev-landing-roll.log`). The orchestrator's note counted a smaller set. They are candidates for `gate_reuse` in `pool-policy.json`, each needing its read set named; `agentic-tools` is also held out by a 2026-11-26 ruling for a new gate.
+
+## Row 214 — the rehearsal harness's stops cost about three hours (OPEN; owner: shem carry session; 2026-12-05)
+
+The local rehearsal of a carried `eprfs` run lost about three hours to harness stops; runs 9 and 12 reached the real cold gate and both reds were faults of the harness's stub of the brit build ref. A reusable harness needs a real-tool passthrough stub and its lane flag read before the watcher's environment scrub.
