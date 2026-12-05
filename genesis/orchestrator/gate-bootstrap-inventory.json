@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "98e3ab43263548bbdd68c683db1351da77ec08c996d6eef2235982c9170dab7b",
+      "sha256": "6f0e2ac58738cfc720704395481b30bf128a468b825ff341398be60399b8d48e",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -290,12 +290,12 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "e76fd9094bd2a20562869c572b400817988cbca64d440ddd3d773395bc783cdc",
+      "sha256": "d7be7b00cf7389462aee6b897820ee8d62217f34ad98ee92797973c6b654e974",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
       "mode": "100755",
-      "sha256": "53fe825ac8cf059081ff9e71d59e5711a5bc6bfc396af19f7a249391cc373211",
+      "sha256": "604e17a8e17381c564918200fabde55016bb8f54f839c4ab0ae518d62c15f2b5",
       "site": "style build environment, pool policy, native checker and lockfile"
     },
     "genesis/orchestrator/rust-style/Cargo.lock": {
@@ -317,6 +317,11 @@
       "mode": "100644",
       "sha256": "cdc1a5537ef115516a2ed7cb75f9231ad9892c071b549f17a841110b05a28fd6",
       "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/src/bin/epr-rust-style-v2.rs": {
+      "mode": "100644",
+      "sha256": "7fa6d122617777df263381a188049913dc800441bf1cb67803698df5931e3e52",
+      "site": "run-scoped Rust style successor built beside the v1 checker"
     },
     "genesis/orchestrator/rust-style/src/discipline.rs": {
       "mode": "100644",

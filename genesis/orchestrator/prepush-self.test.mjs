@@ -25,7 +25,7 @@ const RECORD = ".eprfs/status/handover/handovers.jsonl";
 const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) =>
     (!k.startsWith("GIT_") || k.startsWith("GIT_CONFIG_")) &&
-    !["HUSKY", "GATE_LANDING_INTENT", "GATE_ON_RED", "GATE_LIVE_RUN", "LANDING_INTENT", "PUSH_IS_HANDOVER", "RUN_SWEETTEST", "SKIP_SWEETTEST"].includes(k)),
+    !["HUSKY", "GATE_LANDING_INTENT", "GATE_ON_RED", "GATE_LIVE_RUN", "LANDING_INTENT", "PUSH_IS_HANDOVER", "RUST_STYLE_SHADOW_V2", "RUN_SWEETTEST", "SKIP_SWEETTEST"].includes(k)),
 );
 // The fixture's git reads no device config: a global or system file can name repository paths
 // (core.hooksPath, include.path) the gate key does not cover (E11). Identity is set per fixture.
@@ -583,6 +583,25 @@ test("a range touching one .rs file on a device with cargo runs the check as bef
   assertHandOver(r);
   assert.ok(r.log.includes(`STYLE --base origin/dev --head ${head}`), r.log);
   assert.doesNotMatch(r.out, NOT_RUN);
+});
+
+test("style shadow prepares each pushed comparison once and shares the selected tree with cargo gates", t => {
+  const fx = fixture(t);
+  const first = commitOn(fx, { "crates/x/src/lib.rs": "pub fn first() {}\n" }, "first Rust change");
+  const second = commitOn(fx, { "crates/x/src/lib.rs": "pub fn second() {}\n" }, "second Rust change");
+  const r = push(fx, [
+    line("refs/heads/a", first, "refs/heads/topic-a"),
+    line("refs/heads/b", second, "refs/heads/topic-b"),
+    line("refs/heads/c", second, "refs/heads/topic-c"),
+  ], { RUST_STYLE_SHADOW_V2: "1" });
+  assertOrdinary(r);
+  const batches = r.log.split("\n").filter(row => row.startsWith("GATE --shadow-rust-style"));
+  assert.equal(batches.length, 2, r.log);
+  assert.equal(batches[0], `GATE --shadow-rust-style ${fx.base} ${first} full -`);
+  const report = batches[1].split(" ")[5];
+  assert.ok(report && report !== "-", r.log);
+  assert.equal(batches[1], `GATE --shadow-rust-style ${fx.base} ${second} full ${report} alpha beta`);
+  assert.equal(existsSync(report), false, "the push removes its private prepared report");
 });
 
 for (const [name, files, touched] of [

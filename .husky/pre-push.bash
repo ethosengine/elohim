@@ -1761,6 +1761,7 @@ STYLE_READING_SECONDS=0
 STYLE_READING_STATUS=0
 STYLE_READING_RAN=""
 STYLE_READING_STARTED_AT=""
+STYLE_SHADOW_RANGES=()
 for PUSH_LINE in "${PUSH_LINES[@]}"; do
   read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA <<<"$PUSH_LINE"
   if is_notes_ref "$REMOTE_REF"; then
@@ -1808,7 +1809,10 @@ for PUSH_LINE in "${PUSH_LINES[@]}"; do
     STYLE_READING_RAN=1
     STYLE_RC=0
     if command -v cargo >/dev/null 2>&1; then
-      bash "$(git rev-parse --show-toplevel)/genesis/orchestrator/rust-style.sh" --base "$STYLE_BASE" --head "$LOCAL_SHA" || STYLE_RC=$?
+      if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
+        STYLE_SHADOW_RANGES+=("$STYLE_BASE $LOCAL_SHA")
+      fi
+      RUST_STYLE_SHADOW_V2=0 bash "$(git rev-parse --show-toplevel)/genesis/orchestrator/rust-style.sh" --base "$STYLE_BASE" --head "$LOCAL_SHA" || STYLE_RC=$?
     else
       STYLE_RC=127
     fi
@@ -2354,6 +2358,40 @@ fi
 PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
 attested_decide
 attested_pins_gated
+
+unset GATE_RUST_STYLE_SHADOW_REPORT
+if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v node >/dev/null 2>&1; then
+  STYLE_SHADOW_REPORT=$(mktemp) || STYLE_SHADOW_REPORT=-
+  if [[ "$STYLE_SHADOW_REPORT" != - ]]; then
+    gate_remove_style_shadow() { rm -f -- "$STYLE_SHADOW_REPORT"; }
+    HOOK_ON_EXIT="gate_remove_style_shadow $HOOK_ON_EXIT"
+    export GATE_RUST_STYLE_SHADOW_REPORT="$STYLE_SHADOW_REPORT"
+  fi
+  STYLE_SHADOW_PROJECT_BASE=$(git merge-base origin/dev "$GATE_COMMIT" 2>/dev/null) || STYLE_SHADOW_PROJECT_BASE=origin/dev
+  declare -A STYLE_SHADOW_SEEN=()
+  STYLE_SHADOW_PROJECTS_RUN=0
+  for STYLE_SHADOW_RANGE in "${STYLE_SHADOW_RANGES[@]}"; do
+    read -r STYLE_SHADOW_BASE STYLE_SHADOW_HEAD <<<"$STYLE_SHADOW_RANGE"
+    STYLE_SHADOW_BASE=$(git merge-base "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" 2>/dev/null) || {
+      echo '[rust-style-shadow] merge base unreadable; v1 remains authoritative' >&2
+      continue
+    }
+    STYLE_SHADOW_PAIR="$STYLE_SHADOW_BASE/$STYLE_SHADOW_HEAD"
+    if [[ -n "${STYLE_SHADOW_SEEN[$STYLE_SHADOW_PAIR]:-}" ]]; then continue; fi
+    STYLE_SHADOW_SEEN[$STYLE_SHADOW_PAIR]=1
+    if [[ "$STYLE_SHADOW_HEAD" == "$GATE_COMMIT" && "$STYLE_SHADOW_BASE" == "$STYLE_SHADOW_PROJECT_BASE" ]]; then
+      STYLE_SHADOW_PROJECTS_RUN=1
+      # shellcheck disable=SC2086 # PROJECTS is a word list of manifest keys
+      node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full "$STYLE_SHADOW_REPORT" $PROJECTS || true
+    else
+      node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full - || true
+    fi
+  done
+  if [[ "$STYLE_SHADOW_PROJECTS_RUN" == 0 && -n "$PROJECTS" ]]; then
+    # shellcheck disable=SC2086 # PROJECTS is a word list of manifest keys
+    node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_PROJECT_BASE" "$GATE_COMMIT" scoped "$STYLE_SHADOW_REPORT" $PROJECTS || true
+  fi
+fi
 
 # ── Preflight (seconds) ──────────────────────────────────────────
 # The careless misses that have each cost a long gate run: an uninitialised submodule, an
@@ -2929,7 +2967,7 @@ for PROJECT in $GATE_INLINE; do
   export GATE_REMAINING="${PROJECT_LIST[*]:$INDEX}"
 
   # Declares what kind of run this is for the gate-cycle observation (gate-cycle.mjs).
-  GATE_RUN_KIND=pre-push node genesis/orchestrator/gate-runner.mjs --target "$PROJECT"
+  GATE_RUN_KIND=pre-push RUST_STYLE_SHADOW_V2=0 node genesis/orchestrator/gate-runner.mjs --target "$PROJECT"
   GATE_EXIT=$?
 
   PROJECT_END=$(date +%s)

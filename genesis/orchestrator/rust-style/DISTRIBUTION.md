@@ -74,3 +74,24 @@ Installation supplies a checker, not authority to apply a policy. The consuming
 space separately adopts an addressed rule and binds its scope, parameters and
 baseline. Shared content, independent adoption and input-specific evidence remain
 separate. The local gate continues to use its existing development build.
+
+## RS-GOV-04 checker migration
+
+The v2 successor changes how a run prepares scope reports. It uses the existing
+scanner, resolver, exclusions, strict bindings and debt rules. The v1 policy,
+guide and method objects remain available with their original bytes. The v2
+method export identifies its predecessor and the successor source. Both checkers
+read the existing standing, and paydown continues from the same Git baseline.
+
+Cut-over requires a full scan of the migration base with identical finding
+identities, multiplicities and debt per scope. Both methods must also return
+identical exit statuses for new debt, replaced debt, paydown, scope transfers,
+strict weakening and exclusions. Capture parity on a root device, a non-root
+device and Jenkins, with an independent review. During shadow, v1 supplies the
+gate result and paired lines record v2's comparison on each push in the trial.
+
+Land the switch, runner and pre-push changes as one batch outside an active
+carry interval. Re-pin the carry inventory for the changed wrappers and all
+checker sources the carry can build. Keep v1 in shadow for ten landings. A
+disagreement leaves v1 authoritative and requires an append-only revert of the
+switch. The migration batch carries only checker-related changes to Rust source.

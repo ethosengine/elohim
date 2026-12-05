@@ -1506,6 +1506,7 @@ export function runProject(project, printOnly, namesOnly, {
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
   readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, carryStage = null,
+  preparedStyle = null,
 } = {}) {
   const recording = gateRecordingEnabled(env);
   const carried = env.GATE_RUN_KIND === 'carried';
@@ -1825,6 +1826,9 @@ export function runProject(project, printOnly, namesOnly, {
       cwd: root, stdio: 'inherit', env: gateChildEnv(project, env, root),
     }, { spawn, env, tap });
     if (styleTapped?.stopped) return stoppedGate(styleTapped.stopped, 'rust-style');
+    if (env.GATE_COMMIT && (preparedStyle || env.GATE_RUST_STYLE_SHADOW_REPORT)) {
+      reportPreparedRustStyle(project, style.status, { root, env, preparedStyle, write });
+    }
     if (style.status !== 0) {
       liveEvent(env, { kind: 'gate-verdict', project: project.name, step: 'rust-style', verdict: { exit: style.status || 2, seconds: 0 } });
       reading.key = 'none: rust-style preflight failed before closure evidence';
@@ -2623,6 +2627,44 @@ function usage() {
   console.error('  env: GATE_CARRY=off|shadow|on (default shadow, read by gate-carry.mjs under pre-push): carry one long one-build-job cargo gate on this device\'s second cargo seat beside the loop when `berth room cargo` admits it; shadow prints what would be carried and why and changes nothing');
 }
 
+function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {}) {
+  const scopes = new Set(projects.filter(project => project.run.cargo && project.name !== 'rust-style')
+    .map(project => project.dir));
+  if (full) scopes.add('.');
+  if (!scopes.size) return null;
+  const args = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--prepare-v2', '--paired'];
+  if (base) args.push('--base', base);
+  if (head) args.push('--head', head);
+  for (const scope of scopes) args.push('--scope', scope);
+  const result = spawnSync('bash', args, {
+    cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.status !== 0 && result.status !== 1) {
+    console.error('[rust-style-shadow] parity unconfirmed; v1 remains authoritative');
+    return null;
+  }
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    console.error('[rust-style-shadow] invalid prepared report; v1 remains authoritative');
+    return null;
+  }
+}
+
+function reportPreparedRustStyle(project, verdict, { root, env, preparedStyle, write }) {
+  try {
+    const prepared = preparedStyle ?? JSON.parse(readFileSync(env.GATE_RUST_STYLE_SHADOW_REPORT, 'utf8'));
+    const head = env.GATE_COMMIT;
+    const merged = spawnSync('git', ['merge-base', 'origin/dev', head], { cwd: root, encoding: 'utf8' });
+    const scoped = prepared.scopes.find(entry => entry.scope === project.dir);
+    if (merged.status === 0 && scoped?.report?.base === merged.stdout.trim() && scoped?.report?.head === head) {
+      write(`[rust-style-shadow] ${project.name}: v1=${verdict} prepared-v2=${scoped.status} verdict=${verdict === scoped.status ? 'match' : 'different'}\n`);
+      return;
+    }
+  } catch { /* Missing shadow data carries no verdict. */ }
+  write(`[rust-style-shadow] ${project.name}: prepared report unavailable for this baseline and source\n`);
+}
+
 const isMain = import.meta.url === `file://${process.argv[1]}` ||
   import.meta.url === `file://${resolve(process.argv[1])}`;
 // Normal gates reuse the gate-live id (one per standalone run or push). Focused --recipe runs
@@ -2670,6 +2712,17 @@ if (isMain) {
   const printOnly = args.includes('--print');
   const namesOnly = args.includes('--names');
   const registry = loadGateRegistry(ROOT);
+  if (args[0] === '--shadow-rust-style') {
+    const [base, head, includeFull, output, ...names] = args.slice(1);
+    const selected = names.map(name => registry.get(name));
+    if (!base || !head || !['full', 'scoped'].includes(includeFull) || !output || selected.some(project => !project)) {
+      console.error('gate-runner: --shadow-rust-style <base> <head> full|scoped <output|-> [project…]');
+      process.exit(2);
+    }
+    const prepared = shadowRustStyle(selected, { base, head, full: includeFull === 'full' });
+    if (prepared && output !== '-') writeFileSync(output, JSON.stringify(prepared), { mode: 0o600 });
+    process.exit(0);
+  }
   let projects;
   let changedFiles = null;
 
@@ -2753,6 +2806,8 @@ if (isMain) {
   }
   const notRun = [];
   const ordered = orderByCost(projects);
+  const shadowStyleBatch = !stopping && process.env.RUST_STYLE_SHADOW_V2 === '1' && !process.env.GATE_RUN_KIND;
+  const preparedStyle = shadowStyleBatch ? shadowRustStyle(ordered, { head: process.env.GATE_COMMIT }) : null;
   // Every gate in this process draws from one telemetry budget; a spent budget starts no later
   // shadow subprocess and yields one skip line per remaining eligible gate.
   const readShadowBudget = readShadowPushBudget(process.env, () => process.hrtime.bigint());
@@ -2768,7 +2823,9 @@ if (isMain) {
     if (ownRun || process.env.GATE_PREFLIGHT_DONE !== '1') {
       process.env.GATE_REMAINING = ordered.slice(index + 1).map(p => p.name).join(' ');
     }
-    const status = runProject(project, false, false, { readShadowBudget, carryStage });
+    // Process state such as GATE_REMAINING still follows the current project.
+    const env = shadowStyleBatch ? { ...process.env, RUST_STYLE_SHADOW_V2: '0' } : process.env;
+    const status = runProject(project, false, false, { readShadowBudget, carryStage, env, preparedStyle });
     if (status === GATE_SLOT_BUSY_EXIT) {
       failed = 1;
       refused = true;

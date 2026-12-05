@@ -85,4 +85,4 @@ bash "$style_root/genesis/orchestrator/gate-steps.sh" \
   fmt -- cargo fmt --manifest-path genesis/orchestrator/rust-style/Cargo.toml --check \
   ::: lint -- node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --all-targets -- -D warnings \
   ::: test -- cargo test --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml \
-  ::: check -- bash -c 'cargo build --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml && "$CARGO_TARGET_DIR/debug/epr-rust-style" --root "$1" --base "$2" --head HEAD' _ "$style_root" "$style_base"
+  ::: check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml && RUST_STYLE_SHADOW_V2="${RUST_STYLE_SHADOW_V2:-1}" rust_style_check_with_shadow "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" --base "$2" --head HEAD' _ "$style_root" "$style_base"
