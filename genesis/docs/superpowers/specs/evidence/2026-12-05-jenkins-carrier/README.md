@@ -14,10 +14,11 @@ The device captured the adjacent canonical UTF-8 JSON files at dev `c0d0b51b8107
 
 | Project | ThinkPad key | Edge node 1 | Edge node 2 |
 |---|---|---|---|
+| Gate-key computation today | Both canonical materials captured | Existing jobs report no gate key | Existing jobs report no gate key |
 | eprfs | `2ad2ecd93cc04227b0a711520add23a196c47758329a5ea2a048b37702515c60` | unmeasured | unmeasured |
 | orchestrator | `f93c777b56016758eb29bf45df3d59cff2226030f67d2c338d8d170cd9b2bd3b` | unmeasured | unmeasured |
 
-Orchestrator #2573 selected an edge pod with ci-builder:latest and a separate rust:1.100.0-bookworm style container. The builder recipe at che-devworkspaces gitlink a14b9bb39b uses node:24-bookworm and installs no Rust compiler. The sidecar's compiler is unavailable to a process in the builder by default. eprfs #302 reported cargo 1.100.0 inside ci-builder-nix:latest with the epr flake. Its affinity permits operations or edge. Neither log identifies a physical edge node together with a gate key. A pipeline result cannot fill either cell. [Orchestrator archive](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2573/artifact/actual-build-graph.json) · [eprfs console](https://jenkins.ethosengine.com/job/elohim-eprfs/job/dev/302/console)
+Orchestrator #2573 selected an edge pod with ci-builder:latest and a separate rust:1.100.0-bookworm style container. The builder recipe at che-devworkspaces gitlink a14b9bb39b uses node:24-bookworm and installs no Rust compiler. The sidecar's compiler is unavailable to a process in the builder by default. eprfs #302 reported cargo 1.100.0 inside ci-builder-nix:latest with the epr flake. Its affinity permits operations or edge. Shem verified full fetch and empty RUSTFLAGS/RUSTC_WRAPPER on eprfs #302, and Node v24.23.0 in orchestrator #2573 versus the device’s v24.21.0. This suite field would already differ on that job. Neither log identifies a physical edge node together with a gate key. A pipeline result cannot fill either cell. [Orchestrator archive](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2573/artifact/actual-build-graph.json) · [eprfs console](https://jenkins.ethosengine.com/job/elohim-eprfs/job/dev/302/console)
 
 | Material or prerequisite | Device at this commit | What each edge runner must reproduce |
 |---|---|---|
