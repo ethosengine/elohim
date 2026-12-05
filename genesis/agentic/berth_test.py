@@ -943,6 +943,61 @@ class LocationResolutionTest(unittest.TestCase):
         self.assertIn("epr device layout show", err.getvalue())
 
 
+class EnrolledPolicyTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="berth policy ")
+        self.addCleanup(directory.cleanup)
+        self.main = Path(directory.name) / "main"
+        self.code = Path(directory.name) / "carry root"
+        self.policy = Path(_NS["POLICY_REL"])
+        self.resolve = _NS["resolve_policy"]
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.main.mkdir()
+        self.git(self.main, "init", "-b", "dev")
+        (self.main / self.policy.parent).mkdir(parents=True)
+        (self.main / self.policy).write_text('{"io":{"max_concurrent_heavy":1}}\n')
+        self.git(self.main, "add", str(self.policy))
+        self.git(self.main, "commit", "-m", "main policy")
+        self.git(self.main, "worktree", "add", "-b", "carry/root", str(self.code))
+        (self.code / self.policy).write_text('{"io":{"max_concurrent_heavy":2}}\n')
+        self.git(self.code, "commit", "-am", "enrolled policy")
+
+    def git(self, root, *args):
+        return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                               "-c", "core.hooksPath=/dev/null", "-C", str(root), *args],
+                              check=True, capture_output=True, env=self.env)
+
+    def enroll(self, root=None):
+        self.git(self.main, "config", "--local", "--add", "elohim.carryRoot", str(root or self.code))
+
+    def test_main_and_linked_callers_share_enrolled_policy_even_with_a_caller_override(self):
+        self.assertEqual(self.resolve(str(self.main)), (str(self.main / self.policy), None))
+        self.enroll()
+        for checkout in (self.main, self.code):
+            with self.subTest(checkout=checkout), mock.patch.dict(os.environ, {
+                "GIT_DIR": "/somewhere/else", "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "elohim.carryRoot", "GIT_CONFIG_VALUE_0": "/forged",
+            }):
+                path, error = self.resolve("/caller/override", str(checkout))
+                self.assertEqual((path, error), (str(self.code / self.policy), None))
+                berth = Berth(str(self.main / "state"), policy_path=path, read_only=True)
+                self.assertEqual(berth.capacities["cargo"], 2)
+
+    def test_unregistered_or_dirty_enrollment_never_falls_back_to_main(self):
+        self.enroll(self.code / "unregistered")
+        path, error = self.resolve(str(self.main))
+        self.assertEqual(path, "")
+        self.assertIn("registered, enrolled carry/root", error)
+        self.enroll()
+        (self.code / self.policy).write_text('{}\n')
+        path, error = self.resolve(str(self.main))
+        self.assertEqual(path, "")
+        self.assertIn("differs from enrolled code root commit", error)
+        with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
+            berth = Berth(str(self.main / "state"), read_only=True)
+        self.assertIn(error, berth.claim_preflight("cargo"))
+
+
 class HoldFoldAndReapTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

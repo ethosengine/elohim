@@ -3668,6 +3668,21 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertTrue(any(f"served watcher={ids[0]} berth={ids[1]} imports=" in line
                             and f" policy={ids[2]}" in line for line in lines), lines)
 
+    def test_w3_an_unresolved_enrolled_policy_idles_before_claiming(self):
+        runner = self.runner
+
+        def refuse_policy(argv, **kwargs):
+            if argv[-1] == W["BERTH_POLICY_PROBE_LABEL"]:
+                return 1, "", "enrolled policy differs from its committed bytes"
+            return runner(argv, **kwargs)
+
+        self.runner = refuse_policy
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        self.assertIn("berth's policy file unresolved: enrolled policy differs from its committed bytes",
+                      "\n".join(lines))
+        self.assertEqual((self.granted_claims(), self.declined()), ([], []))
+
     # ---------------------------------------------------------------- re-review round: W6/R12, W3, W7, d4
 
     def candidate_calls(self, *, pnpm=False):

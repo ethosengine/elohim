@@ -70,12 +70,12 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "3b41c3d219c5aa8d100038ec1c38049aa6564ce699d0efd7a038f11f56898a1f",
+      "sha256": "3a5dd33f31ea88ab6d5061823c4fe80cd764c66d2c546d188e197cb1433e9e09",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "8b0924ce4a696d6da368a7796aab217347cd37da432a76576a1612cfcec5e616",
+      "sha256": "d344bb8636bb5c8f48a58e3dbe3c58fbb672edef4aea81223df7d70de8d978c7",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {

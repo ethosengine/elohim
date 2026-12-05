@@ -3478,10 +3478,12 @@ SERVED_PATHS = (("watcher", "genesis/agentic/bin/held-tool-watch"),
                 ("berth", "genesis/agentic/bin/berth"),
                 ("policy", "genesis/agentic/pool-policy.json"))
 BERTH_POLICY_PROBE_LABEL = "berth-policy-probe"
-# berth's own resolution of the policy file it reads (berth resolve_locations, POLICY_FILE), asked
+# berth's own resolution of the policy file it reads (berth resolve_policy), asked
 # of the berth this carrier calls, after that berth's bytes were found equal to E's.
 _BERTH_POLICY_PROBE = ("import runpy, sys\n"
                        "found = runpy.run_path(sys.argv[1], run_name='berth_policy_probe')\n"
+                       "if found.get('POLICY_ERROR'):\n"
+                       "    sys.exit(found['POLICY_ERROR'])\n"
                        "print(found.get('POLICY_FILE') or '')\n")
 
 

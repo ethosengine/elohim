@@ -250,8 +250,7 @@ def resolve_locations(env=None, run=subprocess.run, isdir=os.path.isdir):
     if config is None or project is None:
         layout = _layout_from_epr(env, run)
         config = config or layout.get("stateDir")
-        # One machine, one policy: a linked worktree answers with its main checkout, so every
-        # session reads the same pool-policy.json whichever worktree it stands in.
+        # One machine, one policy: use the main checkout to find the device's enrollment.
         discovered = layout.get("projectRoot")
         project = project or (main_checkout(discovered) if discovered else None)
     if config is None and isdir(CHE_CONFIG_DIR):
@@ -267,10 +266,70 @@ def resolve_locations(env=None, run=subprocess.run, isdir=os.path.isdir):
     return config, project, error
 
 
-# Resolved once per process: every command below reads the same answer.
+POLICY_REL = "genesis/agentic/pool-policy.json"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+
+
+def resolve_policy(project, checkout=None):
+    """The registered carry/root named by this repository's local enrollment owns device policy."""
+    base_policy = os.path.join(project, POLICY_REL) if project else ""
+    main = os.path.realpath(main_checkout(checkout)) if checkout else None
+    if not main or not os.path.isdir(os.path.join(main, ".git")):
+        if not project:
+            return base_policy, None  # resolve_locations supplies the checkout diagnostic
+        main = os.path.realpath(main_checkout(project))
+    config = os.path.join(main, ".git", "config")
+    if not os.path.isdir(os.path.dirname(config)):
+        return base_policy, None
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+
+    def git(*args):
+        return subprocess.run(["git", "--no-optional-locks", "-C", main, *args],
+                              capture_output=True, stdin=subprocess.DEVNULL, env=env,
+                              timeout=LAYOUT_TIMEOUT_S)
+
+    try:
+        enrolled = git("config", "--no-includes", "--file", config, "--null", "--get-all", "elohim.carryRoot")
+        if enrolled.returncode == 1:
+            return base_policy, None
+        enrolled.check_returncode()
+        roots = {os.path.realpath(value) for value in os.fsdecode(enrolled.stdout).split("\0")
+                 if os.path.isabs(value)}
+        worktrees = git("worktree", "list", "--porcelain", "-z")
+        worktrees.check_returncode()
+        matches = []
+        for record in os.fsdecode(worktrees.stdout).split("\0\0"):
+            fields = {key: value for key, _, value in
+                      (field.partition(" ") for field in record.split("\0"))}
+            if fields.get("branch") != "refs/heads/carry/root" or "prunable" in fields:
+                continue
+            root = os.path.realpath(fields["worktree"])
+            if root != main and root in roots:
+                matches.append((root, fields["HEAD"]))
+        if len(matches) != 1:
+            return "", f"in {config} needs exactly one registered, enrolled carry/root worktree"
+        root, commit = matches[0]
+        path = os.path.join(root, POLICY_REL)
+        content = git("cat-file", "blob", f"{commit}:{POLICY_REL}")
+        content.check_returncode()
+        if os.path.realpath(path) != path or not os.path.isfile(path):
+            return "", f"at {path} must be a regular file under the enrolled code root"
+        with open(path, "rb") as policy:
+            if policy.read() != content.stdout:
+                return "", f"at {path} differs from enrolled code root commit {commit}"
+        return path, None
+    except subprocess.CalledProcessError as error:
+        detail = os.fsdecode(error.stderr).strip() or f"git exited {error.returncode}"
+        return "", f"from {config} cannot be resolved: {detail}"
+    except (OSError, KeyError, subprocess.TimeoutExpired) as error:
+        return "", f"from {config} cannot be resolved: {error}"
+
+
+# Resolved once per process: the store stays on the device while policy can follow its code root.
 CONFIG_DIR, PROJECT_DIR, LOCATION_ERROR = resolve_locations()
-# An unknown checkout names no policy file; berth's main refuses before any policy is read.
-POLICY_FILE = os.path.join(PROJECT_DIR, "genesis", "agentic", "pool-policy.json") if PROJECT_DIR else ""
+POLICY_FILE, POLICY_ERROR = resolve_policy(PROJECT_DIR, REPO_ROOT)
 DEFAULT_TTL_S = 3 * 3600
 DEFAULT_RESOURCES = {"mesh": 1, "cargo": 1, "disk-heavy": 1}
 DEFAULT_CLASS = "verify"
@@ -443,7 +502,6 @@ CROSSING_KINDS = ("moor", "unmoor", "claim", "renew", "release", "override", "no
 # A session's mooring crosses with its steward leases, so the other devices can list who is moored here.
 MOORING_KINDS = ("moor", "unmoor")
 # The measure emitter lives beside the hooks; bin/berth → genesis/agentic → genesis → repo root.
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 HOOKS_DIR = os.path.join(REPO_ROOT, ".claude", "hooks")
 sys.path.insert(0, os.path.join(REPO_ROOT, ".claude", "scripts"))
 from _lib.session import resolve as resolve_session_identity
@@ -805,7 +863,7 @@ def observed_paths(paths, root):
 
 
 class Berth:
-    def __init__(self, d=None, now=None, obs=None, policy_path=POLICY_FILE, read_only=False):
+    def __init__(self, d=None, now=None, obs=None, policy_path=None, read_only=False):
         self.dir = d or store_dir()
         self.moor_dir = os.path.join(self.dir, "moorings")
         if not read_only:
@@ -815,11 +873,13 @@ class Berth:
         self.lock_path = os.path.join(self.dir, "berth.lock")
         self.emitted_dir = os.path.join(self.dir, "emitted")
         self.now = now or time.time
-        self.policy_path = policy_path
-        self.capacities, self.mooring_ttl_s, self.classes = load_policy(policy_path)
+        self.policy_path = POLICY_FILE if policy_path is None else policy_path
+        self.capacities, self.mooring_ttl_s, self.classes = load_policy(self.policy_path)
         (self.steward_names, self.steward_prefixes,
          self.confirm_wait_s, self.freshness_s, self.fence_margin_s,
-         self.max_skew_s, self.policy_error) = load_steward(policy_path)
+         self.max_skew_s, self.policy_error) = load_steward(self.policy_path)
+        if policy_path is None and POLICY_ERROR:
+            self.policy_error = POLICY_ERROR
         self.epr = None  # injectable: the `epr` a steward claim asks; else resolved like the fold emitter
         self._device_epr_at = None  # when the device head epr was last asked of the resolver
         self._device_epr_path = None
@@ -2636,6 +2696,8 @@ class Berth:
         terminal refusal, and (None, reason) while it is not effective or the view is unreadable.
         Unlike a claim/renew this writes no lease, liveness, refusal or crossing record.
         """
+        if self.policy_error:
+            return None, f"pool-policy {self.policy_error}"
         if not self.steward_scoped(resource):
             raise BerthUsage("--check is only for a steward-scoped resource")
         view, err = self.peer_leases()
