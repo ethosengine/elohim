@@ -295,21 +295,27 @@ def policy_git_metadata(root):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else root, common
 
 
-def resolve_policy(project, checkout=None):
+def resolve_policy(project, checkout=None, deadline=None):
     """Return (policy path, error, enrolled) from the executable's repository enrollment."""
     base_policy = os.path.join(project, POLICY_REL) if project else ""
     root = checkout or project
     if not root:
         return base_policy, None, False  # resolve_locations supplies the checkout diagnostic
     config = os.path.join(root, ".git", "config")
+    deadline = time.monotonic() + LAYOUT_TIMEOUT_S if deadline is None else deadline
 
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull)
 
     def git(*args):
-        return subprocess.run(["git", "--no-optional-locks", "-C", main, *args],
+        argv = ["git", "--no-optional-locks", "-C", main, *args]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(argv, LAYOUT_TIMEOUT_S)
+        return subprocess.run(argv,
                               capture_output=True, input=b"", env=env,
-                              timeout=LAYOUT_TIMEOUT_S)
+                              timeout=remaining)
 
     try:
         main, git_dir = policy_git_metadata(root)
@@ -1771,11 +1777,13 @@ class Berth:
         a living process's mooring. Reaping is not a release-time measurement.
         """
         removed = {"moorings": [], "leases": []}
+        if self.policy_error:
+            return removed
         with self._locked():
             leases = self.leases()  # Validate before removing any mooring.
             now = self.now()
             for session, m in self.moorings().items():
-                if now - m.get("last_seen", 0) < m.get("ttl_s", self.mooring_ttl_s):
+                if now - m.get("last_seen", 0) < self._mooring_ttl(m):
                     continue
                 pid = m.get("pid")
                 if pid and self.pid_alive(pid):
@@ -1825,6 +1833,26 @@ class Berth:
     def mooring(self, session):
         return self.moorings().get(session)
 
+    def _mooring_ttl(self, record):
+        ttl = None if record.get("ttl_provisional") else record.get("ttl_s")
+        if ttl is None and not self.policy_error:
+            return self.mooring_ttl_s
+        return ttl
+
+    def _repair_mooring_ttl(self, record):
+        if self.policy_error or not record.pop("ttl_provisional", False):
+            return False
+        record["ttl_s"] = self.mooring_ttl_s
+        bounds = record.setdefault("bounds", {})
+        bounds.pop("ttl_provisional", None)
+        bounds["ttl_s"] = record["ttl_s"]
+        return True
+
+    def _emit_mooring(self, record):
+        self.record("moor", session=record["session"], recipient=record.get("recipient", {}),
+                    provider=record.get("principal"), task=record.get("task"), bounds=record["bounds"],
+                    reads="nacks/1")
+
     def is_live(self, m):
         """A mooring is live while its heartbeat is inside its ttl AND, when it carries a runtime-
         asserted pid, that process is alive in the SAME incarnation (start time) it moored with."""
@@ -1841,7 +1869,8 @@ class Berth:
                 have = self.pid_start(pid)
                 if have is not None and have != want:
                     return False  # the pid was reused by another process
-        return (self.now() - m.get("last_seen", 0)) < m.get("ttl_s", self.mooring_ttl_s)
+        ttl = self._mooring_ttl(m)
+        return ttl is None or (self.now() - m.get("last_seen", 0)) < ttl
 
     def _read_mooring(self, session):
         try:
@@ -1897,6 +1926,7 @@ class Berth:
             fields["writes"] = merge_writes([], fields["writes"])
             fields["writes_declared_at"] = round(self.now(), 3)
         pid = fields.pop("pid", None)
+        requested_ttl = fields.pop("ttl_s", None)
         for k, v in fields.items():
             if v is not None:
                 m[k] = v
@@ -1909,12 +1939,19 @@ class Berth:
         m.setdefault("bounds", {})
         if "writes" in m:
             m["bounds"]["write_set"] = m["writes"]
-        m["bounds"]["ttl_s"] = m.get("ttl_s", self.mooring_ttl_s)
-        m.setdefault("ttl_s", self.mooring_ttl_s)
+        if self.policy_error and (requested_ttl is not None or "ttl_s" not in m):
+            m["ttl_provisional"] = m["bounds"]["ttl_provisional"] = True
+            m.pop("ttl_s", None)
+            m["bounds"].pop("ttl_s", None)
+        else:
+            self._repair_mooring_ttl(m)
+            if requested_ttl is not None:
+                m["ttl_s"] = requested_ttl
+            m.setdefault("ttl_s", self.mooring_ttl_s)
+            m["bounds"]["ttl_s"] = m["ttl_s"]
         m["last_seen"] = round(self.now(), 3)
         write_json_atomic(self._moor_path(session), m)
-        self.record("moor", session=session, recipient=m["recipient"], provider=m.get("principal"),
-                    task=m.get("task"), bounds=m["bounds"], reads="nacks/1")
+        self._emit_mooring(m)
         return m
 
     def writes_add(self, session, paths, observed=False):
@@ -1923,6 +1960,7 @@ class Berth:
             m = self._read_mooring(session)
             if not m or self._predecessor(m, session):
                 return None
+            repaired = self._repair_mooring_ttl(m)
             old = declared_writes(m)
             new = [p for p in paths if p and not write_covered(p, old)]
             merged = merge_writes(old, new) if new else old
@@ -1934,8 +1972,10 @@ class Berth:
                 m['writes_observed_at'] = round(self.now(), 3)
             elif changed:
                 m['writes_declared_at'] = round(self.now(), 3)
-            if changed or observed:
+            if changed or observed or repaired:
                 write_json_atomic(self._moor_path(session), m)
+            if repaired:
+                self._emit_mooring(m)
             return m
 
     def touch(self, session, pid=None):
@@ -1953,7 +1993,10 @@ class Berth:
                 m["generation"] = generation
             m["last_seen"] = round(self.now(), 3)
             self._assert_pid(m, pid)
+            repaired = self._repair_mooring_ttl(m)
             write_json_atomic(self._moor_path(session), m)
+            if repaired:
+                self._emit_mooring(m)
             return m
 
     def unmoor(self, session):
@@ -4035,7 +4078,9 @@ def sibling_moorings(b, view=None, read_peer=True, unavailable=None, deadline=No
                         continue
                     bounds = json.loads(env.get("bounds", "{}"))
                     recipient = json.loads(env.get("recipient", "{}"))
-                    ttl = float(bounds.get("ttl_s", b.mooring_ttl_s))
+                    ttl = b._mooring_ttl(bounds)
+                    if ttl is not None:
+                        ttl = float(ttl)
                     writes = bounds.get("write_set", [])
                     if not isinstance(writes, list) or not all(isinstance(w, str) for w in writes):
                         continue
@@ -4059,7 +4104,7 @@ def sibling_moorings(b, view=None, read_peer=True, unavailable=None, deadline=No
                     continue
                 since /= 1000
                 now = b._view_now(view) / 1000
-            if 0 <= now - since < ttl:
+            if 0 <= now - since and (ttl is None or now - since < ttl):
                 live.append(row)
         return live
     except Exception as error:
@@ -4491,7 +4536,7 @@ def _other_devices_lines(b, view, view_line, held=None):
             # A folded mooring is that device's latest moor record. Touches do not cross, so a long
             # session can be alive past the ttl; the label says only what the record shows.
             age = now_ms - since
-            if age > b.mooring_ttl_s * 1000:
+            if not b.policy_error and age > b.mooring_ttl_s * 1000:
                 lines.append(f"      STALE {session} — no moor record within the {b.mooring_ttl_s}s mooring "
                              f"ttl (last {_peer_age(age)} ago)")
             else:
@@ -5149,7 +5194,7 @@ def _main(argv):
     return 2
 
 
-POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT)
+POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT, _STARTED + LAYOUT_TIMEOUT_S)
 
 
 if __name__ == "__main__":

@@ -1052,6 +1052,35 @@ class HoldFoldAndReapTest(unittest.TestCase):
         self.berth.pid_alive = lambda pid: pid == 10
         self.berth.pid_start = lambda pid: 100 if pid == 10 else None
 
+    def test_an_unavailable_policy_keeps_provisional_moorings_and_legacy_leases(self):
+        b = self.berth
+        b.now = lambda: self.now
+        b.policy_error = "enrolled policy unavailable"
+        provisional = b.moor("arriving", ttl_s=1)
+        self.assertTrue(provisional["ttl_provisional"])
+        self.assertTrue(provisional["bounds"]["ttl_provisional"])
+        self.assertNotIn("ttl_s", provisional)
+        self.assertNotIn("ttl_s", provisional["bounds"])
+        lease = {"holder": "arriving", "since": self.now}
+        b._write_leases({"cargo": lease, "mesh": {"holder": "expired", "since": self.now, "ttl_s": 1}})
+        self.now += 2 * b.mooring_ttl_s
+        self.assertTrue(b.holder_is_live(lease), "no default TTL may expire this lease")
+        self.assertEqual(b.reap(), {"moorings": [], "leases": []})
+        self.assertEqual(set(b.leases()), {"cargo", "mesh"})
+        self.assertTrue(b.mooring("arriving")["ttl_provisional"])
+
+        b.policy_error = None
+        b.mooring_ttl_s = 3 * _NS["DEFAULT_TTL_S"]
+        self.assertTrue(b.holder_is_live(lease), "readers immediately use recovered policy")
+        self.assertTrue(b.mooring("arriving")["ttl_provisional"], "reading does not persist records")
+        fixed = b.touch("arriving")
+        self.assertNotIn("ttl_provisional", fixed)
+        self.assertNotIn("ttl_provisional", fixed["bounds"])
+        self.assertEqual(fixed["ttl_s"], b.mooring_ttl_s)
+        self.assertEqual(fixed["bounds"]["ttl_s"], b.mooring_ttl_s)
+        self.assertEqual(b.mooring("arriving"), fixed)
+        self.assertEqual(b.reap()["leases"], [{"resource": "mesh", "holder": "expired"}])
+
     def test_holds_pair_resource_and_session_ignore_renews_and_use_release_window(self):
         b = self.berth
         def event(kind, at, session="a", resource="dev-integration", **fields):
