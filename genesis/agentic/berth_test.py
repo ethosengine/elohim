@@ -1042,11 +1042,27 @@ class EnrolledPolicyTest(unittest.TestCase):
         # ownership check refused every lookup ("dubious ownership"), so every claim refused.
         self.enroll()
         other = 4242
-        for directory, _, files in os.walk(self.main):
-            os.chown(directory, other, other)
-            for name in files:
-                os.chown(os.path.join(directory, name), other, other, follow_symlinks=False)
-        path, error, enrolled = self.resolve(str(self.main), str(self.main))
+        try:
+            for directory, _, files in os.walk(self.main):
+                os.chown(directory, other, other)
+                for name in files:
+                    os.chown(os.path.join(directory, name), other, other, follow_symlinks=False)
+        except PermissionError as error:
+            self.skipTest(f"chown to another uid is not permitted here: {error}")
+        # Git accepts the sudo caller's ownership when it runs as root, so neither the control
+        # below nor berth may see SUDO_UID.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SUDO_UID", None)
+            # Negative control: the same fixture and the same isolated environment, without the
+            # trust entry, is refused, so the challenge is real on this device.
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            control = subprocess.run(["git", "--no-optional-locks", "-C", os.path.realpath(self.main),
+                                      "worktree", "list", "--porcelain", "-z"],
+                                     capture_output=True, input=b"", env=env)
+            self.assertEqual(control.returncode, 128, control)
+            self.assertIn(b"dubious ownership", control.stderr)
+            path, error, enrolled = self.resolve(str(self.main), str(self.main))
         self.assertEqual((path, error, enrolled), (str(self.code / self.policy), None, True))
         state = Path(tempfile.mkdtemp(prefix="berth state "))
         self.addCleanup(shutil.rmtree, state, True)
@@ -1079,6 +1095,25 @@ class EnrolledPolicyTest(unittest.TestCase):
                 self.assertEqual(env.get("GIT_CONFIG_NOSYSTEM"), "1")
                 self.assertFalse([key for key in env if key.startswith("GIT_CONFIG_") and
                                   key not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")], env)
+
+    def test_a_checkout_path_ending_in_a_star_is_refused_before_any_git_call(self):
+        # Git reads a safe.directory value ending in "/*" as trust for a whole subtree, so berth
+        # fails closed rather than declare it.
+        directory = tempfile.TemporaryDirectory(prefix="berth star ")
+        self.addCleanup(directory.cleanup)
+        star = Path(directory.name) / "*"
+        star.mkdir()
+        self.git(star, "init", "-b", "dev")
+        self.git(star, "config", "--local", "--add", "elohim.carryRoot", str(self.code))
+        for checkout in (star, star / "."):
+            with self.subTest(checkout=str(checkout)), \
+                    mock.patch.object(subprocess, "run", side_effect=AssertionError("git was called")) as run:
+                path, error, enrolled = self.resolve(str(star), str(checkout))
+                run.assert_not_called()
+            self.assertEqual(path, "")
+            self.assertTrue(enrolled)
+            self.assertIn("ends in '/*'", error)
+            self.assertIn("exact paths only", error)
 
     def test_the_users_own_git_configuration_still_has_no_effect(self):
         # A global or XDG config that Git would die on, or that includes another file, changes

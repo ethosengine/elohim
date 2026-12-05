@@ -311,12 +311,17 @@ def resolve_policy(project, checkout=None):
     def git(*args):
         # Global and system configuration stay out (GIT_CONFIG_GLOBAL=/dev/null, NOSYSTEM), so
         # the device's own safe.directory declaration is out too, and Git refuses a checkout owned
-        # by another uid than berth's ("dubious ownership"). Berth declares trust itself, for the
-        # one exact path it resolved: command-line configuration is protected configuration, so
-        # Git honours safe.directory there. This adds no trust: berth is already executing as code
-        # from this checkout, so whoever owns the checkout already controls what runs. A Git too
-        # old to honour command-scope safe.directory keeps failing with the same dubious-ownership
-        # error, which is the safe direction, and the policy status line already names it.
+        # by another uid than berth's ("dubious ownership"). Berth declares trust itself, for one
+        # exact path: `main`, the main checkout of the repository the running berth belongs to
+        # (REPO_ROOT reaches it through the common Git directory, as policy_git_metadata does),
+        # which is not always the directory holding the executable. Command-line configuration is
+        # protected configuration, so Git honours safe.directory there. This adds no trust: the
+        # owner of that checkout already controls the code berth is running. A path ending in
+        # "/*" would read as trust for a whole subtree, so resolve_policy refuses it before any
+        # call. The enrolment lookup reads its file with --no-includes; the worktree list and
+        # cat-file calls read that repository's own config, includes included, as Git always
+        # does. A Git too old to honour command-scope safe.directory keeps failing with the same
+        # dubious-ownership error, which is the safe direction, and the status line names it.
         argv = ["git", "-c", f"safe.directory={main}", "--no-optional-locks", "-C", main, *args]
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -328,6 +333,10 @@ def resolve_policy(project, checkout=None):
     try:
         main, git_dir = policy_git_metadata(root)
         config = os.path.join(git_dir, "config")
+        if os.path.basename(main) == "*":
+            return "", (f"from {config} cannot be resolved: the checkout path {main} ends in '/*', "
+                        f"which Git reads as safe.directory trust for everything under "
+                        f"{os.path.dirname(main)}; berth declares trust for exact paths only"), True
         # A missing config can exit like an absent key. Require a readable record store first.
         with open(config, "rb"):
             pass
