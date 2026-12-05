@@ -787,6 +787,26 @@ impl Local {
             &[&self.root().join(".eprfs"), &store, &cache, &config],
         )
     }
+
+    /// The same question, answered as text.
+    fn admit_text(&self, source: &[&str]) -> String {
+        let root = self.root().to_str().unwrap().to_string();
+        let mut args = vec![
+            "flow",
+            "carry",
+            "admit-verdict",
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+        ];
+        args.extend(source);
+        args.extend(["--root", &root]);
+        let output = self.command(&args).output().expect("epr runs");
+        String::from_utf8(output.stdout).expect("utf-8")
+    }
 }
 
 fn write_carrier_record(
@@ -1293,6 +1313,13 @@ fn a_local_grant_checked_at_exit_supplies_the_execution_root_for_the_lander() {
     assert_reason(&answer, false, "exec-root-unverified");
     assert_eq!(answer["grant"], commitment.as_str());
     assert!(answer["clause"].is_string(), "{answer:#}");
+    // No check failed: the text says so and names the execution root the lander verifies.
+    assert_eq!(answer["checks"], serde_json::json!([]), "{answer:#}");
+    assert_eq!(
+        f.admit_text(&["--own"]).trim(),
+        "refused: exec-root-unverified (every grant check passed; the lander verifies execution \
+         root 1123456789abcdef0123456789abcdef01234567)"
+    );
     assert_eq!(
         answer["asOf"],
         rfc3339(now + TimeDelta::seconds(2))

@@ -182,6 +182,15 @@ impl AdmitDecision {
             .unwrap_or_default();
         if self.admit {
             println!("admitted: {reason}");
+        } else if let (AdmitReason::ExecRootUnverified, Some(exec_root)) =
+            (self.reason, &self.exec_root)
+        {
+            // Not a failed check: every grant check passed, and what remains (machinery equality
+            // against the execution root) only the lander can establish.
+            println!(
+                "refused: {reason} (every grant check passed; the lander verifies execution root {})",
+                exec_root.exec_root_commit
+            );
         } else if self.checks.is_empty() {
             println!("refused: {reason}");
         } else {
