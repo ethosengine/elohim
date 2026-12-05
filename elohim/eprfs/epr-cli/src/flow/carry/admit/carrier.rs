@@ -671,9 +671,12 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
             Judgement::Mismatch(vec!["carrier record names the verdict's grant".into()])
         };
     }
+    // A record the carrier left unpublished (its end check failed, so its machinery reads as the
+    // candidate's) speaks only for its own run: it is paired below, and never refuses a later
+    // published run under the same grant.
     if named
         .iter()
-        .any(|record| record.machinery == Machinery::Candidate)
+        .any(|record| record.machinery == Machinery::Candidate && record.not_published.is_none())
     {
         return Judgement::CandidateMachinery;
     }
@@ -885,6 +888,26 @@ mod tests {
                 assert_eq!(CarrierRecord::parse(event(&built)), Ok(expected));
             }
         }
+    }
+
+    #[test]
+    // A carrier record written on this device before the notPublished slot existed (attempt 2's,
+    // 2026-12-05): its bytes and CID are unchanged, and it parses exactly as it did, with no word.
+    fn a_historical_record_keeps_its_cid_and_parses_without_a_not_published_word() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/carrier-record-before-not-published.json"
+        ))
+        .expect("fixture is JSON");
+        let record: FlowRecord =
+            serde_json::from_value(fixture["record"].clone()).expect("fixture is a flow record");
+        assert_eq!(
+            record.cid().expect("cid").to_string(),
+            fixture["cid"].as_str().expect("cid string")
+        );
+        let parsed = CarrierRecord::parse(event(&record)).expect("parses as before");
+        assert_eq!(parsed.not_published, None);
+        assert_eq!(parsed.exit_status, 0);
+        assert!(parsed.ran_clean());
     }
 
     #[test]
