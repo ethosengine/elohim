@@ -46,3 +46,26 @@ test('every registered local gate has a recipe inventory or an explicit coverage
   assert.ok(local > 0);
   t.diagnostic(`${complete.length}/${local} local gate machinery inventories complete (${complete.join(', ') || 'none'}); ${attested} attested gates`);
 });
+
+// F3 slice 1, item 4: the carried-coverage floor. These gates' execution-root checks are COVERED at
+// this commit; a change that withholds coverage from any of them fails here, not at a carrier's
+// first decline. Raise the floor as gates join it; lowering it is a governance change.
+const COVERED_FLOOR = ['eprfs', 'reach-drift', 'schema-dna'];
+
+test('the coverage floor: each floor gate has a complete machinery inventory and a COVERED expectation at HEAD', async () => {
+  const { execRootExpectation } = await import('./gate-evidence.mjs');
+  const env = gitEnv();
+  const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(head.status, 0, head.stderr);
+  const commit = head.stdout.trim();
+  const registry = loadGateRegistry(root);
+  for (const name of COVERED_FLOOR) {
+    const project = registry.get(name);
+    assert.ok(project, `${name} is registered`);
+    const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
+    const machinery = gateMachineryInventoryAt(root, commit, project.run.recipe, { project, file, env, fresh: true });
+    assert.match(machinery.digest || '', /^[0-9a-f]{64}$/, `${name}: ${machinery.unavailable || machinery.unresolved.join('; ')}`);
+    const answer = execRootExpectation({ root, execRoot: commit, commit, project: name, env });
+    assert.equal(answer.ok, true, `${name}: ${answer.why}`);
+  }
+});
