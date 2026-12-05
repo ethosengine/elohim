@@ -3021,8 +3021,11 @@ def settle_carried_stage(trusted_root, candidate, stage, project, commit, closur
         if code == 0:
             entry, why = None, "the stage says not-run and the gate exited 0"
         else:
-            reason = entry.get("reason")
-            return "not-run", _staged_value(reason) if reason else "reason unrecorded"
+            try:
+                said = _staged_value(entry.get("reason")) if entry.get("reason") else "reason unrecorded"
+            except Exception:  # noqa: BLE001 - a diagnostic must never change the decision
+                said = "reason unrenderable"
+            return "not-run", said
     if entry is not None and entry.get("closure") != closure:
         entry, why = None, _stage_refusal("the staged verdict names no closure", entry, project, commit, closure)
     if entry is not None and entry.get("success") is not (code == 0):
@@ -3748,7 +3751,8 @@ class CarryWatch:
             self.status_dir = os.path.dirname(args.stasis_root or stasis_root())
         self.runner = runner
         self.gate_runner = gate_runner or run_carried_gate
-        self.say = say
+        self.say_failures = 0
+        self.say = self._never_raising(say)
         # P1's environment switches are read before S0 scrubs them away.
         self.env_off = (os.environ.get("HELD_TOOL_WATCH") == "off"
                         or os.environ.get("HELD_TOOL_CARRY") == "off")
@@ -3896,6 +3900,22 @@ class CarryWatch:
                                       f"{_one_line(err) or f'exit {code}'}",
                                 f"declined {reason}; the declined claim was not written", line_limit)
         return "declined"
+
+    def _never_raising(self, write):
+        """The watcher's one line writer. Printing never changes a carry's outcome: a failed write
+        (a broken pipe, a closed stdout, an unencodable line) is counted in say_failures and tried
+        once on stderr, and the carry goes on to its record and its cleanup."""
+        def say(line):
+            try:
+                write(line)
+            except Exception as error:  # noqa: BLE001 - a line is never the decision
+                self.say_failures += 1
+                try:
+                    print(f"held-tool-watch: a line was not written ({type(error).__name__}; "
+                          f"{self.say_failures} so far): {line}", file=sys.stderr, flush=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        return say
 
     def say_diagnostic(self, miss, text, fallback=None, limit=CARRY_SETTLE_LINE_LIMIT):
         """Print a line that may carry candidate-written detail. No exception from formatting or

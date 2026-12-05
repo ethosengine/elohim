@@ -2904,16 +2904,10 @@ class CarryWatchTest(CarryWatchFixture):
     def test_f3_a_failing_diagnostic_never_changes_the_decision(self):
         def broken(*_):
             raise RuntimeError("formatter broke")
-        original = W["_stage_differences"]
-        W["_stage_differences"] = broken
-        self.addCleanup(W.__setitem__, "_stage_differences", original)
+        patch = mock.patch.dict(W["settle_carried_stage"].__globals__, {"_stage_differences": broken})
+        patch.start()
+        self.addCleanup(patch.stop)
 
-        class Refusing(io.StringIO):
-            def write(self, text):  # the settlement's own line cannot be printed at all
-                if "carried stage decline: no usable stage (the stage names" in text:
-                    raise UnicodeEncodeError("utf-8", text, 0, 1, "refused")
-                return super().write(text)
-        out = Refusing()
         real_gate = self.gate
 
         def gate(trusted, worktree, commit, project, env, *args, **kwargs):
@@ -2921,11 +2915,68 @@ class CarryWatchTest(CarryWatchFixture):
             stage_carried(env[W["CARRY_STAGE_ENV"]], project, "d" * 40, self.closure, True)
             return result
         self.gate = gate
-        with contextlib.redirect_stdout(out):
-            W["cmd_carry_watch"](self.args(), runner=self.runner, gate_runner=self.gate)
-        lines = out.getvalue().splitlines()
+        # The settlement's own line cannot be printed at all, and the formatter is broken.
+        code, lines, err = self.run_watch_refusing(
+            lambda text: "carried stage decline: no usable stage (the stage names" in text)
         self.assert_declined_after_the_gate(lines)
-        self.assertTrue(any(line.endswith("— carried stage decline") for line in lines), lines)
+        self.assertTrue(any("carried stage decline: no usable stage (the stage names another project, commit or "
+                            "closure than this carrier computed); exit 0 publishes nothing" in line for line in err),
+                        err)
+
+    def run_watch_refusing(self, refuse):
+        """As run_watch, with a stdout whose write raises BrokenPipeError on the lines `refuse` names."""
+        class Refusing(io.StringIO):
+            def write(inner, text):
+                if refuse(text):
+                    raise BrokenPipeError(32, "Broken pipe")
+                return super().write(text)
+        out, err = Refusing(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = W["cmd_carry_watch"](self.args(), runner=self.runner, gate_runner=self.gate)
+        return code, out.getvalue().splitlines(), err.getvalue().splitlines()
+
+    def test_a_failed_write_before_the_record_still_records_and_settles_the_same(self):
+        code, lines, err = self.run_watch_refusing(lambda text: "settlement ended at" in text)
+        self.assertEqual(self.declined(), [], lines)
+        self.assertEqual(len(self.records()), 1, lines)
+        self.assertTrue(any("its verdict was published after the end check" in line for line in lines), lines)
+        self.assertTrue(any("a line was not written (BrokenPipeError; 1 so far)" in line
+                            and "settlement ended at" in line for line in err), err)
+
+    def test_a_failed_write_during_cleanup_still_runs_the_later_cleanup_steps(self):
+        self.gate_code = 1
+        self.gate_verdict = False
+        self.release_failures = 2
+        code, lines, err = self.run_watch_refusing(
+            lambda text: "stays live until" in text or "granted claim release failed" in text)
+        self.assertEqual(self.seats()[-1][1:], ["release", "cargo", "--grant", GRANT, "--pid", str(os.getpid())],
+                         lines)
+        self.assertEqual(len(self.records()), 1, lines)
+        self.assertTrue(any("stays live until" in line for line in err), err)
+
+    def test_an_unrenderable_not_run_reason_still_declines_for_capacity(self):
+        original = W["_staged_value"]
+
+        def broken(value):
+            if value == "slot-held":
+                raise RuntimeError("formatter broke")
+            return original(value)
+        patch = mock.patch.dict(W["settle_carried_stage"].__globals__, {"_staged_value": broken})
+        patch.start()
+        self.addCleanup(patch.stop)
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            self.gate_code = 73
+            self.gate_verdict = False
+            result = real_gate(trusted, worktree, commit, project, env, *args, **kwargs)
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, self.closure, False,
+                          outcome="not-run", reason="slot-held")
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["capacity"], lines)
+        self.assertTrue(any("declined capacity: reason unrenderable" in line for line in lines), lines)
 
     def test_f3_a_deeply_nested_stage_reads_as_unreadable(self):
         directory, path = W["make_carry_stage"]()
