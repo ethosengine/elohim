@@ -192,6 +192,57 @@ class WrapperCargoConfig(unittest.TestCase):
         env = {**os.environ, "STYLE_TEST_SLOT": str(root / "pool")}
         return script, checker, env
 
+    def test_authoritative_checker_ignores_newer_unbuildable_shadow_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, checker, env = self.fixture(root)
+            shadow = checker / "shadow/src/main.rs"
+            shadow.parent.mkdir(parents=True)
+            shadow.write_text('compile_error!("shadow is unbuildable");\n')
+            (checker / "shadow/Cargo.toml").write_text(
+                '[package]\nname="broken-shadow"\nversion="0.0.0"\nedition="2021"\n[workspace]\n'
+            )
+            def run(*args):
+                return subprocess.run(["bash", str(script), *args], cwd=root, env=env,
+                                      text=True, capture_output=True)
+            built = run()
+            self.assertEqual(built.returncode, 0, built.stderr)
+            binary = root / "pool/debug/epr-rust-style"
+            newer = binary.stat().st_mtime + 5
+            os.utime(shadow, (newer, newer))
+            self.assertEqual(run("--hook").returncode, 0)
+            primary = checker / "src/main.rs"
+            primary.write_text('fn main() { println!("new primary"); }\n')
+            stale = run("--hook")
+            self.assertEqual(stale.returncode, 2)
+            self.assertIn("checker inputs changed", stale.stderr)
+            rebuilt = run()
+            self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+            self.assertEqual(run("--hook").stdout.strip(), "new primary")
+
+    def test_shadow_timeout_reports_once_and_preserves_the_v1_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, _, env = self.fixture(root)
+            binary = root / "checker"
+            binary.write_text('#!/bin/sh\necho "authoritative output"\nexit "$STYLE_TEST_VERDICT"\n')
+            binary.chmod(0o755)
+            timeout = root / "timeout"
+            timeout.write_text('#!/bin/sh\n[ "$1" = --kill-after=1s ] && [ "$2" = 119s ] || exit 2\n'
+                               'echo partial shadow diagnostics >&2\nexit 124\n')
+            timeout.chmod(0o755)
+            for verdict in (0, 1):
+                with self.subTest(verdict=verdict):
+                    result = subprocess.run(
+                        ["bash", "-c", 'source "$1"; rust_style_check_with_shadow "$2" "$3"',
+                         "_", str(script.with_name("rust-style-build-env.sh")), str(root), str(binary)],
+                        cwd=root, env={**env, "PATH": f"{root}:{env['PATH']}", "RUST_STYLE_SHADOW_V2": "1",
+                                       "STYLE_TEST_VERDICT": str(verdict)}, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, verdict, result.stderr)
+                    self.assertEqual(result.stdout, "authoritative output\n")
+                    self.assertEqual(result.stderr, "[rust-style-shadow] timed out after 120s; v1 remains authoritative\n")
+
     def test_nested_config_refuses_before_marker_linker_can_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

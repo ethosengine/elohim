@@ -1,0 +1,27 @@
+[package]
+name = "elohim-rust-style-shadow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Run-scoped preparation for the Rust style checker successor"
+
+[workspace]
+
+[[bin]]
+name = "epr-rust-style-v2"
+path = "src/main.rs"
+
+[dependencies]
+elohim-rust-style = { path = ".." }
+eprfs-core = { version = "=0.3.3", registry = "elohim" }
+eprfs-meta = { version = "=0.3.4", registry = "elohim" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tempfile = "3"
+toml = "0.8"
+
+[profile.dev]
+opt-level = 1
+debug = 0

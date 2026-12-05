@@ -44,6 +44,44 @@ rust_style_build_environment() {
   fi
 }
 
+# Build and run the separate successor under a single process-group deadline.
+rust_style_prepare() {
+  local style_root="$1" style_binary="$2" style_rc=0 style_log
+  shift 2
+  style_log=$(mktemp) || return 2
+  timeout --kill-after=1s 119s bash -c '
+    root="$1" binary="$2"; shift 2
+    if [[ "${1:-}" == --paired ]]; then
+      shift
+      cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style || exit 2
+      set -- --against "$binary" "$@"
+    fi
+    cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/shadow/Cargo.toml" --bin epr-rust-style-v2 || exit 2
+    if [[ "${1:-}" == --verify-shadow ]]; then
+      RUST_STYLE_SHADOW_BIN="${binary}-v2" cargo test --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --test reach -- --include-ignored
+    elif [[ "${1:-}" == --export-method || "${1:-}" == --method-cid ]]; then
+      exec "${binary}-v2" "$@"
+    elif [[ "${RUST_STYLE_SHADOW_FIXTURES:-0}" == 1 ]]; then
+      check_rc=0
+      "${binary}-v2" --root "$root" "$@" || check_rc=$?
+      if ((check_rc <= 1)); then
+        RUST_STYLE_SHADOW_BIN="${binary}-v2" cargo test --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --test reach -- --include-ignored >&2 || exit 2
+      fi
+      exit "$check_rc"
+    else
+      exec "${binary}-v2" --root "$root" "$@"
+    fi
+  ' _ "$style_root" "$style_binary" "$@" 2>"$style_log" || style_rc=$?
+  if [[ "$style_rc" == 124 || "$style_rc" == 137 ]] || grep -q 'shadow timed out after 120s' "$style_log"; then
+    echo '[rust-style-shadow] timed out after 120s; v1 remains authoritative' >&2
+    style_rc=124
+  else
+    cat "$style_log" >&2
+  fi
+  rm -f -- "$style_log"
+  return "$style_rc"
+}
+
 # A shadow disagreement is reported for review while the installed v1 checker decides the gate.
 rust_style_check_with_shadow() {
   local style_root="$1" style_binary="$2" style_rc=0
@@ -55,9 +93,9 @@ rust_style_check_with_shadow() {
     for style_arg in "$@"; do
       [[ "$style_arg" == --json ]] || style_shadow_args+=("$style_arg")
     done
-    if "${style_binary}-v2" --root "$style_root" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
+    if rust_style_prepare "$style_root" "$style_binary" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
       :
-    elif [[ $? != 1 ]]; then
+    elif [[ $? != 1 && $? != 124 ]]; then
       echo '[rust-style-shadow] parity unconfirmed; v1 remains authoritative' >&2
     fi
   fi

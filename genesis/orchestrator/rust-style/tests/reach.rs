@@ -61,9 +61,10 @@ fn run(root: &Path, args: &[&str]) -> std::process::Output {
         .args(args)
         .output()
         .unwrap();
-    if args
-        .iter()
-        .all(|arg| !matches!(*arg, "--path" | "--export-discipline"))
+    if std::env::var_os("RUST_STYLE_SHADOW_BIN").is_some()
+        && args
+            .iter()
+            .all(|arg| !matches!(*arg, "--path" | "--export-discipline"))
     {
         let prepared = run_prepared(root, args);
         assert_eq!(
@@ -81,7 +82,7 @@ fn run(root: &Path, args: &[&str]) -> std::process::Output {
 }
 
 fn run_prepared(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_epr-rust-style-v2"))
+    Command::new(std::env::var_os("RUST_STYLE_SHADOW_BIN").expect("build the shadow checker first"))
         .arg("--root")
         .arg(root)
         .args(args)
@@ -90,6 +91,7 @@ fn run_prepared(root: &Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+#[ignore = "run through rust-style.sh --verify-shadow"]
 fn one_preparation_serves_overlapping_scopes() {
     let (dir, base) = fixture();
     let root = dir.path();

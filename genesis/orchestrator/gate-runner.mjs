@@ -2638,7 +2638,13 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
   for (const scope of scopes) args.push('--scope', scope);
   const result = spawnSync('bash', args, {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+    timeout: 120000, killSignal: 'SIGKILL',
   });
+  if (result.error?.code === 'ETIMEDOUT') {
+    console.error('[rust-style-shadow] timed out after 120s; v1 remains authoritative');
+    return null;
+  }
+  if (result.status === 124) return null; // The wrapper already reported its timeout.
   if (result.status !== 0 && result.status !== 1) {
     console.error('[rust-style-shadow] parity unconfirmed; v1 remains authoritative');
     return null;

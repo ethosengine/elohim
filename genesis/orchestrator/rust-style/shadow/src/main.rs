@@ -2,7 +2,7 @@
 
 // Compile the same repository evaluator against a scanner that keeps facts for this process.
 // The existing executable and its pinned sources keep their original scanner and authority.
-#[path = "../repository.rs"]
+#[path = "../../src/repository.rs"]
 pub mod repository;
 
 use elohim_rust_style::discipline;
@@ -84,7 +84,10 @@ fn paired_shadow(
     head: Option<&str>,
     result: &ScopedReport,
 ) -> Result<bool, String> {
-    let mut checker = Command::new(oracle);
+    let mut checker = Command::new("timeout");
+    checker
+        .args(["--foreground", "--kill-after=1s", "119s"])
+        .arg(oracle);
     checker
         .arg("--root")
         .arg(root)
@@ -94,6 +97,9 @@ fn paired_shadow(
     }
     let old = checker.output().map_err(|error| error.to_string())?;
     let old_status = old.status.code();
+    if matches!(old_status, Some(124 | 137)) {
+        return Err("shadow timed out after 120s".into());
+    }
     let same = if old_status != Some(i32::from(result.status)) {
         false
     } else if let Some(report) = &result.report {
@@ -120,14 +126,18 @@ fn paired_shadow(
 
 fn method_bytes() -> Result<String, String> {
     let v1 = BlobCid::compute_raw(&discipline::method_bytes()?);
-    let source = BlobCid::compute_raw(include_bytes!("epr-rust-style-v2.rs"));
+    let source = BlobCid::compute_raw(include_bytes!("main.rs"));
     let method = serde_yaml::to_value(serde_json::json!({
         "format": "epr-rust-style-method@2",
         "checker": "elohim-rust-style",
         "version": env!("CARGO_PKG_VERSION"),
         "predecessor": v1,
         "terms": "inherited from the predecessor",
-        "sources": { "src/bin/epr-rust-style-v2.rs": source },
+        "sources": {
+            "shadow/src/main.rs": source,
+            "shadow/Cargo.toml": BlobCid::compute_raw(include_bytes!("../Cargo.toml")),
+            "shadow/Cargo.lock": BlobCid::compute_raw(include_bytes!("../Cargo.lock")),
+        },
     }))
     .map_err(|error| error.to_string())?;
     eprfs_meta::canonical_json(&method).map_err(|error| error.to_string())

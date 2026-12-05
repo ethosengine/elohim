@@ -89,6 +89,10 @@ identical exit statuses for new debt, replaced debt, paydown, scope transfers,
 strict weakening and exclusions. Capture parity on a root device, a non-root
 device and Jenkins, with an independent review. During shadow, v1 supplies the
 gate result and paired lines record v2's comparison on each push in the trial.
+Build and exercise the paired fixture matrix with `rust-style.sh --verify-shadow`.
+The successor has its own Cargo workspace, and each shadow invocation has a
+120-second deadline. Jenkins uses `RUST_STYLE_SHADOW_V2=0` to disable shadow for
+a run. A timeout is reported separately and preserves the authoritative exit.
 
 Land the switch, runner and pre-push changes as one batch outside an active
 carry interval. Re-pin the carry inventory for the changed wrappers and all
