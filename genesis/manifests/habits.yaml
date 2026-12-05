@@ -2816,10 +2816,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-05a (RED preserved, inactive; the runner fix landed, F3 slice 1 built, the joint head gated). The slot preflight fix is on dev at `e8d5e3dab0` (gates 71 s with reuse; the lease claim waited 246 s). F1 cannot land alone: it is an Edge input and the fleet-roll check refuses it without `[edge:roll]`. The ThinkPad's `4c461777d7` and F1 are joined on `carry/joint-roll-1` (`16355c1832`), 21 gate rows at the joint head with `dialogue-stasis` red; the roll waits on the steward. F3 slice 1 (`carry/f3-slice1`, 14 commits) makes `eprfs` covered; not landed, and no carried `eprfs` run has happened. No carrier time exists.
-    evidence-fingerprint: sha256:839b1691bfa9ee4e
-    evidence-bytes: 74140
-    evidence-entries: 67
+      DELTA 2026-12-05b (RED preserved, inactive; two landings). The joint head landed on dev at 09:08Z as `3897ee1376` under the steward's word, one `[edge:roll]`, with all 29 selected gates green at `16355c1832` (two on rerun); the hook reused 12 and reran 17. F3 slice 1 landed at 09:40Z as `ef5d6f4a09` (20 commits, `eprfs` COVERED), approved by the read-only reviewer on static reading only. No admitted carried green exists end to end and no second device has carried `eprfs`; the two-device proof on `self/carry-trial-7` waits on the steward's grant.
+    evidence-fingerprint: sha256:ac976d17adcf3b06
+    evidence-bytes: 74693
+    evidence-entries: 68
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
