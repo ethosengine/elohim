@@ -121,7 +121,14 @@ and the section "What the first run must show" lists those expectations as thing
    each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
    relative or empty entry: the watcher drops those and prints a line saying so.
    `epr device run epr --name carry-watch --restart transient
-   --env PATH=<that value> -- flow carry watch --grant <G> --code-root <R>`.
+   --env PATH=<that value> --env RUSTUP_HOME=<rustup home> --env CARGO_HOME=<cargo home>
+   -- flow carry watch --grant <G> --code-root <R>`.
+   Give RUSTUP_HOME and CARGO_HOME as this device's layout has them (on Ethosengine
+   `/opt/rust/rustup` and `/opt/rust/cargo`; `echo $RUSTUP_HOME $CARGO_HOME` in a session shows
+   them). The supervisor passes neither on its own, and without them rustup looks in
+   `~/.rustup`, finds no default toolchain, and the carried gate keys a different closure from
+   the lander's; attempt 1 on 2026-12-05 ran a green 1110 s gate whose stage was then declined
+   for exactly that. `RUSTUP_TOOLCHAIN` does not help here: the watcher's scrub drops it.
    Do not pass `--ready-line`. It adds a second readiness rung, a check that the running
    executable is the launched epr, and the watch verb execs python, so ark marks the watcher
    `readiness_failed` and kills it about 5 s after its ready line (backlog row 219). Each such
