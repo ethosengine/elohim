@@ -952,6 +952,7 @@ class EnrolledPolicyTest(unittest.TestCase):
         self.policy = Path(_NS["POLICY_REL"])
         self.resolve = _NS["resolve_policy"]
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.main.mkdir()
         self.git(self.main, "init", "-b", "dev")
         (self.main / self.policy.parent).mkdir(parents=True)
@@ -971,31 +972,66 @@ class EnrolledPolicyTest(unittest.TestCase):
         self.git(self.main, "config", "--local", "--add", "elohim.carryRoot", str(root or self.code))
 
     def test_main_and_linked_callers_share_enrolled_policy_even_with_a_caller_override(self):
-        self.assertEqual(self.resolve(str(self.main)), (str(self.main / self.policy), None))
+        self.assertEqual(self.resolve(str(self.main)), (str(self.main / self.policy), None, False))
+        self.assertEqual(self.resolve("/caller/override", str(self.main)),
+                         ("/caller/override/genesis/agentic/pool-policy.json", None, False))
         self.enroll()
         for checkout in (self.main, self.code):
             with self.subTest(checkout=checkout), mock.patch.dict(os.environ, {
                 "GIT_DIR": "/somewhere/else", "GIT_CONFIG_COUNT": "1",
                 "GIT_CONFIG_KEY_0": "elohim.carryRoot", "GIT_CONFIG_VALUE_0": "/forged",
             }):
-                path, error = self.resolve("/caller/override", str(checkout))
-                self.assertEqual((path, error), (str(self.code / self.policy), None))
+                path, error, enrolled = self.resolve("/caller/override", str(checkout))
+                self.assertEqual((path, error, enrolled), (str(self.code / self.policy), None, True))
                 berth = Berth(str(self.main / "state"), policy_path=path, read_only=True)
                 self.assertEqual(berth.capacities["cargo"], 2)
 
     def test_unregistered_or_dirty_enrollment_never_falls_back_to_main(self):
         self.enroll(self.code / "unregistered")
-        path, error = self.resolve(str(self.main))
+        path, error, enrolled = self.resolve(str(self.main))
+        self.assertTrue(enrolled)
         self.assertEqual(path, "")
         self.assertIn("registered, enrolled carry/root", error)
         self.enroll()
         (self.code / self.policy).write_text('{}\n')
-        path, error = self.resolve(str(self.main))
+        path, error, enrolled = self.resolve(str(self.main))
+        self.assertTrue(enrolled)
         self.assertEqual(path, "")
         self.assertIn("differs from enrolled code root commit", error)
         with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
             berth = Berth(str(self.main / "state"), read_only=True)
         self.assertIn(error, berth.claim_preflight("cargo"))
+
+    def test_missing_git_metadata_cannot_select_a_callers_policy(self):
+        self.enroll()
+        for checkout, metadata in ((self.code, self.code / ".git"),
+                                   (self.main, self.main / ".git" / "config")):
+            with self.subTest(checkout=checkout):
+                saved = metadata.with_name(metadata.name + ".saved")
+                metadata.rename(saved)
+                try:
+                    path, error, _ = self.resolve(str(self.main), str(checkout))
+                    self.assertEqual(path, "")
+                    self.assertIn("cannot be resolved", error)
+                finally:
+                    saved.rename(metadata)
+
+    def test_malformed_enrolled_capacity_cannot_admit_a_default_seat(self):
+        self.enroll()
+        (self.code / self.policy).write_text('{"io":{"max_concurrent_heavy":"unreadable"}}\n')
+        self.git(self.code, "commit", "-am", "malformed enrolled capacity")
+        path, error, enrolled = self.resolve(str(self.main))
+        self.assertEqual(path, "")
+        self.assertTrue(enrolled)
+        self.assertIn("does not supply readable capacity policy", error)
+        room_main = _NS["room_main"]
+        with mock.patch.dict(room_main.__globals__, {"POLICY_ERROR": error, "POLICY_ENROLLED": True,
+                                                    "load_capacities": mock.Mock(side_effect=AssertionError)}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(room_main(["cargo", "--json"], builds=[]), 3)
+        room = json.loads(out.getvalue())
+        self.assertEqual((room["verdict"], room["seats"], room["axis"]), ("refuse", None, "policy:unavailable"))
+        self.assertIn(error, room["reason"])
 
 
 class HoldFoldAndReapTest(unittest.TestCase):

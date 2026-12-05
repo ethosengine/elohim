@@ -3670,10 +3670,15 @@ class CarryWatchTest(CarryWatchFixture):
 
     def test_w3_an_unresolved_enrolled_policy_idles_before_claiming(self):
         runner = self.runner
+        probe = self.repo / "berth-with-unreadable-enrollment.py"
+        probe.write_text(f"POLICY_FILE = {str(self.policy)!r}\n"
+                         "POLICY_ERROR = 'enrolled policy differs from its committed bytes'\n")
 
         def refuse_policy(argv, **kwargs):
             if argv[-1] == W["BERTH_POLICY_PROBE_LABEL"]:
-                return 1, "", "enrolled policy differs from its committed bytes"
+                # Test the watcher program, not a canned subprocess error. A probe ignoring
+                # POLICY_ERROR sees the otherwise admissible checkout policy and walks past W3.
+                return W["run_command"]([*argv[:-2], str(probe), argv[-1]], **kwargs)
             return runner(argv, **kwargs)
 
         self.runner = refuse_policy

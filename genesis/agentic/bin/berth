@@ -270,17 +270,38 @@ POLICY_REL = "genesis/agentic/pool-policy.json"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
 
+def policy_git_metadata(root):
+    """Find this checkout's common Git directory, surfacing broken worktree metadata."""
+    root = os.path.realpath(root)
+    marker = os.path.join(root, ".git")
+    os.stat(marker)
+    if os.path.isdir(marker):
+        return root, marker
+    with open(marker) as source:
+        pointer = source.read().strip()
+    if not pointer.startswith("gitdir: "):
+        raise ValueError(f"invalid Git worktree marker at {marker}")
+    git_dir = os.path.realpath(os.path.join(root, pointer[8:]))
+    os.stat(git_dir)
+    try:
+        with open(os.path.join(git_dir, "commondir")) as source:
+            common = os.path.realpath(os.path.join(git_dir, source.read().strip()))
+    except FileNotFoundError:
+        if os.path.basename(os.path.dirname(git_dir)) == "worktrees":
+            raise
+        # A separate Git directory or submodule stores local configuration here.
+        return root, git_dir
+    os.stat(common)
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else root, common
+
+
 def resolve_policy(project, checkout=None):
-    """The registered carry/root named by this repository's local enrollment owns device policy."""
+    """Return (policy path, error, enrolled) from the executable's repository enrollment."""
     base_policy = os.path.join(project, POLICY_REL) if project else ""
-    main = os.path.realpath(main_checkout(checkout)) if checkout else None
-    if not main or not os.path.isdir(os.path.join(main, ".git")):
-        if not project:
-            return base_policy, None  # resolve_locations supplies the checkout diagnostic
-        main = os.path.realpath(main_checkout(project))
-    config = os.path.join(main, ".git", "config")
-    if not os.path.isdir(os.path.dirname(config)):
-        return base_policy, None
+    root = checkout or project
+    if not root:
+        return base_policy, None, False  # resolve_locations supplies the checkout diagnostic
+    config = os.path.join(root, ".git", "config")
 
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
@@ -291,9 +312,14 @@ def resolve_policy(project, checkout=None):
                               timeout=LAYOUT_TIMEOUT_S)
 
     try:
+        main, git_dir = policy_git_metadata(root)
+        config = os.path.join(git_dir, "config")
+        # A missing config can exit like an absent key. Require a readable record store first.
+        with open(config, "rb"):
+            pass
         enrolled = git("config", "--no-includes", "--file", config, "--null", "--get-all", "elohim.carryRoot")
         if enrolled.returncode == 1:
-            return base_policy, None
+            return base_policy, None, False
         enrolled.check_returncode()
         roots = {os.path.realpath(value) for value in os.fsdecode(enrolled.stdout).split("\0")
                  if os.path.isabs(value)}
@@ -309,27 +335,29 @@ def resolve_policy(project, checkout=None):
             if root != main and root in roots:
                 matches.append((root, fields["HEAD"]))
         if len(matches) != 1:
-            return "", f"in {config} needs exactly one registered, enrolled carry/root worktree"
+            return "", f"in {config} needs exactly one registered, enrolled carry/root worktree", True
         root, commit = matches[0]
         path = os.path.join(root, POLICY_REL)
         content = git("cat-file", "blob", f"{commit}:{POLICY_REL}")
         content.check_returncode()
         if os.path.realpath(path) != path or not os.path.isfile(path):
-            return "", f"at {path} must be a regular file under the enrolled code root"
+            return "", f"at {path} must be a regular file under the enrolled code root", True
         with open(path, "rb") as policy:
             if policy.read() != content.stdout:
-                return "", f"at {path} differs from enrolled code root commit {commit}"
-        return path, None
+                return "", f"at {path} differs from enrolled code root commit {commit}", True
+        load_policy(path, strict=True)
+        if error := load_steward(path)[-1]:
+            return "", error, True
+        return path, None, True
     except subprocess.CalledProcessError as error:
         detail = os.fsdecode(error.stderr).strip() or f"git exited {error.returncode}"
-        return "", f"from {config} cannot be resolved: {detail}"
-    except (OSError, KeyError, subprocess.TimeoutExpired) as error:
-        return "", f"from {config} cannot be resolved: {error}"
+        return "", f"from {config} cannot be resolved: {detail}", True
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        return "", f"from {config} cannot be resolved: {error}", True
 
 
 # Resolved once per process: the store stays on the device while policy can follow its code root.
 CONFIG_DIR, PROJECT_DIR, LOCATION_ERROR = resolve_locations()
-POLICY_FILE, POLICY_ERROR = resolve_policy(PROJECT_DIR, REPO_ROOT)
 DEFAULT_TTL_S = 3 * 3600
 DEFAULT_RESOURCES = {"mesh": 1, "cargo": 1, "disk-heavy": 1}
 DEFAULT_CLASS = "verify"
@@ -658,14 +686,23 @@ def store_dir():
     return os.path.join(CONFIG_DIR, "berth")
 
 
-def load_policy(path=POLICY_FILE):
+def load_policy(path=None, *, strict=False):
     """(capacities, mooring_ttl_s, classes) from pool-policy.json; defaults on any miss."""
     caps = dict(DEFAULT_RESOURCES)
     mooring_ttl_s = DEFAULT_TTL_S
     classes = {}
+    path = POLICY_FILE if path is None else path
     try:
         with open(path) as f:
             pol = json.load(f)
+        if strict:
+            for name in ("io", "berth"):
+                if name in pol and not isinstance(pol[name], dict):
+                    raise ValueError(f"{name} must be an object")
+            for name in ("resources", "classes"):
+                berth = pol.get("berth", {})
+                if name in berth and not isinstance(berth[name], dict):
+                    raise ValueError(f"berth.{name} must be an object")
         io_pol = pol.get("io") or {}
         if "max_concurrent_heavy" in io_pol:
             caps["cargo"] = int(io_pol["max_concurrent_heavy"])
@@ -677,16 +714,17 @@ def load_policy(path=POLICY_FILE):
         if berth.get("mooring_ttl_s"):
             mooring_ttl_s = int(berth["mooring_ttl_s"])
         classes = {k: v for k, v in (berth.get("classes") or {}).items() if isinstance(v, dict)}
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
+        if strict:
+            raise BerthStateError(f"{path} does not supply readable capacity policy: {error}") from error
     return caps, mooring_ttl_s, classes
 
 
-def load_capacities(path=POLICY_FILE):
+def load_capacities(path=None):
     return load_policy(path)[0]
 
 
-def load_steward(path=POLICY_FILE):
+def load_steward(path=None):
     """(names, prefixes, confirm_wait_s, freshness_s, fence_margin_s, max_skew_s, error): the steward-scoped resources
     pool-policy.json declares (`berth.resources.<name>.scope: steward`; a key ending in `:` is a
     prefix) and the channel's waits. An absent file declares none. A file that does not parse, or an
@@ -695,6 +733,7 @@ def load_steward(path=POLICY_FILE):
     names, prefixes = set(), set()
     wait, fresh = DEFAULT_CONFIRM_WAIT_S, DEFAULT_FRESHNESS_S
     margin, skew = DEFAULT_FENCE_MARGIN_S, DEFAULT_MAX_SKEW_S
+    path = POLICY_FILE if path is None else path
     try:
         with open(path) as f:
             berth = json.load(f).get("berth") or {}
@@ -3461,9 +3500,20 @@ def room_main(argv, now=None, builds=None):
     if rest != ["cargo"] or not str(want_arg).isdigit() or int(want_arg) < 1:
         print(usage, file=sys.stderr)
         return 2
-    room = cargo_room(int(want_arg), load_capacities().get("cargo", 1), _guard_state("ram-guard"),
-                      _guard_state("io-guard"), cargo_builds() if builds is None else builds,
-                      time.time() if now is None else now)
+    want = int(want_arg)
+    error = POLICY_ERROR
+    if not error:
+        try:
+            capacities = load_policy(strict=True)[0] if POLICY_ENROLLED else load_capacities()
+        except BerthStateError as failure:
+            error = str(failure)
+    if error:
+        room = dict(resource="cargo", seats=None, want=want, builds=None, guards={},
+                    verdict="refuse", axis="policy:unavailable", owner="operator", reason=f"pool-policy {error}")
+    else:
+        room = cargo_room(want, capacities.get("cargo", 1), _guard_state("ram-guard"),
+                          _guard_state("io-guard"), cargo_builds() if builds is None else builds,
+                          time.time() if now is None else now)
     if as_json:
         print(json.dumps(room))
     elif room["verdict"] == "admit":
@@ -4261,6 +4311,10 @@ def render_status(b):
     now = b.now()
     held_now = native_held()
     lines = ["BERTH (this workspace as one blade — moorings · leases · capacity)"]
+    if b.policy_error:
+        lines.append(f"  policy: unavailable — {b.policy_error}")
+    elif b.policy_path:
+        lines.append(f"  policy: {b.policy_path}")
     ms = b.moorings()
     if not ms:
         lines.append("  moorings: none — `berth moor --session <id> --model <id> --lab <vendor> --task '<lane>'`")
@@ -5093,6 +5147,9 @@ def _main(argv):
         return 0
     print(__doc__.split("Commands:")[1].split("Resources")[0])
     return 2
+
+
+POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT)
 
 
 if __name__ == "__main__":
