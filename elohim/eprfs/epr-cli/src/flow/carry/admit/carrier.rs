@@ -705,6 +705,22 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
     };
     let (stopped, clean): (Vec<&CarrierRecord>, Vec<&CarrierRecord>) =
         named.iter().partition(|record| record.stopped.is_some());
+    let unpublished = || clean.iter().filter(|record| record.not_published.is_some());
+    // 0. Same-run contradictions first (Codex, rev 2): a record that says this verdict's own run
+    // (its attestation second, or its carry claim) was not published refuses before any clean
+    // record is accepted, so a published candidate run labelled unpublished cannot borrow another
+    // record's agreement to escape the candidate veto.
+    // Run identity (coordinator ruling, rev 3): the carry claim when the verdict names one, else
+    // the attestation second.
+    let names_this_run = |record: &CarrierRecord| match carry.as_deref() {
+        Some(carry) => carry == record.carry.to_string(),
+        None => same_second(record),
+    };
+    if let Some(why) =
+        unpublished().find_map(|record| record.not_published.filter(|_| names_this_run(record)))
+    {
+        return Judgement::NotPublished(why);
+    }
     // 1. The runs that exited 0 and agree with the verdict on every field.
     let mut closest: Option<Vec<String>> = None;
     let mut agreeing = Vec::new();
@@ -756,21 +772,25 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         {
             return Judgement::Stopped(why);
         }
-        // The same two readings for a run the carrier ended without publishing: a verdict found
-        // for it is not one the carrier stands behind.
-        let unpublished = || clean.iter().filter(|record| record.not_published.is_some());
+        // A run the carrier ended without publishing that read no attestation could be this
+        // verdict's run, as for a stop (one naming it was refused at 0).
         if let Some(why) = unpublished()
-            .find_map(|record| record.not_published.filter(|_| same_second(record)))
-            .or_else(|| {
-                unpublished()
-                    .find_map(|record| record.not_published.filter(|_| record.built_at.is_none()))
-            })
+            .find_map(|record| record.not_published.filter(|_| record.built_at.is_none()))
         {
             return Judgement::NotPublished(why);
         }
         // 4. No record agrees.
         return Judgement::Mismatch(closest.unwrap_or_default());
     };
+    // One claim cannot be both published and unpublished.
+    if agreeing
+        .iter()
+        .any(|record| unpublished().any(|other| other.carry == record.carry))
+    {
+        return Judgement::Mismatch(vec![
+            "carrier records agree on whether the run was published".into(),
+        ]);
+    }
     if agreeing
         .iter()
         .any(|record| record.exited_at != first.exited_at)

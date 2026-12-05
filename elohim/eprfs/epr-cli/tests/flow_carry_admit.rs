@@ -1404,6 +1404,49 @@ fn a_carrier_record_without_not_published_still_admits_as_before() {
 }
 
 #[test]
+// Codex, rev 2 recheck: an unpublished record that names this verdict's own run refuses before an
+// agreeing clean record is accepted, by the attestation second and by the verdict's carry claim.
+fn an_unpublished_record_for_the_same_run_refuses_even_beside_an_agreeing_clean_record() {
+    let unpublished = ["--machinery", "candidate", "--not-published", "end-check"];
+
+    // The same second, the verdict naming no claim.
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let first = append_carry_claim_for_miss(f.root(), "labelled unpublished", miss_cid);
+    let second = append_carry_claim_for_miss(f.root(), "agreeing clean", miss_cid);
+    let at = rfc3339(Utc::now());
+    write_carrier_record_with(&f, &first, &grant, Some(&at), 0, &unpublished, &at);
+    write_carrier_record(&f, &second, &grant, Some(&at), 0, None, &at);
+    append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+    assert_reason(&f.admit(&["--own"]), false, "carrier-not-published");
+
+    // The verdict's carry claim, at another second than the unpublished record's. (The recorder
+    // refuses a second record on one claim, so the clean record is on another.)
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let claim = append_carry_claim_for_miss(f.root(), "named unpublished", miss_cid);
+    let other = append_carry_claim_for_miss(f.root(), "clean beside it", miss_cid);
+    let earlier = rfc3339(Utc::now() - TimeDelta::seconds(30));
+    let at = rfc3339(Utc::now());
+    write_carrier_record_with(
+        &f,
+        &claim,
+        &grant,
+        Some(&earlier),
+        0,
+        &unpublished,
+        &earlier,
+    );
+    write_carrier_record(&f, &other, &grant, Some(&at), 0, None, &at);
+    let mut carried = verdict(Some(&grant), Some(&at), None);
+    carried.classified_as.push(format!("env:carry={claim}"));
+    append(f.root(), [carried]);
+    assert_reason(&f.admit(&["--own"]), false, "carrier-not-published");
+}
+
+#[test]
 fn carry_record_refuses_an_unknown_not_published_word() {
     let f = Local::new();
     let grant = f.grant(Utc::now() + TimeDelta::hours(1));
