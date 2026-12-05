@@ -304,7 +304,7 @@ test('leftover scratch runs older than ten minutes are swept; the state file is 
   assert.deepEqual(readdirSync(dir).filter(name => name.endsWith('.tmp')), [], 'no temporary file is left');
 });
 
-test('materialised modes come from git, not the umask: the same candidate under 0o177 and 0o022', t => {
+test('materialised modes come from git, not the umask: the same candidate under 0o077 and 0o022', t => {
   const dir = scratch(t);
   const g = (...args) => {
     const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
@@ -339,9 +339,11 @@ test('materialised modes come from git, not the umask: the same candidate under 
       process.umask(previous);
     }
   };
-  assert.equal(candidate(0o177), candidate(0o022));
+  // Keep owner traversal on scratch directories. The restrictive mask still strips
+  // group and world permissions, which must come from the Git mode during materialisation.
+  assert.equal(candidate(0o077), candidate(0o022));
   const dest = scratch(t);
-  const previous = process.umask(0o177);
+  const previous = process.umask(0o077);
   try { sourceViewFiles({ root: dir, commit: 'HEAD', dest }); } finally { process.umask(previous); }
   assert.equal(statSync(join(dest, 'genesis/orchestrator/run.sh')).mode & 0o777, 0o755);
   assert.equal(statSync(join(dest, 'genesis/orchestrator/a.test.mjs')).mode & 0o777, 0o644);
