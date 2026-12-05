@@ -118,7 +118,13 @@ export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
     if (type !== 'commit') continue;
     const store = moduleStore(root, path, oid, env, read) ||
       (root !== outer && moduleStore(outer, path, oid, env, read));
-    if (!store) throw new Error(`pinned manifests unreadable: ${path} at ${oid}`);
+    // The cure names the one missing object: the pinned commit, fetched bare from the declared
+    // upstream into the common store (c3-enrolment-runbook.md, Before you start, step 4).
+    if (!store) {
+      throw new Error(`pinned manifests unreadable: ${path} at ${oid} (no store holds that commit; `
+        + `provision <common .git>/modules/${path} with brit clone --bare --revision ${oid} `
+        + `<its .gitmodules url>, as c3-enrolment-runbook.md "Before you start" step 4 shows)`);
+    }
     for (const row of manifestsAt(store, oid, read, cache, {
       outer, visiting: ancestors, observeTree, prefix: `${prefix}${path}/`,
     })) {
