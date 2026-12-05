@@ -2726,14 +2726,17 @@ def read_carry_stage(path):
     return entry, None
 
 
-def _publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code):
+def _publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code, carry=None, grant=None):
+    # The verdict names this run's carry claim and grant, so admission pairs it with this claim's
+    # record only (carrier.rs judge compares a stated `carry` with each record's).
     return ["node", os.path.join(trusted_root, "genesis", "orchestrator", "gate-runner.mjs"),
             "--publish-carried", stage, "--root", trusted_root, "--candidate", candidate, "--project", project,
-            "--commit", commit, "--closure", closure, "--exit", str(code)]
+            "--commit", commit, "--closure", closure, "--exit", str(code),
+            *(["--carry", carry] if carry else []), *(["--grant", grant] if carry and grant else [])]
 
 
 def settle_carried_stage(trusted_root, candidate, stage, project, commit, closure, code, end_changed, env,
-                         runner=run_command):
+                         runner=run_command, carry=None, grant=None):
     """F3: after the end check, what the carried run's stage allows. Returns (kind, detail):
       published  the stage was bound to this miss and E's gate-runner recorded it (green only with
                  exit 0 and a passed end check; a red whatever the end check said)
@@ -2766,7 +2769,8 @@ def settle_carried_stage(trusted_root, candidate, stage, project, commit, closur
         return "withheld", f"a green whose end check failed is not published: {end_changed}"
     publish_env = {k: v for k, v in env.items() if k not in (CARRY_STAGE_ENV, "GATE_LIVE_RUN")}
     try:
-        rc, out, err = runner(_publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code),
+        rc, out, err = runner(_publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code,
+                                                    carry, grant),
                               timeout=120, cwd=trusted_root, env=publish_env)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         return "unpublished", f"publication failed: {_one_line(error)}"
@@ -3066,7 +3070,8 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                     say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
                 # F3: end check, then publication, then the carrier record.
                 kind, detail = (None, None) if stopped_reason else settle_carried_stage(
-                    REPO_ROOT, worktree, stage, project, commit, computed, code, changed, gate_env, runner)
+                    REPO_ROOT, worktree, stage, project, commit, computed, code, changed, gate_env, runner,
+                    carry=commitment)
             finally:
                 shutil.rmtree(stage_dir, ignore_errors=True)
             if kind:
@@ -4775,7 +4780,8 @@ class CarryWatch:
         else:
             self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
         kind, detail = (None, None) if stopped_reason else settle_carried_stage(
-            self.trusted, worktree, stage, project, commit, computed, code, changed, gate_env, runner)
+            self.trusted, worktree, stage, project, commit, computed, code, changed, gate_env, runner,
+            carry=commitment, grant=self.grant)
         if kind:
             self.say(carry_line(miss, f"carried stage {kind}: {detail}"))
         if kind in ("not-run", "decline"):

@@ -1528,6 +1528,7 @@ function buildPutIdentity(stdout) {
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
   warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
+  carried = null,
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -1562,6 +1563,10 @@ export function emitGateVerdict(project, key, {
     success: success ? 'true' : 'false',
     seconds: String(Math.round(seconds)),
     ...identity,
+    // A carried verdict names its carry claim and grant (F3 note a): the admission's pairing then
+    // holds it to that claim's carrier record, not to any record whose builtAt shares its second.
+    ...(carried?.carry ? { carry: carried.carry } : {}),
+    ...(carried?.grant ? { grant: carried.grant } : {}),
   };
   // A verdict is dated by the commit it judged (--dated-by) and carries the recorded run's
   // `builtAt` as observedAt. An epr older than --dated-by does not refuse the flag: its structured-note arm

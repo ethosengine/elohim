@@ -885,12 +885,14 @@ W = runpy.run_path(sys.argv[1])
 a = json.loads(sys.argv[2])
 gate_exit = W["_carrier_exit_time"]()
 time.sleep(1.1)
-settled = W["settle_carried_stage"](a["e"], a["c"], a["stage"], "eprfs", a["commit"], a["closure"], 0, None, a["env"])
+settled = W["settle_carried_stage"](a["e"], a["c"], a["stage"], "eprfs", a["commit"], a["closure"], 0, None, a["env"],
+                                    carry=a["claim"], grant=a["grant"])
 settled_at = W["_carrier_exit_time"]()
 args = (a["epr"], a["e"], a["claim"], "eprfs", a["closure"], a["commit"], 0)
 early = W["_write_carrier_record"](*args, gate_exit, None, W["run_command"], a["execRoot"], grant=a["grant"], trusted_root=a["e"])
 late = W["_write_carrier_record"](*args, settled_at, None, W["run_command"], a["execRoot"], grant=a["grant"], trusted_root=a["e"])
-print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settled_at, "early": early, "late": late}))`;
+att = W["_carrier_attestation"](a["e"], "eprfs", a["commit"], W["run_command"])
+print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settled_at, "early": early, "late": late, "builtAt": att and att["builtAt"]}))`;
   const r = f3Spawn('python3', ['-I', '-c', program, F3_WATCHER, JSON.stringify({
     e: d.e, c: X2B_CHECKOUT, stage: d.stage, commit: F3_HEAD, closure, env: d.env, epr: epr.path, claim, grant: d.grant, execRoot,
   })], { encoding: 'utf8', env: d.env, cwd: d.e, maxBuffer: 1 << 24 });
@@ -910,6 +912,8 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   assert.equal(admitted.reason, 'exec-root-unverified', answer.stdout);
   assert.deepEqual(admitted.checks, [], answer.stdout);
   assert.equal(admitted.execRoot.execRootCommit, execRoot);
+  // The verdict named its carry claim and grant, and admission held it to that claim's record.
+  assert.equal(admitted.grant, d.grant, answer.stdout);
   assert.equal(Date.parse(admitted.asOf), Date.parse(out.settledAt), 'judged as of the settlement\'s end');
   assert.ok(Date.parse(out.settledAt) > Date.parse(out.gateExit));
   // The lander's own reading of that answer (gate-grant.mjs): E, this scratch commit, is in no
@@ -919,4 +923,23 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   assert.equal(lander.admit, false);
   assert.equal(lander.reason, 'exec-root-unverified', lander.detail);
   assert.match(lander.detail, /origin\/dev/);
+
+  // Note (a), uniqueness in the settlement window: a second same-signer verdict for this closure
+  // and commit, observed in the same second. One that states no carry claim still pairs with this
+  // claim's record (carry is optional in carrier.rs judge; closing that needs Rust) ...
+  const observedAt = new Date(out.builtAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const twin = carry => d.run(['flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
+    '--value', '1', '--reason', 'verdict', '--dated-by', F3_HEAD, '--env', 'project=eprfs', '--env', `closure=${closure}`,
+    '--env', `commit=${F3_HEAD}`, '--env', 'success=true', '--env', 'seconds=1', '--env', `observedAt=${observedAt}`,
+    ...(carry ? ['--env', `carry=${carry}`] : []), '--root', d.e, '--json']);
+  const admitAgain = () => JSON.parse(f3Spawn(epr.path, ['flow', 'carry', 'admit-verdict', '--project', 'eprfs', '--closure', closure,
+    '--commit', F3_HEAD, '--own', '--json', '--root', d.e], { cwd: d.e, env: d.env, encoding: 'utf8' }).stdout);
+  twin(null);
+  assert.equal(admitAgain().reason, 'exec-root-unverified');
+  // ... while one that names another carry claim does not: every matching verdict must stand, so
+  // the closure is refused. The carried verdict published here names its own claim.
+  twin(d.grant);
+  const refused = admitAgain();
+  assert.equal(refused.reason, 'carrier-record-mismatch', JSON.stringify(refused));
+  assert.ok(refused.checks.some(check => /carry claim/.test(check)), JSON.stringify(refused));
 });

@@ -782,7 +782,7 @@ class CarryFixture(Fixture, NoStateDir):
         return code, out.getvalue().splitlines()
 
     def claims(self):
-        return [c for c in self.calls if "--carry" in c["argv"]]
+        return [c for c in self.calls if "--carry" in c["argv"] and "--publish-carried" not in c["argv"]]
 
     def releases(self):
         return [c for c in self.calls if "--release-carry" in c["argv"]]
@@ -2639,6 +2639,10 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(publish[publish.index("--exit") + 1], "0")
         self.assertNotIn(W["CARRY_STAGE_ENV"], [c for c in self.calls if "--publish-carried" in c["argv"]][0]["env"])
         self.assertTrue(any("its verdict was published after the end check" in line for line in lines), lines)
+        # The verdict names this run's carry claim and grant, the ones its carrier record names.
+        [record] = self.records()
+        self.assertEqual(publish[publish.index("--carry") + 1], record["argv"][4])
+        self.assertEqual(publish[publish.index("--grant") + 1], record["argv"][record["argv"].index("--grant") + 1])
 
     def test_f3_the_record_states_the_settlements_end_read_after_publication(self):
         """Review finding 3 (ruled): the carrier record's exitedAt is read after publication, so a

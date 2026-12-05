@@ -868,10 +868,17 @@ export function readCarryStage(path, { uid = process.getuid?.() } = {}) {
  * commit and closure the carrier computed itself and agrees with the exit the carrier saw. A staged
  * field never supplies an identity. Returns the exit status: 0 recorded, 1 not recorded, 2 refused.
  */
-export function publishCarried({ stage, root, candidate = root, project, commit, closure, exit, env = process.env,
-  spawn = spawnSync, write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
+const CARRIED_CID = /^baf[a-z2-7]{20,}$/;
+
+export function publishCarried({ stage, root, candidate = root, project, commit, closure, exit, carry = null, grant = null,
+  env = process.env, spawn = spawnSync, write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
   const refuse = why => { write(`[gate] ${project?.name || 'carried'} evidence: carried stage refused (${why})\n`); return 2; };
   if (!project) return refuse('no such gate project');
+  // The carry claim and its grant, as the carrier names them (content identifiers), go on the verdict.
+  if ([carry, grant].some(cid => cid != null && !CARRIED_CID.test(cid)) || (grant && !carry)) {
+    return refuse('the carry claim or grant is not a content identifier');
+  }
+  const carried = carry ? { carry, ...(grant ? { grant } : {}) } : null;
   const read = readCarryStage(stage);
   if (!read.entry) return refuse(read.why);
   const entry = read.entry;
@@ -894,7 +901,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     // A carried red is never netted out: it still crosses as a red gate-verdict@1, which the
     // lander's reuse decision and `epr peer verdicts` read, and a red that cannot cross is no success.
     const crossed = emitGateVerdict(project, closure, {
-      success: false, seconds: entry.seconds, commit, put, root, env, spawn, warn, required: true,
+      success: false, seconds: entry.seconds, commit, put, root, env, spawn, warn, required: true, carried,
     });
     write(`${line}: the store kept an earlier green for closure ${closure.slice(0, 12)} at this commit; `
       + `${crossed ? 'this carried red crossed as a red verdict' : 'the carried red did not cross; it is unpublished'}\n`);
@@ -905,7 +912,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
   write(`${line}: ${note}\n`);
   if (put.status === 0) {
-    emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn });
+    emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried });
   }
   return put.status === 0 ? 0 : 1;
 }
@@ -2573,7 +2580,8 @@ if (isMain) {
   const args = process.argv.slice(2);
   const publishIndex = args.indexOf('--publish-carried');
   if (publishIndex >= 0) {
-    // `--publish-carried <stage> --root <E> --candidate <C> --project <name> --commit <sha> --closure <key> --exit <n>`
+    // `--publish-carried <stage> --root <E> --candidate <C> --project <name> --commit <sha> --closure <key> --exit <n>
+    //  [--carry <claim CID> [--grant <grant CID>]]`
     const value = flag => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] : undefined; };
     const projectName = value('--project');
     const exit = Number(value('--exit'));
@@ -2588,6 +2596,7 @@ if (isMain) {
       stage: value('--publish-carried'), root: resolve(checkout), candidate: resolve(candidateCheckout),
       project: loadGateRegistry(ROOT).get(projectName),
       commit: value('--commit'), closure: value('--closure'), exit,
+      carry: value('--carry') ?? null, grant: value('--grant') ?? null,
     }));
   }
   if (args.includes('--read-select-only')) {
