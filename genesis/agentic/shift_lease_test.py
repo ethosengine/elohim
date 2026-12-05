@@ -545,7 +545,16 @@ class ReadinessCapacity(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='shift-readiness-capacity-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        (self.root / '.git').touch()
+        # The launcher requires a `.git` file, and berth resolves its pool-policy through the Git
+        # directory that file names, refusing every claim when the marker is not one Git could have
+        # written. A separate Git directory is that shape without a main checkout, so berth keeps
+        # this fixture root as its own and asks no device for a channel store.
+        git_dir = self.root / 'fixture-git-dir'
+        for name in ('objects', 'refs'):
+            (git_dir / name).mkdir(parents=True)
+        (git_dir / 'HEAD').write_text('ref: refs/heads/main\n')
+        (git_dir / 'config').touch()
+        (self.root / '.git').write_text(f'gitdir: {git_dir}\n')
         (self.root / 'ark').touch()
         agentic = self.root / 'genesis/agentic'
         (agentic / 'bin').mkdir(parents=True)
