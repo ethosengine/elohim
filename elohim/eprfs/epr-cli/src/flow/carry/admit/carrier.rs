@@ -30,6 +30,7 @@
 //! | `exitStatus` | required | the exit the carrier itself observed (also when it stopped the run) |
 //! | `exitedAt` | required | RFC3339, when the carrier observed that exit, on its own clock |
 //! | `stopped` | optional | the carrier itself stopped the run: `yield` (to a landing or an interactive gate), `switch-off`, `deadline` or `supervision` (a supervision failure); any other value is malformed |
+//! | `notPublished` | optional | the run ended and the carrier published no verdict for it: `no-stage` (the run left no usable stage), `end-check` (the execution-root end check failed, so a green was withheld) or `publish-failed` (publication itself failed); absent on a published run; any other value is malformed |
 //!
 //! An optional slot that is present must still be well formed and given once. `stopped` is the
 //! carrier's word, as forgeable as every other slot here, under the same non-boundary.
@@ -108,6 +109,7 @@ const EXEC_ROOT_COMMIT_SLOT: &str = "execRootCommit";
 const EXIT_STATUS_SLOT: &str = "exitStatus";
 const EXITED_AT_SLOT: &str = "exitedAt";
 const STOPPED_SLOT: &str = "stopped";
+const NOT_PUBLISHED_SLOT: &str = "notPublished";
 /// Allows small scheduling and clock-read jitter while refusing an exit the writer could not yet
 /// have observed.
 const MAX_EXITED_AT_FUTURE_SKEW_SECONDS: i64 = 30;
@@ -151,9 +153,45 @@ impl Stopped {
     }
 }
 
-/// Whether this run owes the three fields read from its gate attestation.
-pub(crate) fn attestation_owed(exit_status: i32, stopped: Option<Stopped>) -> bool {
-    exit_status == 0 && stopped.is_none()
+/// Why the carrier published no verdict for a run that ended: a closed set. A record carrying one
+/// is never read as green, whatever its exit, and refuses the verdict it pairs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotPublished {
+    /// The run left no usable stage to publish.
+    NoStage,
+    /// The execution-root end check failed, so a green was withheld.
+    EndCheck,
+    /// Publication itself failed.
+    PublishFailed,
+}
+
+impl NotPublished {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        Some(match raw {
+            "no-stage" => Self::NoStage,
+            "end-check" => Self::EndCheck,
+            "publish-failed" => Self::PublishFailed,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::NoStage => "no-stage",
+            Self::EndCheck => "end-check",
+            Self::PublishFailed => "publish-failed",
+        }
+    }
+}
+
+/// Whether this run owes the three fields read from its gate attestation: only a zero exit the
+/// carrier neither stopped nor left unpublished.
+pub(crate) fn attestation_owed(
+    exit_status: i32,
+    stopped: Option<Stopped>,
+    not_published: Option<NotPublished>,
+) -> bool {
+    exit_status == 0 && stopped.is_none() && not_published.is_none()
 }
 
 /// One well-formed carrier record.
@@ -176,12 +214,16 @@ pub(crate) struct CarrierRecord {
     pub exit_status: i32,
     pub exited_at: DateTime<Utc>,
     pub stopped: Option<Stopped>,
+    /// Why the carrier published no verdict for this run; `None` on a published run and on every
+    /// record written before the slot existed.
+    pub not_published: Option<NotPublished>,
 }
 
 impl CarrierRecord {
-    /// A run the carrier neither stopped nor saw fail: the only kind that can admit.
+    /// A run the carrier neither stopped, saw fail nor left unpublished: the only kind that can
+    /// admit.
     fn ran_clean(&self) -> bool {
-        self.stopped.is_none() && self.exit_status == 0
+        self.stopped.is_none() && self.not_published.is_none() && self.exit_status == 0
     }
 }
 
@@ -233,6 +275,12 @@ impl CarrierRecord {
         if let Some(stopped) = self.stopped {
             env.push((STOPPED_SLOT.to_string(), stopped.word().to_string()));
         }
+        if let Some(not_published) = self.not_published {
+            env.push((
+                NOT_PUBLISHED_SLOT.to_string(),
+                not_published.word().to_string(),
+            ));
+        }
         env
     }
 
@@ -258,11 +306,19 @@ impl CarrierRecord {
                 })
             })
             .transpose()?;
+        let not_published = at_most_once(NOT_PUBLISHED_SLOT)?
+            .map(|raw| {
+                NotPublished::parse(&raw).ok_or_else(|| {
+                    "carrier record's notPublished is no-stage, end-check or publish-failed"
+                        .to_string()
+                })
+            })
+            .transpose()?;
         let exit_status: i32 = once(EXIT_STATUS_SLOT)?
             .parse()
             .map_err(|_| "carrier record's exitStatus is an integer".to_string())?;
         // The attestation's fields are owed only by a run that exited 0 and was not stopped.
-        let owed = attestation_owed(exit_status, stopped);
+        let owed = attestation_owed(exit_status, stopped, not_published);
         let attested = |name: &str| -> Result<Option<String>, String> {
             match at_most_once(name)? {
                 None if owed => Err(format!("carrier record names its {name}")),
@@ -315,6 +371,7 @@ impl CarrierRecord {
             machinery,
             exit_status,
             stopped,
+            not_published,
             exited_at: DateTime::parse_from_rfc3339(&once(EXITED_AT_SLOT)?)
                 .map_err(|_| "carrier record's exitedAt is RFC3339".to_string())?
                 .with_timezone(&Utc),
@@ -595,6 +652,8 @@ pub(crate) enum Judgement {
     ExitNonzero(i32),
     /// The verdict is a run the carrier itself stopped.
     Stopped(Stopped),
+    /// The verdict is a run the carrier ended without publishing.
+    NotPublished(NotPublished),
 }
 
 /// Judge the verdict against the records naming `grant`. Any record for this grant that says the
@@ -694,6 +753,18 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         {
             return Judgement::Stopped(why);
         }
+        // The same two readings for a run the carrier ended without publishing: a verdict found
+        // for it is not one the carrier stands behind.
+        let unpublished = || clean.iter().filter(|record| record.not_published.is_some());
+        if let Some(why) = unpublished()
+            .find_map(|record| record.not_published.filter(|_| same_second(record)))
+            .or_else(|| {
+                unpublished()
+                    .find_map(|record| record.not_published.filter(|_| record.built_at.is_none()))
+            })
+        {
+            return Judgement::NotPublished(why);
+        }
         // 4. No record agrees.
         return Judgement::Mismatch(closest.unwrap_or_default());
     };
@@ -772,6 +843,7 @@ mod tests {
                 .with_nanosecond(987_654_000)
                 .unwrap(),
             stopped: None,
+            not_published: None,
         }
     }
 
@@ -813,6 +885,40 @@ mod tests {
                 assert_eq!(CarrierRecord::parse(event(&built)), Ok(expected));
             }
         }
+    }
+
+    #[test]
+    fn constructor_round_trips_every_not_published_word_and_its_absence() {
+        for not_published in [
+            None,
+            Some(NotPublished::NoStage),
+            Some(NotPublished::EndCheck),
+            Some(NotPublished::PublishFailed),
+        ] {
+            if let Some(word) = not_published {
+                assert_eq!(NotPublished::parse(word.word()), Some(word));
+            }
+            for attested in [false, true] {
+                let mut expected =
+                    record(Machinery::ExecRoot(EXEC_ROOT.into()), Some(cid("grant")));
+                expected.not_published = not_published;
+                if !attested && not_published.is_some() {
+                    expected.inputs_hash = None;
+                    expected.built_at = None;
+                    expected.agent_id = None;
+                }
+                let built = built(&expected);
+                assert_eq!(
+                    env_values(event(&built), NOT_PUBLISHED_SLOT).len(),
+                    usize::from(not_published.is_some()),
+                    "absent on a published record"
+                );
+                let parsed = CarrierRecord::parse(event(&built)).expect("parses");
+                assert_eq!(parsed.ran_clean(), not_published.is_none());
+                assert_eq!(parsed, expected);
+            }
+        }
+        assert_eq!(NotPublished::parse("skipped"), None);
     }
 
     #[test]

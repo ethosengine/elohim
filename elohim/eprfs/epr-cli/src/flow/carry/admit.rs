@@ -119,6 +119,10 @@ pub(crate) enum AdmitReason {
     /// The carrier record says the carrier itself stopped the run this verdict came from (it
     /// yielded, was switched off, hit a deadline or lost supervision): such a run never admits.
     CarrierStopped,
+    /// The carrier record says the carrier ended the run this verdict came from without publishing
+    /// its verdict (no usable stage, a failed end check, or a failed publication): such a run
+    /// never admits, whatever its exit.
+    CarrierNotPublished,
     /// The grant was revoked at or before the carrier's `exitedAt` (on a sibling, from the grant
     /// Cite's `env:revoked_at`; on the recording device, from its revocation clauses).
     GrantRevoked,
@@ -440,6 +444,14 @@ fn decide(
             let mut decision = AdmitDecision::new(AdmitReason::CarrierStopped);
             decision.checks = vec![format!(
                 "the carrier did not stop the run (it stopped: {})",
+                why.word()
+            )];
+            return Ok(named(decision));
+        }
+        carrier::Judgement::NotPublished(why) => {
+            let mut decision = AdmitDecision::new(AdmitReason::CarrierNotPublished);
+            decision.checks = vec![format!(
+                "the carrier published the run's verdict (it did not: {})",
                 why.word()
             )];
             return Ok(named(decision));
