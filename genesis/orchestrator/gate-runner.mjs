@@ -2067,7 +2067,8 @@ export function runProject(project, printOnly, namesOnly, {
   // (`--device`, the did `epr peer verdicts` named) or this workspace's OWN green (`--own`, after the
   // fresh read). A print-only ask (`shadow` on both paths; `on` on the own path) prints
   // `[gate] <project> admit (shadow[, own]): admit|refuse <reason> [<ms> ms]` inside the admit
-  // shadow's OWN budget (2 s per gate process, 1 s per ask; gate-grant.mjs), never the budget the
+  // shadow's OWN budget (own asks 1 s each, 2 s per gate process; the first sibling ask 12 s outside
+  // that total; gate-grant.mjs ADMIT_SHADOW_BUDGET), never the budget the
   // read-shadow, fence-scope and grade share (a spent budget, or an epr that predates the command, is
   // one stop line per process and no more asks); its span is taken out of the gate's timed span, and the
   // decision is unchanged. An enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own

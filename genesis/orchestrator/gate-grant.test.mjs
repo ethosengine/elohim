@@ -196,23 +196,23 @@ function clocked(step) {
 }
 const refusal = { admit: false, reason: 'no-carrier-record', detail: '' };
 
-test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total, then one skipped line, no asks, and a not-asked line per later reuse', () => {
-  assert.deepEqual(ADMIT_SHADOW_BUDGET, { totalMs: 2000, callMs: 1000 });
+test('the admit shadow has its own per-process budget: own asks get 1 s per ask, 2 s in total, then one skipped line, no asks, and a not-asked line per later reuse', () => {
+  assert.deepEqual(ADMIT_SHADOW_BUDGET, { totalMs: 2000, callMs: 1000, siblingCallMs: 12_000 });
   clearAdmitShadowBudget();
   const lines = [];
   const seen = [];
   const c = clocked(1500);
-  const one = () => shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
+  const one = () => shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
   assert.equal(one(), refusal);
   assert.equal(one(), refusal);
   assert.equal(one(), null);
   assert.equal(one(), null);
   assert.deepEqual(seen, [1000, 500], 'each ask is bounded by the per-call bound and what is left');
   assert.deepEqual(lines, [
-    '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
-    '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
-    '[gate] p admit (shadow): skipped for budget (2000 ms admit budget spent); no further admit asks\n',
-    '[gate] p admit (shadow): not asked (admit budget spent earlier in this gate process)\n',
+    '[gate] p admit (shadow, own): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow, own): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow, own): skipped for budget (2000 ms admit budget spent); no further admit asks\n',
+    '[gate] p admit (shadow, own): not asked (admit budget spent earlier in this gate process)\n',
   ]);
   clearAdmitShadowBudget();
   const small = [];
@@ -221,6 +221,72 @@ test('the admit shadow has its own per-process budget: 1 s per ask, 2 s in total
   shadowAdmission({ project: 'p', own: true, env: { GATE_CARRY_ADMIT_BUDGET_MS: '15', GATE_CARRY_ADMIT_CALL_MS: '50' }, write: () => {}, now: s.now, ask: s.ask(refusal, small) });
   assert.deepEqual(small, [15, 5], 'the env names override both bounds');
   clearAdmitShadowBudget();
+});
+
+// Measured 2026-12-05: a carried sibling verdict took 5634 and 7783 ms through grantAdmission; at
+// the old 1 s bound the shadow could only print `admission-unreadable (timeout after 1 s)`.
+const carried = { admit: true, reason: 'exec-root', detail: 'execution root matches' };
+
+test('the first sibling ask in a gate process gets the long bound, outside the own total, and own asks keep 1 s per ask and 2 s in total', () => {
+  clearAdmitShadowBudget();
+  const lines = [];
+  const seen = [];
+  let t = 0;
+  const now = () => t;
+  const taking = (ms, answer) => timeout => { seen.push(timeout); t += ms; return answer; };
+  const sib = (ms, answer) => shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now, ask: taking(ms, answer) });
+  const own = (ms, answer) => shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now, ask: taking(ms, answer) });
+  assert.equal(sib(7783, carried), carried, 'a carried verdict is read, not timed out');
+  // Rule: the long sibling ask is not charged to the own total, so own asks behave as they did.
+  assert.equal(own(1500, refusal), refusal);
+  // A second sibling ask in the process draws on the own budget like an own ask.
+  assert.equal(sib(1500, refusal), refusal);
+  assert.equal(own(10, refusal), null);
+  assert.equal(sib(10, refusal), null);
+  assert.deepEqual(seen, [12_000, 1000, 500], 'sibling 12 s, then own 1 s, then what is left of the 2 s total');
+  assert.deepEqual(lines, [
+    '[gate] p admit (shadow): admit exec-root (execution root matches) [7783 ms]\n',
+    '[gate] p admit (shadow, own): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow): refuse no-carrier-record [1500 ms]\n',
+    '[gate] p admit (shadow, own): skipped for budget (2000 ms admit budget spent); no further admit asks\n',
+    '[gate] p admit (shadow): not asked (admit budget spent earlier in this gate process)\n',
+  ], 'the stop line prints once, every later reuse says it was not asked');
+  clearAdmitShadowBudget();
+});
+
+test('the long sibling ask runs even when own asks have spent the own total, and never past the 20 s ceiling', () => {
+  clearAdmitShadowBudget();
+  const lines = [];
+  const seen = [];
+  const c = clocked(1500);
+  shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
+  shadowAdmission({ project: 'p', own: true, env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
+  assert.equal(shadowAdmission({ project: 'p', env: {}, write: l => lines.push(l), now: c.now, ask: c.ask(carried, seen) }), carried);
+  assert.deepEqual(seen, [1000, 500, 12_000]);
+  assert.equal(lines.filter(l => /skipped for budget/.test(l)).length, 0);
+  clearAdmitShadowBudget();
+  const ceiling = [];
+  const k = clocked(5);
+  shadowAdmission({ project: 'p', env: { GATE_CARRY_ADMIT_CALL_MS: '60000' }, write: () => {}, now: k.now, ask: k.ask(refusal, ceiling) });
+  assert.deepEqual(ceiling, [CARRY_ADMIT_TIMEOUT_MS]);
+  clearAdmitShadowBudget();
+});
+
+test('explicit env values win for sibling asks too: a set per-ask bound replaces 12 s, and a set total bounds and is charged by the sibling ask', () => {
+  const run = (env, step, n = 1) => {
+    clearAdmitShadowBudget();
+    const seen = [];
+    const lines = [];
+    const c = clocked(step);
+    for (let i = 0; i < n; i += 1) shadowAdmission({ project: 'p', env, write: l => lines.push(l), now: c.now, ask: c.ask(refusal, seen) });
+    clearAdmitShadowBudget();
+    return { seen, lines };
+  };
+  assert.deepEqual(run({ GATE_CARRY_ADMIT_CALL_MS: '50' }, 10).seen, [50], 'a set per-ask bound wins');
+  assert.deepEqual(run({ GATE_CARRY_ADMIT_BUDGET_MS: '15' }, 10, 2).seen, [15, 5], 'a set total bounds and is charged by the sibling ask');
+  const spent = run({ GATE_CARRY_ADMIT_BUDGET_MS: '0' }, 10);
+  assert.deepEqual(spent.seen, [], 'a set zero total asks nothing');
+  assert.deepEqual(spent.lines, ['[gate] p admit (shadow): skipped for budget (0 ms admit budget spent); no further admit asks\n']);
 });
 
 test('an epr that predates the command prints one unavailable line, asks nothing more, and each later reuse says it was not asked', () => {

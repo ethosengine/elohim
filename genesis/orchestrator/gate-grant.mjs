@@ -17,9 +17,19 @@
 //   on-own   ENFORCED                                ENFORCED: reused only when admitted
 //
 // Every print-only ask draws on its OWN budget (shadowAdmission), never the read-shadow budget the
-// read-shadow, grade and fence-scope share: GATE_CARRY_ADMIT_CALL_MS per ask (default 1000) and
-// GATE_CARRY_ADMIT_BUDGET_MS in total (default 2000), per gate process, as the recipe-key shadow's
-// budget is. A gate process normally asks once, so the total rarely matters. When it is spent, one
+// read-shadow, grade and fence-scope share. The default depends on whose verdict is asked about. An
+// OWN ask gets GATE_CARRY_ADMIT_CALL_MS per ask (default 1000) out of GATE_CARRY_ADMIT_BUDGET_MS in
+// total (default 2000), per gate process, as the recipe-key shadow's budget is. The FIRST SIBLING ask
+// in a gate process gets 12000 ms (ADMIT_SHADOW_BUDGET.siblingCallMs) and stands outside that total:
+// it is not bounded by what own asks spent and its time is not charged to them, so own asks keep
+// today's 1 s / 2 s. Every later sibling ask in the process draws on the own budget like an own ask,
+// so a loop spends at most 12 s plus the 2 s total. An explicit env value wins for both kinds: a set
+// GATE_CARRY_ADMIT_CALL_MS is the per-ask bound of every ask, and a set GATE_CARRY_ADMIT_BUDGET_MS
+// bounds and is charged by every ask, the first sibling ask included. Measured 2026-12-05 (a real
+// two-device carry): a sibling's carried verdict took 5634 and 7783 ms through grantAdmission (5637 ms
+// in a one-device replay; the native verb's earliest refusal alone 0.95 to 1.13 s), so at 1 s the
+// shadow read `refuse admission-unreadable (timeout after 1 s) [1039 ms]` and could never report on a
+// carried verdict. A gate process normally asks once, so the total rarely matters. When it is spent, one
 // `admit (shadow): skipped for budget` line and no more asks; when the epr predates the command,
 // one `admit (shadow): unavailable (epr predates admit-verdict)` line and no more asks. Both are
 // once per gate PROCESS, not per push: the pre-push hook runs one process per project, so a push
@@ -194,8 +204,10 @@ export function admissionShadowLine(project, result, { own = false, ms = null } 
 }
 
 // The print-only asks' own budget, apart from the read-shadow budget, per gate process, in the
-// shape of the recipe-key shadow's (gate-recipe-key.mjs DEFAULT_BUDGET): a total and a per-call bound.
-export const ADMIT_SHADOW_BUDGET = Object.freeze({ totalMs: 2000, callMs: 1000 });
+// shape of the recipe-key shadow's (gate-recipe-key.mjs DEFAULT_BUDGET): a total and a per-call bound
+// for own asks, and the per-call bound of the one sibling ask a process may make outside that total
+// (a carried sibling verdict measured 5634 to 7783 ms on 2026-12-05).
+export const ADMIT_SHADOW_BUDGET = Object.freeze({ totalMs: 2000, callMs: 1000, siblingCallMs: 12_000 });
 
 function budgetMs(value, fallback) {
   const declared = String(value ?? '').trim();
@@ -203,12 +215,12 @@ function budgetMs(value, fallback) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
-// What this gate process has spent and said.
-let processState = { spentMs: 0, skipped: false, unavailable: false };
+// What this gate process has spent and said, and whether its one long sibling ask is used.
+let processState = { spentMs: 0, skipped: false, unavailable: false, siblingAsked: false };
 
 /** Forget this process's admit-shadow budget (tests; a gate process runs once). */
 export function clearAdmitShadowBudget() {
-  processState = { spentMs: 0, skipped: false, unavailable: false };
+  processState = { spentMs: 0, skipped: false, unavailable: false, siblingAsked: false };
 }
 
 /**
@@ -216,23 +228,33 @@ export function clearAdmitShadowBudget() {
  * grantAdmission with that bound. Prints one line (ending in the ask's wall time) and returns the
  * answer, or prints one stop line (`skipped for budget`, `unavailable (epr predates admit-verdict)`)
  * the first time in a process and one `not asked (<why>)` line for every later call, and returns
- * null. Never throws. GATE_CARRY_ADMIT_BUDGET_MS (total,
- * default 2000) and GATE_CARRY_ADMIT_CALL_MS (per ask, default 1000) set the budget.
+ * null. Never throws. Own asks: GATE_CARRY_ADMIT_CALL_MS per ask (default 1000) out of
+ * GATE_CARRY_ADMIT_BUDGET_MS in total (default 2000). The first sibling ask (`own` false) in a
+ * process: 12000 ms by default, outside the own total and not charged to it; later sibling asks draw
+ * on the own budget. A set env value wins for both kinds (a set total also bounds and is charged by
+ * the first sibling ask). Why 12 s: on 2026-12-05 a carried sibling verdict took 5634 and 7783 ms
+ * (5637 ms replayed), and at 1 s the shadow read `admission-unreadable (timeout after 1 s)`.
  */
 export function shadowAdmission({
   project, own = false, ask, env = process.env, write = line => process.stdout.write(line), now = Date.now,
 }) {
   const label = `[gate] ${project} admit (shadow${own ? ', own' : ''})`;
   try {
-    const totalMs = budgetMs(env.GATE_CARRY_ADMIT_BUDGET_MS, ADMIT_SHADOW_BUDGET.totalMs);
-    const callMs = budgetMs(env.GATE_CARRY_ADMIT_CALL_MS, ADMIT_SHADOW_BUDGET.callMs);
+    const declaredTotal = budgetMs(env.GATE_CARRY_ADMIT_BUDGET_MS, null);
+    const declaredCall = budgetMs(env.GATE_CARRY_ADMIT_CALL_MS, null);
+    const totalMs = declaredTotal ?? ADMIT_SHADOW_BUDGET.totalMs;
+    // The process's first sibling ask gets the long bound; with no declared total it stands outside
+    // the own total (neither bounded by it nor charged to it).
+    const long = !own && !processState.siblingAsked;
+    const outside = long && declaredTotal === null;
+    const callMs = declaredCall ?? (long ? ADMIT_SHADOW_BUDGET.siblingCallMs : ADMIT_SHADOW_BUDGET.callMs);
     // A stop already said in this process: this reuse is not asked, and says so, so it is not
     // read as a reuse the shadow never saw.
     if (processState.unavailable) {
       write(`${label}: not asked (epr predates admit-verdict, found earlier in this gate process)\n`);
       return null;
     }
-    if (processState.spentMs >= totalMs) {
+    if (!outside && processState.spentMs >= totalMs) {
       if (!processState.skipped) {
         processState.skipped = true;
         write(`${label}: skipped for budget (${totalMs} ms admit budget spent); no further admit asks\n`);
@@ -241,10 +263,12 @@ export function shadowAdmission({
       }
       return null;
     }
+    if (long) processState.siblingAsked = true;
+    const left = outside ? Infinity : totalMs - processState.spentMs;
     const started = now();
-    const answer = ask(Math.max(1, Math.min(CARRY_ADMIT_TIMEOUT_MS, callMs, totalMs - processState.spentMs)));
+    const answer = ask(Math.max(1, Math.min(CARRY_ADMIT_TIMEOUT_MS, callMs, left)));
     const ms = Math.max(0, Math.round(now() - started));
-    processState.spentMs += ms;
+    if (!outside) processState.spentMs += ms;
     if (answer?.unavailable) {
       processState.unavailable = true;
       write(`${label}: unavailable (epr predates admit-verdict) [${ms} ms]; no further admit asks\n`);
