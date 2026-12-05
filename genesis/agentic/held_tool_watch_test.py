@@ -5995,7 +5995,8 @@ class RunFollowTest(unittest.TestCase):
             try:
                 with open(f"/proc/{pid}/stat") as f:
                     return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
+                # Reaped between the open and the read: /proc answers ESRCH, and it is gone.
                 return True
         deadline = time.monotonic() + 30
         while not gone(grandchild) and time.monotonic() < deadline:
