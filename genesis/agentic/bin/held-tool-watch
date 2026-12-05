@@ -2396,8 +2396,15 @@ def _carrier_attestation(trusted_root, project, commit, runner, success=None):
         return None
 
 
+# Slice (c): the carrier record's notPublished word for each way settle_carried_stage ends a run
+# without publishing its verdict. A published run, and a stopped one (never settled), carry none.
+SETTLE_NOT_PUBLISHED = {"decline": "no-stage", "veto": "no-stage", "withheld": "end-check",
+                        "unpublished": "publish-failed"}
+
+
 def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                         exited_at, attestation, stopped, exec_root=None, grant=None):
+                         exited_at, attestation, stopped, exec_root=None, grant=None,
+                         not_published=None):
     """The real carrier verb argv, kept pure so both implementors can pin its contract.
     `exec_root` is E only when both execution-root checks passed; otherwise `candidate`. A granted
     carrier (carry-watch) names its grant, which `carry record` holds to its claim's (N8)."""
@@ -2411,6 +2418,8 @@ def _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_
                      "--agent-id", attestation["agentId"]])
     if stopped:
         argv.extend(["--stopped", stopped])
+    if not_published:
+        argv.extend(["--not-published", not_published])
     if grant:
         argv.extend(["--grant", grant])
     argv.extend(["--json", "--root", repo])
@@ -2520,7 +2529,7 @@ def pin_verified_tools(env, bin_store, heads):
 
 def _write_carrier_record(head, repo, commitment, project, closure, commit, exit_status,
                           exited_at, stopped_reason, runner, exec_root=None, grant=None,
-                          trusted_root=None):
+                          trusted_root=None, not_published=None):
     """Best-effort producer call. Its failure is information, never the gate's outcome."""
     try:
         stopped = _carrier_stop_kind(stopped_reason)
@@ -2532,7 +2541,8 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
     attestation = None if stopped else _carrier_attestation(trusted_root or REPO_ROOT, project, commit,
                                                              runner, success=exit_status == 0)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
-                                exited_at, attestation, stopped, exec_root, grant)
+                                exited_at, attestation, stopped, exec_root, grant,
+                                not_published=not_published)
     try:
         code, out, err = runner(argv, timeout=30, cwd=repo)
         result = json.loads(out) if code == 0 else None
@@ -3357,7 +3367,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
             if summary:
                 say_safely(summary)
             verdict_recorded = verdict_recorded and kind == "published"
-            if kind in ("not-run", "decline"):
+            if kind == "not-run":
                 failure = f"carried stage {kind}: {detail}"
                 decline_once(status_dir, repo, miss, failure, runner)
                 return 1
@@ -3368,9 +3378,14 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                     exited_at = settled_at
                 record_error = _write_carrier_record(
                     head, repo, commitment, project, computed, commit, code, exited_at,
-                    stopped_reason, runner, None if changed else exec_root)
+                    stopped_reason, runner, None if changed else exec_root,
+                    not_published=SETTLE_NOT_PUBLISHED.get(kind))
                 if record_error:
                     say(carry_line(miss, f"carrier record write failed: {record_error}"))
+            if kind == "decline":
+                failure = f"carried stage {kind}: {detail}"
+                decline_once(status_dir, repo, miss, failure, runner)
+                return 1
             if stopped_reason:
                 failure = stopped_reason
                 say(carry_line(miss, f"yielded: {stopped_reason}; gate stopped and unrecorded claim released"))
@@ -5116,22 +5131,26 @@ class CarryWatch:
         if summary:
             # The stage directory is removed by after_claim's cleanup, after this returns.
             self.say_diagnostic(miss, summary)
-        if kind in ("not-run", "decline"):
+        if kind == "not-run":
             # F3: no veto and no verdict. Nothing is recorded under the commitment; the claim is
             # released at cleanup (H2).
-            return self.decline(miss, "capacity" if kind == "not-run" else "exec-root", detail,
-                                limit=CARRY_SETTLE_LINE_LIMIT)
+            return self.decline(miss, "capacity", detail, limit=CARRY_SETTLE_LINE_LIMIT)
         if exited_at:
             if kind:  # F3 (ruled): the record's exitedAt is the settlement's end
                 settled_at = _carrier_exit_time()
                 self.say(carry_line(miss, f"gate exited at {exited_at}; settlement ended at {settled_at}"))
                 exited_at = settled_at
+            # Slice (c): every unpublished end says why in the record, a zero-exit one included.
             record_error = _write_carrier_record(
                 self.head, self.store, commitment, project, computed, commit, code, exited_at,
                 stopped_reason, runner, None if changed else self.exec_root, grant=self.grant,
-                trusted_root=self.trusted)
+                trusted_root=self.trusted, not_published=SETTLE_NOT_PUBLISHED.get(kind))
             if record_error:
                 self.say(carry_line(miss, f"carrier record write failed: {record_error}"))
+        if kind == "decline":
+            # F3: no veto and no verdict; the record above says no-stage. The claim is released at
+            # cleanup (H2).
+            return self.decline(miss, "exec-root", detail, limit=CARRY_SETTLE_LINE_LIMIT)
         if stopped_reason:
             settled_as = self.decline(miss, "stopped", stopped_reason)
             self.stop_notice(miss, run_log, project, stopped_reason)

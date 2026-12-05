@@ -1052,6 +1052,8 @@ class CarryTest(CarryFixture):
         argv = record["argv"]
         self.assertEqual(argv[argv.index("--closure") + 1], self.computed)
         self.assertEqual(argv[argv.index("--exit-status") + 1], "0")
+        # Slice (c): a zero exit that was withheld says so; it is never read as green.
+        self.assertEqual(argv[argv.index("--not-published") + 1], "end-check")
         # F3 (ruled): the record's exitedAt is the settlement's end; the gate's own exit is in the line.
         self.assertEqual(argv[argv.index("--exited-at") + 1], settled_at)
         self.assertTrue(any(f"gate exited at {self.exited_at}; settlement ended at {settled_at}" in line
@@ -1692,8 +1694,13 @@ class CarryTest(CarryFixture):
         code, lines = self.run_carry()
         self.assertEqual(code, 1)
         # F3: exit 0 with no stage from gate-runner publishes nothing and is declined, not vetoed.
-        self.assertIn("carried stage decline: no usable stage (absent); exit 0 publishes nothing", lines[-1])
-        self.assertEqual(self.records(), [])
+        self.assertTrue(any("carried stage decline: no usable stage (absent); exit 0 publishes nothing"
+                            in line for line in lines), lines)
+        # Slice (c): the carrier record says why nothing was published, so the requester can read it.
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--not-published") + 1], "no-stage")
+        self.assertEqual(argv[argv.index("--exit-status") + 1], "0")
         self.assertEqual(len(self.releases()), 2)
 
     def test_unparseable_successful_claim_is_replayed_released_and_declined_once(self):
@@ -2775,7 +2782,8 @@ class CarryWatchTest(CarryWatchFixture):
         self.gate = gate
         code, lines = self.run_watch()
         self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
-        self.assertEqual(self.records(), [], "no veto and no verdict")
+        [record] = self.records()  # no veto and no verdict; slice (c): the record says no-stage
+        self.assertEqual(record["argv"][record["argv"].index("--not-published") + 1], "no-stage")
         self.assertTrue(any("declined exec-root: no usable stage (the stage names another project, commit or "
                             "closure than this carrier computed: " in line for line in lines), lines)
         named = f"stage closure {'c' * 64} is not this carrier's {self.closure}"
@@ -2806,7 +2814,8 @@ class CarryWatchTest(CarryWatchFixture):
     def test_f3_a_mismatched_stage_names_each_differing_field_with_both_values(self):
         code, lines = self.run_watch_staging(project="other", commit="d" * 40, closure=None)
         self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
-        self.assertEqual(self.records(), [], "the decision is unchanged: no veto and no verdict")
+        [record] = self.records()  # the decision is unchanged: no veto and no verdict; slice (c): the record says no-stage
+        self.assertEqual(record["argv"][record["argv"].index("--not-published") + 1], "no-stage")
         [line] = [line for line in lines if "carried stage decline:" in line]
         self.assertIn("the stage names another project, commit or closure than this carrier computed: "
                       "stage project other is not this carrier's eprfs; "
@@ -2830,6 +2839,8 @@ class CarryWatchTest(CarryWatchFixture):
         code, lines = self.run_watch_staging(commit="e" * 40)
         [line] = [line for line in lines if "carried stage veto:" in line]
         self.assertIn(f"stage commit {'e' * 40} is not this carrier's {self.commit}); exit 1", line)
+        [record] = self.records()  # slice (c): a veto is a no-stage end
+        self.assertEqual(record["argv"][record["argv"].index("--not-published") + 1], "no-stage")
         self.assertNotIn("stage closure", line)
         self.assertTrue(any("stage summary:" in line for line in lines), lines)
 
@@ -2848,10 +2859,13 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(escapes, "\\x1b" * 31 + "...", "an escape is never cut in half")
 
     def assert_declined_after_the_gate(self, lines):
-        """The carried gate ran and its stage was refused: one exec-root decline, no record."""
+        """The carried gate ran and its stage was refused: one exec-root decline, and one carrier
+        record saying no-stage (slice c: every unpublished end says why)."""
         self.assertEqual(self.declined(), ["exec-root"], lines)
         self.assertEqual(len(self.gates()), 1, lines)
-        self.assertEqual(self.records(), [], lines)
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--not-published") + 1], "no-stage", lines)
         self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
 
     def test_f3_a_staged_value_is_printable_ascii_with_every_other_code_point_escaped(self):
@@ -3080,6 +3094,8 @@ class CarryWatchTest(CarryWatchFixture):
         code, lines = self.run_watch()
         self.assertTrue(any("carried stage unpublished" in line for line in lines), lines)
         self.assertTrue(any("with no published verdict; the claim is released at cleanup" in line for line in lines), lines)
+        [record] = self.records()  # slice (c)
+        self.assertEqual(record["argv"][record["argv"].index("--not-published") + 1], "publish-failed")
 
     def test_f3_the_stage_directory_is_private_and_removed_after_the_run(self):
         seen = []
@@ -6642,6 +6658,23 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
     def fake_follow_default(self, tool):
         return (0, json.dumps({"followed": False, "why": "no source change", "attempt": {
             "outcome": "unchanged", "kind": "no-source-change", "head": self.tool_head(tool)}}), "")
+
+
+class NotPublishedArgvTest(unittest.TestCase):
+    """Slice (c): the record verb's notPublished word is the settle outcome's, and a published or
+    stopped run's record carries none."""
+
+    def test_each_unpublished_settle_maps_to_one_word_and_a_published_run_names_none(self):
+        self.assertEqual(W["SETTLE_NOT_PUBLISHED"], {"decline": "no-stage", "veto": "no-stage",
+                                                     "withheld": "end-check",
+                                                     "unpublished": "publish-failed"})
+        for kind in ("published", None, "not-run"):
+            argv = W["_carrier_record_argv"]("epr", "/r", "c", "p", "k", "x", 0, "t", None, None,
+                                             not_published=W["SETTLE_NOT_PUBLISHED"].get(kind))
+            self.assertNotIn("--not-published", argv, kind)
+        argv = W["_carrier_record_argv"]("epr", "/r", "c", "p", "k", "x", 0, "t", None, None,
+                                         not_published="end-check")
+        self.assertEqual(argv[argv.index("--not-published") + 1], "end-check")
 
 
 class CarriedGradeOffKeyTest(unittest.TestCase):

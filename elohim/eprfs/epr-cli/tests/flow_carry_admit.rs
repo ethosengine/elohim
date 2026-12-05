@@ -818,6 +818,29 @@ fn write_carrier_record(
     stopped: Option<&str>,
     exited_at: &str,
 ) -> Value {
+    let extra: Vec<&str> = stopped
+        .map(|word| vec!["--stopped", word])
+        .unwrap_or_default();
+    write_carrier_record_with(
+        fixture,
+        carry,
+        grant,
+        built_at,
+        exit_status,
+        &extra,
+        exited_at,
+    )
+}
+
+fn write_carrier_record_with(
+    fixture: &Local,
+    carry: &Cid,
+    grant: &str,
+    built_at: Option<&str>,
+    exit_status: i32,
+    extra: &[&str],
+    exited_at: &str,
+) -> Value {
     let root = fixture.root().to_string_lossy().into_owned();
     let mut args = vec![
         "flow".to_string(),
@@ -851,9 +874,7 @@ fn write_carrier_record(
             "agent-key".into(),
         ]);
     }
-    if let Some(stopped) = stopped {
-        args.extend(["--stopped".into(), stopped.into()]);
-    }
+    args.extend(extra.iter().map(|arg| (*arg).to_string()));
     args.extend(["--json".into(), "--root".into(), root]);
     let output = fixture.command(&[]).args(&args).output().unwrap();
     assert!(
@@ -1279,6 +1300,101 @@ fn carrier_record_verb_pairs_stopped_and_clean_runs_before_admission() {
         let answer = f.admit(&["--own"]);
         assert_reason(&answer, false, "carrier-stopped");
     }
+}
+
+#[test]
+// Slice (c): a run the carrier ended without publishing is never read as green, even at a zero exit
+// and even when the carrier read an attestation of the same second; admission names the reason.
+fn a_carrier_record_that_says_not_published_refuses_its_verdict_for_each_reason() {
+    for (word, built) in [
+        ("no-stage", false),
+        ("end-check", true),
+        ("end-check", false),
+        ("publish-failed", true),
+    ] {
+        let f = Local::new();
+        let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+        let claim = append_carry_claim_named(f.root(), "unpublished landing intent");
+        let at = rfc3339(Utc::now());
+        append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+        let built_at = built.then_some(at.as_str());
+        write_carrier_record_with(
+            &f,
+            &claim,
+            &grant,
+            built_at,
+            0,
+            &["--not-published", word],
+            &at,
+        );
+
+        let answer = f.admit(&["--own"]);
+        assert_eq!(answer["admit"], false, "{word}: {answer:#}");
+        assert_eq!(
+            answer["reason"], "carrier-not-published",
+            "{word}: {answer:#}"
+        );
+        assert!(
+            answer["checks"][0]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with(&format!("{word})")),
+            "{word}: {answer:#}"
+        );
+    }
+}
+
+#[test]
+// Records written before the slot existed carry none, and stand exactly as they did.
+fn a_carrier_record_without_not_published_still_admits_as_before() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let claim = append_carry_claim_named(f.root(), "published landing intent");
+    let at = rfc3339(Utc::now());
+    append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+    write_carrier_record(&f, &claim, &grant, Some(&at), 0, None, &at);
+    assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
+}
+
+#[test]
+fn carry_record_refuses_an_unknown_not_published_word() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let claim = append_carry_claim_named(f.root(), "malformed landing intent");
+    let at = rfc3339(Utc::now());
+    let root = f.root().to_string_lossy().into_owned();
+    let output = f
+        .command(&[])
+        .args([
+            "flow",
+            "carry",
+            "record",
+            &claim.to_string(),
+            "--project",
+            PROJECT,
+            "--closure",
+            CLOSURE,
+            "--commit",
+            COMMIT,
+            "--machinery",
+            "candidate",
+            "--exit-status",
+            "0",
+            "--exited-at",
+            &at,
+            "--not-published",
+            "skipped",
+            "--grant",
+            &grant,
+            "--json",
+            "--root",
+            &root,
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--not-published needs no-stage|end-check|publish-failed"));
 }
 
 #[test]
