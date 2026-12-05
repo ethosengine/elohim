@@ -6558,7 +6558,7 @@ class CarryWatchCargoConfigTest(CarryWatchFixture):
     LATIN1 = b"# r\xe9gistre\n[registries.elohim]\nindex = \"sparse+https://example.invalid/\"\n"
 
     def test_a_crlf_or_non_utf8_config_is_placed_byte_for_byte(self):
-        for data in (self.CRLF, self.LATIN1):
+        for data in (self.CRLF,):
             with self.subTest(data=data):
                 self.calls.clear()
                 self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(data)
@@ -6566,6 +6566,15 @@ class CarryWatchCargoConfigTest(CarryWatchFixture):
                 code, lines, seen = self.watch_seeing_the_execution_root()
                 self.assertEqual(code, 0, lines)
                 self.assertEqual(seen, [(True, data)], lines)
+        # Review finding 2: a configuration that is not TOML (TOML is UTF-8) cannot be parsed, so the
+        # closure evaluator refuses it before its key program runs.
+        self.calls.clear()
+        self.trees[self.exec_root][W["CARGO_CONFIG"]] = self.blob(self.LATIN1)
+        self.trees[self.commit][W["CARGO_CONFIG"]] = self.blob(self.LATIN1)
+        code, lines = self.run_watch()
+        CarryWatchTest.assert_declined(self, "key", lines)
+        self.assertIn("cargo configuration cannot be parsed", "\n".join(lines))
+        self.assertEqual(self.closure_calls(), [], "no key program runs")
 
     def test_bytes_that_do_not_read_back_as_the_blob_are_declined_unkeyed(self):
         row = self.blob(self.TRUSTED)
@@ -6593,7 +6602,7 @@ class LegacyCarryCargoConfigTest(CarryFixture):
                 and c["argv"][-1].startswith("carry-decline@1 ")]
 
     def test_the_code_roots_config_is_placed_byte_for_byte(self):
-        for data in (self.TRUSTED, CarryWatchCargoConfigTest.CRLF, CarryWatchCargoConfigTest.LATIN1):
+        for data in (self.TRUSTED, CarryWatchCargoConfigTest.CRLF):
             with self.subTest(data=data):
                 self.calls.clear()
                 shutil.rmtree(self.tmp / ".cargo", ignore_errors=True)
@@ -6602,6 +6611,14 @@ class LegacyCarryCargoConfigTest(CarryFixture):
                 self.assertEqual(code, 0, lines)
                 self.assertEqual(len(self.closure_calls()), 1, lines)
                 self.assertEqual((self.tmp / ".cargo" / "config.toml").read_bytes(), data)
+        # Review finding 2: one that cannot be parsed (not UTF-8) is refused before any key program.
+        self.calls.clear()
+        shutil.rmtree(self.tmp / ".cargo", ignore_errors=True)
+        self.cargo_configs = {"trusted": CarryWatchCargoConfigTest.LATIN1, "candidate": CarryWatchCargoConfigTest.LATIN1}
+        code, lines = self.run_carry()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("cargo configuration cannot be parsed", "\n".join(lines))
+        self.assertEqual(self.closure_calls(), [], lines)
 
     def test_nothing_is_placed_when_neither_commit_holds_a_config(self):
         code, lines = self.run_carry()
@@ -7045,6 +7062,128 @@ class CargoLookupDiskTest(HeldToolTestCase):
                     where.unlink()
                     if where.parent.name == ".cargo":
                         where.parent.rmdir()
+
+    # ---------------------------------------------------------------- review findings 2 and 3
+
+    def test_finding2_an_include_key_or_an_unparsable_configuration_fails_the_start_check_naming_the_file(self):
+        bodies = {"include": (b'include = ["other.toml"]\n', "has an include key"),
+                  "unparsable": (b"[build\nrustflags = \n", "cannot be parsed")}
+        for name, (body, said) in bodies.items():
+            with self.subTest(f"in the checkout: {name}"):
+                (self.checkout / ".cargo" / "config.toml").write_bytes(body)
+                expected = CarryFixture.expectation(rows=[(".cargo/config.toml", "100644", blob_id(body))])
+                expected["lookups"]["cargo"]["cwds"] = ["elohim/eprfs"]
+                problems, _ = self.state(expected)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertTrue(problems[0].startswith(f"cargo configuration {said}: .cargo/config.toml"), problems)
+                (self.checkout / ".cargo" / "config.toml").write_bytes(self.CONFIG)
+            for where in (self.outer / ".cargo" / "config.toml", self.top / ".cargo" / "config",
+                          self.home / "config.toml", self.home / "config"):
+                with self.subTest(f"{where}: {name}"):
+                    where.parent.mkdir(parents=True, exist_ok=True)
+                    where.write_bytes(body)
+                    problems, _ = self.state()
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertTrue(problems[0].startswith(f"cargo configuration {said}: {where}"), problems)
+                    where.unlink()
+        self.assertEqual(self.state()[0], [])
+
+    def test_finding2_an_include_key_written_mid_run_fails_the_end_check(self):
+        captured = self.started()
+        where = self.home / "config.toml"
+        where.write_text('include = ["/elsewhere.toml"]\n')
+        self.assertEqual(W["exec_root_end"](captured),
+                         f"trusted checkout: cargo configuration has an include key: {where}")
+
+    def test_finding2_the_closure_evaluator_refuses_an_include_key_in_its_own_configuration(self):
+        tmp = self.top / "tmp"
+        tmp.mkdir()
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            raise AssertionError("the key program must not run")
+
+        with mock.patch.dict(os.environ, {"TMPDIR": str(tmp), "CARGO_HOME": str(self.home)}):
+            with self.assertRaises(RuntimeError) as raised:
+                W["recompute_closure"](W["REPO_ROOT"], str(self.checkout), "f" * 40, "eprfs", runner,
+                                       cargo_config=b'include = ["x.toml"]\n')
+        self.assertIn("cargo configuration has an include key", str(raised.exception))
+
+    def test_finding3_a_relative_cargo_home_or_home_is_refused_by_the_one_rule(self):
+        for env in ({"CARGO_HOME": "relative/cargo"}, {"HOME": "relative-home"}):
+            with self.subTest(env):
+                with self.assertRaises(ValueError):
+                    W["cargo_home_of"](env)
+        expected = self.expected()
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            return 0, json.dumps({"ok": True, "execRoot": "e" * 40, "commit": "c" * 40,
+                                  "trusted": expected, "candidate": expected}), ""
+
+        captured, why = W["exec_root_start"](str(self.checkout), str(self.checkout), "c" * 40, "eprfs",
+                                             "e" * 40, {"CARGO_HOME": "relative/cargo"}, runner)
+        self.assertIsNone(captured)
+        self.assertIn("CARGO_HOME is relative", why)
+        with mock.patch.dict(os.environ, {"CARGO_HOME": "relative/cargo"}):
+            with self.assertRaises(RuntimeError) as raised:
+                W["recompute_closure"](W["REPO_ROOT"], str(self.checkout), "f" * 40, "eprfs", runner)
+        self.assertIn("CARGO_HOME is relative", str(raised.exception))
+
+    def test_finding3_the_home_rule_reads_home_from_the_environment_it_is_given(self):
+        home = self.top / "given-home"
+        (home / ".cargo").mkdir(parents=True)
+        self.assertEqual(W["cargo_home_of"]({"HOME": str(home)}),
+                         (str(home / ".cargo"), os.path.realpath(home / ".cargo")))
+        # recompute_closure uses the same function on the environment it is given.
+        seen = {}
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            seen["home"] = env["HELD_TOOL_CARRY_CARGO_HOME"]
+            return 0, json.dumps({"key": "a" * 64}), ""
+
+        tmp = self.top / "tmp"
+        tmp.mkdir()
+        with mock.patch.dict(os.environ, {"TMPDIR": str(tmp)}):
+            W["recompute_closure"](W["REPO_ROOT"], str(self.checkout), "f" * 40, "eprfs", runner,
+                                   base_env={"HOME": str(home), "PATH": os.environ["PATH"]})
+        self.assertEqual(seen["home"], os.path.realpath(home / ".cargo"))
+
+    def test_finding3_a_cargo_home_whose_resolution_moves_during_the_run_fails_the_end_check(self):
+        first = self.top / "first-home"
+        second = self.top / "second-home"
+        first.mkdir()
+        second.mkdir()
+        link = self.top / "home-link"
+        link.symlink_to(first)
+        expected = self.expected()
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            return 0, json.dumps({"ok": True, "execRoot": "e" * 40, "commit": "c" * 40,
+                                  "trusted": expected, "candidate": expected}), ""
+
+        captured, why = W["exec_root_start"](str(self.checkout), str(self.checkout), "c" * 40, "eprfs",
+                                             "e" * 40, {"CARGO_HOME": str(link)}, runner)
+        self.assertIsNone(why)
+        self.assertEqual(captured["checkouts"][0]["cargoHome"], str(link), "the original path is kept")
+        self.assertIsNone(W["exec_root_end"](captured))
+        link.unlink()
+        link.symlink_to(second)
+        self.assertEqual(W["exec_root_end"](captured),
+                         "trusted checkout: the cargo configuration above the checkout or in CARGO_HOME "
+                         "changed during the run")
+
+    def test_finding3_a_symlinked_component_on_a_cargo_cwds_path_is_refused(self):
+        elsewhere = self.top / "elsewhere-eprfs"
+        shutil.move(str(self.checkout / "elohim" / "eprfs"), str(elsewhere))
+        (self.checkout / "elohim" / "eprfs").symlink_to(elsewhere)
+        problems, _ = self.state()
+        self.assertIn("cargo working directory has a symlinked component: elohim/eprfs", problems)
+        (self.checkout / "elohim" / "eprfs").unlink()
+        shutil.move(str(elsewhere), str(self.checkout / "elohim" / "eprfs"))
+        moved = self.top / "elsewhere-elohim"
+        shutil.move(str(self.checkout / "elohim"), str(moved))
+        (self.checkout / "elohim").symlink_to(moved)
+        problems, _ = self.state()
+        self.assertIn("cargo working directory has a symlinked component: elohim", problems)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1338,7 +1338,10 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     env["HELD_TOOL_CARRY_CANDIDATE_ROOT"] = worktree
     env["HELD_TOOL_CARRY_COMMIT"] = commit
     env.pop("GATE_EVIDENCE", None)
-    cargo_home = os.path.realpath(env.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo"))
+    try:
+        cargo_home_given, cargo_home = cargo_home_of(env)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
     if _path_is_within(cargo_home, worktree):
         raise RuntimeError("device cargo home is inside the candidate")
     with _closure_execution_root() as execution_root:
@@ -1348,10 +1351,13 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
         env["HELD_TOOL_CARRY_EXECUTION_ROOT"] = execution_root
         # H6: the evaluator's own cwd is a cargo cwd. What it discovers from there up, and in
         # CARGO_HOME, must be the same when the key program ends as when it started.
-        before = external_cargo_state(execution_root, cargo_home)
+        problems = external_cargo_problems(execution_root, cargo_home_given)
+        if problems:
+            raise RuntimeError(problems[0])
+        before = external_cargo_state(execution_root, cargo_home_given)
         data = _json_call(runner, _node_eval_argv(_CLOSURE_PROGRAM),
                           timeout=timeout, cwd=trusted_root, env=env)
-        if external_cargo_state(execution_root, cargo_home) != before:
+        if external_cargo_state(execution_root, cargo_home_given) != before:
             raise RuntimeError("cargo configuration changed during the closure evaluation")
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, str) or not _CLOSURE.match(key):
@@ -1802,9 +1808,62 @@ CARGO_LOOKUP_NAMES = (".cargo/config", ".cargo/config.toml", "rust-toolchain", "
 
 
 def cargo_home_of(env):
-    """The CARGO_HOME cargo uses under `env`, as a real path (recompute_closure's rule)."""
-    home = env.get("CARGO_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".cargo")
-    return os.path.realpath(home)
+    """The CARGO_HOME cargo uses under `env`: (the path as given, its real path). The one rule the
+    start and end checks and recompute_closure share (review finding 3). Cargo reads a relative
+    CARGO_HOME from each cwd it runs in, so a relative one (or a relative HOME standing in for it)
+    is refused rather than resolved. The original path travels with the captured inventory and is
+    resolved again at the end; a resolution that moved is a change (external_cargo_state)."""
+    home = env.get("CARGO_HOME")
+    if home is None or home == "":
+        base = env.get("HOME") or os.path.expanduser("~")
+        if not os.path.isabs(base):
+            raise ValueError(f"HOME is not absolute ({base!r}), so CARGO_HOME cannot be resolved")
+        home = os.path.join(base, ".cargo")
+    if not os.path.isabs(home):
+        raise ValueError(f"CARGO_HOME is relative ({home!r}); cargo would resolve it from each cwd")
+    return home, os.path.realpath(home)
+
+
+# Review finding 2: a cargo configuration with an `include` key reads further files no digest here
+# names, and one that cannot be parsed has no meaning this check can hold. Either refuses.
+def _cargo_config_problem(path, shown):
+    """None, or the row naming `shown` when the configuration at `path` (present, a regular file)
+    cannot be parsed as TOML or has an `include` key."""
+    import tomllib
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError) as error:
+        return f"cargo configuration cannot be parsed: {shown} ({_one_line(error)})"
+    if "include" in data:
+        return f"cargo configuration has an include key: {shown}"
+    return None
+
+
+def external_cargo_problems(directory, cargo_home, names=CARGO_LOOKUP_NAMES):
+    """Finding 2, above the checkout and in CARGO_HOME: every configuration cargo would read from
+    `directory` up to `/`, and CARGO_HOME's, parses and includes nothing."""
+    problems = []
+    configs = [name for name in names if name.startswith(".cargo/")]
+    cursor = os.path.realpath(directory)
+    while True:
+        for name in configs:
+            path = os.path.join(cursor, name)
+            if os.path.isfile(path):
+                why = _cargo_config_problem(path, path)
+                if why:
+                    problems.append(why)
+        parent = os.path.dirname(cursor)
+        if parent == cursor:
+            break
+        cursor = parent
+    for name in ("config", "config.toml"):
+        path = os.path.join(os.path.realpath(cargo_home), name)
+        if os.path.isfile(path):
+            why = _cargo_config_problem(path, path)
+            if why:
+                problems.append(why)
+    return problems
 
 
 def _cargo_file_state(path):
@@ -1823,7 +1882,8 @@ def external_cargo_state(directory, cargo_home, names=CARGO_LOOKUP_NAMES):
     `directory` up to `/`, and of CARGO_HOME's configuration, each with its resolved path, absence
     recorded. Never compared with E: it is the device's, and the end of a run must find it as the
     start did. Any read error raises."""
-    rows = []
+    # The home as given and what it resolves to now: a resolution that moved is a change (finding 3).
+    rows = [["cargo home", cargo_home, os.path.realpath(cargo_home)]]
     cursor = os.path.realpath(directory)
     while True:
         rows.extend(_cargo_file_state(os.path.join(cursor, name)) for name in names)
@@ -1831,7 +1891,8 @@ def external_cargo_state(directory, cargo_home, names=CARGO_LOOKUP_NAMES):
         if parent == cursor:
             break
         cursor = parent
-    rows.extend(_cargo_file_state(os.path.join(cargo_home, name)) for name in ("config", "config.toml"))
+    home = os.path.realpath(cargo_home)
+    rows.extend(_cargo_file_state(os.path.join(home, name)) for name in ("config", "config.toml"))
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
@@ -1849,6 +1910,13 @@ def _cargo_cwd_problems(checkout, cargo, rows):
         if not isinstance(cwd, str) or any(part in ("", ".", "..") for part in parts):
             problems.append(f"cargo working directory undescribed: {cwd}")
             continue
+        # Finding 3: cargo walks the physical ancestry of its cwd. A symlinked component anywhere
+        # between the checkout and the cwd moves that ancestry off the directories read here.
+        for depth in range(1, len(parts) + 1):
+            component = "/".join(parts[:depth])
+            if os.path.islink(os.path.join(checkout, component)):
+                problems.append(f"cargo working directory has a symlinked component: {component}")
+                break
         for depth in range(len(parts), -1, -1):
             directory = "/".join(parts[:depth])
             if directory in checked:
@@ -1859,8 +1927,14 @@ def _cargo_cwd_problems(checkout, cargo, rows):
                 problems.append(f"cargo configuration directory is a symlink: {os.path.join(directory, '.cargo')}")
             for name in names:
                 relative = f"{directory}/{name}" if directory else name
-                if relative not in audited and os.path.lexists(os.path.join(checkout, relative)):
+                full = os.path.join(checkout, relative)
+                if relative not in audited and os.path.lexists(full):
                     problems.append(f"undeclared cargo lookup: {relative}")
+                elif (relative in audited and name in cargo["configNames"] and os.path.isfile(full)
+                      and not os.path.islink(full)):
+                    why = _cargo_config_problem(full, relative)
+                    if why:
+                        problems.append(why)
     return problems
 
 
@@ -2003,8 +2077,9 @@ def exec_root_disk_state(checkout, expected, runner=run_command, modules=None, c
             problems.append("cargo home undescribed")
         else:
             names = tuple(cargo["configNames"]) + tuple(cargo["toolchainNames"])
-            observed["cargo:external"] = external_cargo_state(
-                os.path.dirname(os.path.realpath(checkout)), cargo_home, names)
+            above = os.path.dirname(os.path.realpath(checkout))
+            problems.extend(external_cargo_problems(above, cargo_home, names))
+            observed["cargo:external"] = external_cargo_state(above, cargo_home, names)
     return problems, observed
 
 
@@ -2029,7 +2104,7 @@ def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, run
             return None, "execution-root answer names other commits"
         captured = {"execRoot": exec_root, "commit": commit, "checkouts": [],
                     "pycache": _pycache_identity(env.get("PYTHONPYCACHEPREFIX"))}
-        cargo_home = cargo_home_of(env)
+        cargo_home, _ = cargo_home_of(env)
         for role, checkout in (("trusted", trusted_root), ("candidate", worktree)):
             expected = data[role]
             held = modules if role == "candidate" else None
