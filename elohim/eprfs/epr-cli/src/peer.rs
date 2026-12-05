@@ -103,8 +103,9 @@ fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {
             format!(
                 "crossing WITHHELD: {} `{}` {} record(s) of this device do not cross — {} \
                  berth.channel.crosses does not list that measure and kind, so no sibling sees \
-                 them; if this checkout is behind dev, restart `epr peer serve` with --policy at \
-                 a current pool-policy.json",
+                 them (advisory: the count includes records the policy rightly withholds); if \
+                 this checkout is behind dev, restart `epr peer serve` with --policy at a current \
+                 pool-policy.json",
                 row.events,
                 row.measure,
                 row.kind,

@@ -853,10 +853,6 @@ fn write_carrier_record_with(
         CLOSURE.into(),
         "--commit".into(),
         COMMIT.into(),
-        "--machinery".into(),
-        "exec-root".into(),
-        "--exec-root-commit".into(),
-        "1123456789abcdef0123456789abcdef01234567".into(),
         "--exit-status".into(),
         exit_status.to_string(),
         "--exited-at".into(),
@@ -872,6 +868,14 @@ fn write_carrier_record_with(
             built_at.into(),
             "--agent-id".into(),
             "agent-key".into(),
+        ]);
+    }
+    if !extra.contains(&"--machinery") {
+        args.extend([
+            "--machinery".into(),
+            "exec-root".into(),
+            "--exec-root-commit".into(),
+            "1123456789abcdef0123456789abcdef01234567".into(),
         ]);
     }
     args.extend(extra.iter().map(|arg| (*arg).to_string()));
@@ -1342,6 +1346,49 @@ fn a_carrier_record_that_says_not_published_refuses_its_verdict_for_each_reason(
             "{word}: {answer:#}"
         );
     }
+}
+
+#[test]
+// Codex blocker on slice (c): a failed end check leaves the record on the candidate's machinery. That
+// record refuses its own run as carrier-not-published, not candidate-machinery, and a later published
+// run under the same grant, commit and closure still pairs with its own clean record.
+fn an_end_check_record_on_candidate_machinery_refuses_only_its_own_run() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let first = append_carry_claim_for_miss(f.root(), "withheld landing intent", miss_cid);
+    let earlier = rfc3339(Utc::now() - TimeDelta::seconds(30));
+    write_carrier_record_with(
+        &f,
+        &first,
+        &grant,
+        Some(&earlier),
+        0,
+        &["--machinery", "candidate", "--not-published", "end-check"],
+        &earlier,
+    );
+    append(f.root(), [verdict(Some(&grant), Some(&earlier), None)]);
+    let answer = f.admit(&["--own"]);
+    assert_eq!(answer["reason"], "carrier-not-published", "{answer:#}");
+
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let first = append_carry_claim_for_miss(f.root(), "withheld landing intent", miss_cid);
+    let second = append_carry_claim_for_miss(f.root(), "published landing intent", miss_cid);
+    write_carrier_record_with(
+        &f,
+        &first,
+        &grant,
+        Some(&earlier),
+        0,
+        &["--machinery", "candidate", "--not-published", "end-check"],
+        &earlier,
+    );
+    let later = rfc3339(Utc::now());
+    write_carrier_record(&f, &second, &grant, Some(&later), 0, None, &later);
+    append(f.root(), [verdict(Some(&grant), Some(&later), None)]);
+    assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
 
 #[test]
