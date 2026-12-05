@@ -1954,6 +1954,7 @@ test('X1 reads a changed manifest from the two pinned module commits', t => {
   const unreadable = siblingGovernanceChange({ root: parent });
   assert.equal(unreadable.changed, true);
   assert.match(unreadable.why, /pinned manifests unreadable: module/);
+  assert.match(unreadable.why, /provision <common \.git>\/modules\/module with brit clone --bare --revision [0-9a-f]+ /);
 });
 
 test('a gate project entry edited to run nothing, or a step it names, is sibling governance', t => {

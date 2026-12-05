@@ -42,11 +42,14 @@ and the section "What the first run must show" lists those expectations as thing
 
    The flag is not enough. The watcher calls `epr bin follow … --health-repo`, which epr
    gained in `bbd72935a1`; with an older epr every start prints `follow brit refused
-   arguments: unknown flag --health-repo; no carry` and exits 1 (backlog row 218). Run
-   `epr bin follow --help` and check that it names `--health-repo`. If it does not, from a
-   clean linked worktree W at `origin/dev` run `epr bin follow --tool brit --repo W`, then
-   `epr bin follow --tool epr --repo W` (brit first: epr pairs against it). On Ethosengine on
-   2026-12-05 this took brit from 0.3.13 to 0.3.20. It moves no main checkout.
+   arguments: unknown flag --health-repo; no carry` and exits 1 (backlog row 218).
+   `epr bin follow --help` cannot answer this: it prints only a generic usage line, which names
+   no flags (the ThinkPad's first walk, 2026-12-05). So do not test for the flag; refresh both
+   tools anyway. From a clean linked worktree W at `origin/dev` run
+   `epr bin follow --tool brit --repo W`, then `epr bin follow --tool epr --repo W` (brit first:
+   epr pairs against it). On Ethosengine on 2026-12-05 this took brit from 0.3.13 to 0.3.20. It
+   moves no main checkout. The watcher's first start then shows whether it worked: a start that
+   still prints `unknown flag --health-repo` means the refresh did not take.
 2. Find the absolute directory that holds `just` 1.58.0 on this device: a directory J for which
    `J/just --version` prints `just 1.58.0`. On Ethosengine it was installed by hand under
    `/projects/.claude-config/tools/just-1.58.0` (backlog `steward-device-arrival-open-items`,
@@ -56,6 +59,30 @@ and the section "What the first run must show" lists those expectations as thing
    `brit -C <S> diff origin/dev -- genesis/agentic/pool-policy.json`, which must print nothing. When it
    differs, every pass prints `served checkout differs from exec root: <path>` and carries
    nothing, and the cure is again the steward moving S.
+
+   On a first enrolment, when it differs: stop before step 1. Send the steward the diff's first
+   lines and this sentence: "S is behind dev on pool-policy.json; the watcher will carry nothing
+   until S is moved to dev. May I fast-forward S?" Fast-forward S only on a yes, only when
+   `brit -C <S> status --no-write` shows it clean, and with `brit -C <S> merge --ff-only
+   origin/dev`; on a no, or when S has local changes, enrol nothing and wait. Never stash, reset
+   or rebase S to make the diff empty.
+
+4. Check that the device's common Git store holds each pinned submodule's commit. A linked
+   worktree has no submodule store of its own; it reads `<common .git>/modules/<path>`, and on a
+   device that never checked a submodule out (the ThinkPad on 2026-12-05: che-devworkspaces, brit
+   and the conductor) that store is missing. The watcher's governance check then answers
+   `changed=true` with `candidate gate project unreadable: pinned manifests unreadable: <path> at
+   <oid>`, and every miss is declined. For each submodule path P listed in `<S>/.gitmodules`,
+   with U its `url` there, run from S:
+
+   ```
+   pin=$(brit rev-parse HEAD:P) && store="$(brit rev-parse --path-format absolute --git-common-dir)/modules/P" && mkdir -p "$(dirname "$store")" && test ! -e "$store" && brit clone --bare --revision "$pin" U "$store"
+   test "$(brit -C "$store" rev-parse --verify "$pin^{commit}")" = "$pin"
+   ```
+
+   The first line fetches only the pinned commit from the declared upstream, into a bare store,
+   and refuses when a store is already there; the second must succeed. The checkout stays empty.
+   When the first line stops at `test ! -e`, the store exists: run the second line alone.
 
 ## Steps
 
@@ -72,7 +99,15 @@ and the section "What the first run must show" lists those expectations as thing
    own config file; a global or worktree-local value does not enrol a root. The watcher's refusal
    line prints the same enrolment as `git -C <S> config --add …`, which adds a second root beside
    an existing one; a device needs one.
-3. **Steward speaks, agent types.** The grant is recorded from the steward's own words, said at
+3. **Agent, then the steward speaks.** Before you ask for the grant, check that the peer daemon carries this checkout's rules: in
+   `just status device` the `peer rules` line must read `daemon loaded <id> = checkout
+   pool-policy.json`. When it names another copy, siblings never see the grant or the carried
+   records, because the daemon's copy of `berth.channel.crosses` does not list them (on
+   Ethosengine on 2026-12-05 a daemon started before that list grew held back every grant and
+   carried record, and Shem folded none). Restart the daemon on the current policy first;
+   `epr peer status` then prints a `crossing WITHHELD` line for any measure it still holds back.
+
+   The grant is recorded from the steward's own words, said at
    this terminal in this session. Do not compose them, and do not take them from a note or from
    another agent. Ask which gate projects and which refs the grant covers, and until when. The
    steward names them; a gate project is a name under `gate.projects` in a `build-manifest.json`
