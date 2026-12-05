@@ -555,6 +555,9 @@ class CarryFixture(Fixture, NoStateDir):
         self.gate_code = 0
         self.gate_timeout = False
         self.gate_stop = None
+        # Ruling 2 of the F3 stop-fix review: after the stop decision the gate still finished green
+        # ("green"), or its runner closed the run itself with no gate-stopped record ("self-close").
+        self.stop_shortcut = None
         self.gate_settled = True
         self.gate_verdict = True
         self.publish_result = (0, "[gate] eprfs evidence (carried, published after the end check): recorded\n", "")
@@ -751,18 +754,23 @@ class CarryFixture(Fixture, NoStateDir):
             stopped = None
         run_log = self.root / "gate.run"
         events = [{"kind": "run-open"}]
-        if self.gate_verdict and not stopped:
+        # A shortcut is the worst case: the stopped gate still wrote and staged a green verdict,
+        # and the gate runner even reports it.
+        green = self.gate_verdict and (not stopped or self.stop_shortcut is not None)
+        if green:
             events.append({"kind": "gate-verdict", "project": project})
+        if self.stop_shortcut == "self-close":
+            events.append({"kind": "run-close", "outcome": "passed"})
         if self.gate_settled:
             events.append({"kind": "run-close", "outcome": "interrupted" if stopped else "passed"})
         run_log.write_text("".join(json.dumps(event) + "\n" for event in events))
-        code = 17 if stopped else self.gate_code
-        if self.gate_verdict and not stopped and env.get(W["CARRY_STAGE_ENV"]):
+        code = 0 if self.stop_shortcut else (17 if stopped else self.gate_code)
+        if green and env.get(W["CARRY_STAGE_ENV"]):
             # F3: what gate-runner stages for its carrier in place of recording.
             stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, self.closure, code == 0)
         error = "stopped" if stopped else ("infra red" if self.gate_code else "")
         return (code, "", error, stopped, str(run_log), self.gate_settled,
-                self.gate_verdict and not stopped, self.exited_at if self.gate_settled else None)
+                green, self.exited_at if self.gate_settled else None)
 
     def open_live_run(self, target, session):
         runs = self.repo / ".eprfs/status/gate-live/runs"
@@ -1713,6 +1721,25 @@ class CarryTest(CarryFixture):
         self.assertFalse(any((self.repo / ".worktrees").iterdir()))
         self.assertEqual(list((self.pool / "family").rglob(f"*-wt-carry-{self.commit[:12]}-eprfs")), [])
 
+    def test_a_decided_stop_settles_stopped_even_when_the_gate_ends_green_by_itself(self):
+        # Ruling 2: once a stop reason exists the run settles STOPPED with it, whatever the exit:
+        # nothing is published, the record carries the stop, and every asset is cleaned up.
+        for shortcut in ("green", "self-close"):
+            with self.subTest(shortcut=shortcut):
+                self.calls.clear()
+                self.gate_stop, self.stop_shortcut, self.make_slot = "off", shortcut, True
+                Path(self.root, W["CARRY_ON_FILE"]).write_text(W["rfc3339"](self.now + 3600) + "\n")
+                code, lines = self.run_carry()
+                self.assertEqual(code, 1, lines)
+                self.assertIn("yielded: carry switched off", lines[-1])
+                self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]])
+                [record] = self.records()
+                self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "switch-off")
+                self.assertEqual(len(self.releases()), 1)
+                self.assertFalse(any((self.repo / ".worktrees").iterdir()))
+                self.assertEqual(list((self.pool / "family").rglob(
+                    f"*-wt-carry-{self.commit[:12]}-eprfs")), [])
+
     def test_unconfirmed_gate_stop_retains_claim_worktree_slot_and_cargo_seat(self):
         self.gate_stop = "off"
         self.gate_settled = False
@@ -1839,14 +1866,24 @@ class CarryTest(CarryFixture):
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
                 return 0, f"{run_log}\n", ""
             if "stop" in argv:
-                # gate-live's real contract: the runner records gate-stopped naming the request; the
-                # run's close is NOT written here, because only its owner (this carrier) closes it.
+                # gate-live's real contract (gate-live.mjs `stop`, awaitStopAnswer): `--until-stopped`
+                # needs `--now`; the runner records gate-stopped naming the request; the run's close
+                # is NOT written here, because only its owner (this carrier) closes it; and a plain
+                # `--now` is confirmed only once the run has closed as well.
                 stop_calls.append(list(argv))
+                now, until_stopped = "--now" in argv, "--until-stopped" in argv
+                if until_stopped and not now:
+                    return 1, "", "[gate-live] --until-stopped needs --now"
                 gate_process.done = True
                 with run_log.open("a") as stream:
                     stream.write(json.dumps({"kind": "gate-stopped", "project": "eprfs",
                                              "requests": ["5eed5eed5eed5eed"]}) + "\n")
-                return 0, f"stop requested: {run_log} (request 5eed5eed5eed5eed)\n", ""
+                out = f"stop requested: {run_log} (request 5eed5eed5eed5eed)\n"
+                closed = any(json.loads(line).get("kind") == "run-close"
+                             for line in run_log.read_text().splitlines() if line.strip())
+                if until_stopped or not now or closed:
+                    return 0, out + "[gate-live] eprfs stopped by this request\n", ""
+                return 2, out + "[gate-live] stop requested but not confirmed by the run within 30 s\n", ""
             if "close" in argv:
                 closes.append(argv[argv.index("--outcome") + 1])
                 with run_log.open("a") as stream:
@@ -1872,6 +1909,12 @@ class CarryTest(CarryFixture):
         self.assertEqual(stop[stop.index("--run") + 1], str(run_log))
         self.assertEqual(popens, [["just", "gate", "eprfs"]])
         self.assertEqual(closes, ["interrupted"])
+        # The fake keeps the contract for the flag too: a plain `stop --now` on a carried run, whose
+        # close only the carrier writes, is not confirmed.
+        run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+        plain = ["node", "gate-live.mjs", "stop", "--run", str(run_log), "--now"]
+        self.assertEqual(runner(plain)[0], 2)
+        self.assertEqual(runner(plain[:-1] + ["--until-stopped"])[0], 1)
 
     def test_failed_berth_who_check_stops_the_gate_and_failed_stop_retries_three_times(self):
         run_log = self.root / "gate-retry.run.jsonl"
@@ -3533,6 +3576,24 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertFalse(self.carry_worktree().exists())
         self.assertFalse(trusted.exists())
         self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL, "the handler is restored")
+
+    def test_a_decided_stop_declines_stopped_even_when_the_gate_ends_green_by_itself(self):
+        # Ruling 2 (F3 stop-fix review): the unattended path settles a decided stop the same way.
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        for shortcut in ("green", "self-close"):
+            with self.subTest(shortcut=shortcut):
+                self.calls.clear()
+                self.declined_reset()
+                self.gate_stop, self.stop_shortcut = "signal", shortcut
+                code, lines = self.run_watch()
+                self.assertEqual(code, 128 + signal.SIGTERM, lines)
+                self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+                [record] = self.records()
+                self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "switch-off")
+                self.assertEqual(self.declined(), ["stopped"])
+                self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+                self.assertFalse(self.carry_worktree().exists())
+                self.assertFalse(trusted.exists())
 
     def test_w7_sigterm_during_setup_unwinds_through_cleanup_and_declines_stopped(self):
         trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
@@ -7558,6 +7619,14 @@ class CarriedStopAgainstRealGateLiveTest(unittest.TestCase):
     HONOUR = r"""
 import json, os, subprocess, sys, time
 run, gate_live, mode = os.environ["GATE_LIVE_RUN"], sys.argv[1], sys.argv[2]
+if mode == "green":
+    # Finishes green by itself once the carrier has decided its stop (the go file), before any
+    # stop request is made.
+    while not os.path.exists(sys.argv[3]):
+        time.sleep(0.02)
+    subprocess.run(["node", gate_live, "event", "--run", run, "--json", json.dumps({
+        "kind": "gate-verdict", "project": "eprfs"})], check=True)
+    sys.exit(0)
 while True:
     events = [json.loads(line) for line in open(run) if line.strip()]
     asked = [e for e in events if e.get("kind") == "stop-request" and e.get("immediate")]
@@ -7565,6 +7634,15 @@ while True:
         break
     time.sleep(0.05)
 if mode == "ignore":
+    time.sleep(600)
+if mode == "self-close":
+    # The runner ends the run itself, green, and names no request: no gate-stopped record.
+    subprocess.run(["node", gate_live, "event", "--run", run, "--json", json.dumps({
+        "kind": "gate-verdict", "project": "eprfs"})], check=True)
+    subprocess.run(["node", gate_live, "close", "--run", run, "--outcome", "passed"], check=True)
+    sys.exit(0)
+if mode == "self-close-linger":
+    subprocess.run(["node", gate_live, "close", "--run", run, "--outcome", "passed"], check=True)
     time.sleep(600)
 subprocess.run(["node", gate_live, "event", "--run", run, "--json", json.dumps({
     "kind": "gate-stopped", "project": "eprfs", "requests": [asked[0]["id"]], "signal": "SIGTERM",
@@ -7598,13 +7676,14 @@ sys.exit(143)
                 child.kill()
                 child.wait()
 
-    def carry(self, mode, **bounds):
+    def carry(self, mode, stop_reason=lambda: None, deadline_s=0.5, **bounds):
         real_popen = subprocess.Popen
 
         def popen(argv, *args, **kwargs):
             if list(argv[:2]) != ["just", "gate"]:  # gate-live itself, and every other call: real
                 return real_popen(argv, *args, **kwargs)
-            child = real_popen([sys.executable, "-c", self.HONOUR, self.gate_live, mode],
+            child = real_popen([sys.executable, "-c", self.HONOUR, self.gate_live, mode,
+                                str(self.tmp / "go")],
                                env={**kwargs["env"], "PATH": os.environ["PATH"]}, stdin=kwargs.get("stdin"),
                                stdout=kwargs.get("stdout"), stderr=kwargs.get("stderr"))
             self.children.append(child)
@@ -7616,8 +7695,8 @@ sys.exit(143)
                 mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.tmp.parent)}), \
                 mock.patch.dict(globals_, bounds):
             result = W["run_carried_gate"](
-                str(self.tmp), str(self.tmp), "a" * 40, "eprfs", {}, time.monotonic() + 0.5,
-                lambda: None, runner=W["run_command"])
+                str(self.tmp), str(self.tmp), "a" * 40, "eprfs", {},
+                time.monotonic() + deadline_s, stop_reason, runner=W["run_command"])
         return result, time.monotonic() - started
 
     def events(self, run_log):
@@ -7639,7 +7718,8 @@ sys.exit(143)
     def test_a_gate_that_records_the_stop_but_does_not_exit_stays_unconfirmed_and_retained(self):
         (code, _, err, _, run_log, settled, _, _), _ = self.carry("linger", CARRY_STOP_EXIT_S=2)
         self.assertFalse(settled)
-        self.assertIn("gate stop was recorded but its process still runs", err)
+        self.assertIn("gate stop unconfirmed: gate-stopped names this carrier's request, but its "
+                      "process still runs", err)
         self.assertNotIn("run-close", [event["kind"] for event in self.events(run_log)])
 
     def test_a_gate_that_ignores_the_stop_stays_unconfirmed_and_retained(self):
@@ -7647,6 +7727,43 @@ sys.exit(143)
         self.assertFalse(settled)
         self.assertIn("gate stop unconfirmed after 3 attempts", err)
         self.assertNotIn("run-close", [event["kind"] for event in self.events(run_log)])
+
+    def test_a_gate_green_by_itself_after_the_stop_decision_settles_stopped_and_unverdicted(self):
+        # Ruling 1 and 2: the child exits between the decision and the stop request (the old
+        # bypass). The first half is that exit; the carrier still observes it, and the run settles
+        # stopped: closed interrupted, no verdict reported although the gate wrote one.
+        def decide():
+            (self.tmp / "go").touch()
+            deadline = time.monotonic() + 20
+            while self.children[0].poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            return "carry switched off"
+
+        (code, _, err, stopped, run_log, settled, verdict, exited_at), _ = self.carry(
+            "green", stop_reason=decide, deadline_s=60)
+        self.assertEqual((code, stopped, settled, verdict), (0, "carry switched off", True, False), err)
+        self.assertIsNotNone(exited_at)
+        events = self.events(run_log)
+        self.assertNotIn("stop-request", [event["kind"] for event in events])
+        self.assertIn("gate-verdict", [event["kind"] for event in events])
+        self.assertEqual(events[-1], {**events[-1], "kind": "run-close", "outcome": "interrupted"})
+
+    def test_a_run_closed_by_its_runner_without_gate_stopped_settles_stopped_and_unverdicted(self):
+        # Ruling 1 and 2: the runner's own close (no gate-stopped naming the request) is a first half
+        # only; the carrier observes its child's exit, and the run settles stopped with no verdict.
+        (code, _, err, stopped, run_log, settled, verdict, _), seconds = self.carry("self-close")
+        self.assertEqual((code, stopped, settled, verdict), (0, "carry deadline reached", True, False), err)
+        kinds = [event["kind"] for event in self.events(run_log)]
+        self.assertNotIn("gate-stopped", kinds)
+        self.assertIn("run-close", kinds)
+        self.assertLess(seconds, 20)
+
+    def test_a_runner_close_whose_process_does_not_exit_stays_unconfirmed_and_retained(self):
+        # The exit observation is required after every first half, the runner's close included.
+        (code, _, err, _, _, settled, _, _), _ = self.carry("self-close-linger", CARRY_STOP_EXIT_S=2)
+        self.assertFalse(settled)
+        self.assertIn("gate stop unconfirmed: the run was closed by its runner, but its process "
+                      "still runs", err)
 
     def test_until_stopped_is_refused_without_now_and_writes_nothing(self):
         run = subprocess.run(["node", self.gate_live, "open", "--sha", "a" * 40, "--target", "t"],

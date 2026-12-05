@@ -2603,13 +2603,27 @@ def _gate_stopped_by(path, request_ids):
         for event in _gate_events(path)))
 
 
-def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner):
-    """Ask gate-live at most three times to end the carried gate now. The carrier owns the run's
-    close (it writes run-close only after its own child exits), so a plain `stop --now`, which
-    waits for that close, could never confirm a carried stop: `--until-stopped` answers on the
-    gate-stopped record instead, and that record must name one of THIS carrier's requests. The
-    caller still waits, bounded, for its own gate process to exit before it closes the run; a
-    process that does not exit stays unconfirmed and retained. An already-closed run confirms."""
+def _stop_first_half(run_log, requests, exited):
+    """The first half of a carried stop's confirmation, or None. Each names something that ended or
+    is ending the gate: a gate-stopped record naming one of THIS carrier's requests; a run-close the
+    runner wrote for this run (the carrier has not closed it yet, so the gate ended by itself); the
+    carrier's own child already exited. None is sufficient alone: the caller then observes its own
+    child's exit within CARRY_STOP_EXIT_S before anything settles."""
+    if _gate_stopped_by(run_log, requests):
+        return "gate-stopped names this carrier's request"
+    if _gate_run_closed(run_log):
+        return "the run was closed by its runner"
+    if exited():
+        return "the gate process exited during the request"
+    return None
+
+
+def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner, exited=lambda: False):
+    """Ask gate-live at most three times to end the carried gate now; return (first half, error).
+    The carrier owns the run's close (it writes run-close only after its own child exits), so a
+    plain `stop --now`, which waits for that close, could never confirm a carried stop:
+    `--until-stopped` answers on the gate-stopped record instead, and that record must name one of
+    THIS carrier's requests (_stop_first_half). `exited` is the carrier's own poll of its child."""
     argv = ["node", gate_live, "stop", "--run", run_log, "--now", "--until-stopped",
             "--wait", str(CARRY_STOP_WAIT_S), "--reason", reason]
     last, requests = "", []
@@ -2619,10 +2633,11 @@ def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner):
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             code, out, err = 1, "", str(error)
         requests += _STOP_REQUEST_ID.findall(out or "")
-        if _gate_stopped_by(run_log, requests) or _gate_run_closed(run_log):
-            return True, ""
+        half = _stop_first_half(run_log, requests, exited)
+        if half:
+            return half, ""
         last = _one_line(err or out) or f"exit {code}"
-    return _gate_stopped_by(run_log, requests) or _gate_run_closed(run_log), last
+    return _stop_first_half(run_log, requests, exited), last
 
 
 def _gate_live_run_path(out):
@@ -2726,16 +2741,27 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
                 stopped = "carry deadline reached"
             if stopped is None:
                 time.sleep(0.2)
-        if stopped is not None and proc.poll() is None:
-            confirmed, stop_error = _stop_carried_gate(
-                gate_live, trusted_root, run_log, stopped, runner)
-            if not confirmed:
+        if stopped is not None:
+            # A stop was decided. Every way to "confirmed" ends in the carrier's OWN observation
+            # that its child exited within CARRY_STOP_EXIT_S (the wait below); the first halves
+            # (_stop_first_half) are: its child already exited before the request, a gate-stopped
+            # record naming its request, or the runner's own close of this run. The child is not
+            # started as its own session or group leader (no start_new_session above): the exit
+            # observed is the direct child's, and the gate's descendants are its tap's to end, the
+            # documented residual (remove_carry_and_family (b)).
+            half = ("the gate process exited before the stop request" if proc.poll() is not None
+                    else None)
+            if half is None:
+                half, stop_error = _stop_carried_gate(
+                    gate_live, trusted_root, run_log, stopped, runner,
+                    exited=lambda: proc.poll() is not None)
+            if half is None:
                 return (1, "", f"gate stop unconfirmed after 3 attempts: {stop_error}", stopped,
                         run_log, False, False, None)
             try:
                 code = proc.wait(timeout=CARRY_STOP_EXIT_S)
             except subprocess.TimeoutExpired:
-                return (1, "", "gate stop was recorded but its process still runs", stopped,
+                return (1, "", f"gate stop unconfirmed: {half}, but its process still runs", stopped,
                         run_log, False, False, None)
         else:
             code = proc.wait()
@@ -2754,8 +2780,12 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
                     False, exited_at)
         out.seek(0)
         err.seek(0)
+        # A decided stop settles as stopped whatever the child's exit code: the run closes
+        # interrupted, no verdict is reported (even one the gate wrote before it ended), and the
+        # caller publishes nothing and writes the record with the stop reason.
         return (code, out.read().decode(errors="replace"), err.read().decode(errors="replace"),
-                stopped, run_log, True, _gate_verdict_recorded(run_log, project), exited_at)
+                stopped, run_log, True,
+                stopped is None and _gate_verdict_recorded(run_log, project), exited_at)
 
 
 # F3 (finding 1 of the item-1 review, ruled): a carried gate publishes nothing itself. Its
@@ -4872,6 +4902,10 @@ class CarryWatch:
             self.say(carry_line(miss, f"the gate ran brit={self.barrier_heads.get('brit')} "
                                       f"epr={self.barrier_heads.get('epr')}"))
         if not settled:
+            # Retention, accepted as it is (F3 stop-fix review 5): it ends this watcher's loop, and a
+            # restarted watcher will not launch into the retained worktree; the run's private stage
+            # directory is still removed (the caller's finally); no carrier record is written here,
+            # and where one is written it is best-effort.
             self.say(carry_line(miss, f"gate stop or close unconfirmed: {_one_line(err)}; claim, "
                                       f"worktree, modules, seat and the trusted checkout retained"))
             return "retained"
