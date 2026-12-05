@@ -21,14 +21,17 @@ function evaluatorMiss(bin, result) {
 /** `{ key }` on a clean closure at the commit, else `{ miss }` naming why. Fails closed. */
 export function nativeGateState(project, { root, env = process.env, run = spawnSync, toolchain, commit = env.GATE_COMMIT || 'HEAD' }) {
   if (!toolchain) return { miss: 'no toolchain declared' };
-  const spawn = (bin, args) =>
-    run(bin, args, { cwd: root, env, encoding: 'utf8', timeout: 90_000, maxBuffer: 16 * 1024 * 1024 });
+  const spawn = (bin, args, childEnv = env) =>
+    run(bin, args, { cwd: root, env: childEnv, encoding: 'utf8', timeout: 90_000, maxBuffer: 16 * 1024 * 1024 });
   const git = args => {
     const result = spawn('git', args);
     return result.error || result.status !== 0 ? null : result.stdout;
   };
   const bin = env.EPR_BIN || 'epr';
-  const evaluated = spawn(bin, ['bin', 'source-state', '--tool', 'epr', '--repo', root, '--json']);
+  // The evaluator runs under the gate's pinned toolchain, never the device's rustup default: the
+  // key names `toolchain`, so the closure it describes must be the one that toolchain sees.
+  const evaluated = spawn(bin, ['bin', 'source-state', '--tool', 'epr', '--repo', root, '--json'],
+    { ...env, RUSTUP_TOOLCHAIN: toolchain });
   if (evaluated.error || evaluated.status !== 0) return { miss: evaluatorMiss(bin, evaluated) };
   let state;
   try {

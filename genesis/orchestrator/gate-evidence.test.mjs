@@ -2929,6 +2929,39 @@ test('a native evaluator older than the verb names itself, not the closure', fun
   assert.equal(nativeGateState(project, { root: '/nowhere', env: {} }).miss, 'no toolchain declared');
 });
 
+test('the native evaluator runs under the gate\'s pinned toolchain, not the device default', function evaluator_runs_under_the_pin(t) {
+  // A carrier whose watcher had no rustup default keyed another closure than the one announced
+  // (2026-12-05, 916ac26871): the evaluator inherited no RUSTUP_TOOLCHAIN. The pin is the key's.
+  const root = mkdtempSync(join(tmpdir(), 'native-pin-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manifestPath = 'elohim/eprfs/build-manifest.json';
+  mkdirSync(join(root, 'elohim/eprfs'), { recursive: true });
+  writeFileSync(join(root, manifestPath), '{}\n');
+  const project = { dir: 'elohim/eprfs', manifestPath };
+  const head = 'a'.repeat(40);
+  const closureCid = `bafkr4i${'a'.repeat(52)}`;
+  const keys = [];
+  for (const incoming of [{}, { RUSTUP_TOOLCHAIN: 'stable' }, { RUSTUP_TOOLCHAIN: '1.100.0' }]) {
+    const calls = [];
+    const run = (bin, args, options) => {
+      calls.push({ bin, args, env: options.env });
+      if (bin === 'git') return { status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '{}\n', stderr: '' };
+      return { status: 0, stderr: '', stdout: JSON.stringify({ clean: true, status: '', head, closureCid, closure: ['x'] }) };
+    };
+    const env = { EPR_BIN: '/pin/epr', PATH: '/usr/bin', ...incoming };
+    const state = nativeGateState(project, { root, env, run, toolchain: '1.100.0', commit: head });
+    const [evaluator] = calls.filter(call => call.bin === '/pin/epr');
+    assert.equal(evaluator.env.RUSTUP_TOOLCHAIN, '1.100.0', `incoming ${JSON.stringify(incoming)}`);
+    assert.equal(evaluator.env.PATH, '/usr/bin', 'the rest of the environment is passed as it was');
+    for (const call of calls.filter(c => c.bin === 'git')) assert.equal(call.env, env, 'git is spawned with the env it was given');
+    assert.equal(env.RUSTUP_TOOLCHAIN, incoming.RUSTUP_TOOLCHAIN, 'the caller\'s env is not mutated');
+    keys.push(state.key);
+  }
+  assert.deepEqual(keys[0], { closureCid, toolchain: '1.100.0', manifest: keys[0].manifest });
+  assert.deepEqual(keys[1], keys[0], 'the key material is the same shape and value whatever env came in');
+  assert.deepEqual(keys[2], keys[0]);
+});
+
 
 test('attestation output carries the measured cost vector unchanged', () => {
   const cost = { cpu_s: 42.5, throttled_s: 0, rss_peak_bytes: 123456,
