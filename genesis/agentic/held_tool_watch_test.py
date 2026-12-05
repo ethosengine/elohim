@@ -6725,16 +6725,23 @@ process.stdout.write(gateEvidence(project, { env, root, commit, cargoEnv, warn: 
         computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._base_env())
         self.assertEqual(computed, announced)
 
-    def test_without_rustup_home_the_gate_key_differs_and_is_named(self):
-        root, head, announced = self._setup()
+    def test_without_rustup_home_the_watcher_still_names_the_gate_key_of_that_environment(self):
+        """Since the native evaluator runs under the gate's pinned toolchain (gate-source-state.mjs,
+        landed in the same batch), a missing rustup home no longer has to change the key, so this
+        cannot assert a difference. What holds on every device: under one environment the watcher
+        names the key the gate computes under that same environment, or declines before launch."""
+        root, head, _ = self._setup()
         with tempfile.TemporaryDirectory() as home:
             env = {k: v for k, v in self._base_env().items() if k != "RUSTUP_HOME"}
             env["HOME"] = home
+            code, gate_key, err = W["run_command"](
+                ["node", "--input-type=module", "-e", self.LANDER, root, head], timeout=300, env=env)
             try:
                 computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env)
             except W["GateKeyDiffers"]:
                 return  # no key at all under that env: declined before launch
-        self.assertNotEqual(computed, announced)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(computed, gate_key)
 
     def test_a_program_without_a_gate_key_declines_and_a_differing_start_key_is_named(self):
         start, gate = "a" * 64, "b" * 64
