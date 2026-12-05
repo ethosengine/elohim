@@ -685,8 +685,8 @@ function runningGate(events) {
  * - 'unconfirmed': none of these within the bound (a mark that this request precedes is not an
  *   answer: the hook reads the stops before its mark and honours them); `gate` names a gate running.
  */
-export async function awaitStopAnswer(path, requested, { timeoutMs, now = false, pollMs = 200, sleep = delay,
-  clock = () => performance.now() } = {}) {
+export async function awaitStopAnswer(path, requested, { timeoutMs, now = false, untilStopped = false, pollMs = 200,
+  sleep = delay, clock = () => performance.now() } = {}) {
   const deadline = clock() + timeoutMs;
   for (;;) {
     let events = [];
@@ -695,7 +695,11 @@ export async function awaitStopAnswer(path, requested, { timeoutMs, now = false,
     const mine = events.find((event) => STOPPED_RECORDS.has(event.kind) && names(event, requested.id));
     const other = events.find((event) => STOPPED_RECORDS.has(event.kind));
     const close = events.find(isRunClose);
-    if (mine && (!now || close)) return { state: 'confirmed', record: mine, close: close ?? null };
+    // --until-stopped (a carrier that owns the run's close): the gate-stopped record naming this
+    // request is the answer; the caller then sees its own child exit and closes the run itself.
+    if (mine && (untilStopped ? mine.kind === 'gate-stopped' : (!now || close))) {
+      return { state: 'confirmed', record: mine, close: close ?? null };
+    }
     if (!mine && (close || !stopCounts(requested, boundary))) {
       if (other) return { state: 'already-stopped', outcome: close?.outcome ?? null };
       // After the mark, a stop the hook read before it may still be honoured: wait for its record.
@@ -1488,7 +1492,7 @@ const USAGE = `Usage:
   node gate-live.mjs show (--run R | --session S | --latest) [--seq N]
   node gate-live.mjs unseen --session S [--reader R]
   node gate-live.mjs red --run PATH --project P --message M     (a pre-gate leg's red, live at once)
-  node gate-live.mjs stop [--run PATH | --session S | --latest] [--reason R] [--now] [--wait S]
+  node gate-live.mjs stop [--run PATH | --session S | --latest] [--reason R] [--now [--until-stopped]] [--wait S]
         stop reports what the RUN did, never what was asked. It appends the request, then waits
         (--wait S; default 30 s, plus the stop grace with --now) for the run's own answer:
         exit 0 only on a record naming THIS request's id (with --now, once the run also closed):
@@ -1506,7 +1510,10 @@ const USAGE = `Usage:
         kill with the same signal in that instant reads as stopped: accepted, since the only
         outcomes are no verdict and a refused push, never a green.
         --now also ends a gate whose recipe is still running (TERM, KILL after GATE_STOP_GRACE_MS);
-        that gate records no verdict, though what it already wrote or put is not undone. A gate
+        that gate records no verdict, though what it already wrote or put is not undone.
+        --until-stopped (with --now; the carrier, which owns the run's close): exit 0 as soon as a
+        gate-stopped record names THIS request, without waiting for a close only the caller writes;
+        the caller must still see its own gate process exit before it closes the run. A gate
         whose recipe already ended on its own keeps its verdict, red or green: the stop refuses
         the push, it never unmakes a verdict.
   node gate-live.mjs stopped --run PATH [--gate P]              (exit 0 when a stop was requested; with --gate, when P was stopped)
@@ -1530,7 +1537,7 @@ function parseArguments(argv) {
     show: ['session', 'run', 'latest', 'seq'],
     unseen: ['session', 'reader'],
     red: ['run', 'project', 'message'],
-    stop: ['run', 'session', 'latest', 'reason', 'now', 'wait'],
+    stop: ['run', 'session', 'latest', 'reason', 'now', 'wait', 'until-stopped'],
     stopped: ['run', 'gate'],
     boundary: ['run'],
     honour: ['run', 'where'],
@@ -1549,7 +1556,7 @@ function parseArguments(argv) {
     if (!allowed[verb].includes(name) || Object.hasOwn(options, name)) {
       throw new Error('unknown or repeated option');
     }
-    if (name === 'latest' || name === 'deferred-from-log' || name === 'sibling' || name === 'every' || name === 'until-final' || name === 'now') {
+    if (name === 'latest' || name === 'deferred-from-log' || name === 'sibling' || name === 'every' || name === 'until-final' || name === 'now' || name === 'until-stopped') {
       options[name] = true;
     } else {
       const value = args[++index];
@@ -1723,6 +1730,9 @@ async function main(argv) {
         return 0;
       }
       case 'stop': {
+        // Refused before anything is appended: the flag only narrows what an immediate stop waits for.
+        const untilStopped = options['until-stopped'] === true;
+        if (untilStopped && options.now !== true) throw new Error('--until-stopped needs --now');
         let session = options.session;
         let latest = options.latest ?? false;
         if (!options.run && session === undefined && !latest) {
@@ -1760,7 +1770,7 @@ async function main(argv) {
           const { stopGraceMs } = await import('./gate-stop.mjs');
           waitS = options.now === true ? 30 + Math.ceil(stopGraceMs() / 1000) : 30;
         }
-        const answer = await awaitStopAnswer(path, requested, { timeoutMs: waitS * 1000, now: options.now === true });
+        const answer = await awaitStopAnswer(path, requested, { timeoutMs: waitS * 1000, now: options.now === true, untilStopped });
         switch (answer.state) {
           case 'confirmed': {
             const { record, close } = answer;

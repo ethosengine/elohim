@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "6e1ad453b58e93cec43df6e2d6ffa79c47b4a4b8e1534a0ee6ba7e5cce0b8d3c",
+      "sha256": "1a17d29e8f2e8528b20a68a292111afcd42064ec912851e52e534b956918b463",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -210,7 +210,7 @@
     },
     "genesis/orchestrator/gate-live.mjs": {
       "mode": "100644",
-      "sha256": "23a48b4b3f138ab0e77c47f1b0a287cd641ee33ad0633ebc2ab1f0b77fefda4c",
+      "sha256": "876540f9a5da2b0db0b5f1e9c4d8279da0570e7ab55f69d809da352b78b129f8",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-oracle.mjs": {

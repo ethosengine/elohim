@@ -895,6 +895,39 @@ describe('the stop CLI', () => {
     assert.match(readFileSync(resolve(fx.pids, 'cli-out'), 'utf8'), /fixture stopped by this request \(SIGTERM\); no verdict recorded; the run closed interrupted and the push is refused/);
   });
 
+  test('stop --now --until-stopped (the carrier, which owns the close) exits 0 on the gate-stopped record, with the run still open', { timeout: 60_000 }, async t => {
+    // The carried-stop defect (run 13): the carrier closes its run only after its stop is
+    // confirmed, so a confirmation that waits for the close can never come. The real runner and
+    // tap end the gate and record gate-stopped; this flag answers on that record alone.
+    const fx = evidenceFixture(t, 'gate-stop-cli-until-stopped-', { seconds: 300 });
+    const exitFile = resolve(fx.pids, 'cli-exit');
+    const cli = spawn('bash', ['-c', `until [ -f "${resolve(fx.pids, 'grandchild')}" ]; do sleep 0.05; done; `
+      + `"${process.execPath}" "${LIVE}" stop --now --until-stopped --wait 20 --run "${fx.run}" > "${resolve(fx.pids, 'cli-out')}"; echo $? > "${exitFile}"`],
+      { stdio: 'ignore', env: nodeCliEnv({ EPR_BIN: '/nonexistent/epr', ELOHIM_SESSION_ID: 'session-cli' }) });
+    t.after(() => cli.kill());
+    const status = runProject(fx.project, false, false, { root: fx.root, spawn: fx.spawnFake, tap: true, env: fx.env,
+      readingCollector: [], write: () => {}, warn: () => {} });
+    assert.equal(status, GATE_STOPPED_EXIT);
+    const stopped = readRun(fx.run).events.find(event => event.kind === 'gate-stopped');
+    const request = readRun(fx.run).events.find(event => event.kind === 'stop-request');
+    assert.deepEqual(stopped.requests, [request.id], 'the record names this request');
+    assert.ok(await waitFor(() => existsSync(exitFile) && readFileSync(exitFile, 'utf8').trim() !== ''));
+    assert.equal(readFileSync(exitFile, 'utf8').trim(), '0', readFileSync(resolve(fx.pids, 'cli-out'), 'utf8'));
+    assert.equal(readRun(fx.run).events.some(event => event.kind === 'run-close'), false,
+      'confirmed with the run still open: its owner closes it after seeing its own child exit');
+    assert.match(readFileSync(resolve(fx.pids, 'cli-out'), 'utf8'), new RegExp(`\\(request ${request.id}\\)`));
+  });
+
+  test('--until-stopped without --now is refused before any request is written', { timeout: 60_000 }, t => {
+    const root = scratch(t, 'gate-stop-until-alone-');
+    const { path: run } = openRun({ root, sha: '2'.repeat(40), target: 'test' });
+    const before = readFileSync(run, 'utf8');
+    const result = spawnNodeSync([LIVE, 'stop', '--until-stopped', '--run', run], { env: nodeCliEnv({ EPR_BIN: '/nonexistent/epr' }) });
+    assert.equal(result.status, 1);
+    assert.match(`${result.stdout}${result.stderr}`, /--until-stopped needs --now/);
+    assert.equal(readFileSync(run, 'utf8'), before, 'nothing appended');
+  });
+
   test('a stop that ties the stop-point mark is after it, through the real stop verb', { timeout: 60_000 }, async t => {
     const root = scratch(t, 'gate-stop-tie-');
     const { path: run } = openRun({ root, sha: '5'.repeat(40), target: 'refs/heads/dev' });

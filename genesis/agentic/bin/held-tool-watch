@@ -2586,19 +2586,43 @@ def _parent_alive(pid):
         return False
 
 
+# The carried stop's two bounds: gate-live's own wait for the gate-stopped record (inside the 45 s
+# the call is given, so its answer arrives before the call is killed), then the carrier's wait for
+# its own gate process to exit once that record is seen. Past either, the stop is unconfirmed and
+# the carry is retained.
+CARRY_STOP_WAIT_S = 30
+CARRY_STOP_EXIT_S = 45
+_STOP_REQUEST_ID = re.compile(r"^stop requested: .* \(request ([0-9a-f]+)\)$", re.M)
+
+
+def _gate_stopped_by(path, request_ids):
+    """True when the run's own gate-stopped record names one of this carrier's stop requests."""
+    return bool(path and request_ids and any(
+        event.get("kind") == "gate-stopped" and isinstance(event.get("requests"), list)
+        and any(rid in event["requests"] for rid in request_ids)
+        for event in _gate_events(path)))
+
+
 def _stop_carried_gate(gate_live, trusted_root, run_log, reason, runner):
-    """Ask gate-live at most three times; exit zero or an already-closed record confirms stop."""
-    argv = ["node", gate_live, "stop", "--run", run_log, "--now", "--reason", reason]
-    last = ""
+    """Ask gate-live at most three times to end the carried gate now. The carrier owns the run's
+    close (it writes run-close only after its own child exits), so a plain `stop --now`, which
+    waits for that close, could never confirm a carried stop: `--until-stopped` answers on the
+    gate-stopped record instead, and that record must name one of THIS carrier's requests. The
+    caller still waits, bounded, for its own gate process to exit before it closes the run; a
+    process that does not exit stays unconfirmed and retained. An already-closed run confirms."""
+    argv = ["node", gate_live, "stop", "--run", run_log, "--now", "--until-stopped",
+            "--wait", str(CARRY_STOP_WAIT_S), "--reason", reason]
+    last, requests = "", []
     for _ in range(3):
         try:
             code, out, err = runner(argv, timeout=45, cwd=trusted_root)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             code, out, err = 1, "", str(error)
-        if code == 0 or _gate_run_closed(run_log):
+        requests += _STOP_REQUEST_ID.findall(out or "")
+        if _gate_stopped_by(run_log, requests) or _gate_run_closed(run_log):
             return True, ""
         last = _one_line(err or out) or f"exit {code}"
-    return _gate_run_closed(run_log), last
+    return _gate_stopped_by(run_log, requests) or _gate_run_closed(run_log), last
 
 
 def _gate_live_run_path(out):
@@ -2709,7 +2733,7 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
                 return (1, "", f"gate stop unconfirmed after 3 attempts: {stop_error}", stopped,
                         run_log, False, False, None)
             try:
-                code = proc.wait(timeout=45)
+                code = proc.wait(timeout=CARRY_STOP_EXIT_S)
             except subprocess.TimeoutExpired:
                 return (1, "", "gate stop was recorded but its process still runs", stopped,
                         run_log, False, False, None)

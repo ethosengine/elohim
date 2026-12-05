@@ -1831,19 +1831,26 @@ class CarryTest(CarryFixture):
             popens.append(list(argv))
             return gate_process
 
+        closes = []
+
         def runner(argv, timeout=60, cwd=None, env=None):
             self.calls.append({"argv": list(argv), "timeout": timeout, "cwd": str(cwd), "env": env})
             if "open" in argv:
                 run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
                 return 0, f"{run_log}\n", ""
             if "stop" in argv:
+                # gate-live's real contract: the runner records gate-stopped naming the request; the
+                # run's close is NOT written here, because only its owner (this carrier) closes it.
                 stop_calls.append(list(argv))
                 gate_process.done = True
                 with run_log.open("a") as stream:
-                    stream.write(json.dumps({"kind": "gate-stopped", "project": "eprfs"}) + "\n")
-                    stream.write(json.dumps({"kind": "run-close", "outcome": "interrupted"}) + "\n")
-                return 0, "confirmed", ""
+                    stream.write(json.dumps({"kind": "gate-stopped", "project": "eprfs",
+                                             "requests": ["5eed5eed5eed5eed"]}) + "\n")
+                return 0, f"stop requested: {run_log} (request 5eed5eed5eed5eed)\n", ""
             if "close" in argv:
+                closes.append(argv[argv.index("--outcome") + 1])
+                with run_log.open("a") as stream:
+                    stream.write(json.dumps({"kind": "run-close", "outcome": closes[-1]}) + "\n")
                 return 0, "", ""
             raise AssertionError(argv)
 
@@ -1861,8 +1868,10 @@ class CarryTest(CarryFixture):
         self.assertRegex(exited_at, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
         [stop] = stop_calls
         self.assertIn("--now", stop)
+        self.assertIn("--until-stopped", stop)
         self.assertEqual(stop[stop.index("--run") + 1], str(run_log))
         self.assertEqual(popens, [["just", "gate", "eprfs"]])
+        self.assertEqual(closes, ["interrupted"])
 
     def test_failed_berth_who_check_stops_the_gate_and_failed_stop_retries_three_times(self):
         run_log = self.root / "gate-retry.run.jsonl"
@@ -7537,6 +7546,120 @@ class CarryPoolFamilyPruneTest(HeldToolTestCase):
         self.assertEqual(order, ["worktree", "family"])
         self.assertIn(f"pool family carry-{self.C12}-eprfs slots removed", watch.receipt_lines)
         self.assertFalse(os.path.exists(self.slot()))
+
+
+class CarriedStopAgainstRealGateLiveTest(unittest.TestCase):
+    """The carried stop against the real gate-live.mjs and a real gate process. Before the fix the
+    carrier asked `stop --now`, which confirms only once the run has closed, while only the carrier
+    itself closes a carried run (after its stop is confirmed): every real carried stop was
+    unconfirmed and retained. The stubbed tests passed because their fake gate-live wrote the
+    run's close itself, which the real one never does."""
+
+    HONOUR = r"""
+import json, os, subprocess, sys, time
+run, gate_live, mode = os.environ["GATE_LIVE_RUN"], sys.argv[1], sys.argv[2]
+while True:
+    events = [json.loads(line) for line in open(run) if line.strip()]
+    asked = [e for e in events if e.get("kind") == "stop-request" and e.get("immediate")]
+    if asked:
+        break
+    time.sleep(0.05)
+if mode == "ignore":
+    time.sleep(600)
+subprocess.run(["node", gate_live, "event", "--run", run, "--json", json.dumps({
+    "kind": "gate-stopped", "project": "eprfs", "requests": [asked[0]["id"]], "signal": "SIGTERM",
+    "evidence": "none"})], check=True)
+if mode == "linger":
+    time.sleep(600)
+sys.exit(143)
+"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="carried-stop-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # A trusted root that is not a Git checkout: gate-live keeps its run logs under it.
+        # gate-live.mjs runs as main only when its own path is not a symlink, so it is copied; the
+        # modules it imports are linked to this checkout's.
+        source = Path(W["REPO_ROOT"]) / "genesis" / "orchestrator"
+        orchestrator = self.tmp / "genesis" / "orchestrator"
+        orchestrator.mkdir(parents=True)
+        for entry in source.iterdir():
+            if entry.name == "gate-live.mjs":
+                shutil.copy2(entry, orchestrator / entry.name)
+            else:
+                (orchestrator / entry.name).symlink_to(entry)
+        self.gate_live = str(self.tmp / "genesis" / "orchestrator" / "gate-live.mjs")
+        self.children = []
+        self.addCleanup(self.reap)
+
+    def reap(self):
+        for child in self.children:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    def carry(self, mode, **bounds):
+        real_popen = subprocess.Popen
+
+        def popen(argv, *args, **kwargs):
+            if list(argv[:2]) != ["just", "gate"]:  # gate-live itself, and every other call: real
+                return real_popen(argv, *args, **kwargs)
+            child = real_popen([sys.executable, "-c", self.HONOUR, self.gate_live, mode],
+                               env={**kwargs["env"], "PATH": os.environ["PATH"]}, stdin=kwargs.get("stdin"),
+                               stdout=kwargs.get("stdout"), stderr=kwargs.get("stderr"))
+            self.children.append(child)
+            return child
+
+        globals_ = W["run_carried_gate"].__globals__
+        started = time.monotonic()
+        with mock.patch.object(globals_["subprocess"], "Popen", side_effect=popen), \
+                mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.tmp.parent)}), \
+                mock.patch.dict(globals_, bounds):
+            result = W["run_carried_gate"](
+                str(self.tmp), str(self.tmp), "a" * 40, "eprfs", {}, time.monotonic() + 0.5,
+                lambda: None, runner=W["run_command"])
+        return result, time.monotonic() - started
+
+    def events(self, run_log):
+        return [json.loads(line) for line in Path(run_log).read_text().splitlines() if line.strip()]
+
+    def test_a_deadline_stop_on_a_gate_that_honours_it_is_confirmed_and_the_run_closed(self):
+        (code, _, err, stopped, run_log, settled, verdict, exited_at), seconds = self.carry("honour")
+        self.assertEqual(stopped, "carry deadline reached")
+        self.assertTrue(settled, err)
+        self.assertEqual(code, 143)
+        self.assertFalse(verdict)
+        self.assertIsNotNone(exited_at)
+        kinds = [event["kind"] for event in self.events(run_log)]
+        self.assertEqual(kinds.count("gate-stopped"), 1)
+        self.assertEqual(kinds[-1], "run-close")
+        self.assertEqual(self.events(run_log)[-1]["outcome"], "interrupted")
+        self.assertLess(seconds, 20, "confirmed in seconds, not after gate-live's wait")
+
+    def test_a_gate_that_records_the_stop_but_does_not_exit_stays_unconfirmed_and_retained(self):
+        (code, _, err, _, run_log, settled, _, _), _ = self.carry("linger", CARRY_STOP_EXIT_S=2)
+        self.assertFalse(settled)
+        self.assertIn("gate stop was recorded but its process still runs", err)
+        self.assertNotIn("run-close", [event["kind"] for event in self.events(run_log)])
+
+    def test_a_gate_that_ignores_the_stop_stays_unconfirmed_and_retained(self):
+        (code, _, err, _, run_log, settled, _, _), _ = self.carry("ignore", CARRY_STOP_WAIT_S=1)
+        self.assertFalse(settled)
+        self.assertIn("gate stop unconfirmed after 3 attempts", err)
+        self.assertNotIn("run-close", [event["kind"] for event in self.events(run_log)])
+
+    def test_until_stopped_is_refused_without_now_and_writes_nothing(self):
+        run = subprocess.run(["node", self.gate_live, "open", "--sha", "a" * 40, "--target", "t"],
+                             cwd=self.tmp, capture_output=True, text=True,
+                             env={**os.environ, "GIT_CEILING_DIRECTORIES": str(self.tmp.parent)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        log = run.stdout.strip()
+        before = Path(log).read_text()
+        refused = subprocess.run(["node", self.gate_live, "stop", "--run", log, "--until-stopped"],
+                                 cwd=self.tmp, capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--until-stopped needs --now", refused.stderr + refused.stdout)
+        self.assertEqual(Path(log).read_text(), before)
 
 if __name__ == "__main__":
     unittest.main()
