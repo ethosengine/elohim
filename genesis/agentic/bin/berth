@@ -295,14 +295,14 @@ def policy_git_metadata(root):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else root, common
 
 
-def resolve_policy(project, checkout=None, deadline=None):
+def resolve_policy(project, checkout=None):
     """Return (policy path, error, enrolled) from the executable's repository enrollment."""
     base_policy = os.path.join(project, POLICY_REL) if project else ""
     root = checkout or project
     if not root:
         return base_policy, None, False  # resolve_locations supplies the checkout diagnostic
     config = os.path.join(root, ".git", "config")
-    deadline = time.monotonic() + LAYOUT_TIMEOUT_S if deadline is None else deadline
+    deadline = time.monotonic() + LAYOUT_TIMEOUT_S
 
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_CONFIG_NOSYSTEM="1",
@@ -358,7 +358,9 @@ def resolve_policy(project, checkout=None, deadline=None):
     except subprocess.CalledProcessError as error:
         detail = os.fsdecode(error.stderr).strip() or f"git exited {error.returncode}"
         return "", f"from {config} cannot be resolved: {detail}", True
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        return "", f"enrollment lookup from {config} timed out after {LAYOUT_TIMEOUT_S}s", True
+    except (OSError, ValueError, KeyError) as error:
         return "", f"from {config} cannot be resolved: {error}", True
 
 
@@ -4269,6 +4271,8 @@ def _status_json(b, no_peer, deadline, budget_s, reads):
     now = b.now()
     late = f"did not answer within {budget_s:g}s"
     result = dict(device=None, moorings=[], siblings=[], devices=[], unavailable=[])
+    if b.policy_error:
+        result["unavailable"].append(dict(source="policy", reason=b.policy_error))
     moorings = b.moorings() if os.path.isdir(b.moor_dir) else {}
     for session, m in sorted(moorings.items(), key=lambda kv: -kv[1].get("last_seen", 0)):
         if not b.is_live(m):
@@ -4357,7 +4361,7 @@ def render_status(b):
     held_now = native_held()
     lines = ["BERTH (this workspace as one blade — moorings · leases · capacity)"]
     if b.policy_error:
-        lines.append(f"  policy: unavailable — {b.policy_error}")
+        lines.append(f"  policy: unavailable — admission blocked, reaping suspended — {b.policy_error}")
     elif b.policy_path and os.path.isfile(b.policy_path):
         lines.append(f"  policy: {b.policy_path}")
     ms = b.moorings()
@@ -4384,7 +4388,7 @@ def render_status(b):
             lines.append(writes_line(declared_writes(m)) + (' (' + ', '.join(ages) + ')' if ages else ''))
         if live == "live":
             lines.append("    " + presence_line(presence[(None, s)]))
-    leases = b.leases()
+    leases = {} if b.policy_error else b.leases()
     caps = b.capacities
     # Read the other devices once: a resource free here may be held on one of them, and the top
     # list is what a waiting reader matches, so it names that holder instead of saying "free".
@@ -4395,8 +4399,10 @@ def render_status(b):
     now_ms = b._view_now(view) if view else round(now * 1000)
     elsewhere = {res: verdict for res, verdict in (view or {}).items()
                  if isinstance(verdict, dict) and verdict.get("verdict") == "held_by"}
-    lines.append("  leases:")
-    for res in sorted(set(caps) | {k.split('/')[0] for k in leases}):
+    lease_resources = [] if b.policy_error else sorted(set(caps) | {k.split('/')[0] for k in leases})
+    if lease_resources:
+        lines.append("  leases:")
+    for res in lease_resources:
         holder = b.who(res)
         if isinstance(holder, list):
             desc = ", ".join(_lease_description(lease, now) for lease in holder) or "free"
@@ -5194,7 +5200,7 @@ def _main(argv):
     return 2
 
 
-POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT, _STARTED + LAYOUT_TIMEOUT_S)
+POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT)
 
 
 if __name__ == "__main__":

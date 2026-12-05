@@ -867,6 +867,17 @@ class StatusJson(unittest.TestCase):
         self.b.policy_path = str(path)
         self.assertIn(f"  policy: {path}\n", self.cli())
 
+    def test_unavailable_policy_status_reports_blocked_admission_without_free_seats(self):
+        self.local("live")
+        self.b.policy_error = "enrollment lookup timed out"
+        with mock.patch.object(self.b, "leases", side_effect=AssertionError("admission is blocked")):
+            text = self.cli()
+        self.assertIn("admission blocked, reaping suspended — enrollment lookup timed out", text)
+        self.assertNotIn("takeover on next claim", text)
+        self.assertNotIn(" free", text)
+        result = json.loads(self.cli("--json", "--no-peer"))
+        self.assertIn({"source": "policy", "reason": "enrollment lookup timed out"}, result["unavailable"])
+
 
 class LocationResolutionTest(unittest.TestCase):
     """berth finds its store and policy through the device layout, never by a guess of its own."""
@@ -1023,6 +1034,12 @@ class EnrolledPolicyTest(unittest.TestCase):
                     self.assertIn("cannot be resolved", error)
                 finally:
                     saved.rename(metadata)
+
+    def test_enrollment_lookup_names_its_own_timeout(self):
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(["git"], 3)):
+            path, error, _ = self.resolve(str(self.main), str(self.main))
+        self.assertEqual(path, "")
+        self.assertIn("timed out after 3s", error)
 
     def test_malformed_enrolled_capacity_cannot_admit_a_default_seat(self):
         self.enroll()
