@@ -172,6 +172,16 @@ test('typed Cargo preflight and Python interpreter overrides withhold bootstrap 
   ]);
 });
 
+test('EPR_STORE and BIN_STORE, which select the bin store a device-epr read resolves, withhold coverage', t => {
+  const { root, commit } = fixture(t);
+  assert.ok(bootstrapInventoryAt(root, commit, { project: PROJECT, env: {} }).digest);
+  for (const name of ['EPR_STORE', 'BIN_STORE']) {
+    const result = bootstrapInventoryAt(root, commit, { project: PROJECT, env: { [name]: '/elsewhere/store' } });
+    assert.equal(result.digest, null, name);
+    assert.deepEqual(result.unresolved, [`bootstrap lookup override: ${name}`]);
+  }
+});
+
 test("a carried run's private empty bytecode prefix with writes off is the one accepted Python setting form", t => {
   const { root, commit } = fixture(t);
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'bootstrap-pycache-')));

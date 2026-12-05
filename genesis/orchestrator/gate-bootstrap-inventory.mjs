@@ -29,9 +29,10 @@ const byteOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 // These can introduce an interpreter, executable or policy outside the declared
 // repository lookup. Values are never reported. The normal external toolchain
 // comes from the trusted device. PATH and lockfile installation are not certified here.
+// EPR_STORE and BIN_STORE select the bin store the device-epr reader resolves a head from (F3 H6).
 const LOOKUP_OVERRIDES = [
-  'ARK_BIN', 'BASH_ENV', 'BRIT_BIN', 'BRIT_BUILD_REF', 'BRIT_BUILD_REF_BIN', 'CARGO_TARGET_POOL_POLICY',
-  'ELOHIM_SHIFT_BERTH_ADDRESS', 'ELOHIM_SHIFT_BERTH_TOKEN', 'ENV', 'EPR_BIN', 'GATE_LIVE_BERTH_BIN',
+  'ARK_BIN', 'BASH_ENV', 'BIN_STORE', 'BRIT_BIN', 'BRIT_BUILD_REF', 'BRIT_BUILD_REF_BIN', 'CARGO_TARGET_POOL_POLICY',
+  'ELOHIM_SHIFT_BERTH_ADDRESS', 'ELOHIM_SHIFT_BERTH_TOKEN', 'ENV', 'EPR_BIN', 'EPR_STORE', 'GATE_LIVE_BERTH_BIN',
   'GATE_ROOT', 'GATE_SLOT_PROC_ROOT', 'GH_BIN', 'JUST_DOTENV_COMMAND', 'JUST_JUSTFILE',
   'JUST_JUSTFILE_NAME', 'LD_AUDIT', 'LD_PRELOAD', 'NODE_OPTIONS', 'NODE_PATH',
   'REPO_ROOT', 'SHELLOPTS', 'TIMEOUT_BIN',
@@ -152,6 +153,10 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
   const inputs = new Map();
   const observed = new Set();
   const unresolved = new Set();
+  // The directories the runner's slot preflight runs cargo in (run-local-gate.sh: the declared
+  // workspace when it holds a committed Cargo.toml, else the project directory). The carrier holds
+  // each one's ancestry to the cargo lookup declaration on disk at both ends of a carried run.
+  const cargoCwds = new Set();
   let unavailable = false;
   const finish = () => {
     const rows = [...inputs.values()].sort(([a], [b]) => byteOrder(a, b));
@@ -161,6 +166,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       unresolved: [...unresolved].sort(byteOrder),
       unavailable,
       lookup: structuredClone(declaration.lookup),
+      cargoCwds: [...cargoCwds].sort(byteOrder),
       digest: unresolved.size || unavailable ? null
         : createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
     };
@@ -205,6 +211,11 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       throw new Error('bootstrap commit unavailable');
     }
     const tree = new Map(treeEntries(root, commit, local, read).map(entry => [entry.path, entry]));
+    const workspace = project?.run?.cargo?.workspace;
+    if (workspace) {
+      const manifest = tree.get(`${workspace}/Cargo.toml`);
+      cargoCwds.add(manifest?.type === 'blob' ? workspace : project.dir);
+    }
     // pnpm expected entries are installed by trusted tooling. The commit may not
     // fill any of these resolver locations, including by replacing a parent.
     const nodeLookup = declaration.lookup.node;

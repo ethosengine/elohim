@@ -596,7 +596,10 @@ class CarryFixture(Fixture, NoStateDir):
                             "python": {"roots": list(python_roots),
                                        "audited": [".claude/scripts/_lib/deadline.py"] if python_roots else [],
                                        "helpers": [".claude/scripts/_lib/deadline.py"] if python_roots else []},
-                            "ark": {"root": "elohim/ark", "familyOverride": ".family"}}}
+                            "ark": {"root": "elohim/ark", "familyOverride": ".family"},
+                            "cargo": {"cwds": [], "configNames": [".cargo/config", ".cargo/config.toml"],
+                                      "toolchainNames": ["rust-toolchain", "rust-toolchain.toml"],
+                                      "audited": [".cargo/config.toml"]}}}
 
     def exec_root_answer(self):
         return {"ok": True, "execRoot": self.exec_root, "commit": self.commit,
@@ -2502,9 +2505,9 @@ class CarryWatchTest(CarryWatchFixture):
         reads = []
         real_state = W["exec_root_disk_state"]
 
-        def counted(checkout, expected, runner=None, modules=None):
+        def counted(checkout, expected, runner=None, modules=None, cargo_home=None):
             reads.append((Path(checkout).name, sorted(modules) if modules is not None else None))
-            return real_state(checkout, expected, runner, modules)
+            return real_state(checkout, expected, runner, modules, cargo_home)
 
         with mock.patch.dict(W["exec_root_end"].__globals__, {"exec_root_disk_state": counted}):
             code, lines = self.run_watch()
@@ -6781,6 +6784,153 @@ class RealCarryEnvExecRootTest(HeldToolTestCase):
         os.rmdir(self.pycache)
         self.assertIn("end check unreadable", W["exec_root_end"](captured))
         self.assertIsNone(W["exec_root_end"]({"checkouts": [], "pycache": None}))
+
+
+class CargoLookupDiskTest(HeldToolTestCase):
+    """H6 (F3 slice 1): each cargo working directory's ancestry inside a checkout holds no
+    configuration or toolchain file but the audited root configuration its commit holds; the
+    device's configuration above the checkout and in CARGO_HOME is digested at the start and must
+    read the same at the end; the closure evaluator's own cwd is held the same way."""
+
+    CONFIG = b"[net]\noffline = false\n"
+
+    def setUp(self):
+        super().setUp()
+        self.top = Path(tempfile.mkdtemp(prefix="held-tool-cargo-lookup-"))
+        self.addCleanup(shutil.rmtree, self.top, ignore_errors=True)
+        self.outer = self.top / "outer"
+        self.checkout = self.outer / "checkout"
+        (self.checkout / "elohim" / "eprfs").mkdir(parents=True)
+        (self.checkout / ".cargo").mkdir()
+        (self.checkout / ".cargo" / "config.toml").write_bytes(self.CONFIG)
+        self.home = self.top / "cargo-home"
+        self.home.mkdir()
+
+    def expected(self, cwds=("elohim/eprfs",), audited_row=True):
+        expected = CarryFixture.expectation(
+            rows=[(".cargo/config.toml", "100644", blob_id(self.CONFIG))] if audited_row else [])
+        expected["lookups"]["cargo"]["cwds"] = list(cwds)
+        return expected
+
+    def state(self, expected=None):
+        return W["exec_root_disk_state"](str(self.checkout), expected or self.expected(), W["run_command"],
+                                         None, str(self.home))
+
+    def test_the_audited_root_configuration_its_commit_holds_is_the_only_one(self):
+        problems, observed = self.state()
+        self.assertEqual(problems, [])
+        self.assertRegex(observed["cargo:external"], r"^[0-9a-f]{64}$")
+        problems, _ = self.state(self.expected(audited_row=False))
+        self.assertEqual(problems, ["undeclared cargo lookup: .cargo/config.toml"],
+                         "an audited name the commit does not hold is an untracked shadow")
+
+    def test_untracked_configuration_and_toolchain_files_on_the_ancestry_are_refused(self):
+        for relative in ("elohim/eprfs/.cargo/config.toml", "elohim/eprfs/.cargo/config",
+                         "elohim/.cargo/config.toml", "elohim/rust-toolchain.toml",
+                         "elohim/eprfs/rust-toolchain", "rust-toolchain.toml", ".cargo/config"):
+            with self.subTest(relative):
+                path = self.checkout / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("[build]\nrustflags = [\"--cfg\", \"shadow\"]\n")
+                problems, _ = self.state()
+                self.assertEqual(problems, [f"undeclared cargo lookup: {relative}"])
+                path.unlink()
+        sibling = self.checkout / "elohim" / "other" / ".cargo"
+        sibling.mkdir(parents=True)
+        (sibling / "config.toml").write_text("")
+        self.assertEqual(self.state()[0], [], "a directory off every cargo cwd's ancestry is not a lookup")
+
+    def test_a_symlinked_cargo_directory_is_refused(self):
+        elsewhere = self.top / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "config.toml").write_bytes(self.CONFIG)
+        shutil.rmtree(self.checkout / ".cargo")
+        (self.checkout / ".cargo").symlink_to(elsewhere)
+        problems, _ = self.state()
+        self.assertIn("cargo configuration directory is a symlink: .cargo", problems)
+
+    def test_a_gate_without_a_cargo_cwd_reads_no_cargo_state(self):
+        (self.checkout / "elohim" / "eprfs" / ".cargo").mkdir()
+        (self.checkout / "elohim" / "eprfs" / ".cargo" / "config.toml").write_text("")
+        problems, observed = self.state(self.expected(cwds=()))
+        self.assertEqual(problems, [])
+        self.assertNotIn("cargo:external", observed)
+        self.assertEqual(W["exec_root_disk_state"](str(self.checkout), self.expected(), W["run_command"])[0],
+                         ["undeclared cargo lookup: elohim/eprfs/.cargo/config.toml", "cargo home undescribed"])
+
+    def started(self):
+        expected = self.expected()
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            if argv[:3] == ["node", "--input-type=module", "--eval"]:
+                return 0, json.dumps({"ok": True, "execRoot": "e" * 40, "commit": "c" * 40,
+                                      "trusted": expected, "candidate": expected}), ""
+            return W["run_command"](argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
+
+        captured, why = W["exec_root_start"](str(self.checkout), str(self.checkout), "c" * 40, "eprfs",
+                                             "e" * 40, {"CARGO_HOME": str(self.home)}, runner)
+        self.assertIsNone(why)
+        return captured
+
+    def test_the_end_check_declines_when_configuration_is_written_above_the_checkout_mid_run(self):
+        for where in (self.outer / ".cargo" / "config.toml", self.top / "rust-toolchain.toml",
+                      self.home / "config.toml", self.home / "config"):
+            with self.subTest(str(where)):
+                captured = self.started()
+                self.assertIsNone(W["exec_root_end"](captured))
+                where.parent.mkdir(parents=True, exist_ok=True)
+                where.write_text("[build]\nrustflags = [\"--cfg\", \"mid-run\"]\n")
+                self.assertEqual(W["exec_root_end"](captured),
+                                 "trusted checkout: the cargo configuration above the checkout or in "
+                                 "CARGO_HOME changed during the run")
+                where.unlink()
+                self.assertIsNone(W["exec_root_end"](captured), "the same bytes as the start read the same")
+
+    def test_the_end_check_declines_an_untracked_shadow_written_inside_the_checkout_mid_run(self):
+        captured = self.started()
+        (self.checkout / "elohim" / "eprfs" / ".cargo").mkdir()
+        (self.checkout / "elohim" / "eprfs" / ".cargo" / "config.toml").write_text("")
+        self.assertEqual(W["exec_root_end"](captured),
+                         "trusted checkout: undeclared cargo lookup: elohim/eprfs/.cargo/config.toml")
+
+    def test_the_start_check_declines_an_untracked_shadow(self):
+        (self.checkout / "elohim" / "rust-toolchain").write_text("nightly\n")
+        expected = self.expected()
+
+        def runner(argv, timeout=60, cwd=None, env=None, binary=False):
+            return 0, json.dumps({"ok": True, "execRoot": "e" * 40, "commit": "c" * 40,
+                                  "trusted": expected, "candidate": expected}), ""
+
+        captured, why = W["exec_root_start"](str(self.checkout), str(self.checkout), "c" * 40, "eprfs",
+                                             "e" * 40, {"CARGO_HOME": str(self.home)}, runner)
+        self.assertIsNone(captured)
+        self.assertEqual(why, "trusted checkout: undeclared cargo lookup: elohim/rust-toolchain")
+
+    def test_the_closure_evaluator_refuses_a_key_read_under_configuration_changed_mid_evaluation(self):
+        tmp = self.top / "tmp"
+        tmp.mkdir()
+        writes = {"path": None}
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if writes["path"] is not None:
+                writes["path"].parent.mkdir(parents=True, exist_ok=True)
+                writes["path"].write_text("[build]\nrustflags = [\"--cfg\", \"mid-key\"]\n")
+            return 0, json.dumps({"key": "a" * 64, "line": "miss"}), ""
+
+        with mock.patch.dict(os.environ, {"TMPDIR": str(tmp), "CARGO_HOME": str(self.home)}):
+            self.assertEqual(W["recompute_closure"](W["REPO_ROOT"], str(self.checkout), "f" * 40, "eprfs",
+                                                    runner, cargo_config=self.CONFIG), "a" * 64)
+            for where in (tmp / ".cargo" / "config.toml", self.home / "config.toml"):
+                with self.subTest(str(where)):
+                    writes["path"] = where
+                    with self.assertRaises(RuntimeError) as raised:
+                        W["recompute_closure"](W["REPO_ROOT"], str(self.checkout), "f" * 40, "eprfs",
+                                               runner, cargo_config=self.CONFIG)
+                    self.assertIn("cargo configuration changed during the closure evaluation",
+                                  str(raised.exception))
+                    where.unlink()
+                    if where.parent.name == ".cargo":
+                        where.parent.rmdir()
 
 if __name__ == "__main__":
     unittest.main()

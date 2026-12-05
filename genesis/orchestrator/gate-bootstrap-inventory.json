@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "4d503e1a6bc530cde3c77f3f6edc7f8ee9042eb88e270393a9e288f7ca2c3c43",
+      "sha256": "0de022208aec361a07cc03207dc2ca5ecb295f43b4c9427df1e5c9de1f821785",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "34b64222ecd783c9d99c54b3d3b589610bb9806a9c8f852c97c11d780eb7b84c",
+      "sha256": "e205d2b35a3b5f51f09d19fef9609103bef9cc24000ca08ba5bac3788ea41bbd",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "93e9b83e7c82b4b45b0d9e926ca83253489e75c6fed6c608c246ebcbdf016389",
+      "sha256": "d065afd94764960765bb37b92473fd5a74861d0c6036d81c1492c3467c460b7d",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -478,6 +478,21 @@
       "candidatePolicy": "Check every importable module file and regular package entry, including extension modules, sourceless bytecode, committed cache files and redirecting prefixes. The top-level gitlinks are also keyed by exact commit.",
       "requiresLiveInterpreterAndSearchPathCheck": true,
       "cargoPreflightSupported": false
+    },
+    "cargo": {
+      "configNames": [
+        ".cargo/config",
+        ".cargo/config.toml"
+      ],
+      "toolchainNames": [
+        "rust-toolchain",
+        "rust-toolchain.toml"
+      ],
+      "audited": [
+        ".cargo/config.toml"
+      ],
+      "cwdPolicy": "Every directory a gate's cargo or rustup runs in (the runner's slot preflight in the declared workspace, and each cwd a recipe contract names) is checked from that directory up to the checkout root: no configuration or toolchain file other than the audited root configuration, committed or on disk, and no symlinked .cargo directory.",
+      "external": "Configuration and toolchain files above the checkout root and in CARGO_HOME are the trusted device's: digested with their resolved paths at the start and the end of a carried run (absence recorded), never compared with E. The closure evaluator's own cwd is held the same way across its key computation."
     },
     "launcher": {
       "programs": [

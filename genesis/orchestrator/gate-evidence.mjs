@@ -828,8 +828,11 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
   if (atE.digest !== atC.digest) return refuse('covered machinery differs from the execution root');
   const resolution = inventory => JSON.stringify(inventory.lookupInventory.targets.map(({ path, mode, lookup }) => [path, mode, lookup]));
   if (resolution(atE) !== resolution(atC)) return refuse('lookup resolution differs from the execution root');
-  const { node, python, ark } = atE.bootstrap.lookup || {};
-  if (!node?.store || !Array.isArray(node.packages) || !Array.isArray(python?.roots) || !ark?.familyOverride) {
+  const { node, python, ark, cargo } = atE.bootstrap.lookup || {};
+  const names = value => Array.isArray(value) && value.every(name => typeof name === 'string' && name);
+  if (!node?.store || !Array.isArray(node.packages) || !Array.isArray(python?.roots) || !ark?.familyOverride ||
+      !names(cargo?.configNames) || !names(cargo?.toolchainNames) || !names(cargo?.audited) ||
+      !names(atE.cargoCwds) || JSON.stringify(atE.cargoCwds) !== JSON.stringify(atC.cargoCwds)) {
     return refuse('execution-root lookup declaration unreadable');
   }
   const lookups = {
@@ -838,6 +841,11 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
     python: { roots: python.roots.map(({ path }) => path), audited: Object.values(python.auditedModules).flat().sort(),
       helpers: [...python.auditedModules._lib].sort() },
     ark: { root: ark.root, familyOverride: ark.familyOverride },
+    // H6: each directory cargo or rustup runs in, checked from there up to the checkout root on
+    // disk (only the audited configuration may exist), and the device's configuration above the
+    // checkout and in CARGO_HOME digested at both ends of the run, never compared with E.
+    cargo: { cwds: [...atE.cargoCwds], configNames: [...cargo.configNames], toolchainNames: [...cargo.toolchainNames],
+      audited: [...cargo.audited] },
   };
   // The gate's `just` reads its recipe file live from the checkout, and the registry walk reads every
   // build-manifest.json it finds on disk: both are held to each checkout's own commit on disk.

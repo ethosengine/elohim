@@ -1070,6 +1070,12 @@ test('X2 a clean inventoried candidate gets E\'s machinery rows and its own look
   assert.deepEqual(answer.trusted.lookups.node.packages.map(pkg => pkg.name), ['picomatch', 'yaml']);
   assert.ok(answer.trusted.lookups.python.roots.includes('.'));
   assert.equal(answer.trusted.lookups.ark.familyOverride, '.family');
+  // H6: the cargo lookup travels with the expectation; schema-dna runs no cargo, so no cwd.
+  assert.deepEqual(answer.trusted.lookups.cargo, {
+    cwds: [], configNames: ['.cargo/config', '.cargo/config.toml'],
+    toolchainNames: ['rust-toolchain', 'rust-toolchain.toml'], audited: ['.cargo/config.toml'],
+  });
+  assert.deepEqual(answer.candidate.lookups.cargo, answer.trusted.lookups.cargo);
 });
 
 test('X2 review: each checkout is held to its own commit\'s recipe file and to the committed manifests a registry walk reads', { skip }, t => {

@@ -1208,8 +1208,11 @@ export function gateMachineryInventoryAt(root, commit, recipe, options = {}) {
     rows.set(entry[0], entry);
   }
   const inputs = paths.filter(path => rows.has(path)).map(path => rows.get(path));
+  // Every directory the gate's cargo or rustup runs in: the runner's slot preflight and each cwd a
+  // recipe contract names. The carrier checks their ancestry on disk (lookups.cargo).
+  const cargoCwds = [...new Set([...(bootstrap.cargoCwds || []), ...(programs.cargoCwds || [])])].sort();
   return { paths, inputs, unresolved: [...unresolved].sort(), unavailable: programs.unavailable || bootstrap.unavailable,
-    programs, bootstrap, lookupInventory: programs.lookupInventory, digest: unresolved.size || programs.unavailable || bootstrap.unavailable || !programs.digest || !bootstrap.digest ? null : sha(json([programs.digest, bootstrap.digest])) };
+    programs, bootstrap, cargoCwds, lookupInventory: programs.lookupInventory, digest: unresolved.size || programs.unavailable || bootstrap.unavailable || !programs.digest || !bootstrap.digest ? null : sha(json([programs.digest, bootstrap.digest])) };
 }
 
 /** Recipe names in the root justfile at `commit`, from the same bounded `just --dump` reader. */

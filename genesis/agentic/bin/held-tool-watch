@@ -1346,8 +1346,13 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
             _place_cargo_config(execution_root, cargo_config)
         env["HELD_TOOL_CARRY_CARGO_HOME"] = cargo_home
         env["HELD_TOOL_CARRY_EXECUTION_ROOT"] = execution_root
+        # H6: the evaluator's own cwd is a cargo cwd. What it discovers from there up, and in
+        # CARGO_HOME, must be the same when the key program ends as when it started.
+        before = external_cargo_state(execution_root, cargo_home)
         data = _json_call(runner, _node_eval_argv(_CLOSURE_PROGRAM),
                           timeout=timeout, cwd=trusted_root, env=env)
+        if external_cargo_state(execution_root, cargo_home) != before:
+            raise RuntimeError("cargo configuration changed during the closure evaluation")
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, str) or not _CLOSURE.match(key):
         why = data.get("line") if isinstance(data, dict) else ""
@@ -1790,12 +1795,83 @@ def _gitlink_problem(full, oid, runner):
     return None
 
 
-def exec_root_disk_state(checkout, expected, runner=run_command, modules=None):
+# H6: the configuration and toolchain files cargo and rustup discover from a working directory and
+# its ancestors. Inside a checkout they are machinery (gate-bootstrap-inventory.json lookup.cargo);
+# above it, and in CARGO_HOME, they are the trusted device's and are digested at both ends.
+CARGO_LOOKUP_NAMES = (".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml")
+
+
+def cargo_home_of(env):
+    """The CARGO_HOME cargo uses under `env`, as a real path (recompute_closure's rule)."""
+    home = env.get("CARGO_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".cargo")
+    return os.path.realpath(home)
+
+
+def _cargo_file_state(path):
+    """One discovery location: absent, or what it resolves to and the bytes found there."""
+    if not os.path.lexists(path):
+        return ["absent", path]
+    real = os.path.realpath(path)
+    if not os.path.isfile(real):
+        return ["not a regular file", path, real]
+    with open(real, "rb") as f:
+        return ["file", path, real, hashlib.sha256(f.read()).hexdigest()]
+
+
+def external_cargo_state(directory, cargo_home, names=CARGO_LOOKUP_NAMES):
+    """H6: a digest of every configuration and toolchain file cargo or rustup would discover from
+    `directory` up to `/`, and of CARGO_HOME's configuration, each with its resolved path, absence
+    recorded. Never compared with E: it is the device's, and the end of a run must find it as the
+    start did. Any read error raises."""
+    rows = []
+    cursor = os.path.realpath(directory)
+    while True:
+        rows.extend(_cargo_file_state(os.path.join(cursor, name)) for name in names)
+        parent = os.path.dirname(cursor)
+        if parent == cursor:
+            break
+        cursor = parent
+    rows.extend(_cargo_file_state(os.path.join(cargo_home, name)) for name in ("config", "config.toml"))
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def _cargo_cwd_problems(checkout, cargo, rows):
+    """H6, inside one checkout: from each directory the gate's cargo or rustup runs in up to the
+    checkout root, no configuration or toolchain file other than an audited one the commit itself
+    holds as a machinery row (an untracked one shadows like a committed one), and no symlinked
+    `.cargo` directory, through which an audited row would be read elsewhere."""
+    problems = []
+    audited = set(cargo["audited"]) & set(rows)
+    names = list(cargo["configNames"]) + list(cargo["toolchainNames"])
+    checked = set()
+    for cwd in cargo["cwds"]:
+        parts = [] if cwd in ("", ".") else cwd.split("/")
+        if not isinstance(cwd, str) or any(part in ("", ".", "..") for part in parts):
+            problems.append(f"cargo working directory undescribed: {cwd}")
+            continue
+        for depth in range(len(parts), -1, -1):
+            directory = "/".join(parts[:depth])
+            if directory in checked:
+                continue
+            checked.add(directory)
+            dot = os.path.join(checkout, directory, ".cargo")
+            if os.path.islink(dot):
+                problems.append(f"cargo configuration directory is a symlink: {os.path.join(directory, '.cargo')}")
+            for name in names:
+                relative = f"{directory}/{name}" if directory else name
+                if relative not in audited and os.path.lexists(os.path.join(checkout, relative)):
+                    problems.append(f"undeclared cargo lookup: {relative}")
+    return problems
+
+
+def exec_root_disk_state(checkout, expected, runner=run_command, modules=None, cargo_home=None):
     """Read one checkout against what the trusted reader expects of it. Returns the problems and
-    the values only the disk holds (installed package trees), to compare after the gate.
+    the values only the disk holds (installed package trees, and the device's cargo configuration
+    above the checkout), to compare after the gate.
     `modules` ({path: registration}) names the submodules this carrier materialised (R12): each
     must equal its gitlink commit's tree, and every other gitlink stays empty. None keeps the
-    older reading (an attended carry materialises none)."""
+    older reading (an attended carry materialises none). `cargo_home` is the CARGO_HOME the gate
+    runs with (H6)."""
     problems = []
     observed = {}
     modules_checked = set()
@@ -1920,6 +1996,15 @@ def exec_root_disk_state(checkout, expected, runner=run_command, modules=None):
         problems.append(f"undeclared Ark family lookup: {ark['familyOverride']}")
     if os.path.islink(os.path.join(checkout, ark["root"])):
         problems.append(f"Ark freshness lookup obstructed: {ark['root']}")
+    cargo = lookups["cargo"]
+    problems.extend(_cargo_cwd_problems(checkout, cargo, [row[0] for row in expected["rows"]]))
+    if cargo["cwds"]:
+        if not cargo_home:
+            problems.append("cargo home undescribed")
+        else:
+            names = tuple(cargo["configNames"]) + tuple(cargo["toolchainNames"])
+            observed["cargo:external"] = external_cargo_state(
+                os.path.dirname(os.path.realpath(checkout)), cargo_home, names)
     return problems, observed
 
 
@@ -1944,14 +2029,16 @@ def exec_root_start(trusted_root, worktree, commit, project, exec_root, env, run
             return None, "execution-root answer names other commits"
         captured = {"execRoot": exec_root, "commit": commit, "checkouts": [],
                     "pycache": _pycache_identity(env.get("PYTHONPYCACHEPREFIX"))}
+        cargo_home = cargo_home_of(env)
         for role, checkout in (("trusted", trusted_root), ("candidate", worktree)):
             expected = data[role]
             held = modules if role == "candidate" else None
-            problems, observed = exec_root_disk_state(checkout, expected, runner, held)
+            problems, observed = exec_root_disk_state(checkout, expected, runner, held, cargo_home)
             if problems:
                 return None, f"{role} checkout: {problems[0]}"
             captured["checkouts"].append({"role": role, "root": checkout, "expected": expected,
-                                          "observed": observed, "modules": held})
+                                          "observed": observed, "modules": held,
+                                          "cargoHome": cargo_home})
         return captured, None
     except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
             AttributeError, IndexError, ValueError) as error:
@@ -1976,13 +2063,16 @@ def exec_root_end(captured, runner=run_command):
             return f"bytecode prefix {pycache[0]} is no longer the empty directory the start check accepted"
         for checkout in captured["checkouts"]:
             problems, observed = exec_root_disk_state(checkout["root"], checkout["expected"], runner,
-                                                      checkout.get("modules"))
+                                                      checkout.get("modules"), checkout.get("cargoHome"))
             if problems:
                 return f"{checkout['role']} checkout: {problems[0]}"
             if observed != checkout["observed"]:
                 before = checkout["observed"]
                 changed = sorted(key for key in set(observed) | set(before)
                                  if observed.get(key) != before.get(key))
+                if changed[0] == "cargo:external":
+                    return (f"{checkout['role']} checkout: the cargo configuration above the checkout "
+                            "or in CARGO_HOME changed during the run")
                 return f"{checkout['role']} checkout: installed package changed: {changed[0]}"
         return None
     except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
