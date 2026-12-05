@@ -335,3 +335,109 @@ The carrier (ethosengine) fast-forwarded its main checkout and its enrolment pre
 3. After settlement, observe `pool family carry-<12hex>-eprfs slots removed` and confirm `test ! -e "$POOL/family/carry-${COMMIT:0:12}-eprfs"`. Busy assets must remain; lock namespaces may remain.
 
 The order of what is owed after this: the lander reading a carried verdict as carried under `on` or `on-own` (the default `shadow` is unchanged and the steward rules on enforcement, row 192); the watcher under the supervisor (C3 enrolment); then the parent proof on `eprfs`.
+
+## The carrier enrolled, two attempts, and the two-device proof, 2026-12-05 (11:45Z to 20:15Z)
+
+The receipts and logs named below are under `genesis/local-dev/carry-1203/` on Shem, which is gitignored. Times are UTC. What another device reported by berth note is marked as its report; nothing here was re-read on that device from Shem. The checklist at the top of this plan is left as it was: flipping a box is the orchestrator's act with the reviewer's verdict beside it, and this section only states what evidence each station now has.
+
+### Landings of the day after the roll
+
+| time | dev | what | evidence |
+|---|---|---|---|
+| 11:45Z | `afa23ad7ca` | documents batch 5, the carried-stop fix `327eb76a27` and its revision | settle `tool=brit held=14s released=ok` |
+| 14:05Z | `a599c680e1` | F3 slice 2: the watcher reads the gate preflight before launch and appends one stop notice to the live run | settle `held=13s released=ok` |
+| 17:27:08Z | `6885cc5add` | F2 (six commits to `cd657d8c66`), the watcher batch, the runbook, one fixture fix | `logs/dev-landing-train2.log`, ten gates in 1,585 s |
+| 18:09:11Z | `6026299ac6` | berth trusts the checkout it resolved, for its own isolated git calls | `logs/dev-landing-train3.log`, five gates in 1,325 s |
+| 20:02:36Z | `900a4baeec` | `epr flow carry watch` stays the supervised process; landed with the carried `eprfs` verdict reused | `logs/dev-landing-attempt2.log`, gate phase 1,129 s |
+
+Each settle line reads `landed … tool=brit … released=ok`.
+
+### Rehearsals 14 to 16 and why they stopped
+
+Run 14a (11:52Z, E=`afa23ad7ca`, a 180 s carry deadline) was the first real carried deadline stop to settle end to end on landed code: the stop request was named by a gate-stopped record 0.25 s later, the child exited at 0.42 s, the run closed interrupted at 0.48 s, the claim was released and the decline recorded at 1.7 s, and the worktree and pool family slots were gone by 43 s. Nothing was published and the carrier record reads `stopped=deadline`. The family directory stays, because the pool keeps a directory that holds a gate lock as a stable namespace; the proof checklist therefore reads “slots removed”, not “directory gone” (`f3s1/rehearsal/run14a.log`).
+
+Run 14b corrected an earlier reading. The plan said above that runs 9 and 12 reached the cold gate and were refused as reds caused by a stub. Every rehearsal log read since (9, 13, 14a, 14b) opens with a preflight failure of class `submodules`, because the scratch checkout was a fresh clone with no active submodule, and the gate runner then exits 1 whatever the gate's verdict. In run 14b the `eprfs` verdict was exit 0 in 2,532 s, `just gate` exited 1, and the watcher vetoed the stage. So no rehearsal before run 16 reached the lander's admission. It is also a second face of backlog row 212: a gate ran 42 minutes past a REFUSED preflight row. F3 slice 2 is the cure for a carried run: a REFUSED row now declines before any gate child.
+
+Run 16 (Shem alone, fixture grant) was the first rehearsal with a green carried gate end to end on the carrier side: preflight read in 22.4 s, `eprfs` exit 0 in 2,889 s, end check passed, the staged verdict published at 13:42:55Z, a carrier record with machinery `exec-root`. The lander step was then replayed in seconds on the saved notes (14:11Z): `grantAdmission` answered `admit: true, reason: 'exec-root'` in 5,637 ms and `decideReuse` answered reuse on the own-workspace path. Two corrections to the harness got there (the stub's notes in brit's real envelope, and the replayed stage carrying the fields the runner computes). The rehearsals stopped there by ruling: brit signature verification, the sibling path and one unbroken run were left to two devices. One committed-code finding in passing is owed: when publication fails on a green carried gate, the carrier record write fails too, so no record is written (`f3s1/rehearsal/replay1.log`, `replay2.log`).
+
+### C3 on the carrier: three defects only an enrolled carrier meets
+
+Ethosengine enrolled its code root and the steward recorded a grant at its terminal: project `eprfs`, ref `self/carry-trial-7`, valid to 2026-12-06T11:00Z, commitment `bafyreiel4kyl6b2s…` (as the carrier reports; the runbook section above says 2026-12-07T06:00Z, which was the request, not what was recorded). Three defects followed, each invisible to every gate on Shem and on the ThinkPad.
+
+1. **F1 bootstrap gap.** The supervised watcher reached ready and exited 1 on each of four starts: `follow brit refused arguments: unknown flag --health-repo`. The flag arrived with F1, which was in the carrier's checkout, but its head `epr` was built before F1 and nothing had rebuilt it. A carrier whose `epr` predates the follow form the watcher uses cannot heal itself, because the follow is the call that fails. The carrier's session followed `brit` (0.3.13 to 0.3.20) and `epr` by hand, as Shem had on 2026-12-04. Unassigned: a first follow in the old form, or a watcher that says so.
+2. **The supervisor could never see the watcher as ready.** The runbook's declaration with a ready line yields two readiness rungs in ark: the stdout line, then the identity of the running executable against the declared artifact, with 5 s patience. `epr flow carry watch` replaced itself with the Python watcher by exec, so the running executable was `python3` and the second rung could not hold: ark killed the watcher 5 s after its ready line. No supervised watcher had ever stayed up; the trial of 2026-12-04 ran attended. For the proof the orchestrator ruled that the carrier declares the watcher with no ready line (supervised for death and restart only). The fix is the commit the proof carried, described below.
+3. **F2 refused every claim on the carrier within two minutes of landing.** Berth resolves the enrolled policy with git under `GIT_CONFIG_GLOBAL=/dev/null`, which drops the device's `safe.directory`. On an enrolled device whose checkout belongs to another uid (the carrier: uid 0, checkout uid 1234, git 2.52.0) `git worktree list` exits 128 “dubious ownership”, the policy is unavailable and every claim refuses. Shem has the same ownership and is not enrolled; the ThinkPad owns its checkout. Fixed forward as `6772527fce` and `6026299ac6`: berth passes `-c safe.directory=<the main checkout it resolved>` on its own isolated git calls and refuses a checkout path that ends in `/*`, which git would read as subtree trust (the reviewer's blocking finding, `receipts/berth-policy-trust-review.md`). The orchestrator had first ruled a private config file, believing git ignores a command-line `safe.directory`; the implementer measured on git 2.52.0 that command scope is honoured, and the ruling was withdrawn. The carrier verified the fix on its device before it landed (its note 7773: policy line resolved, a claim and release succeeded), and the F2 author's review on the ThinkPad found no weakened invariant.
+
+The lesson is the one the first trial stated, now with three more instances: a carrier is a second device's layout and enrolment state, and a change to what an enrolled carrier runs is not met until that carrier has run it.
+
+### The first F2 landing attempt and two orchestrator misses
+
+The first attempt of the F2 train (head `cd657d8c66`, started 15:56Z) was refused by its own hook at 16:46Z after 2,957 s: `agentic-shift` red at 198 s, the other nine gates green, `eprfs` in 1,284 s (`logs/dev-landing-train1.log`). `shift_lease_test`'s readiness fixture marked its root with an empty `.git` file, and F2's berth refuses every claim under a marker it cannot follow. The fixture now writes a `.git` file naming a separate git directory (`6885cc5add`); no product code changed. Two misses were the orchestrator's: `agentic-shift` was in the printed selection and was not run on the head before the push, and the progress checks looked for the push's exit and not for a gate verdict, so about 24 minutes ran after the red. Since then every selected gate not yet seen green on the head is run first, and a wake on the first failed gate is armed beside every landing.
+
+### Carry attempt 1: a full gate, then a decline
+
+Shem handed over `916ac26871` on `refs/heads/self/carry-trial-7` at 14:35:50Z; the hook posted six misses. On the carrier, as its session reports: acknowledged, start check passed, gate start 14:38:21Z, `eprfs` exit 0 in 1,110 s, end check passed, then `carried stage decline: no usable stage (the stage names another project, commit or closure than this carrier computed)`. Nothing was published and no carrier record was written. Fail-closed held, at the cost of a 1,110 s gate.
+
+The cause, found by the carrier's session on its device: the watcher runs under ark with `HOME`, `PATH` and `XDG_*` only. The device's rustup lives at `/opt/rust/rustup`, so under that environment rustup has no default toolchain. The gate's own evidence call (`gate-source-state.mjs` `nativeGateState`) checked that a toolchain was named and then spawned `epr bin source-state` without it, and keyed a different native closure (`bd440fd35834…`) than the announced `6ba98d36ca3d…`, which the watcher's start check had computed with an execution root. A session's environment hides it, so no one-device rehearsal could show it. The orchestrator had first told the carrier that a differing cargo config above the worktree was the cause; the carrier showed the file is tracked and byte-identical, and that claim and the ruling built on it were withdrawn (correction recorded on this plan's gap 5 in the flow store on Shem).
+
+What followed: the carrier's declaration now passes `RUSTUP_HOME` and `CARGO_HOME` (runbook, `98fa66214b`); a carried stage decline names each differing field with both values (the watcher batch on dev); the code fix that spawns the evaluator under the pinned toolchain is commit `95441cdb52`, not landed, because a change to `gate-source-state.mjs` re-keys gates and goes in one batch with the other runner changes; and a pre-launch check that keys the candidate as the gate child will, so a mismatch declines in seconds, is with the carrier's lane. Its first version (`8887964966`) was reviewed MUST NOT LAND YET with three findings: the second read does not reproduce the gate's keying (it skips the cargo environment merge that names the toolchain, and runs from a temporary directory); a decline is ledgered so the same proposal cannot be retried; the tests depend on the host's toolchains (`receipts/carry-prelaunch-key-review.md`).
+
+### The watch verb stays the supervised process
+
+The candidate of attempt 2 is the fix for defect 2 above (`900a4baeec`): the verb runs the watcher as its child with inherited streams, passes the watcher's exit through unchanged when no stop arrived (0, 1, 4 and 128 + n), forwards catchable terminate-default signals one pending flag per signal and never to a reaped pid, and ends by the first unanswered stop, so a stop is never turned into a normal exit. Four review rounds ran (`receipts/c3-watch-supervised-review.md`, `-recheck.md`, `-recheck2.md`, `-recheck3.md`). The orchestrator overruled two findings of the last round and owns that residual: a TERM that lands on a watcher which had already exited 143 still ends the verb with 143, and two different stops inside one handler entry may be ordered by entry. Follow-up, unassigned: the forwarding code is 443 lines with 12 unsafe blocks; replace it with a blocked-set synchronous loop. Still owed on the carrier: declare the watcher again with the ready line and see the supervisor hold it, which is what C3's checkbox asks for.
+
+### Carry attempt 2: the two-device proof
+
+Shem handed over `900a4baeec` (dev `6026299ac6` plus the one commit above) on `refs/heads/self/carry-trial-7` at 18:14:55Z; the hook posted six misses (`logs/handover-trial7-attempt2.log`). No session on the carrier was cued for the gate: the watcher, under the supervisor, showed the proposal, and the carrier's session acknowledged it at 18:15:54Z.
+
+| | device | reading |
+|---|---|---|
+| carried `eprfs` gate | ethosengine, under the grant | start 18:16:54Z, exit 0 at 18:35:52Z, verdict 1,123 s (the session reports about 1,138 s wall), key `2ad2ecd93cc0…` matched, published 18:35:56Z, attestation `bafyreie7sximok75…` |
+| folded verdict | Shem | `epr peer verdicts --project eprfs --closure 2ad2ecd9…` lists it: success, 1,123 s, observed 18:35:55Z |
+| landing with reuse | Shem | start 19:39:34Z, ALL CLEAR in 1,129 s, settle 20:02:36Z; `eprfs` PASSED in 49 s |
+| for comparison | Shem | its own last `eprfs` run, the same day: 1,284 s |
+
+The line in Shem's landing log, verbatim: `[gate] eprfs reused: green in 1123 s on the sibling at 900a4baee (signer sibling did:key:z6MkpZRh…VMZB, independence: sibling)`.
+
+That is the parent station's proof as this plan words it: a real second-device `eprfs` miss carried green with start and end checks, by a supervised watcher under a steward grant, and a dev landing that reused the verdict. The other seven gates of that landing ran on Shem.
+
+### What the proof did not show: admission
+
+The lander did not admit the verdict as carried. It reused it under the ordinary sibling rule, as on 2026-12-04.
+
+- During the push the print-only admission ask read `refuse admission-unreadable (timeout after 1 s)`. Asked by hand afterwards, `epr flow carry admit-verdict` on Shem took 1.06 to 1.13 s to reach its earliest refusal, which is over the shadow budget of 1 s per ask.
+- That by-hand answer is `admit: false, reason: no-grant`: Shem holds no Commitment for the grant and no Cite for it folded from the carrier.
+- On the carrier, `admit-verdict --own` answers `exec-root-unverified` (its note 7784), which is the raw answer the lander's X2b check upgrades; so the grant record and the carrier record exist in whichever store that call read.
+- A read-only read on Shem (an Opus agent; no carrier-side read): Shem's flow store holds no `dev-landing:grant` and no `dev-landing:carried` record from any device, while 45 `dev-landing:carry` claims, 195 misses and the verdict from the carrier did fold, with no drops, and both missing kinds are on the crossing list. The grant Cite is written with the Commitment by `epr covenant record --kind grantsCarry`; the carrier record by `epr flow carry record`. Lead, not verified on the carrier: they were written to a store its peer process does not serve (`served_store_guard` lets any root through when the head table records no served store). The carrier's session then reported, at about 20:15Z: its main checkout's flow store holds records of both kinds, its code root's store holds none, its peer status names no served store, and its log has no failed carrier-record write. That fits the lead and is its report, not a reading from Shem.
+- Admission has answered `exec-root` only in tests that place hand-built folded Cites in the store, and in the one-device replay above. No test sends a real Cite through the peer channel.
+
+Under `GATE_CARRY_ADMIT=on` this landing would have run `eprfs` itself. The default stays `shadow`, and enforcement is the steward's ruling; this gap is one more thing that ruling waits on.
+
+The missing station, in mintable shape:
+
+- chain: this plan, F4-ask-unattended.
+- between: “the carrier records the grant and the carried run” and “the requester admits the carried verdict”.
+- missing node: the grant Cite (`dev-landing:grant`) and the carrier record (`dev-landing:carried`) are served by the carrier and folded on the requester. Probe: after a real carry, on the requester, `epr flow carry admit-verdict --project P --closure K --commit C --device <carrier> --json` answers `exec-root-unverified` or better, and the gate's admit line reads `admit … exec-root` within its budget.
+- current state: red. Both records absent on Shem after a real carry; cause open; owner the carrier's lane, asked 20:13Z. A second item beside it: the shadow ask's 1 s budget is below what the earliest answer costs on Shem.
+
+### The ThinkPad's lane
+
+The ThinkPad (non-root, uid 1000, Python 3.14, uutils coreutils) delivered F2 and the style-checker shadow, and ran this plan's gates as a non-root device. As its session reports: the full Node tree green in 168.7 s, the named `orchestrator` gate in 153 s, the watcher suite on Python 3.14 after fixture fixes, and one real hook defect, a lease deadline that fails under uutils `timeout`. The orchestrator's rulings to it: test-only fixes are split from the hook commit; the hook commit joins the runner batch after its own review; submodule objects are not discovered through sibling worktrees (one source, the device's common module store); and the host's AppArmor limit on unprivileged user namespaces is not to be changed or worked around on the orchestrator's word, so `agentic-shift` not passing there is a true reading with no skip. The carry path itself needs no user namespace. Its first-time walk of the enrolment runbook stopped correctly before enrolment, with three findings routed to the runbook's owner on ethosengine: `epr bin follow --help` prints only generic usage and its parser refuses `--health-repo` (whether its head `epr` predates F1 was not checked); the provisioning of a common store with no checkout belongs before the code root is built; and the runbook does not say what a first-timer does when the served checkout differs from dev on the policy file.
+
+The style-checker successor runs in shadow beside the authoritative checker (the ruling is on this plan's gap 5 in the flow store on Shem; five commits, `refs/heads/self/cd-rust-style-once` at `a8f092749b`). Parity on Shem as root, on the runner batch head `b179fefc9d`: node tests 213 of 213, hook tests 18, `--verify-shadow` 16 of 16 in 24 s, and the paired comparison on two scopes `parity=match` in 64 s, both warm (`logs/runner-batch1-shadow-build.log`). Cold, the shadow's build at one cargo job did not fit its 119 s bound: it timed out twice (`logs/runner-batch1-prechecks.log`), the authoritative checker was unaffected, and it finished only because the pool target persists. On a fresh Jenkins agent it may never produce a reading; the Jenkins run the ruling asks for is not done.
+
+### Not landed, and what waits
+
+The runner batch is assembled and not landed: branch `runner/batch-1` on dev `900a4baeec`, holding the toolchain fix (as `689b08a8a7`) and the five style-checker commits; all 78 inventory pins match their files; it selects ten gates including a full `eprfs` run. The ThinkPad's hook commit joins it after review, so that gates re-key once.
+
+Also not landed: the pre-launch key check (in rework), the DNA cache fix (`a0e208490a`), and the ThinkPad's test-only fixture fixes.
+
+Not included here because it was not re-read for this batch: the pull-request dispatch finding named in the orchestrator's working list.
+
+Waiting on the steward, surfaced and not acted on:
+
+- a new word for a second `[edge:roll]` push (or an operator-triggered `elohim-holochain` build on the fix branch), so the DNA cache fix lands and the roll of `3897ee1376` can reach the fleet;
+- whether `GATE_CARRY_ADMIT` moves from `shadow`, and with it reliance on carried verdicts and acceptance of X1, X2 and X2b;
+- a carry grant for the ThinkPad, if he wants a second carrier, spoken at its terminal;
+- whether to relax the AppArmor user-namespace restriction on the ThinkPad;
+- the brit recorder-drain item, the routing of the EPR receipt-reader bundle, and the question on backlog row 204.
