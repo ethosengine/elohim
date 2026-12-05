@@ -680,7 +680,7 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
 }
 
 const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
-const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--grant G] [--json] [--root DIR]";
+const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--not-published no-stage|end-check|publish-failed] [--grant G] [--json] [--root DIR]";
 
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
 /// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
@@ -780,6 +780,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         "--exit-status",
         "--exited-at",
         "--stopped",
+        "--not-published",
         "--grant",
         "--root",
     ];
@@ -872,7 +873,16 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
             })
         })
         .transpose()?;
-    let owed = carry::admit::carrier::attestation_owed(exit_status, stopped);
+    let not_published = take_opt(&rest, "--not-published")?
+        .map(|raw| {
+            carry::admit::carrier::NotPublished::parse(&raw).ok_or_else(|| {
+                FlowError::InvalidArguments(format!(
+                    "carry record --not-published needs no-stage|end-check|publish-failed, got `{raw}`"
+                ))
+            })
+        })
+        .transpose()?;
+    let owed = carry::admit::carrier::attestation_owed(exit_status, stopped, not_published);
     let attested = |flag: &str| -> FlowResult<Option<String>> {
         match take_opt(&rest, flag)? {
             Some(value) if value.trim().is_empty() => Err(FlowError::InvalidArguments(format!(
@@ -903,6 +913,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         exit_status,
         exited_at: parse_time("--exited-at", &exited_at_raw)?,
         stopped,
+        not_published,
     };
     let runner = carry::grant::current_device().map_err(FlowError::InvalidArguments)?;
     let event = carry::admit::carrier::build_event(&opts.root, &record, &runner)?;
@@ -2965,10 +2976,10 @@ fn usage() -> String {
      | carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C \
      [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] \
      --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] \
-     [--grant G] [--json] [--root DIR] \
+     [--not-published no-stage|end-check|publish-failed] [--grant G] [--json] [--root DIR] \
      (appends this device's post-exit carrier Cite once; an identical replay is a no-op and any \
      other record on the same carry claim is refused; the three attestation flags are required \
-     only for an unstopped zero exit, and are independently optional otherwise)\n  \
+     only for an unstopped, published zero exit, and are independently optional otherwise)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \
      [--root DIR] (whether a lander may reuse that recorded gate verdict: own-device, steward-device \
      or granted, a carried verdict's grant judged as of its carrier record's exitedAt, the record \

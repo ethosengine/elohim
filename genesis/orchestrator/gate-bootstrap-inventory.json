@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "d9c86e043f04785a04442d17e20d70782896efeb11d47fd54ae4e0cedf3a3d65",
+      "sha256": "d79b17f88ad3d8acd20e3537cd090d9aea349c12f309ff9f200445dff6412b0e",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
