@@ -963,6 +963,10 @@ const EPR_REA_UNCOMPILED = Object.freeze(['.epr-meta', 'Cargo.toml', 'README.md'
 // Files outside the crate that name a path under its tests/ as a selection input or in a
 // comment, and read nothing there.
 const EPR_REA_TESTS_MENTIONS = Object.freeze([
+  // Captured closure material lists the paths that were hashed on the device.
+  // The evidence files are compared as bytes and never open the paths they name.
+  'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/eprfs.json',
+  'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/settled-eprfs.json',
   // The habit register's projection carries each habit's newest ledger line as prose, and a line may
   // name a test by its path (private-feedback-loop's of 2026-12-01 names epr-rea's tests/feedback_forms.rs).
   // The projection reads no file it names.
