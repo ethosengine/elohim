@@ -4171,3 +4171,15 @@ The roll of 2026-12-05 left the DNA pipeline red (Edge 1954 deploy refused, DNA 
 ## Row 217 — the DNA flake floats on upstream holonix (OPEN; owner: shem carry session; 2026-12-05)
 
 `elohim/holochain/dna/elohim/flake.nix` asks `main-0.7` while `flake.lock` records `main-0.6`, so each run re-locks to upstream's tip, and the persistent cargo target keeps build scripts whose loader is gone. Described in `genesis/data/timeline/backlog/ci-sweettest-target-cache-outlives-nix-shell.md` (lands separately). Would close it: the lock regenerated against `main-0.7` at the rev CI runs, and the target keyed on the nix shell (`e4e356426d`).
+
+## Row 218 — a carrier whose epr predates the watcher's follow form cannot heal itself (OPEN; owner: ethosengine carry session; 2026-12-05)
+
+Seen on Ethosengine on 2026-12-05. The watcher at dev calls `epr bin follow … --health-repo` (added in `bbd72935a1`), but the device's head epr (`bafyreif5l5…`) was built before that flag, and nothing rebuilds it. Every start printed `follow brit refused arguments: unknown flag --health-repo; no carry`, then `stopped by the follow of brit; exiting 1`, and the supervisor restarted it four times. It was healed by hand, from a clean linked worktree at origin/dev: `epr bin follow --tool brit --repo <wt>`, then `--tool epr --repo <wt>`. brit went from 0.3.13 to 0.3.20 and epr to `bafyreihwtj2z…`. Would close it: a watcher that detects an epr older than the form it calls and either follows with the old form or says what to do, instead of counting abnormal exits.
+
+## Row 219 — `--ready-line` kills a watcher that execs python (OPEN; owner: shem carry session; 2026-12-05)
+
+`epr device run … --ready-line` adds two readiness rungs: the stdout line, then an executable identity check (the sha256 of `/proc/<pid>/exe` must equal the launched epr). `epr flow carry watch` execs python, so the second rung can never hold, and ark marks `readiness_failed` and kills the watcher about 5 s after its ready line. The `readiness_failed` row in `ark.log` names no bound or time. Interim, ruled by shem for the trial: declare without `--ready-line`. Would close it: the watch verb stays the supervised process (branch `carry/c3-watch-stays-supervised`).
+
+## Row 220 — supervisor kills count toward the watcher's abnormal-exit bound (OPEN; owner: ethosengine carry session; 2026-12-05)
+
+Each readiness kill of row 219 left `held-tool-watch.carry.running` behind, so the next start counted one abnormal exit. Two such kills, then one start after a normal exit 4, reached the bound of three, and the watcher stopped itself (`stopped: 3 consecutive abnormal exits after ready`) without a pass. The cure needs the steward at the terminal. The runbook says a stop from the supervisor is an orderly end and is not counted; a readiness kill is not treated as one. Would close it: a kill by the supervisor ends in order, or the runbook says that it does not.

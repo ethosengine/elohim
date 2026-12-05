@@ -39,6 +39,14 @@ and the section "What the first run must show" lists those expectations as thing
    steward: the device's `epr` is older than C3. On a developer device `epr` is rebuilt from S, so
    S has to be moved to a commit that holds `3b264fe147`, and then `epr bin follow --tool epr`
    run. Moving S is the steward's decision; do not move, stash or reset S yourself.
+
+   The flag is not enough. The watcher calls `epr bin follow … --health-repo`, which epr
+   gained in `bbd72935a1`; with an older epr every start prints `follow brit refused
+   arguments: unknown flag --health-repo; no carry` and exits 1 (backlog row 218). Run
+   `epr bin follow --help` and check that it names `--health-repo`. If it does not, from a
+   clean linked worktree W at `origin/dev` run `epr bin follow --tool brit --repo W`, then
+   `epr bin follow --tool epr --repo W` (brit first: epr pairs against it). On Ethosengine on
+   2026-12-05 this took brit from 0.3.13 to 0.3.20. It moves no main checkout.
 2. Find the absolute directory that holds `just` 1.58.0 on this device: a directory J for which
    `J/just --version` prints `just 1.58.0`. On Ethosengine it was installed by hand under
    `/projects/.claude-config/tools/just-1.58.0` (backlog `steward-device-arrival-open-items`,
@@ -112,13 +120,25 @@ and the section "What the first run must show" lists those expectations as thing
 4. **Agent.** Declare the process to the device supervisor. Build the `PATH` value as J, then
    each entry of this session's `PATH` that starts with `/`, joined with `:`. Leave out every
    relative or empty entry: the watcher drops those and prints a line saying so.
-   `epr device run epr --name carry-watch --restart transient --ready-line 'ready under grant'
+   `epr device run epr --name carry-watch --restart transient
    --env PATH=<that value> -- flow carry watch --grant <G> --code-root <R>`.
+   Do not pass `--ready-line`. It adds a second readiness rung, a check that the running
+   executable is the launched epr, and the watch verb execs python, so ark marks the watcher
+   `readiness_failed` and kills it about 5 s after its ready line (backlog row 219). Each such
+   kill also counts as one abnormal exit (row 220). Without `--ready-line` the supervisor
+   watches only for death and restart, and the watcher keeps its own bound.
+   The declaration is read only when the supervisor reloads: after `epr device run`, run
+   `epr device supervise`, which stops the running ark and starts one at the new manifest
+   (`epr device supervise --status` reads `STALE` until then). The reload restarts the peer
+   process too.
    `--restart transient` asks the supervisor to restart the process when it exits non-zero and to
-   leave it stopped when it exits 0. `--ready-line` is the text the supervisor waits for before
-   it treats the process as started.
+   leave it stopped when it exits 0.
 5. **Agent.** Read the first start: `epr device supervise --status` says whether the supervisor
-   is running and names its log file, `ark.log`; the watcher's lines are in that log. Enrolment
+   is running and names its log file, `ark.log`. That log holds only the supervisor's state
+   rows; the watcher's own lines are in
+   `<S>/.eprfs/status/ark/device/ark/logs/carry-watch.stdout.log` (and `.stderr.log`). On
+   2026-12-05 a healthy first pass printed `pass E=<dev> trusted=<R>/.worktrees/exec-root-carry-watch`,
+   then `grant verified: <G> … until=<time>`. Enrolment
    worked when the log holds `ready under grant <G>` and, after it, no line from the table below
    whose Exit column holds a number. Then make the measurements the last section lists, and
    report them and the watcher's lines to the steward. If something the table expects does not
@@ -162,7 +182,7 @@ column is what the supervisor should then do under `--restart transient`.
 | `no execution root at start: <why>` | none | The start-up fetch failed or timed out. The watcher goes on with the code it has. | Nothing to do. |
 | `the watcher's own bytes on disk differ` or `dev is at …, the code root at …; exiting 4` | 4 | Dev has new code. | Restarted; the new start fast-forwards R. Not an abnormal exit. |
 | `an earlier start left <file>` | none | The previous start died without ending in order. Counted as one abnormal exit. | Nothing to do. |
-| `stopped: <n> consecutive abnormal exits after ready` | 0 | Three abnormal exits in a row, with no clean pass between them. The watcher stops itself with exit 0 so that it is not restarted again. | Stays stopped. Agent reads the cause in the log above the line, tells the steward, and on the steward's word removes the two files the line names (the watcher is already stopped), then declares again as in step 4. |
+| `stopped: <n> consecutive abnormal exits after ready` | 0 | Three abnormal exits in a row, with no clean pass between them. Supervisor kills count too: on 2026-12-05 two readiness kills and one start after them reached the bound (row 220). The watcher stops itself with exit 0 so that it is not restarted again. | Stays stopped. Agent reads the cause in the log above the line, tells the steward, and on the steward's word removes the two files the line names (the watcher is already stopped), then declares again as in step 4. |
 | `abnormal-exit count <file> is unreadable …` | 0 | The count cannot be trusted and is read as the bound reached. | As the row above. |
 | `start record <file> could not be removed` | unchanged | The next start will count it as one abnormal exit. | Agent removes the file the line names. |
 
@@ -177,14 +197,17 @@ supervisor's.
 
 ## What the first run must show
 
-None of these has been measured. Report each one with the supervisor's own lines.
+Measured on Ethosengine on 2026-12-05, then the open ones. Report each with the supervisor's own lines.
 
-- How long the supervisor waits for the ready line, and that it sees it. Before that line the
-  watcher does only local reads.
+- The ready line: with `--ready-line` the supervisor saw it and then killed the watcher on its
+  identity rung (row 219); the declaration no longer uses it.
 - That an exit 0 before the ready line (a refused grant) leaves the process stopped.
-- That exit 4 leads to a restart, and that the restarted watcher fast-forwards R.
+- That exit 4 leads to a restart, and that the restarted watcher fast-forwards R. Seen: R moved
+  `afa23ad7ca` to `a599c680e1`, the watcher printed `the watcher's own bytes on disk differ …;
+  exiting 4`, and the supervisor restarted it.
 - That a non-zero exit before the ready line is restarted a bounded number of times.
-- That a stop from the supervisor leaves no `held-tool-watch.carry.running` behind.
+- That a stop from the supervisor leaves no `held-tool-watch.carry.running` behind. A
+  readiness kill did leave it, and the next start counted it (row 220).
 
 ## Accepted residuals
 
