@@ -6925,22 +6925,34 @@ class RealCarryEnvExecRootTest(HeldToolTestCase):
 
     def test_the_real_eprfs_cargo_expectation_holds_at_both_ends_of_a_run(self):
         """F3 finding 5 (item 1 review): the real eprfs expectation, its recipe contract and cargo
-        working directory, from the watcher's real environment through the real start and end checks
-        on this checkout. Unchanged passes; a cargo configuration or toolchain file appearing in the
-        cargo working directory's ancestry mid-run, or a contract script changed on disk, is the end
-        check's reason."""
+        working directory, from the watcher's real environment through the real start and end checks.
+        The checkout is made as the daemon makes its trusted one (refresh_trusted): a fresh detached
+        worktree of HEAD, installed from its own lockfile with scripts off. Unchanged passes; a cargo
+        configuration or toolchain file appearing in the cargo working directory's ancestry mid-run,
+        or a contract script changed on disk, is the end check's reason."""
+        pnpm = shutil.which("pnpm")
+        if not pnpm:
+            self.skipTest("pnpm is needed to install the checkout as refresh_trusted does")
+        checkout = self.root / "exec-root"
+        code, _, err = W["run_command"](["git", "-C", W["REPO_ROOT"], "worktree", "add", "-q", "--detach",
+                                         str(checkout), self.head], timeout=300)
+        self.assertEqual(code, 0, err)
+        self.addCleanup(W["run_command"], ["git", "-C", W["REPO_ROOT"], "worktree", "remove", "--force",
+                                           str(checkout)], timeout=300)
+        code, out, err = W["run_command"]([pnpm, "install", "--frozen-lockfile", "--ignore-scripts",
+                                           "--prefer-offline"], timeout=1800, cwd=str(checkout))
+        self.assertEqual(code, 0, (err or out)[-400:])
         env = self.real_env(self.pycache, self.head)
-        captured, why = W["exec_root_start"](W["REPO_ROOT"], W["REPO_ROOT"], self.head, "eprfs", self.head, env,
+        captured, why = W["exec_root_start"](str(checkout), str(checkout), self.head, "eprfs", self.head, env,
                                              W["run_command"], timeout=300)
         self.assertIsNone(why)
-        for checkout in captured["checkouts"]:
-            self.assertEqual(checkout["expected"]["lookups"]["cargo"]["cwds"], ["elohim/eprfs"])
-            self.assertTrue(checkout["cargoHome"])
+        for row in captured["checkouts"]:
+            self.assertEqual(row["expected"]["lookups"]["cargo"]["cwds"], ["elohim/eprfs"])
+            self.assertTrue(row["cargoHome"])
         self.assertIsNone(W["exec_root_end"](captured))
-        repo = Path(W["REPO_ROOT"])
         for relative in ("elohim/eprfs/.cargo/config.toml", "elohim/rust-toolchain.toml"):
             with self.subTest(relative):
-                path = repo / relative
+                path = checkout / relative
                 made = path.parent if not path.parent.exists() else None
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("[build]\n")
@@ -6951,15 +6963,14 @@ class RealCarryEnvExecRootTest(HeldToolTestCase):
                     if made:
                         made.rmdir()
                 self.assertIn(f"undeclared cargo lookup: {relative}", end or "")
-        script = repo / "genesis/orchestrator/gate-eprfs.sh"
+        script = checkout / "genesis/orchestrator/gate-eprfs.sh"
         original = script.read_bytes()
         try:
             script.write_bytes(original + b"# changed during the run\n")
             end = W["exec_root_end"](captured)
         finally:
             script.write_bytes(original)
-        self.assertIsNotNone(end)
-        self.assertIn("genesis/orchestrator/gate-eprfs.sh", end)
+        self.assertIn("genesis/orchestrator/gate-eprfs.sh", end or "")
         self.assertIsNone(W["exec_root_end"](captured))
 
     def test_an_unsafe_prefix_in_the_same_environment_still_refuses_with_the_same_row(self):
