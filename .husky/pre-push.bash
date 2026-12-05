@@ -132,10 +132,10 @@ gate_step_reading() {
       return 0
     fi
     reading_epr="${EPR_BIN:-epr}"
-    local reading_emit_err=""
-    if command -v timeout >/dev/null 2>&1; then
+    local reading_emit_err="" reading_timeout
+    if reading_timeout=$(command -v gnutimeout || command -v gtimeout || command -v timeout); then
       # stdout is the verb's summary; stderr carries its one-line reason, kept for the drop line.
-      reading_emit_err=$(timeout -k 1s 5s "$reading_epr" flow reading append --from "$GATE_READING_ROWS" --root "$HOOK_WORK_TREE" 2>&1 >/dev/null)
+      reading_emit_err=$("$reading_timeout" -k 1s 5s "$reading_epr" flow reading append --from "$GATE_READING_ROWS" --root "$HOOK_WORK_TREE" 2>&1 >/dev/null)
       reading_emit_status=$?
     else
       reading_emit_status=127
@@ -147,7 +147,7 @@ gate_step_reading() {
       local reading_head="" reading_head_err="" reading_head_status
       reading_head=$(node "${HOOK_WORK_TREE:-.}/genesis/orchestrator/device-epr.mjs" 2>/dev/null) || reading_head=""
       if [ -n "$reading_head" ] && [ "$reading_head" != "$reading_epr" ]; then
-        reading_head_err=$(timeout -k 1s 5s "$reading_head" flow reading append --from "$GATE_READING_ROWS" --root "$HOOK_WORK_TREE" 2>&1 >/dev/null)
+        reading_head_err=$("$reading_timeout" -k 1s 5s "$reading_head" flow reading append --from "$GATE_READING_ROWS" --root "$HOOK_WORK_TREE" 2>&1 >/dev/null)
         reading_head_status=$?
         if [ "$reading_head_status" -eq 0 ]; then
           echo "[gate-reading] pre-push readings written by this device's head epr ($reading_head): the session's $reading_epr has no \`flow reading\`" >&2
@@ -160,7 +160,7 @@ gate_step_reading() {
       echo "[gate-reading] pre-push readings dropped (exit $reading_emit_status${reading_emit_err:+: $reading_emit_err})" >&2
     else
       local reading_shadow="" reading_shadow_status
-      reading_shadow=$(timeout -k 1s 5s "$reading_epr" flow report reading --crate-shadow \
+      reading_shadow=$("$reading_timeout" -k 1s 5s "$reading_epr" flow report reading --crate-shadow \
         --run "$GATE_READING_RUN_ID" --root "$HOOK_WORK_TREE" 2>/dev/null)
       reading_shadow_status=$?
       if [ "$reading_shadow_status" -eq 0 ] && [ -n "$reading_shadow" ]; then
@@ -355,8 +355,11 @@ export NVM_DIR="$HOME/.nvm"
 PNPM_HOME="${PNPM_HOME:-/nix/xdg/cache/pnpm}"
 [ -d "$PNPM_HOME" ] && export PATH="$PNPM_HOME:$PATH"
 
-# Rustup (cargo fmt, clippy, tests for doorway)
-[ -d "$HOME/.cargo/bin" ] && export PATH="$HOME/.cargo/bin:$PATH"
+# Supply Rustup to minimal hook environments. Preserve a configured toolchain
+# order when Cargo's bin directory is already present (it can also hold just).
+if [ -d "$HOME/.cargo/bin" ] && [[ ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
 
 
 ZERO_SHA="0000000000000000000000000000000000000000"
@@ -637,7 +640,7 @@ phase_l_agent_claim() {
     PHASE_L_OUT="dev-integration: not renewed: the landing agent's deadline has passed"
     return 124
   }
-  PHASE_L_OUT=$(timeout -k "$PHASE_L_KILL_S" "$b" "$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok \
+  PHASE_L_OUT=$("$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" "$b" "$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok \
     --note "pre-push to${BERTH_TARGETS} for $PHASE_L_FOR" 2>&1)
 }
 
@@ -649,7 +652,7 @@ phase_l_agent_check() {
     PHASE_L_OUT="dev-integration: WAITING — the landing agent's deadline has passed"
     return 124
   }
-  PHASE_L_OUT=$(timeout -k "$PHASE_L_KILL_S" "$b" "$BERTH_BIN" claim dev-integration --check \
+  PHASE_L_OUT=$("$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" "$b" "$BERTH_BIN" claim dev-integration --check \
     --session "$ELOHIM_SESSION_ID" --class verify --ttl "$BERTH_TTL_S" 2>&1)
 }
 
@@ -853,10 +856,10 @@ phase_l_agent_end() { # what happened (the settle line's middle); runs once
   if [ -n "$PHASE_L_NOT_HELD" ]; then
     released=not-held
   elif [ -n "$PHASE_L_CA" ]; then
-    out=$(timeout -k "$PHASE_L_KILL_S" 60 "$BERTH_BIN" release dev-integration --session "$ELOHIM_SESSION_ID" \
+    out=$("$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 60 "$BERTH_BIN" release dev-integration --session "$ELOHIM_SESSION_ID" \
       --expected-claimed-at "$PHASE_L_CA" 2>&1) || released="failed:${out//$'\n'/ }"
   fi
-  timeout -k "$PHASE_L_KILL_S" 10 "$BERTH_BIN" unmoor --session "$ELOHIM_SESSION_ID" >/dev/null 2>&1
+  "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 10 "$BERTH_BIN" unmoor --session "$ELOHIM_SESSION_ID" >/dev/null 2>&1
   printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$(date +%s)")" "$1" \
     "$(($(date +%s) - ${PHASE_L_HELD_FROM:-$(date +%s)}))" "$released"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
@@ -867,6 +870,9 @@ phase_l_agent_end() { # what happened (the settle line's middle); runs once
 phase_l_agent() { # dir, session, for whom
   local rc principal out now remote result
   set +m # the hook forked this agent under job control; its own children need none
+  # Ubuntu ships GNU timeout as gnutimeout alongside uutils. Its group KILL
+  # closes pipes inherited by a TERM-ignoring grandchild before the lease deadline.
+  PHASE_L_TIMEOUT=$(command -v gnutimeout || command -v gtimeout || command -v timeout)
   PHASE_L_AGENT_DIR=$1
   PHASE_L_STATUS="$1/status"
   PHASE_L_FOR=$3
@@ -898,9 +904,9 @@ phase_l_agent() { # dir, session, for whom
   [ "$PHASE_L_INTERVAL" -ge 1 ] || PHASE_L_INTERVAL=1
   # Before the hand-over: the override wait's own bound plus PHASE_L_PRE_S (600) for the hook's checks.
   phase_l_agent_watch $(($(date +%s) + PHASE_L_MAX + 2 * (PHASE_L_CW + 1) + 2 + ${PHASE_L_PRE_S:-600}))
-  principal=$(timeout -k 5 10 git config user.email || timeout -k 5 10 git config user.name || id -un)
+  principal=$("$PHASE_L_TIMEOUT" -k 5 10 git config user.email || "$PHASE_L_TIMEOUT" -k 5 10 git config user.name || id -un)
   # $BASHPID inside $(…) would name the substitution's subshell, not this agent.
-  if ! out=$(timeout -k "$PHASE_L_KILL_S" "$PHASE_L_CALL_S" "$BERTH_BIN" moor --session "$2" --pid "$ELOHIM_SESSION_OWNER_PID" --runtime git-hook \
+  if ! out=$("$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" "$PHASE_L_CALL_S" "$BERTH_BIN" moor --session "$2" --pid "$ELOHIM_SESSION_OWNER_PID" --runtime git-hook \
       --principal "$principal" --task "landing for $3" 2>&1); then
     phase_l_agent_say berth "$out"
     printf 'refused 4\n' >>"$PHASE_L_STATUS"
@@ -994,7 +1000,7 @@ phase_l_agent_read_remote() { # tries
   local b
   for ((try = 1; try <= $1; try++)); do
     b=$(phase_l_agent_bound "${PHASE_L_READ_S:-30}") || break
-    out=$(timeout -k "$PHASE_L_KILL_S" "$b" \
+    out=$("$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" "$b" \
       git ls-remote "$PHASE_L_REMOTE" "refs/heads/$PHASE_L_TARGET" 2>/dev/null)
     rc=$?
     if [ "$rc" -eq 0 ]; then
