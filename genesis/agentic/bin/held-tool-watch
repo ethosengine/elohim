@@ -846,6 +846,56 @@ process.stdout.write(JSON.stringify(execRootExpectation({
 """
 EXEC_ROOT_DECLINE = "governance change vs exec root"
 
+# F3 slice 2 (ruling A): the gate's own preflight, read before the gate child starts, the way
+# `just gate <project>` will run it: E's gate-preflight.mjs, the root the carry worktree, the gate's
+# project selection (selectGateProjects, then withHalves under the carried run kind), no change
+# list, and the gate's environment. GATE_ROOT puts the modules' own ROOT where the gate's scripts
+# find theirs (the worktree). Nothing is emitted to a live run: no run is open yet, and the gate's
+# own preflight still runs, and decides, inside the gate.
+_PREFLIGHT_PROGRAM = r"""
+import { pathToFileURL } from 'url';
+const trusted = process.env.HELD_TOOL_CARRY_TRUSTED_ROOT;
+const candidate = process.env.HELD_TOOL_CARRY_CANDIDATE_ROOT;
+const load = async p => import(pathToFileURL(`${trusted}/${p}`).href);
+const { loadGateRegistry } = await load('genesis/orchestrator/pipeline-registry.mjs');
+const { selectGateProjects, withHalves } = await load('genesis/orchestrator/gate-runner.mjs');
+const { runPreflight } = await load('genesis/orchestrator/gate-preflight.mjs');
+const env = Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => !name.startsWith('HELD_TOOL_CARRY_')));
+const registry = loadGateRegistry(candidate);
+const projects = withHalves(registry, selectGateProjects(registry, process.env.HELD_TOOL_CARRY_PROJECT), { env });
+const rows = runPreflight({ root: candidate, projects, env, registry, changed: null });
+process.stdout.write(JSON.stringify({ rows: rows.map(r => ({
+  check: String(r.check ?? ''), level: String(r.level ?? ''), why: String(r.why ?? ''), cure: String(r.cure ?? ''),
+})) }));
+"""
+CARRY_PREFLIGHT_TIMEOUT_S = 60
+
+
+def carry_preflight(trusted_root, worktree, project, env, runner=run_command,
+                    timeout=CARRY_PREFLIGHT_TIMEOUT_S):
+    """F3 slice 2 (A): the carried gate's preflight rows, read before launch. Returns (rows, None),
+    each row a dict with check, level, why and cure, or (None, why) when the read could not run,
+    timed out or answered in another shape; never raises."""
+    child = dict(env)
+    child.pop("GATE_LIVE_RUN", None)
+    child.update({"GATE_ROOT": worktree, "HELD_TOOL_CARRY_PROJECT": project,
+                  "HELD_TOOL_CARRY_TRUSTED_ROOT": trusted_root,
+                  "HELD_TOOL_CARRY_CANDIDATE_ROOT": worktree})
+    try:
+        data = _json_call(runner, _node_eval_argv(_PREFLIGHT_PROGRAM), timeout=timeout,
+                          cwd=worktree, env=child)
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout:.0f} s"
+    except Exception as error:  # the read is advisory: any failure launches as before
+        return None, _one_line(error) or type(error).__name__
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("check"), str) and isinstance(r.get("level"), str)
+            for r in rows):
+        return None, "unexpected preflight answer"
+    return rows, None
+
 
 def device_head_cid(bin_store, tool):
     """(cid, why) of `tool`'s device head as its store's current.json names it now (F1)."""
@@ -4836,6 +4886,12 @@ class CarryWatch:
             self.trusted_stale = True
             return self.decline(miss, "exec-root", why)
         self.say(carry_line(miss, f"execution-root start check passed (E={self.exec_root})"))
+        # F3 slice 2 (A): the gate's own preflight, read once the worktree, its modules and its
+        # install are ready. A REFUSED row would run the gate to its end and veto the stage, so the
+        # carry declines now and nothing runs; a read that cannot run launches as before.
+        decline = self.preflight_refusal(miss, worktree, project, gate_env, remaining())
+        if decline:
+            return self.decline(miss, *decline)
         # P15: the launch boundary.
         if self.off():
             return self.decline(miss, "stopped", "switched off before the gate")
@@ -4874,7 +4930,7 @@ class CarryWatch:
         """P16 and P17: the gate under the grant and the claim, its end check, the F3 publication
         of its staged verdict, then the carrier record."""
         try:
-            (code, _, err, stopped_reason, _run_log, settled, verdict, exited_at) = self.gate_runner(
+            (code, _, err, stopped_reason, run_log, settled, verdict, exited_at) = self.gate_runner(
                 self.trusted, worktree, commit, project, gate_env, started + pass_s,
                 lambda: self.stop_word(last_check), runner=runner,
                 launch_check=lambda: self.launch_refusal(miss, started + pass_s, state["until"]))
@@ -4937,7 +4993,9 @@ class CarryWatch:
             if record_error:
                 self.say(carry_line(miss, f"carrier record write failed: {record_error}"))
         if stopped_reason:
-            return self.decline(miss, "stopped", stopped_reason)
+            settled_as = self.decline(miss, "stopped", stopped_reason)
+            self.stop_notice(miss, run_log, project, stopped_reason)
+            return settled_as
         if kind != "published" or not verdict:
             # H2: the release is cleanup's, the one place the claim's obligation is discharged.
             self.say(carry_line(miss, f"gate exited {code} with no published verdict; the claim is "
@@ -4946,6 +5004,50 @@ class CarryWatch:
         state["claim"] = None  # the verdict settles the miss; the claim is not released
         self.say(carry_line(miss, f"gate exited {code}; its verdict was published after the end check"))
         return "carried"
+
+    def stop_notice(self, miss, run_log, project, reason):
+        """F3 slice 2 (B): after a decided stop has settled, one `notice` event on the run's live
+        log, through gate-live's own event writer, saying the carry was stopped, why, and that
+        nothing was published, so a runner-written `run-close: passed` before it is not the last
+        word a reader of the log sees. No decision reads it. Best-effort: a failure is said and
+        never changes the settlement."""
+        if not run_log:
+            return
+        gate_live = os.path.join(self.trusted, "genesis", "orchestrator", "gate-live.mjs")
+        event = {"kind": "notice", "project": project, "notice": {
+            "class": "carry-stopped",
+            "text": f"the carry was stopped ({_one_line(reason, 160)}); nothing was published"}}
+        try:
+            code, _, err = self.runner(["node", gate_live, "event", "--run", run_log,
+                                        "--json", json.dumps(event)], timeout=30, cwd=self.trusted)
+        except Exception as error:  # best-effort: the settlement already stands
+            code, err = None, _raised(error)
+        if code != 0:
+            self.say(carry_line(miss, f"stop notice not written to the live log: "
+                                      f"{_one_line(err) or f'exit {code}'}"))
+
+    def preflight_refusal(self, miss, worktree, project, gate_env, remaining_s):
+        """F3 slice 2 (A): None, or the (reason, detail) of a decline for the first REFUSED row of
+        the gate's own preflight. `exec-root` is the reason: like a module checkout materialise_modules
+        could not make, the carry's checkout as prepared would fail the gate before its recipe, and
+        R3's closed set holds no closer word. WARN rows are said and do not block; a read that cannot
+        run is said once and the gate launches as today (the gate's own preflight stays the authority)."""
+        rows, why = carry_preflight(self.trusted, worktree, project, gate_env, self.runner,
+                                    timeout=max(1, min(CARRY_PREFLIGHT_TIMEOUT_S, remaining_s)))
+        if rows is None:
+            self.say(carry_line(miss, f"gate preflight not read before launch ({why}); the gate's "
+                                      f"own preflight decides"))
+            return None
+        for row in rows:
+            if row["level"] == "WARN":
+                self.say(carry_line(miss, f"gate preflight WARN {row['check']}: {_one_line(row.get('why'))}"))
+        refused = [row for row in rows if row["level"] == "REFUSED"]
+        if not refused:
+            return None
+        first = refused[0]
+        more = f" (+{len(refused) - 1} more REFUSED)" if len(refused) > 1 else ""
+        return "exec-root", (f"gate preflight REFUSED {first['check']}: {_one_line(first.get('why'))}"
+                             f"{more}; nothing was run")
 
     # ------------------------------------------------------------ R12: the preflight's submodules
 

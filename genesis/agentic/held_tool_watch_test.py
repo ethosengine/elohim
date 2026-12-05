@@ -558,6 +558,9 @@ class CarryFixture(Fixture, NoStateDir):
         # Ruling 2 of the F3 stop-fix review: after the stop decision the gate still finished green
         # ("green"), or its runner closed the run itself with no gate-stopped record ("self-close").
         self.stop_shortcut = None
+        self.preflight_reply = None  # F3 slice 2 (A): a reply, or an exception, for the preflight read
+        self.preflight_real = False  # run the real preflight program (see runner)
+        self.notice_reply = None  # F3 slice 2 (B): a reply, or an exception, for the stop notice write
         self.gate_settled = True
         self.gate_verdict = True
         self.publish_result = (0, "[gate] eprfs evidence (carried, published after the end check): recorded\n", "")
@@ -694,6 +697,28 @@ class CarryFixture(Fixture, NoStateDir):
             return 0, "", ""
         if "status" in argv and argv[0] == "git":
             return 0, "", ""
+        if argv[:3] == ["node", "--input-type=module", "--eval"] and "runPreflight" in argv[3]:
+            # F3 slice 2 (A): the gate's preflight read. By default a clear answer in the program's
+            # own shape; `preflight_real` runs the real program against the real gate-preflight.mjs
+            # (this checkout's, as the fixture's trusted checkout holds no code) on the candidate.
+            if self.preflight_reply is not None:
+                if isinstance(self.preflight_reply, BaseException):
+                    raise self.preflight_reply
+                return self.preflight_reply
+            if self.preflight_real:
+                real = dict(env, HELD_TOOL_CARRY_TRUSTED_ROOT=str(W["REPO_ROOT"]))
+                return W["run_command"](argv, timeout=timeout, cwd=cwd, env=real)
+            return 0, json.dumps({"rows": [{"check": "tmpdir", "level": "ok", "why": "", "cure": ""}]}), ""
+        if argv[0] == "node" and len(argv) > 2 and argv[1].endswith("/genesis/orchestrator/gate-live.mjs") \
+                and argv[2] == "event":
+            # F3 slice 2 (B): the stop notice goes through the real gate-live writer (this
+            # checkout's) onto the fixture's run log, unless a failure is asked for.
+            if self.notice_reply is not None:
+                if isinstance(self.notice_reply, BaseException):
+                    raise self.notice_reply
+                return self.notice_reply
+            gate_live = os.path.join(W["REPO_ROOT"], "genesis", "orchestrator", "gate-live.mjs")
+            return W["run_command"](["node", gate_live, *argv[2:]], timeout=timeout, cwd=W["REPO_ROOT"])
         if argv[:3] == ["node", "--input-type=module", "--eval"]:
             if "siblingGovernanceChange" in argv[3]:
                 if self.governance_reply is not None:
@@ -4648,6 +4673,184 @@ class CarryWatchTest(CarryWatchFixture):
             W["cmd_run"](args)
         self.assertEqual(len(started), 1, "with the lock free the session-launched carry pass starts")
         self.assertIn("carry", started[0])
+
+
+class CarryPreflightAndStopNoticeTest(CarryWatchFixture):
+    """F3 slice 2. (A) Before the gate child starts, the watcher reads the gate's own preflight (the
+    real gate-preflight.mjs, through the real program) and declines on a REFUSED row; WARN rows are
+    said; a read that cannot run launches as before. (B) After a decided stop settles, one notice
+    goes onto the run's live log through the real gate-live writer, best-effort."""
+
+    # The candidate's gate registry: the miss's project, a node gate rooted at the checkout.
+    MANIFEST = {"pipeline": "fixture", "steps": {"check": {"sources": ["x/**"]}},
+                "gate": {"projects": {"eprfs": {"dir": ".", "steps": ["check"],
+                                                "run": {"kind": "recipe", "recipe": "_gate-fixture"}}}}}
+
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+
+    def real_preflight(self, installed):
+        """The real preflight on the candidate checkout; `installed` is what pnpm leaves behind."""
+        self.preflight_real = True
+        # The commit holds the manifest; the trusted reader declares it, as it would a real one.
+        data = json.dumps(self.MANIFEST).encode()
+        self.trees[self.commit]["build-manifest.json"] = self.blob(data)
+        self.expected["candidate"] = self.expectation(manifests=[
+            {"path": "build-manifest.json", "mode": "100644", "oid": blob_id(data)}])
+        if installed:
+            def install():
+                modules = self.carry_worktree() / "node_modules"
+                modules.mkdir(exist_ok=True)
+                (modules / ".modules.yaml").write_text("")
+            self.on_install = {self.carry_worktree().name: install}
+
+    def preflight_calls(self):
+        return [c for c in self.calls if c["argv"][:3] == ["node", "--input-type=module", "--eval"]
+                and "runPreflight" in c["argv"][3]]
+
+    def declined_reset(self):
+        Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+
+    def test_a_refused_preflight_declines_before_any_gate_child_and_releases_the_claim(self):
+        self.real_preflight(installed=False)
+        code, lines = self.run_watch()
+        CarryWatchTest.assert_declined(self, "exec-root", lines)  # no gate child, no record
+        text = "\n".join(lines)
+        self.assertIn("declined exec-root: gate preflight REFUSED node_modules: no installed workspace for "
+                      "eprfs", text)
+        self.assertIn("nothing was run", text)
+        # Read the way `just gate eprfs` will: the carry worktree as root, the gate's environment.
+        [call] = self.preflight_calls()
+        worktree = str(self.carry_worktree())
+        self.assertEqual((call["cwd"], call["env"]["GATE_ROOT"], call["env"]["HELD_TOOL_CARRY_CANDIDATE_ROOT"],
+                          call["env"]["HELD_TOOL_CARRY_PROJECT"], call["env"]["GATE_RUN_KIND"]),
+                         (worktree, worktree, worktree, "eprfs", "carried"))
+        self.assertNotIn("GATE_PREFLIGHT", call["env"])
+        self.assertNotIn("GATE_LIVE_RUN", call["env"])
+        self.assertLessEqual(call["timeout"], W["CARRY_PREFLIGHT_TIMEOUT_S"])
+        # The claim goes back through cleanup, with the worktree and the seat.
+        self.assertEqual(len(self.releases()), 1, lines)
+        self.assertIsNone(self.live_claim)
+        self.assertFalse(self.carry_worktree().exists())
+        self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+
+    def test_warn_rows_are_said_and_do_not_block_the_gate(self):
+        self.real_preflight(installed=True)
+        code, lines = self.run_watch()
+        self.assertEqual(self.declined(), [], lines)
+        self.assertEqual(len(self.gates()), 1, lines)
+        [call] = self.preflight_calls()
+        # The fixture checkout's Git link names no real repository, so the real check WARNs.
+        self.assertTrue(any("gate preflight WARN submodules: git submodule status failed" in line
+                            for line in lines), lines)
+        self.assertFalse(any("REFUSED" in line for line in lines), lines)
+        # Said before the launch.
+        self.assertLess(next(i for i, c in enumerate(self.calls) if c is call),
+                        next(i for i, c in enumerate(self.calls) if c["argv"][:2] == ["just", "gate"]))
+
+    def test_a_preflight_read_that_cannot_run_launches_the_gate_with_one_line(self):
+        for name, reply in (("exit", (1, "", "SyntaxError: boom")),
+                            ("timeout", subprocess.TimeoutExpired(["node"], 60)),
+                            ("shape", (0, json.dumps({"key": "c" * 64}), "")),
+                            ("not json", (0, "not json", ""))):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.live_claim = None
+                self.preflight_reply = reply
+                code, lines = self.run_watch()
+                self.assertEqual(self.declined(), [], lines)
+                self.assertEqual(len(self.gates()), 1, lines)
+                said = [line for line in lines if "gate preflight not read before launch" in line]
+                self.assertEqual(len(said), 1, lines)
+                self.assertIn("the gate's own preflight decides", said[0])
+
+    # ------------------------------------------------------------------- (B) the stop notice
+
+    def real_run_closed_passed(self):
+        """Wrap the fixture gate: its run log becomes a real gate-live run that the runner itself
+        closed `passed` before the carrier settled its stop."""
+        live = self.root / "live"
+        live.mkdir(exist_ok=True)
+        gate_live = os.path.join(W["REPO_ROOT"], "genesis", "orchestrator", "gate-live.mjs")
+        fixture_gate = self.gate
+
+        def gate(*args, **kwargs):
+            result = fixture_gate(*args, **kwargs)
+            code, out, err = W["run_command"](["node", gate_live, "open", "--sha", self.commit, "--target",
+                                               "held-tool-carry:eprfs"], timeout=60, cwd=str(live))
+            self.assertEqual(code, 0, err)
+            run = out.strip().splitlines()[-1]
+            code, _, err = W["run_command"](["node", gate_live, "close", "--run", run, "--outcome", "passed"],
+                                            timeout=60, cwd=str(live))
+            self.assertEqual(code, 0, err)
+            self.run_log = run
+            return result[:4] + (run,) + result[5:]
+        return gate
+
+    def run_watch_on(self, gate):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = W["cmd_carry_watch"](self.args(), runner=self.runner, gate_runner=gate)
+        return code, out.getvalue().splitlines()
+
+    def test_a_decided_stop_appends_one_notice_after_the_runners_passed_close(self):
+        self.gate_stop = "landing"
+        code, lines = self.run_watch_on(self.real_run_closed_passed())
+        self.assertEqual(self.declined(), ["stopped"], lines)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        events = [json.loads(line) for line in Path(self.run_log).read_text().splitlines() if line.strip()]
+        self.assertEqual([e["kind"] for e in events[-2:]], ["run-close", "notice"], events)
+        self.assertEqual(events[-2]["outcome"], "passed")
+        notices = [e for e in events if e["kind"] == "notice"]
+        self.assertEqual(len(notices), 1, events)
+        [notice] = notices
+        self.assertEqual((notice["project"], notice["notice"]["class"]), ("eprfs", "carry-stopped"))
+        self.assertIn("the carry was stopped (", notice["notice"]["text"])
+        self.assertIn("nothing was published", notice["notice"]["text"])
+        # The settlement came first: the decline is written before the notice.
+        decline = next(i for i, c in enumerate(self.calls) if "--declined" in c["argv"])
+        written = next(i for i, c in enumerate(self.calls) if c["argv"][:1] == ["node"]
+                       and c["argv"][1].endswith("gate-live.mjs") and c["argv"][2] == "event")
+        self.assertLess(decline, written)
+        self.assertFalse(any("stop notice not written" in line for line in lines), lines)
+        # A reader of the run (gate-live's own formatter) hears the notice after the close.
+        from_reader = subprocess.run(
+            ["node", "--input-type=module", "--eval",
+             "const { formatEvent } = await import(process.argv[1]);"
+             "for (const e of JSON.parse(process.argv[2])) { const l = formatEvent(e); if (l) console.log(l); }",
+             Path(W["REPO_ROOT"], "genesis/orchestrator/gate-live.mjs").as_uri(), json.dumps(events[-2:])],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(from_reader.returncode, 0, from_reader.stderr)
+        rendered = from_reader.stdout.splitlines()
+        self.assertEqual(rendered[0], "[gate-live] run passed", rendered)
+        self.assertTrue(rendered[1].startswith("[gate-live] NOTICE eprfs carry-stopped: the carry was stopped"),
+                        rendered)
+
+    def test_a_notice_write_failure_never_changes_the_settlement(self):
+        for name, reply in (("exit", (1, "", "could not append event")),
+                            ("raised", OSError(5, "Input/output error"))):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.live_claim, self.holder = None, None  # the last stop left a landing holder
+                self.gate_stop, self.notice_reply = "landing", reply
+                code, lines = self.run_watch()
+                [record] = self.records()
+                self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "yield")
+                self.assertEqual(self.declined(), ["stopped"], lines)
+                self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+                self.assertFalse(self.carry_worktree().exists())
+                said = [line for line in lines if "stop notice not written to the live log" in line]
+                self.assertEqual(len(said), 1, lines)
+
+    def test_a_gate_that_was_not_stopped_writes_no_notice(self):
+        code, lines = self.run_watch()
+        self.assertEqual(len(self.gates()), 1, lines)
+        self.assertFalse([c for c in self.calls if c["argv"][:1] == ["node"] and len(c["argv"]) > 2
+                          and c["argv"][1].endswith("gate-live.mjs") and c["argv"][2] == "event"], lines)
 
 
 class AnnounceTest(ObserveFixture):
