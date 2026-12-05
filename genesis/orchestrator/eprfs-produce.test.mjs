@@ -6,7 +6,7 @@
 // scratch repository.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -654,4 +654,68 @@ test("a_red_lint_runs_every_step_exits_with_its_code_and_ingests_nothing", (t) =
     { env: { ...env, GATE_RUN_KIND: "carried" }, encoding: "utf8", timeout: 60000 });
   assert.equal(carried.status, 101, carried.stdout + carried.stderr);
   assert.ok(!existsSync(f.log + ".readers"), "a carried gate reads no source state");
+});
+
+// F3 item-3 review finding 2: the fallback reader is a bin-store launcher symlink (as
+// ~/.local/bin/epr is). Its real path is `bin-launch`, which refuses to run under that name
+// (launch.rs launcher-name-invalid); both scripts ask the launcher which release it selects, once,
+// and read with that release at both ends.
+const STUB_LAUNCHER = `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.STUB_LOG, JSON.stringify(['launcher', require('node:path').basename(process.argv[1]), ...args]) + '\\n');
+if (require('node:path').basename(process.argv[1]) === 'bin-launch') {
+  console.error('REFUSED launcher-name-invalid: bin-launch is the launcher; run a tool through its own name');
+  process.exit(2);
+}
+if (args.join(' ') === 'bin resolve --tool epr --json') {
+  console.log(JSON.stringify({ cid: 'bafyreistublaunched', path: process.env.STUB_RELEASE, source: 'session-pin' }));
+  process.exit(0);
+}
+process.exit(3);
+`;
+
+function launched(t) {
+  const f = fixture(t);
+  const release = join(f.dir, "store/epr/bafyreistublaunched/epr");
+  mkdirSync(join(f.dir, "store/epr/bafyreistublaunched"), { recursive: true });
+  copyFileSync(join(f.stubs, "epr"), release);
+  chmodSync(release, 0o755);
+  mkdirSync(join(f.dir, "store/bin"), { recursive: true });
+  writeFileSync(join(f.dir, "store/bin/bin-launch"), STUB_LAUNCHER);
+  chmodSync(join(f.dir, "store/bin/bin-launch"), 0o755);
+  rmSync(join(f.stubs, "epr"));
+  symlinkSync(join(f.dir, "store/bin/bin-launch"), join(f.stubs, "epr"));
+  return { f, release: realpathSync(release) };
+}
+
+test("a_launcher_symlink_reader_reads_with_the_release_it_selects_at_both_ends", (t) => {
+  const { f, release } = launched(t);
+  const r = run(f, "build", { STUB_RELEASE: release, STUB_EPR: release });
+  assertOffered(f, r);
+  assert.deepEqual(r.readers, [release, release], "both source reads use the launcher's selected release");
+  const asked = r.calls.filter((c) => c[0] === "launcher");
+  assert.deepEqual(asked.map((c) => c.slice(1)), [["epr", "bin", "resolve", "--tool", "epr", "--json"]],
+    "the launcher is asked once, through the name it was found by, never run as bin-launch");
+});
+
+test("gate_eprfs_resolves_a_launcher_symlink_reader_to_its_selected_release", (t) => {
+  const { f, release } = launched(t);
+  for (const script of ["gate-eprfs.sh", "gate-steps.sh"]) {
+    copyFileSync(join(ROOT, "genesis/orchestrator", script), join(f.repo, "genesis/orchestrator", script));
+  }
+  writeFileSync(join(f.repo, "genesis/orchestrator/cargo-lint.mjs"), "process.exit(101);\n");
+  mkdirSync(join(f.repo, "scripts/ci"), { recursive: true });
+  writeFileSync(join(f.repo, "scripts/ci/publish_eprfs.py"), "\n");
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
+  }
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+    STUB_EPR: release, STUB_RELEASE: release });
+  const r = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
+    { env, encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, 101, r.stdout + r.stderr);
+  assert.deepEqual(readFileSync(f.log + ".readers", "utf8").trim().split("\n"), [release],
+    "the before-read is the launcher's selected release, not none");
 });

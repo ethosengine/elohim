@@ -33,8 +33,20 @@ source_reader() {
   found="$(node "$repo/genesis/orchestrator/device-epr.mjs" 2>/dev/null)" || found=""
   [ -n "$found" ] || found="$(command -v "${EPR_BIN:-epr}" 2>/dev/null)" || found=""
   [ -n "$found" ] || return 0
-  found="$(realpath -e "$found" 2>/dev/null)" || return 0
-  [ -x "$found" ] && printf '%s\n' "$found"
+  local real
+  real="$(realpath -e "$found" 2>/dev/null)" || return 0
+  # A bin-store launcher refuses to run under its own name (launch.rs launcher-name-invalid), so its
+  # real path reads nothing. Ask it, through the name it was found by, which release it selects, once.
+  if [ "${real##*/}" = bin-launch ]; then
+    real="$("$found" bin resolve --tool epr --json 2>/dev/null | node -e 'let s = "";
+process.stdin.on("data", d => { s += d; }).on("end", () => {
+  try { const p = JSON.parse(s).path; if (typeof p === "string") process.stdout.write(p); } catch {}
+});')" || return 0
+    [ -n "$real" ] || return 0
+    real="$(realpath -e "$real" 2>/dev/null)" || return 0
+    [ "${real##*/}" = bin-launch ] && return 0
+  fi
+  [ -x "$real" ] && printf '%s\n' "$real"
   return 0
 }
 
