@@ -5,7 +5,8 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-export MESH_DIR="$tmp/mesh" MESH_PEERS=unit MESH_RESET=0
+# This fixture supplies its own archive state and never starts a Mongo daemon.
+export MESH_DIR="$tmp/mesh" MESH_PEERS=unit MESH_RESET=0 MONGOD_BIN=""
 source "$here/../hc-mesh.sh" >/dev/null
 PEERS=(unit)
 mkdir -p "$LOGDIR" "$PID_DIR"

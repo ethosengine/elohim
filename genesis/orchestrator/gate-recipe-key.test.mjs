@@ -904,6 +904,10 @@ async function runFixture(t, mode, { reuse }) {
     writeFileSync(join(bins, name), '#!/bin/sh\nexit 1\n');
     chmodSync(join(bins, name), 0o755);
   }
+  const store = join(bins, 'epr-store');
+  const deviceBin = join(store, 'current', 'epr');
+  mkdirSync(dirname(deviceBin), { recursive: true });
+  writeFileSync(deviceBin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const green = { commit: head, attestation: { success: true, agentId: PUBLIC_KEY, builtAt: '2026-11-21T00:00:00Z', outputCid: OUTPUT_CID } };
   let now = 0n;
   const recorded = [];
@@ -930,8 +934,8 @@ async function runFixture(t, mode, { reuse }) {
     }
     if (bin === 'rustc') return { status: 1, stdout: '', stderr: '' };
     if (bin === 'bash' && args[0].endsWith('run-local-gate.sh')) return { status: 0, stdout: '', stderr: '' };
-    if (bin === 'epr' && args[0] === 'peer' && args[1] === 'verdicts') return { status: 0, stdout: '[]', stderr: '' };
-    if (bin === 'epr' && args[0] === 'peer' && args[1] === 'leases') return { status: 0, stdout: '{"standing":"none"}', stderr: '' };
+    if (bin === deviceBin && args[0] === 'peer' && args[1] === 'verdicts') return { status: 0, stdout: '[]', stderr: '' };
+    if (bin === deviceBin && args[0] === 'peer' && args[1] === 'leases') return { status: 0, stdout: '{"standing":"none"}', stderr: '' };
     if (bin === 'epr' && args[0] === 'flow' && args[1] === 'note') {
       recorded.push(['note', ...args.map(arg => arg.split(repo).join('<repo>'))]);
       return { status: 0, stdout: '', stderr: '' };
@@ -939,7 +943,7 @@ async function runFixture(t, mode, { reuse }) {
     // GATE_CARRY_ADMIT's default shadow asks the grant check about a green about to be reused (its
     // own knob, the same in both GATE_RECIPE_KEY modes): answered as a decided own-device admit,
     // read only, and not a record.
-    if (bin === 'epr' && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict') {
+    if (bin === deviceBin && args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict') {
       return { status: 0, stdout: JSON.stringify({ admit: true, reason: 'own-device', grant: null, clause: null, asOf: null, checks: [] }), stderr: '' };
     }
     unexpected.push(call.join(' '));
@@ -951,7 +955,7 @@ async function runFixture(t, mode, { reuse }) {
   const status = runProject(fixtureProject, false, false, {
     root: repo, spawn, tap: false, write: text => lines.push(text), warn: () => {}, clock: () => now,
     env: {
-      PATH, BRIT_BIN: join(bins, 'brit'), BRIT_BUILD_REF_BIN: join(bins, 'brit-build-ref'),
+      PATH, EPR_STORE: store, BRIT_BIN: join(bins, 'brit'), BRIT_BUILD_REF_BIN: join(bins, 'brit-build-ref'),
       GATE_TASK: 'off', GATE_EVIDENCE: 'reuse', GATE_RUN_KIND: 'full-gate', GATE_RECIPE_KEY: mode,
     },
   });

@@ -15,17 +15,20 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { resolveBin } from "./gate-evidence.mjs";
 import { openRun, readRun } from "./gate-live.mjs";
 import { slotGateLockPath, slotWaitResult } from "./gate-runner.mjs";
 
 const SCRIPT = join(import.meta.dirname, "run-local-gate.sh");
 const TAP = join(import.meta.dirname, "gate-tap.mjs");
-const BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
+const just = resolveBin("just", []);
+assert.ok(just, "run-local-gate fixtures require just on PATH");
+const BASE_PATH = [...new Set([dirname(process.execPath), dirname(just), "/usr/local/bin", "/usr/bin", "/bin"])].join(":");
 
 function nodeCliEnv(extra = {}) {
   const env = { ...process.env, ...extra };
@@ -849,7 +852,7 @@ for (const [mode, status] of [["fail", 73], ["ok", 0]]) {
   test(`a scratch file that cannot be removed leaves a ${mode === "ok" ? "good enumeration green" : "blocked enumeration NOT RUN"}`, { timeout: 60_000 }, async (t) => {
     const fx = preflightFixture(t);
     const scratch = mkdtempSync(join(fx.dir, "scratch-"));
-    executable(join(fx.bin, "mktemp"), `#!/usr/bin/env bash\nf="${scratch}/cargo-err"; : > "$f"; chmod 000 "$f"; echo "$f"\n`);
+    executable(join(fx.bin, "mktemp"), `#!/usr/bin/env bash\nf="${scratch}/cargo-err"; : > "$f"; chmod 200 "$f"; echo "$f"\n`);
     executable(join(fx.bin, "rm"), `#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == ${scratch}/* ]] && { echo "rm: cannot remove '$a': Read-only file system" >&2; exit 1; }; done\nexec /bin/rm "$@"\n`);
     const slot = seedSlot(fx);
 

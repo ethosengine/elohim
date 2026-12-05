@@ -14,6 +14,7 @@ import { readFileSync as x2bRead, mkdtempSync as x2bTmp, mkdirSync as x2bMkdir, 
 import { spawnSync as x2bSpawn } from 'node:child_process';
 import { tmpdir as x2bTmpdir } from 'node:os';
 import { dirname as x2bDirname, join as x2bJoin, resolve as x2bResolve } from 'node:path';
+import { moduleStore } from './suite-inventory.mjs';
 import { deviceRoot as x2bDeviceRoot } from './gate-evidence.mjs';
 import { decideReuse as x2bDecideReuse } from './gate-runner.mjs';
 import { SIBLING_REUSE_GOVERNANCE_PATHS as X2B_GOVERNANCE } from './gate-governance-paths.mjs';
@@ -52,8 +53,11 @@ function x2bLander(t, { modules = true, extra = [] } = {}) {
     for (const line of x2bGit(root, ['ls-tree', '-r', X2B_BASE]).split('\n')) {
       const [meta, path] = line.split('\t');
       if (!meta?.startsWith('160000')) continue;
-      x2bMkdir(x2bDirname(x2bJoin(root, path)), { recursive: true });
-      x2bLink(x2bJoin(X2B_SOURCE, path), x2bJoin(root, path));
+      const store = moduleStore(X2B_CHECKOUT, path, meta.split(' ')[2], X2B_BASE_ENV);
+      if (!store) continue; // Optional modules can be absent. A required unreadable pin still refuses admission.
+      const target = x2bJoin(root, '.git/modules', path);
+      x2bMkdir(x2bDirname(target), { recursive: true });
+      x2bLink(x2bGit(store, ['rev-parse', '--absolute-git-dir']), target);
     }
   }
   // E is the pinned base with this checkout's own bootstrap machinery written over it: the lander
