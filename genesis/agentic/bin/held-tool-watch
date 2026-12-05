@@ -2896,7 +2896,7 @@ def read_carry_stage(path):
             if (opened.st_ino, opened.st_dev) != (before.st_ino, before.st_dev):
                 return None, "the stage changed while it was opened"
             entry = json.loads(f.read(CARRY_STAGE_MAX_BYTES + 1).decode())
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         return None, f"unreadable ({_one_line(error)})"
     if (not isinstance(entry, dict) or entry.get("v") != 1
             or entry.get("outcome") not in ("verdict", "not-run")):
@@ -2920,14 +2920,50 @@ CARRY_STAGE_VALUE_LIMIT = 128
 CARRY_STAGE_SUMMARY_KEYS = 16
 
 
+_STAGED_KEEP = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:/@+=-")
+
+
+def _staged_tokens(text):
+    """Each code point of candidate-written text as printable ASCII: [A-Za-z0-9._:/@+=-] as
+    itself, a space as itself unless it follows a space, everything else as a visible escape
+    (surrogates included), so nothing is dropped and nothing reaches a terminal raw."""
+    previous = ""
+    for char in text:
+        point = ord(char)
+        if char in _STAGED_KEEP or (char == " " and previous != " "):
+            token = char
+        elif point < 0x100:
+            token = f"\\x{point:02x}"
+        elif point < 0x10000:
+            token = f"\\u{point:04x}"
+        else:
+            token = f"\\U{point:08x}"
+        previous = token
+        yield token
+
+
 def _staged_value(value):
-    """A staged field as one bounded token: `absent` when the stage omits it."""
+    """A staged value or key (candidate-written) as one bounded printable-ASCII token of at most
+    CARRY_STAGE_VALUE_LIMIT characters, ellipsis included: `absent` when the stage omits it,
+    a non-string through json.dumps(ensure_ascii=True) and then the same filter."""
     if value is None:
         return "absent"
-    text = " ".join((value if isinstance(value, str) else json.dumps(value, sort_keys=True)).split())
+    try:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=True, sort_keys=True)
+    except (TypeError, ValueError, RecursionError):
+        text = f"<unrenderable {type(value).__name__}>"
     if not text:
         return '""'
-    return text if len(text) <= CARRY_STAGE_VALUE_LIMIT else text[:CARRY_STAGE_VALUE_LIMIT] + "…"
+    tokens = list(_staged_tokens(text))
+    if sum(len(t) for t in tokens) <= CARRY_STAGE_VALUE_LIMIT:
+        return "".join(tokens)
+    kept, room = [], CARRY_STAGE_VALUE_LIMIT - 3
+    for token in tokens:  # never cut an escape in half
+        if len(token) > room:
+            break
+        kept.append(token)
+        room -= len(token)
+    return "".join(kept) + "..."
 
 
 def _stage_differences(entry, project, commit, closure):
@@ -2937,18 +2973,30 @@ def _stage_differences(entry, project, commit, closure):
                      for name in ("project", "commit", "closure") if entry.get(name) != own[name])
 
 
+def _stage_refusal(sentence, entry, project, commit, closure):
+    """The refusal sentence with each differing field named; the sentence alone should naming
+    fail, so a diagnostic never changes the settlement."""
+    try:
+        return f"{sentence}: {_stage_differences(entry, project, commit, closure)}"
+    except Exception:  # noqa: BLE001 - a diagnostic must never change the decision
+        return sentence
+
+
 def carry_stage_summary(stage):
     """A bounded one-line view of a stage for the watcher log (never the whole file): its keys and
-    its project, commit, closure and outcome. None when there is no readable stage: the
-    settlement's own detail already says why."""
-    entry, _ = read_carry_stage(stage)
-    if entry is None:
+    its project, commit, closure and outcome, each through _staged_value. None when there is no
+    readable stage (the settlement's own detail already says why) or it cannot be rendered."""
+    try:
+        entry, _ = read_carry_stage(stage)
+        if entry is None:
+            return None
+        keys = sorted(_staged_value(k) for k in entry)
+        more = f" +{len(keys) - CARRY_STAGE_SUMMARY_KEYS}" if len(keys) > CARRY_STAGE_SUMMARY_KEYS else ""
+        fields = " ".join(f"{name}={_staged_value(entry.get(name))}"
+                          for name in ("project", "commit", "closure", "outcome"))
+        return f"stage summary: keys={','.join(keys[:CARRY_STAGE_SUMMARY_KEYS])}{more} {fields}"
+    except Exception:  # noqa: BLE001 - a diagnostic must never change the decision
         return None
-    keys = sorted(str(k)[:40] for k in entry)
-    more = f" +{len(keys) - CARRY_STAGE_SUMMARY_KEYS}" if len(keys) > CARRY_STAGE_SUMMARY_KEYS else ""
-    fields = " ".join(f"{name}={_staged_value(entry.get(name))}"
-                      for name in ("project", "commit", "closure", "outcome"))
-    return f"stage summary: keys={','.join(keys[:CARRY_STAGE_SUMMARY_KEYS])}{more} {fields}"
 
 
 def settle_carried_stage(trusted_root, candidate, stage, project, commit, closure, code, end_changed, env,
@@ -2966,16 +3014,17 @@ def settle_carried_stage(trusted_root, candidate, stage, project, commit, closur
     entry, why = read_carry_stage(stage)
     if entry is not None and (entry.get("project") != project or entry.get("commit") != commit
                               or entry.get("closure") not in (closure, None)):
-        entry, why = None, ("the stage names another project, commit or closure than this carrier computed: "
-                            + _stage_differences(entry, project, commit, closure))
+        entry, why = None, _stage_refusal(
+            "the stage names another project, commit or closure than this carrier computed",
+            entry, project, commit, closure)
     if entry is not None and entry.get("outcome") == "not-run":
         if code == 0:
             entry, why = None, "the stage says not-run and the gate exited 0"
         else:
-            return "not-run", _one_line(entry.get("reason")) or "reason unrecorded"
+            reason = entry.get("reason")
+            return "not-run", _staged_value(reason) if reason else "reason unrecorded"
     if entry is not None and entry.get("closure") != closure:
-        entry, why = None, ("the staged verdict names no closure: "
-                            + _stage_differences(entry, project, commit, closure))
+        entry, why = None, _stage_refusal("the staged verdict names no closure", entry, project, commit, closure)
     if entry is not None and entry.get("success") is not (code == 0):
         entry, why = None, (f"the stage says {'green' if entry.get('success') else 'red'} and the gate "
                             f"exited {code}")
@@ -3293,10 +3342,17 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 summary = carry_stage_summary(stage) if kind in ("decline", "veto") else None
             finally:
                 shutil.rmtree(stage_dir, ignore_errors=True)
+            def say_safely(*lines):  # a diagnostic must never change the decision
+                for text in lines:
+                    try:
+                        say(carry_line(miss, text, CARRY_SETTLE_LINE_LIMIT))
+                        return
+                    except Exception:  # noqa: BLE001
+                        continue
             if kind:
-                say(carry_line(miss, f"carried stage {kind}: {detail}", CARRY_SETTLE_LINE_LIMIT))
+                say_safely(f"carried stage {kind}: {detail}", f"carried stage {kind}")
             if summary:
-                say(carry_line(miss, summary, CARRY_SETTLE_LINE_LIMIT))
+                say_safely(summary)
             verdict_recorded = verdict_recorded and kind == "published"
             if kind in ("not-run", "decline"):
                 failure = f"carried stage {kind}: {detail}"
@@ -3834,11 +3890,24 @@ class CarryWatch:
                                         "grant": self.grant}, sort_keys=True) + "\n")
             except OSError:
                 pass
-            self.say(carry_line(miss, f"declined {reason}{suffix}", line_limit))
+            self.say_diagnostic(miss, f"declined {reason}{suffix}", f"declined {reason}", line_limit)
         else:
-            self.say(carry_line(miss, f"declined {reason}{suffix}; the declined claim was not written: "
-                                      f"{_one_line(err) or f'exit {code}'}", line_limit))
+            self.say_diagnostic(miss, f"declined {reason}{suffix}; the declined claim was not written: "
+                                      f"{_one_line(err) or f'exit {code}'}",
+                                f"declined {reason}; the declined claim was not written", line_limit)
         return "declined"
+
+    def say_diagnostic(self, miss, text, fallback=None, limit=CARRY_SETTLE_LINE_LIMIT):
+        """Print a line that may carry candidate-written detail. No exception from formatting or
+        printing it reaches the caller: the fallback is printed instead, or nothing."""
+        for line in (text, fallback):
+            if line is None:
+                return
+            try:
+                self.say(carry_line(miss, line, limit))
+                return
+            except Exception:  # noqa: BLE001 - a diagnostic must never change the decision
+                continue
 
     def observe(self, measure, subject):
         try:
@@ -5022,11 +5091,11 @@ class CarryWatch:
             self.trusted, worktree, stage, project, commit, computed, code, changed, gate_env, runner,
             carry=commitment, grant=self.grant)
         if kind:
-            self.say(carry_line(miss, f"carried stage {kind}: {detail}", CARRY_SETTLE_LINE_LIMIT))
+            self.say_diagnostic(miss, f"carried stage {kind}: {detail}", f"carried stage {kind}")
         summary = carry_stage_summary(stage) if kind in ("decline", "veto") else None
         if summary:
             # The stage directory is removed by after_claim's cleanup, after this returns.
-            self.say(carry_line(miss, summary, CARRY_SETTLE_LINE_LIMIT))
+            self.say_diagnostic(miss, summary)
         if kind in ("not-run", "decline"):
             # F3: no veto and no verdict. Nothing is recorded under the commitment; the claim is
             # released at cleanup (H2).

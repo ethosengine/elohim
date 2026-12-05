@@ -2834,12 +2834,123 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertTrue(any("stage summary:" in line for line in lines), lines)
 
     def test_f3_a_staged_value_is_bounded_and_one_line(self):
-        self.assertEqual(W["_staged_value"](None), "absent")
-        self.assertEqual(W["_staged_value"](""), '""')
-        self.assertEqual(W["_staged_value"](7), "7")
-        long = W["_staged_value"]("x\n" * 400)
+        value = W["_staged_value"]
+        self.assertEqual(value(None), "absent")
+        self.assertEqual(value(""), '""')
+        self.assertEqual(value(7), "7")
+        self.assertEqual(value("a" * 128), "a" * 128, "a value of exactly the cap is whole")
+        long = value("x\n" * 400)
         self.assertNotIn("\n", long)
-        self.assertEqual(len(long), W["CARRY_STAGE_VALUE_LIMIT"] + 1)
+        self.assertEqual(len(long), 128, "the cap is 128 with the ellipsis")
+        self.assertTrue(long.endswith("x\\x0a..."), long)
+        escapes = value("\x1b" * 100)
+        self.assertLessEqual(len(escapes), 128)
+        self.assertEqual(escapes, "\\x1b" * 31 + "...", "an escape is never cut in half")
+
+    def assert_declined_after_the_gate(self, lines):
+        """The carried gate ran and its stage was refused: one exec-root decline, no record."""
+        self.assertEqual(self.declined(), ["exec-root"], lines)
+        self.assertEqual(len(self.gates()), 1, lines)
+        self.assertEqual(self.records(), [], lines)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+
+    def test_f3_a_staged_value_is_printable_ascii_with_every_other_code_point_escaped(self):
+        value = W["_staged_value"]
+        self.assertEqual(value("a b  c"), "a b \\x20c", "a second space is shown, not dropped")
+        self.assertEqual(value("\x1b[2K\x08[gate-live]"), "\\x1b\\x5b2K\\x08\\x5bgate-live\\x5d")
+        self.assertEqual(value("\ud800é \U0001f600"), "\\ud800\\xe9\\u2028\\U0001f600")
+        self.assertEqual(value({"k": "\x1b"}), "\\x7b\\x22k\\x22: \\x22\\x5cu001b\\x22\\x7d")
+        self.assertEqual(value("ok-1.2_3:/@+="), "ok-1.2_3:/@+=")
+        for sample in ("\x1b\x08\x00\x7f", "\ud800" * 50, {"a": [1, "\x9b"]}, "π" * 200):
+            self.assertRegex(value(sample), r"\A[\x20-\x7e]{1,128}\Z")
+
+    def run_watch_utf8(self):
+        """As run_watch, with stdout a strict UTF-8 stream (a lone surrogate cannot be printed)."""
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8", errors="strict", write_through=True)
+        with contextlib.redirect_stdout(out):
+            code = W["cmd_carry_watch"](self.args(), runner=self.runner, gate_runner=self.gate)
+        return code, raw.getvalue().decode("utf-8").splitlines()
+
+    def test_f3_control_characters_in_a_staged_value_and_key_are_escaped(self):
+        code, lines = self.run_watch_staging(project="x\x1b[2K\x08[gate-live] forged",
+                                             **{"k\x1b]0;t\x07\x08": 1})
+        for line in lines:
+            self.assertNotRegex(line, r"[\x00-\x1f\x7f]", line)
+        [line] = [line for line in lines if "carried stage decline:" in line]
+        self.assertIn("stage project x\\x1b\\x5b2K\\x08\\x5bgate-live\\x5d forged is not this carrier's eprfs",
+                      line)
+        [summary] = [line for line in lines if "stage summary:" in line]
+        self.assertIn("k\\x1b\\x5d0\\x3bt\\x07\\x08", summary)
+        self.assert_declined_after_the_gate(lines)
+
+    def test_f3_a_lone_surrogate_in_a_stage_leaves_the_decline_exec_root(self):
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            path = env[W["CARRY_STAGE_ENV"]]
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:  # JSON's own escape: the file is ASCII, the value is not
+                f.write(json.dumps({"v": 1, "outcome": "verdict", "project": "\ud800", "commit": commit,
+                                    "closure": self.closure, "success": True}) + "\n")
+            return result
+        self.gate = gate
+        code, lines = self.run_watch_utf8()
+        self.assert_declined_after_the_gate(lines)
+        self.assertTrue(any("stage project \\ud800 is not this carrier's eprfs" in line for line in lines), lines)
+        self.assertFalse([line for line in lines if "declined stopped" in line], lines)
+
+    def test_f3_a_failing_diagnostic_never_changes_the_decision(self):
+        def broken(*_):
+            raise RuntimeError("formatter broke")
+        original = W["_stage_differences"]
+        W["_stage_differences"] = broken
+        self.addCleanup(W.__setitem__, "_stage_differences", original)
+
+        class Refusing(io.StringIO):
+            def write(self, text):  # the settlement's own line cannot be printed at all
+                if "carried stage decline: no usable stage (the stage names" in text:
+                    raise UnicodeEncodeError("utf-8", text, 0, 1, "refused")
+                return super().write(text)
+        out = Refusing()
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, "d" * 40, self.closure, True)
+            return result
+        self.gate = gate
+        with contextlib.redirect_stdout(out):
+            W["cmd_carry_watch"](self.args(), runner=self.runner, gate_runner=self.gate)
+        lines = out.getvalue().splitlines()
+        self.assert_declined_after_the_gate(lines)
+        self.assertTrue(any(line.endswith("— carried stage decline") for line in lines), lines)
+
+    def test_f3_a_deeply_nested_stage_reads_as_unreadable(self):
+        directory, path = W["make_carry_stage"]()
+        self.addCleanup(shutil.rmtree, directory, True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write('{"v": 1, "x": ' + "[" * 20000 + "]" * 20000 + "}")
+        entry, why = W["read_carry_stage"](path)
+        self.assertIsNone(entry)
+        self.assertTrue(why.startswith("unreadable ("), why)
+        self.assertIsNone(W["carry_stage_summary"](path))
+
+    def test_f3_a_deeply_nested_stage_declines_and_does_not_crash_the_watcher(self):
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            fd = os.open(env[W["CARRY_STAGE_ENV"]], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write('{"v": 1, "x": ' + "[" * 20000 + "]" * 20000 + "}")
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assert_declined_after_the_gate(lines)
+        self.assertTrue(any("carried stage decline: no usable stage (unreadable (" in line for line in lines), lines)
 
     def test_f3_a_staged_not_run_declines_for_capacity_and_writes_no_carrier_record(self):
         real_gate = self.gate
