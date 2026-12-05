@@ -495,6 +495,17 @@ class ObserveTest(ObserveFixture):
                 self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
 
 
+def stage_carried(path, project, commit, closure, success, **extra):
+    """F3: the stage gate-runner writes for its carrier (writeCarryStage, gate-runner.mjs)."""
+    entry = {"v": 1, "outcome": "verdict", "project": project, "commit": commit, "closure": closure,
+             "success": success, "seconds": 1, "cost": None, "jobs": None, "dirty": False,
+             "nativeKey": None, "cargoEnv": {}, "endedAt": "2030-01-01T00:00:00Z"}
+    entry.update(extra)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
 class CarryFixture(Fixture, NoStateDir):
     """`carry` with fake epr/berth/git/node/just calls; no real repository effect is possible."""
 
@@ -546,6 +557,7 @@ class CarryFixture(Fixture, NoStateDir):
         self.gate_stop = None
         self.gate_settled = True
         self.gate_verdict = True
+        self.publish_result = (0, "[gate] eprfs evidence (carried, published after the end check): recorded\n", "")
         self.exited_at = "2030-03-17T17:46:40.123Z"
         self.attestation = {
             "inputsHash": self.closure,
@@ -616,6 +628,8 @@ class CarryFixture(Fixture, NoStateDir):
         argv = [str(v) for v in argv]
         self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
                                env=dict(env) if env is not None else None))
+        if "--publish-carried" in argv:
+            return self.publish_result
         if argv[:2] == [str(self.head), "peer"]:
             # As the real CLI answers (epr-cli peer.rs render_intents): under --json, --misses
             # prints only the misses list; without it, the whole output, device and misses among
@@ -741,6 +755,9 @@ class CarryFixture(Fixture, NoStateDir):
             events.append({"kind": "run-close", "outcome": "interrupted" if stopped else "passed"})
         run_log.write_text("".join(json.dumps(event) + "\n" for event in events))
         code = 17 if stopped else self.gate_code
+        if self.gate_verdict and not stopped and env.get(W["CARRY_STAGE_ENV"]):
+            # F3: what gate-runner stages for its carrier in place of recording.
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, self.closure, code == 0)
         error = "stopped" if stopped else ("infra red" if self.gate_code else "")
         return (code, "", error, stopped, str(run_log), self.gate_settled,
                 self.gate_verdict and not stopped, self.exited_at if self.gate_settled else None)
@@ -989,8 +1006,11 @@ class CarryTest(CarryFixture):
         unreadable = mock.patch.dict(W["cmd_carry"].__globals__, {
             "exec_root_end": lambda _captured, _runner: "trusted checkout: machinery differs: x"})
         with unreadable:
-            code, _ = self.run_carry()
-        self.assertEqual(code, 0)
+            code, lines = self.run_carry()
+        # F3: a green whose end check failed is withheld: nothing published, the record still written.
+        self.assertEqual(code, 1)
+        self.assertTrue(any("carried stage withheld" in line for line in lines), lines)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]])
         [record] = self.records()
         argv = record["argv"]
         self.assertEqual(argv[argv.index("--closure") + 1], self.computed)
@@ -1631,7 +1651,9 @@ class CarryTest(CarryFixture):
         self.release_failures = 1
         code, lines = self.run_carry()
         self.assertEqual(code, 1)
-        self.assertIn("emitted no gate verdict", lines[-1])
+        # F3: exit 0 with no stage from gate-runner publishes nothing and is declined, not vetoed.
+        self.assertIn("carried stage decline: no usable stage (absent); exit 0 publishes nothing", lines[-1])
+        self.assertEqual(self.records(), [])
         self.assertEqual(len(self.releases()), 2)
 
     def test_unparseable_successful_claim_is_replayed_released_and_declined_once(self):
@@ -2586,6 +2608,98 @@ class CarryWatchTest(CarryWatchFixture):
         # The berth it calls is its own checkout's, never an inherited override.
         self.assertTrue(all(c["argv"][0] != "/other/berth" for c in self.calls))
 
+    # ---------------------------------------------------------------- F3: the staged verdict
+
+    def test_f3_order_is_end_check_then_publication_then_the_carrier_record(self):
+        order = []
+        real_end = W["exec_root_end"]
+
+        def end(captured, runner):
+            order.append("end-check")
+            return real_end(captured, runner)
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"exec_root_end": end}):
+            code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        for call in self.calls:
+            if "--publish-carried" in call["argv"]:
+                order.append("publish")
+            elif call["argv"][:4] == [str(self.head), "flow", "carry", "record"]:
+                order.append("record")
+        self.assertEqual(order, ["end-check", "publish", "record"], lines)
+        [publish] = [c["argv"] for c in self.calls if "--publish-carried" in c["argv"]]
+        # The carrier's own project, commit and closure, never the stage's.
+        self.assertEqual(publish[publish.index("--closure") + 1], self.closure)
+        self.assertEqual(publish[publish.index("--exit") + 1], "0")
+        self.assertNotIn(W["CARRY_STAGE_ENV"], [c for c in self.calls if "--publish-carried" in c["argv"]][0]["env"])
+        self.assertTrue(any("its verdict was published after the end check" in line for line in lines), lines)
+
+    def test_f3_a_stage_naming_another_closure_is_not_published_and_a_green_declines(self):
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, "c" * 64, True)
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        self.assertEqual(self.records(), [], "no veto and no verdict")
+        self.assertTrue(any("declined exec-root: no usable stage (the stage names another project, commit or "
+                            "closure than this carrier computed)" in line for line in lines), lines)
+
+    def test_f3_a_staged_not_run_declines_for_capacity_and_writes_no_carrier_record(self):
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            self.gate_code = 73
+            self.gate_verdict = False
+            result = real_gate(trusted, worktree, commit, project, env, *args, **kwargs)
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, self.closure, False,
+                          outcome="not-run", reason="slot-held")
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assertEqual(self.records(), [], "a not-run is no veto")
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]])
+        self.assertTrue(any("declined capacity: slot-held" in line for line in lines), lines)
+
+    def test_f3_a_failed_publication_releases_the_claim_and_settles_nothing(self):
+        self.publish_result = (1, "", "[gate] eprfs evidence (carried, published after the end check): not recorded (put refused)")
+        code, lines = self.run_watch()
+        self.assertTrue(any("carried stage unpublished" in line for line in lines), lines)
+        self.assertTrue(any("with no published verdict; the claim is released at cleanup" in line for line in lines), lines)
+
+    def test_f3_the_stage_directory_is_private_and_removed_after_the_run(self):
+        seen = []
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            stage = env[W["CARRY_STAGE_ENV"]]
+            directory = os.lstat(os.path.dirname(stage))
+            seen.append((stage, directory.st_mode & 0o777, os.path.exists(stage)))
+            return real_gate(trusted, worktree, commit, project, env, *args, **kwargs)
+        self.gate = gate
+        self.run_watch()
+        [(stage, mode, existed)] = seen
+        self.assertEqual((mode, existed), (0o700, False))
+        self.assertFalse(os.path.exists(os.path.dirname(stage)))
+
+    def test_f3_read_carry_stage_refuses_what_is_not_this_users_single_regular_file(self):
+        directory = tempfile.mkdtemp(dir=self.root)
+        os.chmod(directory, 0o700)
+        stage = os.path.join(directory, "verdict.json")
+        self.assertEqual(W["read_carry_stage"](stage), (None, "absent"))
+        os.mkfifo(stage)
+        self.assertEqual(W["read_carry_stage"](stage)[1], "the stage is not a regular file")
+        os.unlink(stage)
+        stage_carried(stage, "eprfs", "a" * 40, "b" * 64, True)
+        os.link(stage, os.path.join(directory, "second"))
+        self.assertEqual(W["read_carry_stage"](stage)[1], "the stage is not this user's single small file")
+        os.unlink(os.path.join(directory, "second"))
+        self.assertEqual(W["read_carry_stage"](stage)[0]["closure"], "b" * 64)
+        os.chmod(directory, 0o750)
+        self.assertEqual(W["read_carry_stage"](stage)[1], "the stage directory is not private to this user")
+
     def test_r10_the_gate_child_gets_only_the_keep_list_and_what_the_gate_env_sets(self):
         inherited = {"NODE_OPTIONS": "--require /planted.js", "PYTHONPATH": "/planted",
                      "JUST_UNSTABLE": "1", "GIT_CONFIG_GLOBAL": "/planted.gitconfig",
@@ -2600,7 +2714,7 @@ class CarryWatchTest(CarryWatchFixture):
         keep = {"HOME", "PATH", "CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_POOL_ROOT", "PYTHONDONTWRITEBYTECODE",
                 "GIT_NO_LAZY_FETCH", "PYTHONPYCACHEPREFIX"}
         set_by_carry = {"EPR_BIN", "GATE_DEFER", "GATE_CARRY", "GATE_CARRY_WAIT", "GATE_RUN_KIND", "GATE_TASK",
-                        "GATE_GRADE", "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT"}
+                        "GATE_GRADE", "GATE_CARRY_GRANT", "GATE_CARRY_COMMITMENT", "GATE_CARRY_STAGE"}
         self.assertEqual(sorted(name for name in gate["env"]
                                 if name not in keep | set_by_carry and not name.startswith("XDG_")), [])
         for name in ("NODE_OPTIONS", "PYTHONPATH", "JUST_UNSTABLE", "GIT_CONFIG_GLOBAL", "GIT_EXEC_PATH"):
@@ -3976,7 +4090,7 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(code, 1, lines)
         self.assertEqual(len(self.release_calls()), 2, lines)
         self.assertNotIn("claim released", text)
-        self.assertIn("with no gate verdict; the claim is released at cleanup", text)
+        self.assertIn("declined exec-root: no usable stage (absent); exit 0 publishes nothing", text)
         self.assertIn(f"claim {self.commitment} stays live until", text)
 
     def test_b_a_receipt_delete_that_raises_still_releases_the_claim_and_the_seat(self):

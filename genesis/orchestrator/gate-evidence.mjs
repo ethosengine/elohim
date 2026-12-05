@@ -56,6 +56,11 @@ export function attestationRef(project) {
 }
 
 const BUILD_REF_ENV = ['BRIT_BUILD_REF_BIN', 'BRIT_BUILD_REF'];
+
+/** The brit-build-ref a recording run writes with, as gateEvidence resolves it. */
+export function buildRefBinOf(env = process.env) {
+  return resolveBin('brit-build-ref', BUILD_REF_ENV, env);
+}
 const stderrWarn = line => process.stderr.write(line);
 const gateVerdictCapabilities = new Map();
 

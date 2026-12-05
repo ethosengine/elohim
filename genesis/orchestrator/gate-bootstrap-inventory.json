@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "0de022208aec361a07cc03207dc2ca5ecb295f43b4c9427df1e5c9de1f821785",
+      "sha256": "2b3f4bd127be36a847b8cc3578866939d6d3b27bada68af595d626bb4c373316",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "cbd6c4a7d0094b71350999fd9c9a8d7dcffd9dbbd0387c36a3def100215a237d",
+      "sha256": "d0156ee4b3962a75d4840ad8b0f0828ea518166bff9bec89174e0b226ad2f752",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "fc3deb97b2d670c8ce98c8da041bf4cedbb0793345524c90509eff51e3cd55bd",
+      "sha256": "fe9fe6395634100649351a7bc45891dac8f730c0e2e56bb7f6fe50e331bcb10d",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -255,7 +255,7 @@
     },
     "genesis/orchestrator/gate-tap.mjs": {
       "mode": "100644",
-      "sha256": "5a7e6c001ffc7098546c229ab1dab34fc2ddc3d7c8126806a070b6b5d825424c",
+      "sha256": "c2e0d6a1b29a270ee61e96ffd5cf327e9d57a9086fa6ee592f35e2619b6233de",
       "site": "runner-supplied command boundary and gate-live dispatch"
     },
     "genesis/orchestrator/gate-task.mjs": {
@@ -285,7 +285,7 @@
     },
     "genesis/orchestrator/run-local-gate.sh": {
       "mode": "100755",
-      "sha256": "7da46fae107d32f97565a29a038bfc9a305da5bf2e33f24e92adc8b817ce4071",
+      "sha256": "ffd0b7e7a692d2e6081e9bc4e1fe3c8a28b0a66fdfcabc89b6cc917f7406f7fb",
       "site": "pool source at 48, trusted tap at 124, isolated preflight filter, contained forgetting and typed just/recipe dispatch at 257"
     },
     "genesis/orchestrator/rust-style-build-env.sh": {

@@ -2,7 +2,7 @@
 // One local gate path for humans and pre-push. Detection and execution both
 // come from build-manifest.json; no project-name command switch lives here.
 
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs';
+import { appendFileSync, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync, constants as fsConstants } from 'fs';
 import { tmpdir } from 'os';
 import { spawn as spawnProcess, spawnSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, deviceRoot, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, deviceRoot, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
@@ -759,26 +759,141 @@ function oneLine(value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
 }
 
-function slotWaitResult(path) {
+export function slotWaitResult(path) {
   const unmeasured = { measured: false, seconds: 0, holder: 'holder details unavailable' };
   if (!path) return unmeasured;
   let lines;
   try { lines = readFileSync(path, 'utf8').split('\n'); } catch { return unmeasured; }
   // run-local-gate.sh appends `blocked\t<why>` when the environment stopped it before its recipe
   // (exit GATE_SLOT_BUSY_EXIT, the same not-run convention): the gate holds the slot but has no verdict.
-  const blockedLine = lines.find(line => line.startsWith('blocked\t'));
-  const blocked = blockedLine ? (oneLine(blockedLine.slice('blocked\t'.length)) || 'reason unavailable') : undefined;
+  const blockedAt = lines.findIndex(line => line.startsWith('blocked\t'));
+  const blocked = blockedAt >= 0 ? (oneLine(lines[blockedAt].slice('blocked\t'.length)) || 'reason unavailable') : undefined;
+  // F3: run-local-gate.sh appends `started\t<time>` immediately before it starts the recipe, from a
+  // path the recipe's environment does not hold. A `blocked` line before it (or with none) is the
+  // runner's own, and only that one makes a carried run's not-run; one after it is not.
+  const startedAt = lines.findIndex(line => line.startsWith('started\t'));
+  const facts = {
+    ...(blocked ? { blocked } : {}),
+    ...(blocked && (startedAt < 0 || blockedAt < startedAt) ? { blockedBeforeStart: true } : {}),
+    ...(startedAt >= 0 ? { recipeStarted: true } : {}),
+  };
   // Otherwise read exactly as before: the first line of what the tap wrote (an empty file reads as 0 s).
-  const line = lines.filter(candidate => !candidate.startsWith('blocked\t'))[0] ?? '';
+  // A file the tap never wrote (an uncontended admission) that holds run-local-gate.sh's `started`
+  // fact is no measurement, as the absent file it would otherwise have been.
+  const measuredLines = lines.filter(candidate => !candidate.startsWith('blocked\t') && !candidate.startsWith('started\t'));
+  if (facts.recipeStarted && !measuredLines.some(Boolean)) return { ...unmeasured, ...facts };
+  const line = measuredLines[0] ?? '';
   const at = line.indexOf('\t');
   const seconds = Number(at < 0 ? line : line.slice(0, at));
-  if (!Number.isFinite(seconds) || seconds < 0) return { ...unmeasured, ...(blocked ? { blocked } : {}) };
+  if (!Number.isFinite(seconds) || seconds < 0) return { ...unmeasured, ...facts };
   return {
     measured: true,
     seconds,
     holder: oneLine(at < 0 ? '' : line.slice(at + 1)) || 'holder details unavailable',
-    ...(blocked ? { blocked } : {}),
+    ...facts,
   };
+}
+
+/**
+ * F3 (finding 1 of the item-1 review, and the not-run outcome): a carried run publishes nothing
+ * itself. gate-runner writes what it would have recorded, once, to the stage file its carrier
+ * named in GATE_CARRY_STAGE (taken out of every child's environment at start-up), and the carrier
+ * publishes it with E's own gate-runner (`--publish-carried`) only after its end check. A carrier
+ * killed before then leaves no reusable green anywhere. A held slot or a blocked environment
+ * stages an explicit not-run, so the carrier declines without a veto; only the runner's own facts
+ * make one (the tap's fd-3 slotBusy, a `blocked` line before the recipe's `started`).
+ * Declared residual, unchanged: candidate code runs as the same user and could write the stage
+ * directory if it set out to; the carry does not claim to contain hostile same-user code.
+ */
+export const CARRY_STAGE_ENV = 'GATE_CARRY_STAGE';
+
+/**
+ * F3: why an exit 73 is a not-run, from the machinery's own facts only, or null. The tap's fd-3
+ * `slotBusy` (the tap exits before it starts anything, and its fd 3 is never a child's), or a
+ * `blocked` line run-local-gate.sh wrote before its `started` line (the recipe is never handed the
+ * file's path). A recipe that exits 73, whatever it writes, gets null: no not-run, so the veto stands.
+ */
+export function carriedNotRunFact(tapped, slotWait) {
+  if (tapped?.slotBusy === true) return 'slot-held';
+  if (slotWait?.blockedBeforeStart) return `environment: ${slotWait.blocked}`;
+  return null;
+}
+const CARRY_STAGE_MAX_BYTES = 64 * 1024;
+
+export function writeCarryStage(path, entry) {
+  if (typeof path !== 'string' || !path.startsWith('/')) return 'the stage path is not absolute';
+  let fd;
+  try {
+    fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
+    writeSync(fd, `${JSON.stringify({ v: 1, ...entry })}\n`);
+    return null;
+  } catch (error) {
+    return oneLine(error?.message || error);
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* the write above decided */ }
+  }
+}
+
+/**
+ * Read a carrier's stage file: a regular file owned by this user, never through a symlink, in a
+ * directory owned by this user that nobody else may enter, written once. Returns { entry } or { why }.
+ */
+export function readCarryStage(path, { uid = process.getuid?.() } = {}) {
+  try {
+    const dir = lstatSync(dirname(path));
+    if (!dir.isDirectory() || dir.uid !== uid || (dir.mode & 0o077) !== 0) return { why: 'the stage directory is not private to this user' };
+    const before = lstatSync(path);
+    if (before.isSymbolicLink() || !before.isFile()) return { why: 'the stage is not a regular file' };
+    if (before.uid !== uid || before.nlink !== 1 || before.size > CARRY_STAGE_MAX_BYTES) return { why: 'the stage is not this user\'s single small file' };
+    const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    let text;
+    try {
+      const opened = fstatSync(fd);
+      if (opened.ino !== before.ino || opened.dev !== before.dev) return { why: 'the stage changed while it was opened' };
+      text = readFileSync(fd, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+    const entry = JSON.parse(text);
+    if (!entry || entry.v !== 1 || !['verdict', 'not-run'].includes(entry.outcome)) return { why: 'the stage is not a version-1 verdict or not-run' };
+    return { entry };
+  } catch (error) {
+    return { why: error?.code === 'ENOENT' ? 'absent' : `unreadable (${oneLine(error?.message || error)})` };
+  }
+}
+
+/**
+ * The carrier's publication (`--publish-carried`): E's gate-runner records a staged verdict with
+ * exactly the fields an uncarried run records, after checking that the stage names the project,
+ * commit and closure the carrier computed itself and agrees with the exit the carrier saw. A staged
+ * field never supplies an identity. Returns the exit status: 0 recorded, 1 not recorded, 2 refused.
+ */
+export function publishCarried({ stage, root, project, commit, closure, exit, env = process.env,
+  spawn = spawnSync, write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
+  const refuse = why => { write(`[gate] ${project?.name || 'carried'} evidence: carried stage refused (${why})\n`); return 2; };
+  if (!project) return refuse('no such gate project');
+  const read = readCarryStage(stage);
+  if (!read.entry) return refuse(read.why);
+  const entry = read.entry;
+  if (entry.outcome !== 'verdict') return refuse(`the stage holds ${entry.outcome}, not a verdict`);
+  if (entry.project !== project.name || entry.commit !== commit || entry.closure !== closure) {
+    return refuse('the stage names another project, commit or closure than the carrier computed');
+  }
+  if (entry.success !== (exit === 0)) return refuse(`the stage says ${entry.success ? 'green' : 'red'} and the gate exited ${exit}`);
+  const buildRefBin = buildRefBinOf(env);
+  if (!buildRefBin) return refuse('brit-build-ref is not on BRIT_BUILD_REF_BIN or PATH');
+  const put = recordEvidence(project, closure, {
+    success: entry.success, seconds: entry.seconds, cost: entry.cost, commit, buildRefBin, root,
+    jobs: entry.jobs, dirty: entry.dirty, nativeKey: entry.nativeKey, env, cargoEnv: entry.cargoEnv || {}, spawn, warn,
+  });
+  const note = put.status === 0
+    ? `recorded ${String(put.stdout || '').trim().slice(0, 16)}…`
+    : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
+  if (!put.keptGreen) write(`[gate] ${project.name} evidence (carried, published after the end check): ${note}\n`);
+  if (put.status === 0 && !put.keptGreen) {
+    emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn });
+  }
+  return put.status === 0 ? 0 : 1;
 }
 
 /** Non-authoritative scratch returned only to the detached sampler that requested it. */
@@ -1309,10 +1424,18 @@ export function runProject(project, printOnly, namesOnly, {
   write = text => process.stdout.write(text), warn = text => process.stderr.write(text),
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
-  readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {},
+  readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, carryStage = null,
 } = {}) {
   const recording = gateRecordingEnabled(env);
   const carried = env.GATE_RUN_KIND === 'carried';
+  // F3: never handed on to a child, whoever called.
+  if (env[CARRY_STAGE_ENV] !== undefined) { env = { ...env }; delete env[CARRY_STAGE_ENV]; }
+  const stageCarried = entry => {
+    const why = carryStage ? writeCarryStage(carryStage, entry) : 'no stage was named';
+    write(why
+      ? `[gate] ${project.name} evidence: not staged (${why}); a carried run records nothing itself\n`
+      : `[gate] ${project.name} evidence: staged for the carrier, published only after its end check\n`);
+  };
   const recordCycleTime = recording && !carried;
   // A peer needs the verdict and its live log. Telemetry in the temporary carry
   // checkout disappears, and the cycle recorder would update the main checkout's findings.
@@ -2211,7 +2334,13 @@ export function runProject(project, printOnly, namesOnly, {
   }
   const { result, tapped } = ran;
   if (tapped?.stopped) return stoppedGate(tapped.stopped);
-  if (result.status === GATE_SLOT_BUSY_EXIT) return notRunGate(slotWait);
+  if (result.status === GATE_SLOT_BUSY_EXIT) {
+    const fact = carriedNotRunFact(tapped, slotWait);
+    if (carried && fact) {
+      stageCarried({ outcome: 'not-run', reason: fact, project: project.name, commit: gateCommit, closure: evidence.key || null });
+    }
+    return notRunGate(slotWait);
+  }
   emitSlotWaitReading(slotWait, 'ran');
   const cost = tapped ? Object.fromEntries(COST_FIELDS.map(k => [k, tapped[k] ?? null])) : undefined;
   const derivation = task ? { ...task.derivation, hit: answer.answered?.hit === true } : undefined;
@@ -2284,7 +2413,15 @@ export function runProject(project, printOnly, namesOnly, {
     write(`[gate] ${project.name}: its output was cut after the recipe exited (a process outside its tree held it open); `
       + 'the verdict is the recipe\'s own exit\n');
   }
-  if (recording && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
+  if (recording && carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
+    // F3: what an uncarried run records below, staged for the carrier instead.
+    stageCarried({
+      outcome: 'verdict', project: project.name, commit: gateCommit, closure: evidence.key,
+      success: status === 0, seconds: executionSeconds, cost: cost ?? null,
+      jobs: cargoEnvOf(childEnv).CARGO_BUILD_JOBS ?? null, dirty: evidence.dirty,
+      nativeKey: evidence.nativeKey ?? null, cargoEnv: cargoEnvOf(childEnv), endedAt: rfc3339(wallClock()),
+    });
+  } else if (recording && !carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
     const put = recordEvidence(project, evidence.key, {
       success: status === 0,
       seconds: executionSeconds,
@@ -2410,6 +2547,9 @@ const invocationReadingRunId = isMain
   : null;
 
 if (isMain) {
+  // F3: the carrier's stage path is this process's alone; no child, recipe or tool inherits it.
+  const carryStage = process.env[CARRY_STAGE_ENV] || null;
+  delete process.env[CARRY_STAGE_ENV];
   process.once('exit', () => appendGateReadings(invocationGateReadings));
   if (!gateRecordingEnabled(process.env)) {
     delete process.env.GATE_LIVE_RUN;
@@ -2417,6 +2557,23 @@ if (isMain) {
     delete process.env.GATE_READING_ROWS;
   }
   const args = process.argv.slice(2);
+  const publishIndex = args.indexOf('--publish-carried');
+  if (publishIndex >= 0) {
+    // `--publish-carried <stage> --root <checkout> --project <name> --commit <sha> --closure <key> --exit <n>`
+    const value = flag => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] : undefined; };
+    const projectName = value('--project');
+    const exit = Number(value('--exit'));
+    const checkout = value('--root');
+    if (!value('--publish-carried') || !checkout || !projectName || !/^[0-9a-f]{40,64}$/.test(value('--commit') || '')
+        || !/^[0-9a-f]{64}$/.test(value('--closure') || '') || !Number.isInteger(exit)) {
+      console.error('gate-runner: --publish-carried <stage> --root <checkout> --project <name> --commit <sha> --closure <key> --exit <n>');
+      process.exit(2);
+    }
+    process.exit(publishCarried({
+      stage: value('--publish-carried'), root: resolve(checkout), project: loadGateRegistry(ROOT).get(projectName),
+      commit: value('--commit'), closure: value('--closure'), exit,
+    }));
+  }
   if (args.includes('--read-select-only')) {
     reportDeclaredReadSelection(ROOT, [], [], null, 0);
     process.exit(0);
@@ -2522,7 +2679,7 @@ if (isMain) {
     if (ownRun || process.env.GATE_PREFLIGHT_DONE !== '1') {
       process.env.GATE_REMAINING = ordered.slice(index + 1).map(p => p.name).join(' ');
     }
-    const status = runProject(project, false, false, { readShadowBudget });
+    const status = runProject(project, false, false, { readShadowBudget, carryStage });
     if (status === GATE_SLOT_BUSY_EXIT) {
       failed = 1;
       refused = true;

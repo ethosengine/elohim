@@ -180,3 +180,313 @@ test('X2b (4): an E outside the lander\'s own dev history is refused', t => {
   assert.match(admission.detail, /outside or unreadable in the lander’s origin\/dev history/);
   assert.deepEqual(decision, { reuse: false, why: 'sibling green not admitted (exec-root-unverified)' });
 });
+
+// ---------------------------------------------------------------- F3: the staged carried verdict
+// A carried gate-runner stages what it would record; the carrier publishes it with E's gate-runner
+// only after its end check (held-tool-watch settle_carried_stage, gate-runner --publish-carried).
+// Every test here runs the real gate-runner (runProject) on the gate's side, the real watcher on
+// the carrier's side and the real gate-runner CLI for the publication, with the evidence and flow
+// stores replaced by logging programs, and asks the lander's decideReuse what it can reuse.
+import { chmodSync as f3Chmod, existsSync as f3Exists, mkdirSync as f3Mkdir, readFileSync as f3Read, writeFileSync as f3Write } from 'node:fs';
+import { spawnSync as f3Spawn } from 'node:child_process';
+import { join as f3Join } from 'node:path';
+import { carriedNotRunFact, decideReuse as f3DecideReuse, runProject as f3RunProject, slotWaitResult as f3SlotWait, writeCarryStage } from './gate-runner.mjs';
+import { gateEvidence as f3Evidence } from './gate-evidence.mjs';
+
+const F3_WATCHER = x2bJoin(X2B_CHECKOUT, 'genesis/agentic/bin/held-tool-watch');
+const F3_HEAD = x2bSpawn('git', ['rev-parse', 'HEAD'], { cwd: X2B_CHECKOUT, env: X2B_BASE_ENV, encoding: 'utf8' }).stdout.trim();
+const F3_STORE_LOG = `
+const { appendFileSync } = require('node:fs');
+const log = process.env.F3_LOG_DIR;
+const args = process.argv.slice(2);
+`;
+
+function f3Fixture(t) {
+  const fx = x2bTmp(x2bJoin(x2bTmpdir(), 'f3-carry-'));
+  t.after(() => x2bRm(fx, { recursive: true, force: true }));
+  for (const dir of ['bin', 'log', 'stage', 'store/epr/current', 'repo/fixture']) f3Mkdir(f3Join(fx, dir), { recursive: true });
+  f3Chmod(f3Join(fx, 'stage'), 0o700);
+  // brit-build-ref: `put` appends its argv and prints an id; `find` has no rows; `get` has no note.
+  f3Write(f3Join(fx, 'bin/brit-build-ref.cjs'), `${F3_STORE_LOG}
+if (args.includes('put')) { appendFileSync(log + '/puts.jsonl', JSON.stringify(args) + '\\n'); console.log('bafkreif3fixtureput'); process.exit(0); }
+if (args.includes('find')) { console.log('[]'); process.exit(0); }
+process.exit(1);
+`);
+  f3Write(f3Join(fx, 'bin/brit-build-ref'), `#!/bin/sh\nexec "${process.execPath}" "${f3Join(fx, 'bin/brit-build-ref.cjs')}" "$@"\n`, { mode: 0o755 });
+  // The device head epr (EPR_STORE): device standing, a note help that knows --dated-by, and notes appended.
+  f3Write(f3Join(fx, 'bin/epr.cjs'), `${F3_STORE_LOG}
+if (args[0] === 'peer' && args[1] === 'leases') { console.log(JSON.stringify({ standing: 'device' })); process.exit(0); }
+if (args[0] === 'flow' && args[1] === 'note' && args.includes('--help')) { console.log('--dated-by <sha>'); process.exit(0); }
+if (args[0] === 'flow' && args[1] === 'note') { appendFileSync(log + '/notes.jsonl', JSON.stringify(args) + '\\n'); console.log('{}'); process.exit(0); }
+process.exit(1);
+`);
+  f3Write(f3Join(fx, 'store/epr/current/epr'), `#!/bin/sh\nexec "${process.execPath}" "${f3Join(fx, 'bin/epr.cjs')}" "$@"\n`, { mode: 0o755 });
+  f3Write(f3Join(fx, 'repo/build-manifest.json'), JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+  f3Write(f3Join(fx, 'repo/fixture/justfile'), 'gate:\n    true\n');
+  f3Write(f3Join(fx, 'bin/brit'), '', { mode: 0o755 });
+  const env = {
+    PATH: process.env.PATH, HOME: fx, F3_LOG_DIR: f3Join(fx, 'log'), EPR_STORE: f3Join(fx, 'store/epr'),
+    BRIT_BIN: f3Join(fx, 'bin/brit'), BRIT_BUILD_REF_BIN: f3Join(fx, 'bin/brit-build-ref'),
+    GATE_TASK: 'off', GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', GATE_READ_SHADOW: 'off',
+    GATE_GRADE: 'off', GATE_READING: 'off', GATE_RECIPE_SELECT: 'off',
+  };
+  return { fx, env, stage: f3Join(fx, 'stage', 'verdict.json'), puts: () => f3Lines(fx, 'puts.jsonl'), notes: () => f3Lines(fx, 'notes.jsonl') };
+}
+
+const f3Lines = (fx, name) => (f3Exists(f3Join(fx, 'log', name)) ? f3Read(f3Join(fx, 'log', name), 'utf8') : '').split('\n').filter(Boolean).map(JSON.parse);
+
+/** The gate's repository, brit and recipe answers; `recipeExit` is the recipe's exit status. */
+function f3GateSpawn(f, { recipeExit = 0, calls = [], clock = null } = {}) {
+  return (command, args) => {
+    calls.push({ command, args });
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (command === f.env.BRIT_BIN && args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'f3-fixed' }] }));
+    if (command === f.env.BRIT_BUILD_REF_BIN && args[3] === 'find') return ok('[]');
+    if (command === f.env.BRIT_BUILD_REF_BIN && args[3] === 'get') return { status: 1, stdout: '', stderr: 'no note' };
+    if (command === f.env.BRIT_BUILD_REF_BIN && args[3] === 'put') return ok('bafkreif3fixtureput\n');
+    if (command === 'git' && args[0] === 'rev-parse' && args.includes('--verify')) return ok(`${F3_HEAD}\n`);
+    if (command === 'git' && args[0] === 'rev-parse') return ok('blob1\n');
+    if (command === 'git' && args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+    if (command === 'git' && args[0] === 'merge-base') return ok(`${'b'.repeat(40)}\n`);
+    if (command === 'rustc') return ok('rustc fixture');
+    if (command === 'bash') {
+      if (clock) clock.ns += 5_000_000_000n;
+      return { status: recipeExit, stdout: '', stderr: '' };
+    }
+    return ok('');
+  };
+}
+
+const F3_GATE_PROJECT = {
+  name: 'schema-dna', dir: 'fixture', manifestPath: 'build-manifest.json', steps: ['build'], run: { kind: 'just', recipe: 'gate' },
+};
+
+/** The real runProject as a carried gate (or not), staging to the fixture's stage path. */
+function f3Gate(f, { carried = true, recipeExit = 0, calls = [] } = {}) {
+  let output = '';
+  const clock = { ns: 0n };
+  const status = f3RunProject(F3_GATE_PROJECT, false, false, {
+    clock: () => clock.ns,
+    root: f3Join(f.fx, 'repo'),
+    env: { ...f.env, ...(carried ? { GATE_RUN_KIND: 'carried' } : {}) },
+    spawn: f3GateSpawn(f, { recipeExit, calls, clock }), tap: false, inputsPolicy: { cls: { britArgs: [] } },
+    write: text => { output += text; }, warn: text => { output += text; }, readingCollector: [],
+    carryStage: carried ? f.stage : null,
+  });
+  return { status, output, calls };
+}
+
+/** The closure the carrier computes itself (the lander's own read of the same commit). */
+const f3Closure = f => f3Evidence(F3_GATE_PROJECT, {
+  env: f.env, root: f3Join(f.fx, 'repo'), commit: F3_HEAD, cargoEnv: {}, spawn: f3GateSpawn(f), warn: () => {},
+  inputs: { cls: { britArgs: [] } },
+}).key;
+
+/** The real watcher's settle_carried_stage, with the real gate-runner CLI as its publisher. */
+function f3Settle(f, { closure, code, endChanged = null, commit = F3_HEAD, project = 'schema-dna' }) {
+  const program = 'import json, runpy, sys\nW = runpy.run_path(sys.argv[1])\na = json.loads(sys.argv[2])\n'
+    + 'print(json.dumps(W["settle_carried_stage"](a["trusted"], a["stage"], a["project"], a["commit"], a["closure"], a["code"], a["end"], a["env"])))';
+  const r = f3Spawn('python3', ['-I', '-c', program, F3_WATCHER, JSON.stringify({
+    trusted: X2B_CHECKOUT, stage: f.stage, project, commit, closure, code, end: endChanged, env: f.env,
+  })], { encoding: 'utf8', env: f.env, maxBuffer: 1 << 24 });
+  assert.equal(r.status, 0, r.stderr);
+  const [kind, detail] = JSON.parse(r.stdout.trim().split('\n').pop());
+  return { kind, detail };
+}
+
+/** The lander's decision for this closure, its sibling verdicts read from the notes the fixture's epr took. */
+function f3Land(f, closure, carryAdmit) {
+  const spawn = (command, args, opts) => {
+    if (args[0] === 'peer' && args[1] === 'verdicts') {
+      const rows = f.notes().map(note => Object.fromEntries(note.flatMap((arg, i) => (arg === '--env' ? [note[i + 1].split(/=(.*)/s).slice(0, 2)] : []))))
+        .map(slots => ({ device: 'did:key:z6MkF3Carrier', project: slots.project, closure: slots.closure, commit: slots.commit, success: slots.success === 'true' }));
+      return { status: 0, stdout: JSON.stringify(rows), stderr: '' };
+    }
+    return f3GateSpawn(f)(command, args, opts);
+  };
+  const evidence = f3Evidence(F3_GATE_PROJECT, {
+    env: f.env, root: f3Join(f.fx, 'repo'), commit: F3_HEAD, cargoEnv: {}, spawn, warn: () => {}, inputs: { cls: { britArgs: [] } },
+  });
+  assert.equal(evidence.key, closure);
+  return f3DecideReuse(F3_GATE_PROJECT, evidence,
+    { mode: 'reuse', enabled: true, selfId: 'f3-lander-self', selectorCheck: () => ({ ok: true }) },
+    { root: f3Join(f.fx, 'repo'), env: { ...f.env, GATE_CARRY_ADMIT: carryAdmit }, spawn, carryAdmit,
+      admitSibling: () => ({ admit: true, reason: 'exec-root' }), admitOwn: () => ({ admit: true, reason: 'exec-root' }) });
+}
+
+const F3_MODES = ['shadow', 'on', 'on-own'];
+
+test('F3 (control): a carried green whose end check passed is published once, as the record, and the lander can reuse it', t => {
+  const f = f3Fixture(t);
+  const gate = f3Gate(f);
+  assert.equal(gate.status, 0, gate.output);
+  assert.equal(gate.calls.filter(c => c.command === f.env.BRIT_BUILD_REF_BIN && c.args[3] === 'put').length, 0, 'a carried run puts nothing itself');
+  assert.match(gate.output, /staged for the carrier, published only after its end check/);
+  const closure = f3Closure(f);
+  for (const mode of F3_MODES) assert.equal(f3Land(f, closure, mode).reuse, false, `nothing is reusable before publication (${mode})`);
+  const settled = f3Settle(f, { closure, code: 0 });
+  assert.equal(settled.kind, 'published', settled.detail);
+  const [put] = f.puts();
+  assert.equal(f.puts().length, 1);
+  assert.equal(put[put.indexOf('--inputs-hash') + 1], closure);
+  assert.equal(put[put.indexOf('--success') + 1], 'true');
+  assert.equal(put[put.indexOf('--commit') + 1], F3_HEAD);
+  assert.equal(f.notes().length, 1);
+  const decision = f3Land(f, closure, 'shadow');
+  assert.equal(decision.reuse, true, decision.why);
+  assert.equal(decision.independence, 'sibling');
+});
+
+test('F3 (1): a carried green whose end check failed publishes nothing, and the lander finds nothing under shadow, on and on-own', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f).status, 0);
+  const closure = f3Closure(f);
+  const settled = f3Settle(f, { closure, code: 0, endChanged: 'trusted checkout: machinery differs: genesis/orchestrator/gate-runner.mjs' });
+  assert.equal(settled.kind, 'withheld', settled.detail);
+  assert.deepEqual([f.puts(), f.notes()], [[], []]);
+  for (const mode of F3_MODES) {
+    const decision = f3Land(f, closure, mode);
+    assert.equal(decision.reuse, false, mode);
+    assert.doesNotMatch(decision.why, /not admitted/, `no green was there to admit (${mode})`);
+  }
+});
+
+test('F3 (2): a carried red is published whatever its end check said', async t => {
+  for (const endChanged of [null, 'trusted checkout: machinery differs: x']) {
+    await t.test(endChanged ? 'end check failed' : 'end check passed', t2 => {
+      const f = f3Fixture(t2);
+      assert.equal(f3Gate(f, { recipeExit: 1 }).status, 1);
+      const closure = f3Closure(f);
+      const settled = f3Settle(f, { closure, code: 1, endChanged });
+      assert.equal(settled.kind, 'published', settled.detail);
+      const [put] = f.puts();
+      assert.equal(put[put.indexOf('--success') + 1], 'false');
+      for (const mode of F3_MODES) assert.equal(f3Land(f, closure, mode).reuse, false);
+    });
+  }
+});
+
+test('F3 (3): a carrier killed between the gate\'s exit and its end check leaves no reusable green', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f).status, 0);
+  assert.ok(f3Exists(f.stage), 'the gate staged its green');
+  // The carrier is gone: nothing reads the stage, nothing publishes it.
+  const closure = f3Closure(f);
+  assert.deepEqual([f.puts(), f.notes()], [[], []]);
+  for (const mode of F3_MODES) assert.equal(f3Land(f, closure, mode).reuse, false, mode);
+});
+
+test('F3 (4): a forged stage naming another commit, closure or project, or not a private regular file, is refused', async t => {
+  const forgeries = {
+    'another commit': (f, closure) => writeCarryStage(f.stage, { outcome: 'verdict', project: 'schema-dna', commit: 'f'.repeat(40), closure, success: true, seconds: 1 }),
+    'another closure': f => writeCarryStage(f.stage, { outcome: 'verdict', project: 'schema-dna', commit: F3_HEAD, closure: 'e'.repeat(64), success: true, seconds: 1 }),
+    'another project': (f, closure) => writeCarryStage(f.stage, { outcome: 'verdict', project: 'eprfs', commit: F3_HEAD, closure, success: true, seconds: 1 }),
+    'a symlink': (f, closure) => {
+      const elsewhere = f3Join(f.fx, 'elsewhere.json');
+      f3Write(elsewhere, JSON.stringify({ v: 1, outcome: 'verdict', project: 'schema-dna', commit: F3_HEAD, closure, success: true, seconds: 1 }));
+      x2bLink(elsewhere, f.stage);
+    },
+    'a stage directory others may enter': (f, closure) => {
+      writeCarryStage(f.stage, { outcome: 'verdict', project: 'schema-dna', commit: F3_HEAD, closure, success: true, seconds: 1 });
+      f3Chmod(f3Join(f.fx, 'stage'), 0o755);
+    },
+  };
+  for (const [name, forge] of Object.entries(forgeries)) {
+    await t.test(name, t2 => {
+      const f = f3Fixture(t2);
+      const closure = f3Closure(f);
+      forge(f, closure);
+      const settled = f3Settle(f, { closure, code: 0 });
+      assert.equal(settled.kind, 'decline', settled.detail);
+      assert.deepEqual([f.puts(), f.notes()], [[], []]);
+      assert.equal(f3Settle(f, { closure, code: 1 }).kind, 'veto');
+    });
+  }
+  await t.test('the publisher binds the stage to the carrier\'s values on its own', t2 => {
+    const f = f3Fixture(t2);
+    assert.equal(f3Gate(f).status, 0);
+    const r = f3Spawn(process.execPath, [x2bJoin(X2B_CHECKOUT, 'genesis/orchestrator/gate-runner.mjs'), '--publish-carried', f.stage,
+      '--root', X2B_CHECKOUT, '--project', 'schema-dna', '--commit', F3_HEAD, '--closure', 'e'.repeat(64), '--exit', '0'],
+    { encoding: 'utf8', env: f.env });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stdout, /carried stage refused \(the stage names another project, commit or closure than the carrier computed\)/);
+    assert.deepEqual(f.puts(), []);
+  });
+});
+
+test('F3 (5): an uncarried run records exactly as before, and the published carried record is the same record', t => {
+  const f = f3Fixture(t);
+  const calls = [];
+  const plain = f3Gate(f, { carried: false, calls });
+  assert.equal(plain.status, 0, plain.output);
+  assert.ok(!f3Exists(f.stage), 'an uncarried run stages nothing');
+  const puts = calls.filter(c => c.command === f.env.BRIT_BUILD_REF_BIN && c.args[3] === 'put').map(c => c.args);
+  assert.equal(puts.length, 1, 'an uncarried run puts its own record');
+  const g = f3Fixture(t);
+  assert.equal(f3Gate(g).status, 0);
+  assert.equal(f3Settle(g, { closure: f3Closure(g), code: 0 }).kind, 'published');
+  const [published] = g.puts();
+  const fields = args => Object.fromEntries(['--step', '--output-json', '--inputs-hash', '--success', '--duration-ms', '--commit']
+    .map(flag => [flag, args[args.indexOf(flag) + 1]]));
+  assert.deepEqual(fields(published), fields(puts[0]));
+  assert.equal(fields(published)['--duration-ms'], '5000', 'the gate\'s own seconds, not the publication\'s');
+});
+
+// ---------------------------------------------------------------- F3: a carried not-run
+// Only the machinery's own facts make an exit 73 a not-run: the tap's fd-3 slotBusy, or a
+// `blocked` line run-local-gate.sh wrote before its `started` line. These run the real
+// run-local-gate.sh and the real reader; the recipe is a just recipe in a scratch directory.
+function f3LocalGate(t, recipe, { path = process.env.PATH } = {}) {
+  const fx = x2bTmp(x2bJoin(x2bTmpdir(), 'f3-local-gate-'));
+  t.after(() => x2bRm(fx, { recursive: true, force: true }));
+  f3Mkdir(f3Join(fx, 'repo/fixture'), { recursive: true });
+  f3Write(f3Join(fx, 'repo/fixture/justfile'), `gate:\n    ${recipe}\n`);
+  const slot = f3Join(fx, 'result.tsv');
+  f3Write(slot, '');
+  const r = f3Spawn('bash', [x2bJoin(X2B_CHECKOUT, 'genesis/orchestrator/run-local-gate.sh'), f3Join(fx, 'repo'), 'schema-dna',
+    'fixture', 'just', 'gate', '', '', 'dev', '__inherit__', slot, ''], {
+    encoding: 'utf8', cwd: f3Join(fx, 'repo'), env: { PATH: path, HOME: fx, F3_SLOT: slot, GATE_SLOT_WAIT_RESULT: slot },
+  });
+  return { status: r.status, out: r.stdout + r.stderr, slot, fx, wait: f3SlotWait(slot) };
+}
+
+test('F3 not-run (1): a recipe that appends a `blocked` line to the slot-wait file and exits 73 is no not-run; the veto stands', t => {
+  // The recipe writes where dev handed it the path (GATE_SLOT_WAIT_RESULT) and, that gone, where it is.
+  const local = f3LocalGate(t, 'printf \'blocked\\tforged by the recipe\\n\' >> "${GATE_SLOT_WAIT_RESULT:-$F3_SLOT}"; echo "seen=${GATE_SLOT_WAIT_RESULT:-unset}"; exit 73');
+  assert.equal(local.status, 73, local.out);
+  assert.match(local.out, /seen=unset/, 'the recipe is not handed the slot-wait path');
+  assert.equal(local.wait.blocked, 'forged by the recipe');
+  assert.equal(local.wait.recipeStarted, true);
+  assert.equal(local.wait.blockedBeforeStart, undefined);
+  assert.equal(carriedNotRunFact(null, local.wait), null);
+  // gate-runner stages nothing for it, so the carrier sees exit 73 and no stage: a veto.
+  const f = f3Fixture(t);
+  assert.equal(f3Settle(f, { closure: f3Closure(f), code: 73 }).kind, 'veto');
+});
+
+test('F3 not-run (2): run-local-gate\'s own block before the recipe is a not-run the carrier declines without a veto', t => {
+  const local = f3LocalGate(t, 'true', { path: '/usr/bin:/bin' });
+  assert.equal(local.status, 73, local.out);
+  assert.match(local.out, /just is not on PATH/);
+  assert.equal(local.wait.recipeStarted, undefined);
+  const fact = carriedNotRunFact(null, local.wait);
+  assert.equal(fact, 'environment: just is not on PATH');
+  assert.equal(carriedNotRunFact({ slotBusy: true }, { measured: false }), 'slot-held');
+  const f = f3Fixture(t);
+  const closure = f3Closure(f);
+  assert.equal(writeCarryStage(f.stage, { outcome: 'not-run', reason: fact, project: 'schema-dna', commit: F3_HEAD, closure }), null);
+  const settled = f3Settle(f, { closure, code: 73 });
+  assert.deepEqual(settled, { kind: 'not-run', detail: 'environment: just is not on PATH' });
+  assert.deepEqual([f.puts(), f.notes()], [[], []]);
+});
+
+test('F3 not-run (3): the tap hands its child neither the slot-wait path nor its fd-3 summary', t => {
+  const fx = x2bTmp(x2bJoin(x2bTmpdir(), 'f3-tap-'));
+  t.after(() => x2bRm(fx, { recursive: true, force: true }));
+  const r = f3Spawn(process.execPath, [x2bJoin(X2B_CHECKOUT, 'genesis/orchestrator/gate-tap.mjs'), '--project', 'f3', '--dir', '.', '--',
+    'bash', '-c', 'echo "slot=${GATE_SLOT_WAIT_RESULT:-unset}"; if [ -e /proc/self/fd/3 ]; then echo fd3=open; else echo fd3=closed; fi'],
+  { encoding: 'utf8', cwd: fx, stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    env: { ...X2B_BASE_ENV, GATE_LIVE_RUN: '', GATE_SLOT_WAIT_RESULT: f3Join(fx, 'result.tsv') } });
+  assert.match(r.stdout, /slot=unset/, r.stdout + r.stderr);
+  assert.match(r.stdout, /fd3=closed/);
+});

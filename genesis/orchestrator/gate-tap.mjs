@@ -682,7 +682,11 @@ async function main() {
   // Its own session and group (detached), so the gate's whole tree can be signalled as one and no
   // signal meant for it reaches the tap, gate-runner or the hook. The leader is read now, while
   // this process holds it unreaped: that pid and start time are the first link of gate-stop's custody.
-  const gateEnv = tapChildEnv(process.env, Boolean(process.stdout.isTTY));
+  const gateEnv = { ...tapChildEnv(process.env, Boolean(process.stdout.isTTY)) };
+  // The slot-wait file is the runner's and the tap's: run-local-gate.sh takes its path as an
+  // argument, and a recipe never learns it from its environment, so it cannot write the facts a
+  // carrier reads there (F3: `blocked` and `started`). The summary on fd 3 is never inherited.
+  delete gateEnv.GATE_SLOT_WAIT_RESULT;
   if (slot.ownerToken) gateEnv[SLOT_OWNER_ENV] = slot.ownerToken;
   const launched = slot.startPath
     ? { command: process.execPath, args: [resolve(process.argv[1]), '--slot-launch', slot.startPath,

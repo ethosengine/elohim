@@ -2581,6 +2581,113 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
                 stopped, run_log, True, _gate_verdict_recorded(run_log, project), exited_at)
 
 
+# F3 (finding 1 of the item-1 review, ruled): a carried gate publishes nothing itself. Its
+# gate-runner writes what it would have recorded, once, to a stage file in a directory private to
+# this run (GATE_CARRY_STAGE names it; gate-runner takes it out of every child's environment), and
+# the carrier publishes it with E's gate-runner only after the end check. The order is: end check,
+# then publication, then the carrier record. A carrier killed after the publication and before its
+# record leaves a published verdict with no carrier record: acceptable, because that verdict is then
+# admitted or refused by the ordinary sibling rule like any other. A carrier killed before the
+# publication leaves no reusable green anywhere. Declared residual, unchanged: candidate code runs
+# as this same user and could write the stage directory if it set out to; the carry does not claim
+# to contain hostile same-user code.
+CARRY_STAGE_ENV = "GATE_CARRY_STAGE"
+CARRY_STAGE_NAME = "verdict.json"
+CARRY_STAGE_MAX_BYTES = 64 * 1024
+
+
+def make_carry_stage():
+    """A fresh 0700 directory for one carried run's stage, and the stage path inside it."""
+    directory = tempfile.mkdtemp(prefix="held-tool-stage-")
+    os.chmod(directory, 0o700)
+    return directory, os.path.join(directory, CARRY_STAGE_NAME)
+
+
+def read_carry_stage(path):
+    """(entry, why): the stage gate-runner wrote, or why there is none. The directory is this
+    user's and nobody else's; the stage is a regular file of this user's with one link, opened
+    without following a symlink, and the same file that was examined."""
+    uid = os.getuid()
+    try:
+        directory = os.lstat(os.path.dirname(path))
+    except OSError as error:
+        return None, f"stage directory unreadable ({_one_line(error)})"
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != uid
+            or directory.st_mode & 0o077):
+        return None, "the stage directory is not private to this user"
+    try:
+        before = os.lstat(path)
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError as error:
+        return None, f"unreadable ({_one_line(error)})"
+    if not stat.S_ISREG(before.st_mode):
+        return None, "the stage is not a regular file"
+    if before.st_uid != uid or before.st_nlink != 1 or before.st_size > CARRY_STAGE_MAX_BYTES:
+        return None, "the stage is not this user's single small file"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            opened = os.fstat(f.fileno())
+            if (opened.st_ino, opened.st_dev) != (before.st_ino, before.st_dev):
+                return None, "the stage changed while it was opened"
+            entry = json.loads(f.read(CARRY_STAGE_MAX_BYTES + 1).decode())
+    except (OSError, ValueError) as error:
+        return None, f"unreadable ({_one_line(error)})"
+    if (not isinstance(entry, dict) or entry.get("v") != 1
+            or entry.get("outcome") not in ("verdict", "not-run")):
+        return None, "the stage is not a version-1 verdict or not-run"
+    return entry, None
+
+
+def _publish_carried_argv(trusted_root, stage, project, commit, closure, code):
+    return ["node", os.path.join(trusted_root, "genesis", "orchestrator", "gate-runner.mjs"),
+            "--publish-carried", stage, "--root", trusted_root, "--project", project,
+            "--commit", commit, "--closure", closure, "--exit", str(code)]
+
+
+def settle_carried_stage(trusted_root, stage, project, commit, closure, code, end_changed, env,
+                         runner=run_command):
+    """F3: after the end check, what the carried run's stage allows. Returns (kind, detail):
+      published  the stage was bound to this miss and E's gate-runner recorded it (green only with
+                 exit 0 and a passed end check; a red whatever the end check said)
+      withheld   a green whose end check failed: nothing is published
+      not-run    gate-runner's own not-run (a held slot or a blocked environment): no veto, no verdict
+      veto       no usable stage and a non-zero exit: today's treatment
+      decline    no usable stage and exit 0: nothing is published
+      unpublished  a bound stage E's gate-runner did not record (its line says why)
+    A staged field never supplies an identity: project, commit and closure are this carrier's own,
+    and the stage must name the same ones."""
+    entry, why = read_carry_stage(stage)
+    if entry is not None and (entry.get("project") != project or entry.get("commit") != commit
+                              or entry.get("closure") not in (closure, None)):
+        entry, why = None, "the stage names another project, commit or closure than this carrier computed"
+    if entry is not None and entry.get("outcome") == "not-run":
+        if code == 0:
+            entry, why = None, "the stage says not-run and the gate exited 0"
+        else:
+            return "not-run", _one_line(entry.get("reason")) or "reason unrecorded"
+    if entry is not None and entry.get("closure") != closure:
+        entry, why = None, "the staged verdict names no closure"
+    if entry is not None and entry.get("success") is not (code == 0):
+        entry, why = None, (f"the stage says {'green' if entry.get('success') else 'red'} and the gate "
+                            f"exited {code}")
+    if entry is None:
+        if code != 0:
+            return "veto", f"no usable stage ({why}); exit {code}"
+        return "decline", f"no usable stage ({why}); exit 0 publishes nothing"
+    if code == 0 and end_changed:
+        return "withheld", f"a green whose end check failed is not published: {end_changed}"
+    publish_env = {k: v for k, v in env.items() if k not in (CARRY_STAGE_ENV, "GATE_LIVE_RUN")}
+    try:
+        rc, out, err = runner(_publish_carried_argv(trusted_root, stage, project, commit, closure, code),
+                              timeout=120, cwd=trusted_root, env=publish_env)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        return "unpublished", f"publication failed: {_one_line(error)}"
+    line = _one_line(out) or _one_line(err) or f"exit {rc}"
+    return ("published" if rc == 0 else "unpublished"), line
+
+
 def _eligible_misses(data, now):
     if not isinstance(data, dict):
         return []
@@ -2852,19 +2959,34 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                         return f"interactive gate started ({gate_now})"
                 return None
 
+            stage_dir, stage = make_carry_stage()
+            gate_env[CARRY_STAGE_ENV] = stage
             gate_started = True
             gate_settled = False
-            result = gate_runner(
-                REPO_ROOT, worktree, commit, project, gate_env, deadline, stop_reason, runner=runner)
-            (code, _, err, stopped_reason, run_log, gate_settled,
-             verdict_recorded, exited_at) = result
-            if not gate_settled:
-                failure = f"gate stop/close unconfirmed: {_one_line(err)}"
-                say(carry_line(miss, f"{failure}; claim, worktree, target slot and cargo seat retained"))
+            try:
+                result = gate_runner(
+                    REPO_ROOT, worktree, commit, project, gate_env, deadline, stop_reason, runner=runner)
+                (code, _, err, stopped_reason, run_log, gate_settled,
+                 verdict_recorded, exited_at) = result
+                if not gate_settled:
+                    failure = f"gate stop/close unconfirmed: {_one_line(err)}"
+                    say(carry_line(miss, f"{failure}; claim, worktree, target slot and cargo seat retained"))
+                    return 1
+                changed = exec_root_end(captured, runner)
+                if changed:
+                    say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
+                # F3: end check, then publication, then the carrier record.
+                kind, detail = (None, None) if stopped_reason else settle_carried_stage(
+                    REPO_ROOT, stage, project, commit, computed, code, changed, gate_env, runner)
+            finally:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+            if kind:
+                say(carry_line(miss, f"carried stage {kind}: {detail}"))
+            verdict_recorded = verdict_recorded and kind == "published"
+            if kind in ("not-run", "decline"):
+                failure = f"carried stage {kind}: {detail}"
+                decline_once(status_dir, repo, miss, failure, runner)
                 return 1
-            changed = exec_root_end(captured, runner)
-            if changed:
-                say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
             if commitment and exited_at:
                 record_error = _write_carrier_record(
                     head, repo, commitment, project, computed, commit, code, exited_at,
@@ -2881,10 +3003,10 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 say(carry_line(miss, f"{failure}; {suffix}"))
                 return 1
             if not verdict_recorded:
-                failure = "gate exited green but emitted no gate verdict"
+                failure = "gate exited green but no verdict was published"
                 say(carry_line(miss, f"{failure}; unrecorded claim released"))
                 return 1
-            say(carry_line(miss, "gate green; its device-head verdict is the only verdict written"))
+            say(carry_line(miss, "gate green; its verdict, published after the end check, is the only verdict written"))
             return 0
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             if isinstance(error, GateNeverStarted):
@@ -4505,6 +4627,22 @@ class CarryWatch:
         state["settled"] = False
         last_check = [float("-inf")]  # the first stop check reads the holders at once
         try:
+            stage_dir, stage = make_carry_stage()
+        except OSError as error:
+            state["settled"] = True
+            return self.decline(miss, "exec-root", f"no private stage directory: {_one_line(error)}")
+        gate_env[CARRY_STAGE_ENV] = stage
+        try:
+            return self._carried_gate(miss, state, worktree, commit, project, commitment, computed,
+                                      captured, gate_env, stage, started, pass_s, last_check, runner)
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+    def _carried_gate(self, miss, state, worktree, commit, project, commitment, computed, captured,
+                      gate_env, stage, started, pass_s, last_check, runner):
+        """P16 and P17: the gate under the grant and the claim, its end check, the F3 publication
+        of its staged verdict, then the carrier record."""
+        try:
             (code, _, err, stopped_reason, _run_log, settled, verdict, exited_at) = self.gate_runner(
                 self.trusted, worktree, commit, project, gate_env, started + pass_s,
                 lambda: self.stop_word(last_check), runner=runner,
@@ -4536,12 +4674,21 @@ class CarryWatch:
             self.say(carry_line(miss, f"gate stop or close unconfirmed: {_one_line(err)}; claim, "
                                       f"worktree, modules, seat and the trusted checkout retained"))
             return "retained"
-        # P17: X2's end check chooses the machinery; the record names the grant.
+        # P17: X2's end check chooses the machinery; then (F3) the staged verdict is published or
+        # withheld; then the record names the grant.
         changed = exec_root_end(captured, runner)
         if changed:
             self.say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
         else:
             self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
+        kind, detail = (None, None) if stopped_reason else settle_carried_stage(
+            self.trusted, stage, project, commit, computed, code, changed, gate_env, runner)
+        if kind:
+            self.say(carry_line(miss, f"carried stage {kind}: {detail}"))
+        if kind in ("not-run", "decline"):
+            # F3: no veto and no verdict. Nothing is recorded under the commitment; the claim is
+            # released at cleanup (H2).
+            return self.decline(miss, "capacity" if kind == "not-run" else "exec-root", detail)
         if exited_at:
             record_error = _write_carrier_record(
                 self.head, self.store, commitment, project, computed, commit, code, exited_at,
@@ -4551,13 +4698,13 @@ class CarryWatch:
                 self.say(carry_line(miss, f"carrier record write failed: {record_error}"))
         if stopped_reason:
             return self.decline(miss, "stopped", stopped_reason)
-        if not verdict:
+        if kind != "published" or not verdict:
             # H2: the release is cleanup's, the one place the claim's obligation is discharged.
-            self.say(carry_line(miss, f"gate exited {code} with no gate verdict; the claim is released "
-                                      f"at cleanup"))
+            self.say(carry_line(miss, f"gate exited {code} with no published verdict; the claim is "
+                                      f"released at cleanup"))
             return "failed"
         state["claim"] = None  # the verdict settles the miss; the claim is not released
-        self.say(carry_line(miss, f"gate exited {code}; its device-head verdict stands"))
+        self.say(carry_line(miss, f"gate exited {code}; its verdict was published after the end check"))
         return "carried"
 
     # ------------------------------------------------------------ R12: the preflight's submodules

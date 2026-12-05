@@ -21,7 +21,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { openRun, readRun } from "./gate-live.mjs";
-import { slotGateLockPath } from "./gate-runner.mjs";
+import { slotGateLockPath, slotWaitResult } from "./gate-runner.mjs";
 
 const SCRIPT = join(import.meta.dirname, "run-local-gate.sh");
 const TAP = join(import.meta.dirname, "gate-tap.mjs");
@@ -467,8 +467,10 @@ test("flock owns the cargo slot lock while the descriptor stays out of the recip
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^LOCK_HELD$/m, JSON.stringify(result));
   assert.doesNotMatch(result.stdout, /LOCK_NOT_HELD/);
-  assert.equal(spawnSync("test", ["-e", gate.waitResult]).status, 1,
-    "an uncontended admission records no slot-wait measurement");
+  // F3: the file now holds run-local-gate.sh's own `started` fact, and no measurement.
+  const waited = slotWaitResult(gate.waitResult);
+  assert.equal(waited.measured, false, "an uncontended admission records no slot-wait measurement");
+  assert.equal(waited.recipeStarted, true);
   assert.equal(readRun(live.path).events.some(event => event.kind === "wait"), false,
     "an uncontended admission emits no phantom wait event");
 });

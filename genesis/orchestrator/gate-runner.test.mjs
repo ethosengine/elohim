@@ -2948,7 +2948,7 @@ function gradeFixture(t) {
   return { run, self, sibling, root };
 }
 
-test('a carried gate keeps the live verdict and build attestation and leaves measurements alone', t => {
+test('a carried gate keeps the live verdict, stages its attestation for its carrier instead of recording it, and leaves measurements alone', t => {
   const { root, run } = gradeFixture(t);
   const ledger = resolve(root, '.claude/data/architecture-findings.jsonl');
   const measures = resolve(root, '.claude/epr-meta/measures.yaml');
@@ -2965,9 +2965,12 @@ test('a carried gate keeps the live verdict and build attestation and leaves mea
     const result = run({ env, grade: 'off', acceptEvidence: true });
     assert.equal(result.status, 0);
     assert.equal(result.gateRuns, 1);
-    assert.ok(result.evidenceArgs.some(args => args.includes('put')));
-    assert.ok(result.calls.some(({ args }) => args.includes('gate-verdict@1') && args.includes('attestationId=fixture-attestation')));
+    // F3: a carried run records nothing itself; its carrier publishes the stage after the end check.
+    assert.equal(result.evidenceArgs.some(args => args.includes('put')), kind === 'full-gate');
+    assert.equal(result.calls.some(({ args }) => args.includes('gate-verdict@1') && args.includes('attestationId=fixture-attestation')),
+      kind === 'full-gate');
     assert.ok(readRun(live.path).events.some(event => event.kind === 'gate-verdict' && event.verdict.exit === 0));
+    if (kind === 'carried') assert.match(result.output, /evidence: not staged \(no stage was named\); a carried run records nothing itself/);
     if (kind === 'full-gate') {
       assert.ok(result.cycleSeconds);
       assert.ok(existsSync(rows));

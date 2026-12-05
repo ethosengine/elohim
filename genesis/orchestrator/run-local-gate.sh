@@ -254,14 +254,29 @@ need_just() {
   command -v just >/dev/null 2>&1 || block "just is not on PATH" "install just, or put it on PATH"
 }
 
+# Immediately before the recipe starts, the runner's own fact that it started (F3): a `blocked`
+# line after this one is not this script's, so it is no not-run. The slot-wait path leaves the
+# recipe's environment, and the exec below replaces this process, so the recipe is not handed
+# where the file is. When the fact cannot be written, the recipe does not start.
+recipe_starts() {
+  if [[ -n "$slot_wait_result" ]]; then
+    printf 'started\t%s\n' "${EPOCHREALTIME:-$(date +%s)}" >> "$slot_wait_result" \
+      || block "the slot-wait file could not record the recipe's start" \
+        "check the free space and permissions of $(dirname "$slot_wait_result")" "the recipe's start could not be recorded"
+  fi
+  unset GATE_SLOT_WAIT_RESULT
+}
+
 case "$kind" in
   just)
     need_just
+    recipe_starts
     exec just --justfile "$repo_root/$project_dir/justfile" \
       --working-directory "$repo_root/$project_dir" "$recipe"
     ;;
   root-just)
     need_just
+    recipe_starts
     exec just --justfile "$repo_root/justfile" \
       --working-directory "$repo_root" "$recipe"
     ;;
