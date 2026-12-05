@@ -1068,6 +1068,56 @@ def _carry_slots(pool, worktree):
     return found
 
 
+# F3: a carry worktree is detached, so pool-lib's detect_family names its cargo family after the
+# worktree's directory (lowercased, anything outside [a-z0-9-] made `-`, trailing `-` dropped), and
+# a workspace project's slot is <pool>/family/<that name>/<workspace>/<profile> with no `-wt-`
+# suffix, which _carry_slots never matches. A cold carried eprfs run left 7.1 GB there (16.2 GB
+# apparent), reclaimed otherwise only by `cargo-pool enforce` after the "*" family's 7 idle days.
+_CARRY_FAMILY = re.compile(r"carry-[0-9a-f]{12}-[a-z0-9][a-z0-9-]*")
+# The pool's own guarded removal, the one `cargo-pool enforce` evicts a family with: a busy family
+# (a held cargo or gate lock in a slot, a process whose cwd is inside it, or one whose
+# CARGO_TARGET_DIR names it) exits 75 and is left whole; otherwise each slot is removed under its
+# gate lock and rechecked there, and the lock files stay as the namespace (delete_family_with_gate_locks).
+_POOL_FAMILY_PRUNE_PROGRAM = (
+    'source "$1/genesis/agentic/bin/pool-lib.sh" && pool_init || exit 70; '
+    'if family_busy "$2"; then exit 75; fi; '
+    'delete_family_with_gate_locks "$2"')
+POOL_FAMILY_PRUNE_LABEL = "cargo-pool-family-prune"
+
+
+def carry_family_name(worktree):
+    """The pool family detect_family gives this carry worktree, or None when its directory is not
+    a carry worktree's (carry-<12 hex>-<project>): no other family is ever named here."""
+    name = re.sub(r"[^a-z0-9-]", "-", os.path.basename(os.path.normpath(worktree or "")).lower()).rstrip("-")
+    return name if _CARRY_FAMILY.fullmatch(name) else None
+
+
+def prune_carry_family(checkout, pool, worktree, runner):
+    """F3: the carry worktree's own pool family, exactly by name, through the pool's guarded removal
+    run from `checkout` (trusted code). Lines to say; never raises, and nothing here fails a pass."""
+    name = carry_family_name(worktree)
+    if not pool or not name:
+        return []
+    family_root = os.path.realpath(os.path.join(pool, "family"))
+    path = os.path.join(family_root, name)
+    if not os.path.lexists(path):
+        return []
+    if os.path.islink(path) or not os.path.isdir(path) or os.path.dirname(os.path.realpath(path)) != family_root:
+        return [f"pool family {name} left: not a directory of the pool's own"]
+    env = dict(os.environ)
+    env["CARGO_TARGET_POOL_ROOT"] = pool
+    try:
+        code, out, err = runner(["bash", "-c", _POOL_FAMILY_PRUNE_PROGRAM, POOL_FAMILY_PRUNE_LABEL, checkout, name],
+                                timeout=600, cwd=checkout, env=env)
+    except Exception as error:  # a removal that raised is said, never a failed pass
+        return [f"pool family {name} left: prune raised {_raised(error)}"]
+    if code == 0:
+        return [f"pool family {name} slots removed"]
+    if code == 75:
+        return [f"pool family {name} left: a cargo process, cwd or slot lock still holds it"]
+    return [f"pool family {name} left: prune exited {code}: {_one_line(err or out) or 'no output'}"]
+
+
 def carry_enabled(status_dir, now=None, say=print):
     """The bounded recorded device opt-in, with explicit off controls winning over it."""
     return carry_state(status_dir, now, say)[0] == "on"
@@ -4543,6 +4593,10 @@ class CarryWatch:
                                                          sorted(modules), modules, self.pool)
             for line in lines:
                 self.say(carry_line(miss, line))
+            # F3: once the worktree is gone, its own pool family too (logged, never a failed step).
+            if not failed_here and not os.path.lexists(worktree):
+                for line in prune_carry_family(self.trusted, self.pool, worktree, self.runner):
+                    self.say(carry_line(miss, line))
             return failed_here
         step("carry worktree cleanup", remove_owned)
         step("carry receipt cleanup", lambda: self.close_receipt(state, retained=kept[0]))
