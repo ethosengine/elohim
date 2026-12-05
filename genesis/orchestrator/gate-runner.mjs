@@ -868,7 +868,7 @@ export function readCarryStage(path, { uid = process.getuid?.() } = {}) {
  * commit and closure the carrier computed itself and agrees with the exit the carrier saw. A staged
  * field never supplies an identity. Returns the exit status: 0 recorded, 1 not recorded, 2 refused.
  */
-export function publishCarried({ stage, root, project, commit, closure, exit, env = process.env,
+export function publishCarried({ stage, root, candidate = root, project, commit, closure, exit, env = process.env,
   spawn = spawnSync, write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
   const refuse = why => { write(`[gate] ${project?.name || 'carried'} evidence: carried stage refused (${why})\n`); return 2; };
   if (!project) return refuse('no such gate project');
@@ -882,15 +882,29 @@ export function publishCarried({ stage, root, project, commit, closure, exit, en
   if (entry.success !== (exit === 0)) return refuse(`the stage says ${entry.success ? 'green' : 'red'} and the gate exited ${exit}`);
   const buildRefBin = buildRefBinOf(env);
   if (!buildRefBin) return refuse('brit-build-ref is not on BRIT_BUILD_REF_BIN or PATH');
+  // The program, its imports and the evidence store are E's (`root`); the tested source the native
+  // recheck reads is the candidate checkout's (`candidate`), whose HEAD is the carried commit.
   const put = recordEvidence(project, closure, {
-    success: entry.success, seconds: entry.seconds, cost: entry.cost, commit, buildRefBin, root,
+    success: entry.success, seconds: entry.seconds, cost: entry.cost, commit, buildRefBin, root, sourceRoot: candidate,
     jobs: entry.jobs, dirty: entry.dirty, nativeKey: entry.nativeKey, env, cargoEnv: entry.cargoEnv || {}, spawn, warn,
   });
+  const line = `[gate] ${project.name} evidence (carried, published after the end check)`;
+  if (put.keptGreen) {
+    // The store keeps this device's earlier green for the closure (the ordinary rule, unchanged).
+    // A carried red is never netted out: it still crosses as a red gate-verdict@1, which the
+    // lander's reuse decision and `epr peer verdicts` read, and a red that cannot cross is no success.
+    const crossed = emitGateVerdict(project, closure, {
+      success: false, seconds: entry.seconds, commit, put, root, env, spawn, warn, required: true,
+    });
+    write(`${line}: the store kept an earlier green for closure ${closure.slice(0, 12)} at this commit; `
+      + `${crossed ? 'this carried red crossed as a red verdict' : 'the carried red did not cross; it is unpublished'}\n`);
+    return crossed ? 0 : 1;
+  }
   const note = put.status === 0
     ? `recorded ${String(put.stdout || '').trim().slice(0, 16)}…`
     : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
-  if (!put.keptGreen) write(`[gate] ${project.name} evidence (carried, published after the end check): ${note}\n`);
-  if (put.status === 0 && !put.keptGreen) {
+  write(`${line}: ${note}\n`);
+  if (put.status === 0) {
     emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn });
   }
   return put.status === 0 ? 0 : 1;
@@ -2559,18 +2573,20 @@ if (isMain) {
   const args = process.argv.slice(2);
   const publishIndex = args.indexOf('--publish-carried');
   if (publishIndex >= 0) {
-    // `--publish-carried <stage> --root <checkout> --project <name> --commit <sha> --closure <key> --exit <n>`
+    // `--publish-carried <stage> --root <E> --candidate <C> --project <name> --commit <sha> --closure <key> --exit <n>`
     const value = flag => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] : undefined; };
     const projectName = value('--project');
     const exit = Number(value('--exit'));
     const checkout = value('--root');
-    if (!value('--publish-carried') || !checkout || !projectName || !/^[0-9a-f]{40,64}$/.test(value('--commit') || '')
+    const candidateCheckout = value('--candidate');
+    if (!value('--publish-carried') || !checkout || !candidateCheckout || !projectName || !/^[0-9a-f]{40,64}$/.test(value('--commit') || '')
         || !/^[0-9a-f]{64}$/.test(value('--closure') || '') || !Number.isInteger(exit)) {
-      console.error('gate-runner: --publish-carried <stage> --root <checkout> --project <name> --commit <sha> --closure <key> --exit <n>');
+      console.error('gate-runner: --publish-carried <stage> --root <checkout> --candidate <checkout> --project <name> --commit <sha> --closure <key> --exit <n>');
       process.exit(2);
     }
     process.exit(publishCarried({
-      stage: value('--publish-carried'), root: resolve(checkout), project: loadGateRegistry(ROOT).get(projectName),
+      stage: value('--publish-carried'), root: resolve(checkout), candidate: resolve(candidateCheckout),
+      project: loadGateRegistry(ROOT).get(projectName),
       commit: value('--commit'), closure: value('--closure'), exit,
     }));
   }

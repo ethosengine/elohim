@@ -1418,12 +1418,13 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
  * crossing observation; an unavailable read-back leaves `builtAt` absent rather than inventing
  * a second clock.
  */
-export function recordEvidence(project, key, { success, seconds, cost, commit, buildRefBin, root, jobs, dirty, nativeKey, env = process.env, cargoEnv, spawn = spawnSync, warn = stderrWarn }) {
+export function recordEvidence(project, key, { success, seconds, cost, commit, buildRefBin, root, sourceRoot = root, jobs, dirty, nativeKey, env = process.env, cargoEnv, spawn = spawnSync, warn = stderrWarn }) {
   if (dirty !== false) {
     return { status: 1, stdout: '', stderr: dirty === null ? 'working tree state unknown' : `working tree dirty under ${project.dir}` };
   }
   if (usesNativeClosure(project)) {
-    const after = nativeGateKey(project, { root, env, run: spawn, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit });
+    // `sourceRoot`: the checkout whose tested source is re-read (a carrier's candidate; otherwise `root`).
+    const after = nativeGateKey(project, { root: sourceRoot, env, run: spawn, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit });
     if (!nativeKey || !after || JSON.stringify(nativeKey) !== JSON.stringify(after)) {
       return { status: 1, stdout: '', stderr: 'source closure dirty, changed, or unavailable after gate' };
     }
@@ -1526,7 +1527,7 @@ function buildPutIdentity(stdout) {
 /** Append one completed gate verdict to this device's crossing flow. Best effort, never a gate. */
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
-  warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities,
+  warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -1547,7 +1548,9 @@ export function emitGateVerdict(project, key, {
   } catch {
     return failed('device standing unavailable');
   }
-  if (standing?.standing !== 'device') return true;
+  // Without device standing nothing crosses, and that is no failure, unless the caller's verdict
+  // has no other home (`required`: a carried red the store did not keep).
+  if (standing?.standing !== 'device') return required ? failed('this checkout has no device standing') : true;
   // A sibling checks the commit against its own tree, so `HEAD` must cross as the sha it named here.
   const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
   if (!sha) return failed(`commit ${commit} does not resolve`);

@@ -629,7 +629,9 @@ class CarryFixture(Fixture, NoStateDir):
         self.calls.append(dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
                                env=dict(env) if env is not None else None))
         if "--publish-carried" in argv:
-            return self.publish_result
+            # E's publisher names the project it was given.
+            code, out, err = self.publish_result
+            return code, out.replace("[gate] eprfs ", f"[gate] {argv[argv.index('--project') + 1]} "), err
         if argv[:2] == [str(self.head), "peer"]:
             # As the real CLI answers (epr-cli peer.rs render_intents): under --json, --misses
             # prints only the misses list; without it, the whole output, device and misses among
@@ -1005,7 +1007,9 @@ class CarryTest(CarryFixture):
         # Without a passed end check the machinery stays the candidate's (X2).
         unreadable = mock.patch.dict(W["cmd_carry"].__globals__, {
             "exec_root_end": lambda _captured, _runner: "trusted checkout: machinery differs: x"})
-        with unreadable:
+        settled_at = "2030-03-17T17:47:01.000Z"
+        clock = mock.patch.dict(W["cmd_carry"].__globals__, {"_carrier_exit_time": lambda: settled_at})
+        with unreadable, clock:
             code, lines = self.run_carry()
         # F3: a green whose end check failed is withheld: nothing published, the record still written.
         self.assertEqual(code, 1)
@@ -1015,7 +1019,10 @@ class CarryTest(CarryFixture):
         argv = record["argv"]
         self.assertEqual(argv[argv.index("--closure") + 1], self.computed)
         self.assertEqual(argv[argv.index("--exit-status") + 1], "0")
-        self.assertEqual(argv[argv.index("--exited-at") + 1], self.exited_at)
+        # F3 (ruled): the record's exitedAt is the settlement's end; the gate's own exit is in the line.
+        self.assertEqual(argv[argv.index("--exited-at") + 1], settled_at)
+        self.assertTrue(any(f"gate exited at {self.exited_at}; settlement ended at {settled_at}" in line
+                            for line in lines), lines)
         self.assertEqual(argv[argv.index("--machinery") + 1], "candidate")
         self.assertEqual(argv[argv.index("--inputs-hash") + 1], self.attestation["inputsHash"])
         self.assertEqual(argv[argv.index("--built-at") + 1], self.attestation["builtAt"])
@@ -2632,6 +2639,50 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(publish[publish.index("--exit") + 1], "0")
         self.assertNotIn(W["CARRY_STAGE_ENV"], [c for c in self.calls if "--publish-carried" in c["argv"]][0]["env"])
         self.assertTrue(any("its verdict was published after the end check" in line for line in lines), lines)
+
+    def test_f3_the_record_states_the_settlements_end_read_after_publication(self):
+        """Review finding 3 (ruled): the carrier record's exitedAt is read after publication, so a
+        published builtAt or observedAt is never later than it; the gate's exit stays in the line."""
+        order = []
+        real_runner = self.runner
+
+        def runner(argv, *args, **kwargs):
+            if "--publish-carried" in argv:
+                order.append("publish")
+            elif argv[:4] == [str(self.head), "flow", "carry", "record"]:
+                order.append("record")
+            return real_runner(argv, *args, **kwargs)
+
+        def clock():
+            order.append("clock")
+            return "2030-03-17T17:47:02.000Z"
+        self.runner = runner
+        with mock.patch.dict(W["cmd_carry_watch"].__globals__, {"_carrier_exit_time": clock}):
+            code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(order, ["publish", "clock", "record"], lines)
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--exited-at") + 1], "2030-03-17T17:47:02.000Z")
+        self.assertTrue(any(f"gate exited at {self.exited_at}; settlement ended at 2030-03-17T17:47:02.000Z"
+                            in line for line in lines), lines)
+
+    def test_f3_a_red_runs_record_states_no_green_attestation(self):
+        """Over a carried red the store may keep this device's earlier green: the red's record does
+        not state that green's attestation (carry record owes none for a non-zero exit)."""
+        self.gate_code = 1
+        self.attestation = {**self.attestation, "success": True}
+        self.run_watch()
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--exit-status") + 1], "1")
+        for flag in ("--inputs-hash", "--built-at", "--agent-id"):
+            self.assertNotIn(flag, argv)
+        self.calls.clear()
+        self.attestation = {**self.attestation, "success": False}
+        W["_write_carrier_record"](str(self.head), str(self.repo), "bafyclaim", "eprfs", self.closure,
+                                   self.commit, 1, self.exited_at, None, self.runner)
+        [record] = self.records()
+        self.assertIn("--built-at", record["argv"], "a red note is a red run's attestation")
 
     def test_f3_a_stage_naming_another_closure_is_not_published_and_a_green_declines(self):
         real_gate = self.gate

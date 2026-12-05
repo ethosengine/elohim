@@ -195,6 +195,7 @@ import { gateEvidence as f3Evidence } from './gate-evidence.mjs';
 
 const F3_WATCHER = x2bJoin(X2B_CHECKOUT, 'genesis/agentic/bin/held-tool-watch');
 const F3_HEAD = x2bSpawn('git', ['rev-parse', 'HEAD'], { cwd: X2B_CHECKOUT, env: X2B_BASE_ENV, encoding: 'utf8' }).stdout.trim();
+const F3_SIGNER = 'f3'.repeat(32);
 const F3_STORE_LOG = `
 const { appendFileSync } = require('node:fs');
 const log = process.env.F3_LOG_DIR;
@@ -206,16 +207,34 @@ function f3Fixture(t) {
   t.after(() => x2bRm(fx, { recursive: true, force: true }));
   for (const dir of ['bin', 'log', 'stage', 'store/epr/current', 'repo/fixture']) f3Mkdir(f3Join(fx, dir), { recursive: true });
   f3Chmod(f3Join(fx, 'stage'), 0o700);
-  // brit-build-ref: `put` appends its argv and prints an id; `find` has no rows; `get` has no note.
+  // brit-build-ref, the publisher's evidence store: \`put\` appends its argv and keeps the note at
+  // (step, commit), stamped now and signed by F3_SIGNER; \`get\` prints the note held there;
+  // \`find\` prints the rows for an inputs hash; \`signer\` names F3_SIGNER.
   f3Write(f3Join(fx, 'bin/brit-build-ref.cjs'), `${F3_STORE_LOG}
-if (args.includes('put')) { appendFileSync(log + '/puts.jsonl', JSON.stringify(args) + '\\n'); console.log('bafkreif3fixtureput'); process.exit(0); }
-if (args.includes('find')) { console.log('[]'); process.exit(0); }
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const at = flag => args[args.indexOf(flag) + 1];
+const notesFile = log + '/build-notes.json';
+const notes = existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, 'utf8')) : {};
+if (args.includes('signer')) { console.log(JSON.stringify({ agentId: '${F3_SIGNER}' })); process.exit(0); }
+if (args.includes('put')) {
+  appendFileSync(log + '/puts.jsonl', JSON.stringify(args) + '\\n');
+  notes[at('--step') + ' ' + at('--commit')] = { inputsHash: at('--inputs-hash'), success: at('--success') === 'true',
+    builtAt: new Date().toISOString(), agentId: '${F3_SIGNER}', durationMs: Number(at('--duration-ms')) };
+  writeFileSync(notesFile, JSON.stringify(notes));
+  console.log('bafkreif3fixtureput'); process.exit(0);
+}
+if (args.includes('get')) { const node = notes[at('--step') + ' ' + at('--commit')]; if (node) console.log(JSON.stringify(node)); process.exit(0); }
+if (args.includes('find')) {
+  console.log(JSON.stringify(Object.entries(notes).filter(([k, n]) => k.split(' ')[0] === at('--step') && n.inputsHash === at('--inputs-hash'))
+    .map(([k, attestation]) => ({ commit: k.split(' ')[1], attestation }))));
+  process.exit(0);
+}
 process.exit(1);
 `);
   f3Write(f3Join(fx, 'bin/brit-build-ref'), `#!/bin/sh\nexec "${process.execPath}" "${f3Join(fx, 'bin/brit-build-ref.cjs')}" "$@"\n`, { mode: 0o755 });
   // The device head epr (EPR_STORE): device standing, a note help that knows --dated-by, and notes appended.
   f3Write(f3Join(fx, 'bin/epr.cjs'), `${F3_STORE_LOG}
-if (args[0] === 'peer' && args[1] === 'leases') { console.log(JSON.stringify({ standing: 'device' })); process.exit(0); }
+if (args[0] === 'peer' && args[1] === 'leases') { console.log(JSON.stringify({ standing: process.env.F3_STANDING || 'device' })); process.exit(0); }
 if (args[0] === 'flow' && args[1] === 'note' && args.includes('--help')) { console.log('--dated-by <sha>'); process.exit(0); }
 if (args[0] === 'flow' && args[1] === 'note') { appendFileSync(log + '/notes.jsonl', JSON.stringify(args) + '\\n'); console.log('{}'); process.exit(0); }
 process.exit(1);
@@ -283,20 +302,23 @@ const f3Closure = f => f3Evidence(F3_GATE_PROJECT, {
 }).key;
 
 /** The real watcher's settle_carried_stage, with the real gate-runner CLI as its publisher. */
-function f3Settle(f, { closure, code, endChanged = null, commit = F3_HEAD, project = 'schema-dna' }) {
+function f3Settle(f, { closure, code, endChanged = null, commit = F3_HEAD, project = 'schema-dna', trusted = X2B_CHECKOUT,
+  candidate = X2B_CHECKOUT, env = f.env }) {
   const program = 'import json, runpy, sys\nW = runpy.run_path(sys.argv[1])\na = json.loads(sys.argv[2])\n'
-    + 'print(json.dumps(W["settle_carried_stage"](a["trusted"], a["stage"], a["project"], a["commit"], a["closure"], a["code"], a["end"], a["env"])))';
+    + 'print(json.dumps(W["settle_carried_stage"](a["trusted"], a["candidate"], a["stage"], a["project"], a["commit"], a["closure"], a["code"], a["end"], a["env"])))';
   const r = f3Spawn('python3', ['-I', '-c', program, F3_WATCHER, JSON.stringify({
-    trusted: X2B_CHECKOUT, stage: f.stage, project, commit, closure, code, end: endChanged, env: f.env,
-  })], { encoding: 'utf8', env: f.env, maxBuffer: 1 << 24 });
+    trusted, candidate, stage: f.stage, project, commit, closure, code, end: endChanged, env,
+  })], { encoding: 'utf8', env, maxBuffer: 1 << 24 });
   assert.equal(r.status, 0, r.stderr);
   const [kind, detail] = JSON.parse(r.stdout.trim().split('\n').pop());
   return { kind, detail };
 }
 
 /** The lander's decision for this closure, its sibling verdicts read from the notes the fixture's epr took. */
-function f3Land(f, closure, carryAdmit) {
+/** `own`: the lander's own evidence rows for this closure (its brit-build-ref \`find\`). */
+function f3Land(f, closure, carryAdmit, { own = [] } = {}) {
   const spawn = (command, args, opts) => {
+    if (command === f.env.BRIT_BUILD_REF_BIN && args[3] === 'find') return { status: 0, stdout: JSON.stringify(own), stderr: '' };
     if (args[0] === 'peer' && args[1] === 'verdicts') {
       const rows = f.notes().map(note => Object.fromEntries(note.flatMap((arg, i) => (arg === '--env' ? [note[i + 1].split(/=(.*)/s).slice(0, 2)] : []))))
         .map(slots => ({ device: 'did:key:z6MkF3Carrier', project: slots.project, closure: slots.closure, commit: slots.commit, success: slots.success === 'true' }));
@@ -406,7 +428,7 @@ test('F3 (4): a forged stage naming another commit, closure or project, or not a
     const f = f3Fixture(t2);
     assert.equal(f3Gate(f).status, 0);
     const r = f3Spawn(process.execPath, [x2bJoin(X2B_CHECKOUT, 'genesis/orchestrator/gate-runner.mjs'), '--publish-carried', f.stage,
-      '--root', X2B_CHECKOUT, '--project', 'schema-dna', '--commit', F3_HEAD, '--closure', 'e'.repeat(64), '--exit', '0'],
+      '--root', X2B_CHECKOUT, '--candidate', X2B_CHECKOUT, '--project', 'schema-dna', '--commit', F3_HEAD, '--closure', 'e'.repeat(64), '--exit', '0'],
     { encoding: 'utf8', env: f.env });
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stdout, /carried stage refused \(the stage names another project, commit or closure than the carrier computed\)/);
@@ -489,4 +511,412 @@ test('F3 not-run (3): the tap hands its child neither the slot-wait path nor its
     env: { ...X2B_BASE_ENV, GATE_LIVE_RUN: '', GATE_SLOT_WAIT_RESULT: f3Join(fx, 'result.tsv') } });
   assert.match(r.stdout, /slot=unset/, r.stdout + r.stderr);
   assert.match(r.stdout, /fd3=closed/);
+});
+
+// ---------------------------------------------------------------- F3: the staged-verdict review
+// Findings 1 to 4 of receipts/f3-staged-verdict-review.md, through the production paths: the real
+// watcher's settle_carried_stage and carrier-record writer, the real publisher CLI, the real
+// native source check, the device's head epr for the carry claim, the record and admission, and
+// the lander's decideReuse.
+import { cpSync as f3Copy, readdirSync as f3List, rmSync as f3Rm, statSync as f3Stat } from 'node:fs';
+import { nativeGateKey as f3NativeKey } from './gate-source-state.mjs';
+import { loadGateRegistry as f3Registry } from './pipeline-registry.mjs';
+import { deviceHead as f3DeviceHead } from './device-epr.mjs';
+
+const F3_TOOLCHAIN = '1.100.0';
+// The native source state reads the eprfs closure through cargo, so a gate's environment carries
+// the device's cargo and rustup homes (and HOME); without them it reads the whole tree as dirty.
+const F3_DEVICE_ENV = Object.fromEntries(['HOME', 'CARGO_HOME', 'RUSTUP_HOME']
+  .filter(name => X2B_BASE_ENV[name]).map(name => [name, X2B_BASE_ENV[name]]));
+const F3_COMMON = x2bGit(X2B_CHECKOUT, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { env: X2B_BASE_ENV });
+
+/** This device's head epr; not a skip: a device without one fails, naming why. */
+function f3HeadEpr() {
+  try {
+    return f3DeviceHead({ env: X2B_BASE_ENV });
+  } catch (error) {
+    assert.fail(`this device's head epr could not be read (${error.message}); the review tests run the real one`);
+  }
+}
+
+/**
+ * E, the trusted checkout: a scratch repository that reads this device's objects (read only, by
+ * alternates) and holds a copy of this checkout's orchestrator (the bytes under test) and the
+ * eprfs manifest, so E's own gate-runner runs from E. Its HEAD is not the carried commit, so a
+ * check that read E's tested source would fail.
+ */
+function f3ExecRoot(fx, files = {}) {
+  const e = f3Join(fx, 'exec-root');
+  f3Mkdir(e, { recursive: true });
+  x2bGit(e, ['init', '-q']);
+  f3Write(f3Join(e, '.git/objects/info/alternates'), `${f3Join(F3_COMMON, 'objects')}\n`);
+  for (const [path, text] of Object.entries(files)) {
+    f3Mkdir(x2bDirname(f3Join(e, path)), { recursive: true });
+    f3Write(f3Join(e, path), text);
+  }
+  f3Write(f3Join(e, 'README.md'), 'exec root\n');
+  x2bGit(e, ['add', '-A']);
+  x2bGit(e, ['commit', '-q', '-m', 'exec root']);
+  f3Copy(f3Join(X2B_CHECKOUT, 'genesis/orchestrator'), f3Join(e, 'genesis/orchestrator'), { recursive: true, verbatimSymlinks: true });
+  // The checkout's top-level files (the orchestrator reads some at load), and its packages, which
+  // node resolves from E's own node_modules.
+  for (const name of f3List(X2B_CHECKOUT)) {
+    if (name !== '.git' && f3Stat(f3Join(X2B_CHECKOUT, name)).isFile()) f3Copy(f3Join(X2B_CHECKOUT, name), f3Join(e, name));
+  }
+  x2bLink(f3Join(X2B_CHECKOUT, 'node_modules'), f3Join(e, 'node_modules'));
+  f3Mkdir(f3Join(e, 'elohim/eprfs'), { recursive: true });
+  f3Copy(f3Join(X2B_CHECKOUT, 'elohim/eprfs/build-manifest.json'), f3Join(e, 'elohim/eprfs/build-manifest.json'));
+  assert.notEqual(x2bGit(e, ['rev-parse', 'HEAD']), F3_HEAD);
+  return e;
+}
+
+/** The stage a carried eprfs gate in C writes: its native key read from C at the carried commit. */
+function f3NativeStage(f, epr, closure, success) {
+  const project = f3Registry(X2B_CHECKOUT).get('eprfs');
+  const nativeKey = f3NativeKey(project, {
+    root: X2B_CHECKOUT, env: { ...X2B_BASE_ENV, EPR_BIN: epr }, toolchain: F3_TOOLCHAIN, commit: F3_HEAD,
+  });
+  assert.ok(nativeKey, 'the eprfs closure is clean at this checkout\'s HEAD (commit or stash closure edits first)');
+  assert.equal(writeCarryStage(f.stage, {
+    outcome: 'verdict', project: 'eprfs', commit: F3_HEAD, closure, success, seconds: 5, cost: null, jobs: '1',
+    dirty: false, nativeKey, cargoEnv: { RUSTUP_TOOLCHAIN: F3_TOOLCHAIN, CARGO_BUILD_JOBS: '1' }, endedAt: new Date().toISOString(),
+  }), null);
+}
+
+const f3Fields = put => ({ success: put[put.indexOf('--success') + 1], inputs: put[put.indexOf('--inputs-hash') + 1] });
+const f3Slots = note => Object.fromEntries(note.flatMap((arg, i) => (arg === '--env' ? [note[i + 1].split(/=(.*)/s).slice(0, 2)] : [])));
+
+test('F3 review (1): a native gate carried in C, with E elsewhere, publishes from E\'s program and checks C\'s tested source', async t => {
+  const head = f3HeadEpr();
+  for (const success of [true, false]) {
+    await t.test(success ? 'green' : 'red', t2 => {
+      const f = f3Fixture(t2);
+      const e = f3ExecRoot(f.fx);
+      const env = { ...f.env, ...F3_DEVICE_ENV, EPR_BIN: head.path };
+      const closure = 'c3'.repeat(32);
+      f3NativeStage(f, head.path, closure, success);
+      // The check reads the checkout it is named: E's HEAD is not the carried commit, so naming E
+      // as the tested source (the behaviour the review found) records nothing.
+      const wrong = f3Spawn(process.execPath, [f3Join(e, 'genesis/orchestrator/gate-runner.mjs'), '--publish-carried', f.stage,
+        '--root', e, '--candidate', e, '--project', 'eprfs', '--commit', F3_HEAD, '--closure', closure, '--exit', success ? '0' : '1'],
+      { encoding: 'utf8', env, cwd: e });
+      assert.equal(wrong.status, 1, wrong.stdout + wrong.stderr);
+      assert.match(wrong.stdout, /not recorded \(source closure dirty, changed, or unavailable after gate\)/);
+      assert.deepEqual([f.puts(), f.notes()], [[], []]);
+      // The watcher names C, its worktree, as the candidate: the same stage is published.
+      const settled = f3Settle(f, { closure, code: success ? 0 : 1, project: 'eprfs', trusted: e, candidate: X2B_CHECKOUT, env });
+      assert.equal(settled.kind, 'published', settled.detail);
+      const [put] = f.puts();
+      assert.equal(f.puts().length, 1);
+      assert.deepEqual(f3Fields(put), { success: String(success), inputs: closure });
+      assert.equal(put[put.indexOf('--repo') + 1], e, 'the evidence store is E\'s');
+      assert.equal(f3Slots(f.notes()[0]).success, String(success));
+    });
+  }
+});
+
+test('F3 review (2): a carried red over this device\'s earlier green still crosses as a red, and no lander reuses either', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f).status, 0);
+  const closure = f3Closure(f);
+  assert.equal(f3Settle(f, { closure, code: 0 }).kind, 'published');
+  f3Rm(f.stage);
+  assert.equal(f3Gate(f, { recipeExit: 1 }).status, 1);
+  const settled = f3Settle(f, { closure, code: 1 });
+  assert.equal(settled.kind, 'published', settled.detail);
+  assert.match(settled.detail, /the store kept an earlier green for closure .*this carried red crossed as a red verdict/);
+  assert.equal(f.puts().length, 1, 'the store keeps its green (ordinary semantics, unchanged)');
+  assert.deepEqual(f.notes().map(note => f3Slots(note).success), ['true', 'false']);
+  for (const mode of F3_MODES) assert.deepEqual(f3Land(f, closure, mode), { reuse: false, why: 'sibling verdict is red' }, mode);
+});
+
+test('F3 review (2): a carried red the store did not keep and that cannot cross is no success', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f).status, 0);
+  const closure = f3Closure(f);
+  assert.equal(f3Settle(f, { closure, code: 0 }).kind, 'published');
+  f3Rm(f.stage);
+  assert.equal(f3Gate(f, { recipeExit: 1 }).status, 1);
+  const settled = f3Settle(f, { closure, code: 1, env: { ...f.env, F3_STANDING: 'none' } });
+  assert.equal(settled.kind, 'unpublished', settled.detail);
+  assert.match(settled.detail, /the carried red did not cross; it is unpublished/);
+});
+
+test('F3 review (2): a carried green after a carried red: the green is recorded and the red still refuses reuse', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f, { recipeExit: 1 }).status, 1);
+  const closure = f3Closure(f);
+  assert.equal(f3Settle(f, { closure, code: 1 }).kind, 'published');
+  f3Rm(f.stage);
+  assert.equal(f3Gate(f).status, 0);
+  assert.equal(f3Settle(f, { closure, code: 0 }).kind, 'published');
+  assert.deepEqual(f.puts().map(put => f3Fields(put).success), ['false', 'true']);
+  assert.deepEqual(f.notes().map(note => f3Slots(note).success), ['false', 'true']);
+  for (const mode of F3_MODES) assert.deepEqual(f3Land(f, closure, mode), { reuse: false, why: 'sibling verdict is red' }, mode);
+});
+
+test('F3 review (4): the lander\'s own evidence beside a published carried verdict', async t => {
+  const own = (closure, success) => [{
+    commit: F3_HEAD,
+    attestation: { inputsHash: closure, success, agentId: 'f3-lander-self', builtAt: '2026-12-04T10:00:00Z',
+      outputCid: [0x12, 0x20, ...Array(32).fill(7)] },
+  }];
+  await t.test('an own green and a carried red: the red refuses', t2 => {
+    const f = f3Fixture(t2);
+    assert.equal(f3Gate(f, { recipeExit: 1 }).status, 1);
+    const closure = f3Closure(f);
+    assert.equal(f3Settle(f, { closure, code: 1 }).kind, 'published');
+    for (const mode of F3_MODES) {
+      assert.deepEqual(f3Land(f, closure, mode, { own: own(closure, true) }), { reuse: false, why: 'sibling verdict is red' }, mode);
+    }
+  });
+  await t.test('an own red and a carried green: the own red refuses', t2 => {
+    const f = f3Fixture(t2);
+    assert.equal(f3Gate(f).status, 0);
+    const closure = f3Closure(f);
+    assert.equal(f3Settle(f, { closure, code: 0 }).kind, 'published');
+    for (const mode of F3_MODES) {
+      assert.deepEqual(f3Land(f, closure, mode, { own: own(closure, false) }), { reuse: false, why: 'local attestation is red' }, mode);
+    }
+  });
+  await t.test('an own green and a carried green: the lander reuses its own', t2 => {
+    const f = f3Fixture(t2);
+    assert.equal(f3Gate(f).status, 0);
+    const closure = f3Closure(f);
+    assert.equal(f3Settle(f, { closure, code: 0 }).kind, 'published');
+    for (const mode of F3_MODES) {
+      const decision = f3Land(f, closure, mode, { own: own(closure, true) });
+      assert.equal(decision.reuse, true, `${mode}: ${decision.why}`);
+      assert.equal(decision.independence, undefined, 'its own row, not the sibling\'s');
+    }
+  });
+});
+
+// The covenant suite's brit contract stand-in (elohim/eprfs/epr-cli/tests/flow_carry_admit.rs
+// BRIT_STUB), with a build-note store for the publisher beside it, and its berth stand-in.
+const F3_BRIT_STUB = `#!/usr/bin/env python3
+import base64, datetime, hashlib, json, os, sys
+
+args = sys.argv[1:]
+if args and args[0] == "--repo":
+    args = args[2:]
+agent_id = os.environ.get("COVENANT_STUB_AGENT_ID", "11" * 32)
+if args == ["signer", "--json"]:
+    print(json.dumps({"agentId": agent_id}))
+    sys.exit(0)
+if args and args[0] == "build":
+    opts, k = {}, 2
+    while k < len(args):
+        opts[args[k][2:]] = args[k + 1]
+        k += 2
+    path = os.path.join(os.environ["COVENANT_STUB_STORE"], "build.json")
+    try:
+        notes = json.load(open(path))
+    except FileNotFoundError:
+        notes = {}
+    if args[1] == "put":
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        notes[opts["step"] + " " + opts["commit"]] = {
+            "inputsHash": opts["inputs-hash"], "success": opts["success"] == "true", "builtAt": now,
+            "agentId": agent_id, "durationMs": int(opts["duration-ms"])}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        json.dump(notes, open(path, "w"))
+        print(json.dumps({"attestationId": "bafyf3put" + str(len(notes)), "agentId": agent_id}))
+    elif args[1] == "get":
+        node = notes.get(opts["step"] + " " + opts["commit"])
+        if node:
+            print(json.dumps(node))
+    else:
+        sys.exit(2)
+    sys.exit(0)
+assert args[0] == "covenant", args
+verb, rest = args[1], args[2:]
+opts, k = {}, 0
+while k < len(rest):
+    if rest[k] == "--output-json":
+        opts["output-json"] = True
+        k += 1
+    else:
+        opts[rest[k][2:]] = rest[k + 1]
+        k += 2
+store = os.environ["COVENANT_STUB_STORE"]
+os.makedirs(store, exist_ok=True)
+
+def path(session):
+    return os.path.join(store, session + ".json")
+
+def load(session):
+    try:
+        return json.load(open(path(session)))
+    except FileNotFoundError:
+        return []
+
+if verb == "put":
+    rows = load(opts["session"])
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+    clause = {
+        "kind": opts["kind"], "session": opts["session"], "party": opts["party"],
+        "quote": opts["quote"], "payload": json.loads(opts.get("payload-json", "{}")),
+        "validFrom": now, "validUntil": opts.get("valid-until"), "supersedes": None,
+        "agentId": agent_id, "signature": "00",
+    }
+    digest = hashlib.sha256((json.dumps(clause, sort_keys=True) + str(len(rows))).encode()).digest()
+    cid = "b" + base64.b32encode(bytes([1, 0x55, 0x12, 0x20]) + digest).decode().lower().rstrip("=")
+    rows.append({"cid": cid, "clause": clause})
+    json.dump(rows, open(path(opts["session"]), "w"))
+    print(json.dumps({"cid": cid, "clause": clause}) if opts.get("output-json") else cid)
+elif verb == "list":
+    if "kind" in opts:
+        rows = []
+        for name in os.listdir(store):
+            if not name.endswith(".json") or name == "build.json":
+                continue
+            rows.extend(row for row in load(name[:-5]) if row["clause"]["kind"] == opts["kind"])
+        print(json.dumps(rows))
+    else:
+        print(json.dumps(load(opts["session"])))
+elif verb == "show":
+    for name in os.listdir(store):
+        if name == "build.json":
+            continue
+        for row in json.load(open(os.path.join(store, name))):
+            if row["cid"] == opts["cid"]:
+                print(json.dumps(row))
+                sys.exit(0)
+    print("no covenant clause with cid " + opts["cid"], file=sys.stderr)
+    sys.exit(1)
+else:
+    sys.exit(2)
+`;
+const F3_BERTH_STUB = `#!/usr/bin/env python3
+# status-json@1
+import json, sys
+
+if sys.argv[1:] == ["--version"]:
+    print("berth stand-in")
+    sys.exit(0)
+assert sys.argv[1:] == ["status", "--json"], sys.argv
+print(json.dumps({"moorings": [{
+    "session": "covenant-session", "runtime": "claude-code", "model": "fixture",
+    "task": "grant fixture", "writes": [], "seenS": 0,
+}], "siblings": [], "devices": [], "unavailable": []}))
+`;
+
+/**
+ * A scratch device: E holds this repository's collective and measures, the device key, a grant
+ * recorded by the steward this device stands for, and a carry claim on a posted miss, all written
+ * by this device's head epr. Returns what the carrier needs.
+ */
+function f3Device(t, epr) {
+  const fx = x2bTmp(x2bJoin(x2bTmpdir(), 'f3-device-'));
+  t.after(() => x2bRm(fx, { recursive: true, force: true }));
+  const e = f3ExecRoot(fx, {
+    '.epr-meta/repository.yaml': 'version: 1\nagent: repo:ethosengine/elohim\n',
+    '.epr-meta/collective.json': f3Read(f3Join(X2B_CHECKOUT, '.epr-meta/collective.json'), 'utf8'),
+    '.eprfs/status/affiliations.jsonl': f3Read(f3Join(X2B_CHECKOUT, '.eprfs/status/affiliations.jsonl'), 'utf8'),
+    '.claude/epr-meta/measures.yaml': f3Read(f3Join(X2B_CHECKOUT, '.claude/epr-meta/measures.yaml'), 'utf8'),
+  });
+  for (const [name, text] of [['brit-build-ref', F3_BRIT_STUB], ['berth', F3_BERTH_STUB]]) {
+    f3Mkdir(f3Join(fx, 'tools'), { recursive: true });
+    f3Write(f3Join(fx, 'tools', name), text, { mode: 0o755 });
+  }
+  f3Mkdir(f3Join(fx, 'stage'), { mode: 0o700 });
+  // The device's head epr, as a bin store the publisher resolves: the real binary for every call
+  // but the standing read, which says this scratch device stands (a peer household is not built
+  // here). The verdict it then writes is the real \`epr flow note\` that emitGateVerdict builds.
+  f3Mkdir(f3Join(fx, 'bin-store/epr/current'), { recursive: true });
+  f3Write(f3Join(fx, 'bin-store/epr/current/epr'), `#!/bin/sh
+if [ "$1" = peer ] && [ "$2" = leases ]; then echo '{"standing":"device"}'; exit 0; fi
+exec "${epr.path}" "$@"
+`, { mode: 0o755 });
+  const config = f3Join(fx, 'config');
+  const env = {
+    PATH: X2B_BASE_ENV.PATH, ...F3_DEVICE_ENV, EPR_STORE: f3Join(fx, 'bin-store/epr'), EPR_BIN: epr.path,
+    BRIT_BUILD_REF_BIN: f3Join(fx, 'tools/brit-build-ref'), COVENANT_STUB_STORE: f3Join(fx, 'tools/store'),
+    BERTH_BIN: f3Join(fx, 'tools/berth'), XDG_CONFIG_HOME: config, XDG_CACHE_HOME: f3Join(fx, 'cache'),
+    ELOHIM_DEVICE_KEY_FILE: f3Join(config, 'elohim/device/ed25519.seed'),
+    GATE_TASK: 'off', GATE_GRADE: 'off', GATE_READING: 'off',
+  };
+  const run = args => {
+    const r = f3Spawn(epr.path, args, { cwd: e, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, `epr ${args.slice(0, 3).join(' ')}: ${r.stdout}${r.stderr}`);
+    try { return JSON.parse(r.stdout); } catch { return r.stdout; }
+  };
+  const session = 'covenant-session';
+  run(['actor', 'claim', '--as', 'human:matthew', '--session', session, '--root', e]);
+  run(['covenant', 'record', '--repo', e, '--session', session, '--kind', 'affirmsStewardOfRecord',
+    '--party', 'human:matthew', '--quote', 'yes, I stand', '--json']);
+  const grant = run(['covenant', 'record', '--repo', e, '--session', session, '--kind', 'grantsCarry', '--party', 'human:matthew',
+    '--quote', 'carry my self branches', '--valid-until', new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    '--project', 'eprfs', '--ref', 'self/*', '--json']);
+  const device = grant.clause.payload.runner;
+  f3Mkdir(f3Join(config, 'elohim/device/sessions'), { recursive: true });
+  f3Write(f3Join(config, `elohim/device/sessions/${session}.json`), JSON.stringify({
+    generation: 1, predecessor: null,
+    identity: { runtime: 'claude-code', session, ownerPid: null, ownerStartTime: null, source: 'runtimeAncestor' },
+    ownerPidNamespace: null, ownerBootId: null, device, steward: 'human:matthew', model: 'fixture', repository: e,
+    berthStore: null, openedAt: new Date().toISOString(), closedAt: null, covenantSeal: null, witness: null,
+    ownerHolder: null, releaseReceipt: null, retirement: null,
+  }));
+  f3Write(f3Join(config, 'elohim/device/sessions/.lock'), '');
+  run(['actor', 'witness', '--subject', 'human:matthew', '--as', 'agent:orchestrator@claude-opus-5-5', '--session', 's1',
+    '--basis', 'operator of this stewarded device; present in this session', '--json', '--root', e]);
+  run(['actor', 'current', '--device', '--json', '--root', e]); // the first verified read pins the roster root
+  return { fx, e, env, run, grant: grant.commitment, device, stage: f3Join(fx, 'stage', 'verdict.json') };
+}
+
+test('F3 review (3, 4): the carrier record states the settlement\'s end, which the real writer and admission accept', t => {
+  const epr = f3HeadEpr();
+  const d = f3Device(t, epr);
+  const closure = 'c4'.repeat(32);
+  const execRoot = x2bGit(d.e, ['rev-parse', 'HEAD']);
+  const tree = x2bGit(X2B_CHECKOUT, ['rev-parse', `${F3_HEAD}^{tree}`], { env: X2B_BASE_ENV });
+  const intent = d.run(['flow', 'intend', '--change', `I${F3_HEAD}`, '--tree', tree, '--base', execRoot, '--class', 'low',
+    '--closure', `eprfs=${closure}`, '--root', d.e, '--json']).intent;
+  const miss = d.run(['flow', 'intend', '--misses', intent, '--commit', F3_HEAD, '--ref', 'refs/heads/self/f3',
+    '--miss', `eprfs=${closure}`, '--wait-until', String(Math.floor(Date.now() / 1000) + 3600), '--root', d.e, '--json']).event;
+  const claim = d.run(['flow', 'intend', '--carry', intent, '--project', 'eprfs', '--closure', closure, '--miss', miss,
+    '--valid-for', '900', '--grant', d.grant, '--exec-root', execRoot, '--json', '--root', d.e]).commitment;
+  f3NativeStage({ stage: d.stage }, epr.path, closure, true);
+  // The carrier's own order (held-tool-watch _carried_gate): the gate's exit, the settlement, then
+  // the record, stamped with the settlement's end.
+  const program = `import json, runpy, sys, time
+W = runpy.run_path(sys.argv[1])
+a = json.loads(sys.argv[2])
+gate_exit = W["_carrier_exit_time"]()
+time.sleep(1.1)
+settled = W["settle_carried_stage"](a["e"], a["c"], a["stage"], "eprfs", a["commit"], a["closure"], 0, None, a["env"])
+settled_at = W["_carrier_exit_time"]()
+args = (a["epr"], a["e"], a["claim"], "eprfs", a["closure"], a["commit"], 0)
+early = W["_write_carrier_record"](*args, gate_exit, None, W["run_command"], a["execRoot"], grant=a["grant"], trusted_root=a["e"])
+late = W["_write_carrier_record"](*args, settled_at, None, W["run_command"], a["execRoot"], grant=a["grant"], trusted_root=a["e"])
+print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settled_at, "early": early, "late": late}))`;
+  const r = f3Spawn('python3', ['-I', '-c', program, F3_WATCHER, JSON.stringify({
+    e: d.e, c: X2B_CHECKOUT, stage: d.stage, commit: F3_HEAD, closure, env: d.env, epr: epr.path, claim, grant: d.grant, execRoot,
+  })], { encoding: 'utf8', env: d.env, cwd: d.e, maxBuffer: 1 << 24 });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout.trim().split('\n').pop());
+  assert.deepEqual(out.settled[0], 'published', out.settled[1]);
+  // The published attestation is dated after the gate's exit: a record stamped with that exit is
+  // refused by the writer (the time contract the review found broken) ...
+  assert.match(String(out.early), /builtAt is later than exitedAt/);
+  // ... and one stamped with the settlement's end is written, and admission reads it.
+  assert.equal(out.late, null);
+  const answer = f3Spawn(epr.path, ['flow', 'carry', 'admit-verdict', '--project', 'eprfs', '--closure', closure, '--commit', F3_HEAD,
+    '--own', '--json', '--root', d.e], { cwd: d.e, env: d.env, encoding: 'utf8' });
+  const admitted = JSON.parse(answer.stdout);
+  // Every native check passed: what is left is the execution root, which the lander verifies
+  // against its own history (gate-grant.mjs execRootRefusal), judged as of the settlement's end.
+  assert.equal(admitted.reason, 'exec-root-unverified', answer.stdout);
+  assert.deepEqual(admitted.checks, [], answer.stdout);
+  assert.equal(admitted.execRoot.execRootCommit, execRoot);
+  assert.equal(Date.parse(admitted.asOf), Date.parse(out.settledAt), 'judged as of the settlement\'s end');
+  assert.ok(Date.parse(out.settledAt) > Date.parse(out.gateExit));
+  // The lander's own reading of that answer (gate-grant.mjs): E, this scratch commit, is in no
+  // origin/dev history here, so the green is not admitted, for that reason and no other.
+  const lander = grantAdmission({ root: d.e, project: 'eprfs', closure, commit: F3_HEAD, own: true, env: d.env, epr: epr.path,
+    spawn: (command, args, options) => f3Spawn(command, args, { ...options, env: d.env }) });
+  assert.equal(lander.admit, false);
+  assert.equal(lander.reason, 'exec-root-unverified', lander.detail);
+  assert.match(lander.detail, /origin\/dev/);
 });

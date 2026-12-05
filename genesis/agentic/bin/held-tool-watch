@@ -2246,8 +2246,10 @@ def _carrier_stop_kind(reason):
     raise ValueError(f"unknown carrier stop reason: {reason}")
 
 
-def _carrier_attestation(trusted_root, project, commit, runner):
-    """Three fields from brit's verified JSON view, or none when that whole read is unusable."""
+def _carrier_attestation(trusted_root, project, commit, runner, success=None):
+    """Three fields from brit's verified JSON view, or none when that whole read is unusable, or
+    when the note's verdict is not `success` (F3: over a carried red the store may keep this
+    device's earlier green, and a red run's record does not state a green's attestation)."""
     binary = os.environ.get("BRIT_BUILD_REF_BIN") or shutil.which("brit-build-ref")
     if not binary:
         return None
@@ -2259,6 +2261,8 @@ def _carrier_attestation(trusted_root, project, commit, runner):
         values = tuple(node.get(name) for name in ("inputsHash", "builtAt", "agentId"))
         if (not isinstance(node, dict)
                 or any(not isinstance(value, str) or not value for value in values)):
+            return None
+        if success is not None and isinstance(node.get("success"), bool) and node["success"] is not success:
             return None
         built_at = datetime.datetime.fromisoformat(values[1].replace("Z", "+00:00"))
         if built_at.tzinfo is None:
@@ -2402,7 +2406,7 @@ def _write_carrier_record(head, repo, commitment, project, closure, commit, exit
     # latest put for the step (latest put wins): what it would read is an earlier run's attestation,
     # perhaps a clean one. So a stopped run states no attestation at all (integrator ruling, 2026-11-29).
     attestation = None if stopped else _carrier_attestation(trusted_root or REPO_ROOT, project, commit,
-                                                             runner)
+                                                             runner, success=exit_status == 0)
     argv = _carrier_record_argv(head, repo, commitment, project, closure, commit, exit_status,
                                 exited_at, attestation, stopped, exec_root, grant)
     try:
@@ -2661,9 +2665,16 @@ def run_carried_gate(trusted_root, worktree, commit, project, env, deadline, sto
 # this run (GATE_CARRY_STAGE names it; gate-runner takes it out of every child's environment), and
 # the carrier publishes it with E's gate-runner only after the end check. The order is: end check,
 # then publication, then the carrier record. A carrier killed after the publication and before its
-# record leaves a published verdict with no carrier record: acceptable, because that verdict is then
-# admitted or refused by the ordinary sibling rule like any other. A carrier killed before the
-# publication leaves no reusable green anywhere. Declared residual, unchanged: candidate code runs
+# record leaves a published verdict with no carrier record. Under GATE_CARRY_ADMIT=shadow a lander
+# reuses that green as it would any sibling green; under enforced admission (on, on-own) the carry
+# claim names the closure, so the missing record refuses it (admit.rs: a missing record or grant
+# refuses the verdict). Both are acceptable. A carrier killed before the publication leaves no
+# reusable green anywhere.
+#
+# Time (ruled): a carried run's end, as its carrier record states it (exitedAt), is the end of its
+# settlement, taken after publication, so a published attestation's builtAt and a crossing
+# verdict's observedAt are never later than it. The gate process's own exit time is kept apart: in
+# the carrier's line, and as the run-close of the gate's live run file. Declared residual, unchanged: candidate code runs
 # as this same user and could write the stage directory if it set out to; the carry does not claim
 # to contain hostile same-user code.
 CARRY_STAGE_ENV = "GATE_CARRY_STAGE"
@@ -2715,13 +2726,13 @@ def read_carry_stage(path):
     return entry, None
 
 
-def _publish_carried_argv(trusted_root, stage, project, commit, closure, code):
+def _publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code):
     return ["node", os.path.join(trusted_root, "genesis", "orchestrator", "gate-runner.mjs"),
-            "--publish-carried", stage, "--root", trusted_root, "--project", project,
+            "--publish-carried", stage, "--root", trusted_root, "--candidate", candidate, "--project", project,
             "--commit", commit, "--closure", closure, "--exit", str(code)]
 
 
-def settle_carried_stage(trusted_root, stage, project, commit, closure, code, end_changed, env,
+def settle_carried_stage(trusted_root, candidate, stage, project, commit, closure, code, end_changed, env,
                          runner=run_command):
     """F3: after the end check, what the carried run's stage allows. Returns (kind, detail):
       published  the stage was bound to this miss and E's gate-runner recorded it (green only with
@@ -2755,12 +2766,15 @@ def settle_carried_stage(trusted_root, stage, project, commit, closure, code, en
         return "withheld", f"a green whose end check failed is not published: {end_changed}"
     publish_env = {k: v for k, v in env.items() if k not in (CARRY_STAGE_ENV, "GATE_LIVE_RUN")}
     try:
-        rc, out, err = runner(_publish_carried_argv(trusted_root, stage, project, commit, closure, code),
+        rc, out, err = runner(_publish_carried_argv(trusted_root, candidate, stage, project, commit, closure, code),
                               timeout=120, cwd=trusted_root, env=publish_env)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         return "unpublished", f"publication failed: {_one_line(error)}"
     line = _one_line(out) or _one_line(err) or f"exit {rc}"
-    return ("published" if rc == 0 else "unpublished"), line
+    # Published only on E's publisher's own line: an exit 0 that printed none (a program that never
+    # ran its CLI) published nothing.
+    said = f"[gate] {project} evidence (carried, published after the end check): " in out
+    return ("published" if rc == 0 and said else "unpublished"), line
 
 
 def _eligible_misses(data, now):
@@ -3052,7 +3066,7 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                     say(carry_line(miss, f"execution-root end check: {changed}; machinery recorded as candidate"))
                 # F3: end check, then publication, then the carrier record.
                 kind, detail = (None, None) if stopped_reason else settle_carried_stage(
-                    REPO_ROOT, stage, project, commit, computed, code, changed, gate_env, runner)
+                    REPO_ROOT, worktree, stage, project, commit, computed, code, changed, gate_env, runner)
             finally:
                 shutil.rmtree(stage_dir, ignore_errors=True)
             if kind:
@@ -3063,6 +3077,10 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 decline_once(status_dir, repo, miss, failure, runner)
                 return 1
             if commitment and exited_at:
+                if kind:  # F3 (ruled): the record's exitedAt is the settlement's end
+                    settled_at = _carrier_exit_time()
+                    say(carry_line(miss, f"gate exited at {exited_at}; settlement ended at {settled_at}"))
+                    exited_at = settled_at
                 record_error = _write_carrier_record(
                     head, repo, commitment, project, computed, commit, code, exited_at,
                     stopped_reason, runner, None if changed else exec_root)
@@ -4757,7 +4775,7 @@ class CarryWatch:
         else:
             self.say(carry_line(miss, f"execution-root end check passed (E={self.exec_root})"))
         kind, detail = (None, None) if stopped_reason else settle_carried_stage(
-            self.trusted, stage, project, commit, computed, code, changed, gate_env, runner)
+            self.trusted, worktree, stage, project, commit, computed, code, changed, gate_env, runner)
         if kind:
             self.say(carry_line(miss, f"carried stage {kind}: {detail}"))
         if kind in ("not-run", "decline"):
@@ -4765,6 +4783,10 @@ class CarryWatch:
             # released at cleanup (H2).
             return self.decline(miss, "capacity" if kind == "not-run" else "exec-root", detail)
         if exited_at:
+            if kind:  # F3 (ruled): the record's exitedAt is the settlement's end
+                settled_at = _carrier_exit_time()
+                self.say(carry_line(miss, f"gate exited at {exited_at}; settlement ended at {settled_at}"))
+                exited_at = settled_at
             record_error = _write_carrier_record(
                 self.head, self.store, commitment, project, computed, commit, code, exited_at,
                 stopped_reason, runner, None if changed else self.exec_root, grant=self.grant,

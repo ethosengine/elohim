@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "31e7c763d0384c90edd6d6873713459c1732734539283bf333f5b8ce50f47a27",
+      "sha256": "ccb4ce36c4958c57b96d8cf2e0484be42a333470474b50a6a679c716b848aea1",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "d0156ee4b3962a75d4840ad8b0f0828ea518166bff9bec89174e0b226ad2f752",
+      "sha256": "111181a6e672d7c2723d91d8172a5e430c5f4b1e46964f82da03e9816b1e3c65",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "fe9fe6395634100649351a7bc45891dac8f730c0e2e56bb7f6fe50e331bcb10d",
+      "sha256": "4853f07b27e6a2593ca9e3a11e4c727a326f5d33def75cc5ad32875bd8ee4060",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
