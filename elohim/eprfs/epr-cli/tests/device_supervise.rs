@@ -2972,3 +2972,147 @@ fn a_hand_supervise_onto_a_newer_current_writes_a_hand_row() {
     assert!(again.contains("at current manifest"), "{again}");
     assert_eq!(self::rows(fx).len(), before + 1, "nothing stale, no row");
 }
+
+// ---------------------------------------------------------------------------------------------
+// C3 defect: `epr flow carry watch` declared as the runbook declares it. A ready line gives the
+// child two readiness rungs, the line and then the executable identity, which compares the bytes
+// of `/proc/<pid>/exe` with the artifact ark launched. The verb used to exec Python, so the
+// identity rung could never hold and ark killed every supervised watcher five seconds after its
+// ready line. This story runs the real `epr` under the real ark with the runbook's declaration.
+// ---------------------------------------------------------------------------------------------
+
+/// The watcher pass stand-in: prints the runbook's ready line, records its pid, sleeps.
+#[cfg(feature = "peer")]
+const CARRY_WATCH_STUB: &str = "import os, sys, time\n\
+     open('watcher.pid', 'w').write(str(os.getpid()))\n\
+     print(f'ready under grant {sys.argv[3]}', flush=True)\n\
+     while True:\n    time.sleep(0.2)\n";
+
+/// Ingest this build's own `epr` (not bash) as the store's verified current, as `land` does.
+#[cfg(feature = "peer")]
+fn land_this_epr(fx: &Fixture) -> String {
+    let source = fx.base.join("source-epr");
+    fs::create_dir_all(&source).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_epr"), source.join("epr")).unwrap();
+    fs::copy("/bin/bash", source.join("bin-launch")).unwrap();
+    for bin in ["epr", "bin-launch"] {
+        fs::set_permissions(source.join(bin), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let store = fx.store();
+    let release = store
+        .ingest(
+            &source.join("epr"),
+            &IngestOptions {
+                source_commit: Some("c".repeat(40)),
+                tree_clean: Some(true),
+                gate_run: Some("fixture".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let link = store.root().join("current");
+    let _ = fs::remove_file(&link);
+    symlink(&release.cid, &link).unwrap();
+    fs::write(
+        store.root().join("current.json"),
+        json!({ "cid": release.cid }).to_string(),
+    )
+    .unwrap();
+    release.cid
+}
+
+#[cfg(feature = "peer")]
+#[test]
+fn a_supervised_carry_watch_stays_ready_past_its_identity_rung_and_stops_with_its_watcher() {
+    let fx = fixture_bare(story_ark());
+    let Some(python) = python3() else { return };
+    land_this_epr(&fx);
+
+    // The served store the verb reads, and a code root holding the watcher pass stand-in.
+    let store = fx.base.join("served");
+    fs::create_dir_all(&store).unwrap();
+    eprfs_peer::HeadTable {
+        store: Some(eprfs_peer::StorePlace {
+            root: store.clone(),
+            log: store.join(".eprfs/status/flows.jsonl"),
+        }),
+        ..eprfs_peer::HeadTable::default()
+    }
+    .save(&fx.base.join("config/epr/peer"))
+    .unwrap();
+    let code = fx.base.join("code");
+    fs::create_dir_all(code.join("genesis/agentic/bin")).unwrap();
+    fs::write(
+        code.join("genesis/agentic/bin/held-tool-watch"),
+        CARRY_WATCH_STUB,
+    )
+    .unwrap();
+    let grant = elohim_device_runtime::bin_store::file_cid(
+        &code.join("genesis/agentic/bin/held-tool-watch"),
+    )
+    .unwrap()
+    .to_string();
+    let path = format!("{}:/usr/bin:/bin", python.parent().unwrap().display());
+
+    // Runbook step 4, verbatim but for the values.
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--name",
+        "carry-watch",
+        "--restart",
+        "transient",
+        "--ready-line",
+        "ready under grant",
+        "--env",
+        &format!("PATH={path}"),
+        "--",
+        "flow",
+        "carry",
+        "watch",
+        "--grant",
+        &grant,
+        "--code-root",
+        &code.to_string_lossy(),
+    ]);
+    let started = fx.epr(&["device", "supervise"]);
+    assert!(started.status.success(), "{}", stderr(&started));
+
+    // Both rungs hold: the ready line, then the identity of the bytes ark launched.
+    let ready = wait_for("the watcher to pass both readiness rungs", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    });
+    let verb = ready["processes"][0]["pid"].as_u64().unwrap();
+    let running =
+        elohim_device_runtime::bin_store::file_cid(Path::new(&format!("/proc/{verb}/exe")))
+            .unwrap();
+    let current = elohim_device_runtime::bin_store::file_cid(&fx.current().1).unwrap();
+    assert_eq!(running, current, "the supervised process is still epr");
+    let watcher: u64 = fs::read_to_string(code.join("watcher.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(watcher, verb, "the watcher runs as the verb's child");
+
+    // `ready` is reported only once both rungs held, and the identity rung is the one the exec'd
+    // watcher failed (ark killed it 5 s after its ready line): reaching it is the condition, so no
+    // fixed wait follows. The same child still holds it.
+    let later = fx.status();
+    assert_eq!(
+        later["processes"][0]["pid"].as_u64(),
+        Some(verb),
+        "{later:#}"
+    );
+    assert_eq!(later["processes"][0]["ready"], true, "{later:#}");
+    assert!(alive(verb) && alive(watcher));
+
+    // ark's stop reaches the watcher through the verb, and nothing is left running.
+    assert!(fx
+        .ok(&["device", "supervise", "--stop"])
+        .contains("stopped"));
+    wait_for("the verb and its watcher to be gone", || {
+        (!alive(verb) && !alive(watcher)).then_some(Value::Null)
+    });
+}

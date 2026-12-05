@@ -223,8 +223,11 @@ pub(crate) fn kept(name: &str) -> bool {
     EXACT.contains(&name) || name.starts_with("XDG_")
 }
 
-/// `epr flow carry watch`: exec the watcher pass with only the kept environment. It exists so
-/// `epr device supervise`, which runs only `bin:` programs, can keep the Python pass alive.
+/// `epr flow carry watch`: run the watcher pass with only the kept environment, as this process's
+/// child (see [`run_watcher`]). It exists so `epr device supervise`, which runs only `bin:`
+/// programs, can keep the Python pass alive; the verb stays the process ark watches, so ark's
+/// readiness rungs see the epr bytes it launched. (The start line still reads `carry watch: exec`,
+/// the wording callers match.)
 ///
 /// Without `--code-root` the pass is the one in the checkout this device's peer serves, run there.
 /// With `--code-root R` (an absolute path to an existing directory) the pass is R's own, resolved
@@ -284,7 +287,7 @@ pub(in crate::flow) fn run_watch(args: &[String]) -> FlowResult<ExitCode> {
         }
     }
     command.env("PYTHONDONTWRITEBYTECODE", "1");
-    exec(command)
+    run_watcher(command)
 }
 
 /// `--code-root`: an absolute path to an existing directory, refused as a usage error otherwise.
@@ -402,14 +405,463 @@ fn served_root() -> FlowResult<std::path::PathBuf> {
     ))
 }
 
-#[cfg(unix)]
-fn exec(mut command: std::process::Command) -> FlowResult<ExitCode> {
+/// How the verb passes signals on to the watcher pass it runs (C3 review findings 1 and 2).
+///
+/// One record per signal number, so two different signals that arrive before the watcher's pid is
+/// known are both passed on (a single slot let a second overwrite the first). Once the pid is
+/// published a handler passes its signal on itself. Before the watcher is reaped the pid is
+/// retired: `retire` waits out any handler already between reading the pid and kill(2), and every
+/// later handler reads the retired value, so no signal is sent to a pid after it is reaped and may
+/// belong to another process. Every signal that reaches the verb is also kept, with the order of
+/// its first arrival and whether it was passed on to a watcher still alive, for [`verb_end`] to
+/// read after the reap, so no stop is swallowed (review finding 2 and its rechecks). All
+/// operations are sequentially consistent atomics, which is what these arguments rest on; the type
+/// holds no lock and allocates nothing, so a handler may use it.
+#[cfg(target_os = "linux")]
+pub(super) struct Forwarding {
+    /// 0 before the watcher exists, its pid while it may be signalled, -1 once retired.
+    watcher: std::sync::atomic::AtomicI32,
+    /// A signal that reached the verb and is not yet passed on, by signal number.
+    pending: [std::sync::atomic::AtomicBool; Forwarding::SLOTS],
+    /// Arrivals counted so far; each signal's first arrival takes the next number.
+    arrivals: std::sync::atomic::AtomicU64,
+    /// By signal number: 0 if it never reached the verb, else the number of its first arrival.
+    arrived: [std::sync::atomic::AtomicU64; Forwarding::SLOTS],
+    /// By signal number: whether it was once passed on while the watcher was alive.
+    answerable: [std::sync::atomic::AtomicBool; Forwarding::SLOTS],
+    /// Handlers between their first read of `watcher` and the end of their kill(2).
+    in_flight: std::sync::atomic::AtomicUsize,
+}
+
+/// A stop that reached the verb, as [`verb_end`] reads it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Stop {
+    pub(super) signal: libc::c_int,
+    /// Passed on at least once while the watcher was alive (not yet exited, not a zombie).
+    pub(super) answerable: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl Forwarding {
+    /// Signal numbers run 1 to 64 on Linux.
+    const SLOTS: usize = 65;
+
+    pub(super) const fn new() -> Self {
+        Self {
+            watcher: std::sync::atomic::AtomicI32::new(0),
+            pending: [const { std::sync::atomic::AtomicBool::new(false) }; Self::SLOTS],
+            arrivals: std::sync::atomic::AtomicU64::new(0),
+            arrived: [const { std::sync::atomic::AtomicU64::new(0) }; Self::SLOTS],
+            answerable: [const { std::sync::atomic::AtomicBool::new(false) }; Self::SLOTS],
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn index(signal: libc::c_int) -> Option<usize> {
+        usize::try_from(signal)
+            .ok()
+            .filter(|index| *index < Self::SLOTS)
+    }
+
+    /// Pass `signal` on with `kill`, which answers whether the watcher was alive to receive it.
+    fn pass_on(
+        &self,
+        pid: libc::c_int,
+        signal: libc::c_int,
+        index: usize,
+        kill: &impl Fn(libc::c_int, libc::c_int) -> bool,
+    ) {
+        if kill(pid, signal) {
+            self.answerable[index].store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Every stop that reached the verb, in the order of its first arrival.
+    pub(super) fn stops(&self) -> Vec<Stop> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut stops: Vec<(u64, Stop)> = (0..Self::SLOTS)
+            .filter_map(|index| {
+                let arrival = self.arrived[index].load(SeqCst);
+                let signal = libc::c_int::try_from(index).ok()?;
+                (arrival != 0).then(|| {
+                    let answerable = self.answerable[index].load(SeqCst);
+                    (arrival, Stop { signal, answerable })
+                })
+            })
+            .collect();
+        stops.sort_by_key(|(arrival, _)| *arrival);
+        stops.into_iter().map(|(_, stop)| stop).collect()
+    }
+
+    /// A handler's whole act: note the signal's first arrival, record it, and pass it on if the
+    /// watcher is published. The record is made before the pid is read, so either this call or
+    /// `publish` takes it (`swap`), never neither. `kill` sends the signal and answers whether the
+    /// watcher was alive to receive it.
+    pub(super) fn on_signal(
+        &self,
+        signal: libc::c_int,
+        kill: impl Fn(libc::c_int, libc::c_int) -> bool,
+    ) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(index) = Self::index(signal) else {
+            return;
+        };
+        if self.arrived[index].load(SeqCst) == 0 {
+            let arrival = self.arrivals.fetch_add(1, SeqCst) + 1;
+            let _ = self.arrived[index].compare_exchange(0, arrival, SeqCst, SeqCst);
+        }
+        self.in_flight.fetch_add(1, SeqCst);
+        self.pending[index].store(true, SeqCst);
+        let pid = self.watcher.load(SeqCst);
+        if pid > 0 && self.pending[index].swap(false, SeqCst) {
+            self.pass_on(pid, signal, index, &kill);
+        }
+        self.in_flight.fetch_sub(1, SeqCst);
+    }
+
+    /// The watcher exists: from now on handlers pass their signals on, and every signal recorded
+    /// before now is passed on here, in signal-number order.
+    pub(super) fn publish(
+        &self,
+        pid: libc::c_int,
+        kill: impl Fn(libc::c_int, libc::c_int) -> bool,
+    ) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.watcher.store(pid, SeqCst);
+        for index in 0..Self::SLOTS {
+            if self.pending[index].swap(false, SeqCst) {
+                if let Ok(signal) = libc::c_int::try_from(index) {
+                    self.pass_on(pid, signal, index, &kill);
+                }
+            }
+        }
+    }
+
+    /// No signal is passed on after this returns. A handler that read the pid before the retired
+    /// value was stored is counted in `in_flight` and finishes its kill(2) before this returns;
+    /// one that starts after reads -1.
+    pub(super) fn retire(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.watcher.store(-1, SeqCst);
+        while self.in_flight.load(SeqCst) != 0 {
+            std::thread::yield_now();
+        }
+    }
+
+    /// Whether `retire` has stored the retired value (a test reads it to know retire has run).
+    #[cfg(test)]
+    pub(super) fn retired(&self) -> bool {
+        self.watcher.load(std::sync::atomic::Ordering::SeqCst) == -1
+    }
+}
+
+#[cfg(target_os = "linux")]
+static FORWARDING: Forwarding = Forwarding::new();
+
+/// Whether `pid`, the verb's unreaped child, has not exited: waitid with WNOHANG and WNOWAIT reads
+/// its state without reaping it (si_pid stays 0 while it runs). It is the raw waitid system call
+/// through syscall(2), not glibc's waitid wrapper (a thread-cancellation point built on
+/// SYSCALL_CANCEL), so a handler calls the kernel alone, with no lock or allocation.
+#[cfg(target_os = "linux")]
+fn alive(pid: libc::c_int) -> bool {
+    let Ok(id) = libc::id_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: an all-zero siginfo_t is a valid value for waitid to fill; the kernel's waitid takes
+    // (idtype, id, infop, options, rusage) and writes only into `info` (rusage is null, so not
+    // filled). WNOWAIT leaves the child waitable, so its pid is not freed. si_pid reads the field
+    // waitid filled (0 when no child has changed state).
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::syscall(
+            libc::SYS_waitid,
+            libc::P_PID,
+            id,
+            &mut info as *mut libc::siginfo_t,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            std::ptr::null_mut::<libc::rusage>(),
+        ) == 0
+            && info.si_pid() == 0
+    }
+}
+
+/// Send `signal` to the watcher `pid` if it has not exited; true if it was sent to a live watcher.
+/// A watcher that exits between the check and kill(2) is counted as alive; the stop then counts
+/// as answered only if the watcher's own end names that very signal ([`verb_end`]).
+#[cfg(target_os = "linux")]
+fn kill_live(pid: libc::c_int, signal: libc::c_int) -> bool {
+    if !alive(pid) {
+        return false;
+    }
+    // SAFETY: kill(2) is async-signal-safe; `pid` is positive (never a process group) and is the
+    // watcher's, alive or a zombie not yet reaped, because the verb retires forwarding before it
+    // reaps (see `run_watcher`).
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+
+/// The verb's handler for every forwarded signal: atomics, the raw waitid system call and kill(2),
+/// all async-signal-safe. It keeps the interrupted code's errno, which a failed call would
+/// otherwise overwrite.
+#[cfg(target_os = "linux")]
+extern "C" fn forward(signal: libc::c_int) {
+    // SAFETY: `__errno_location` returns this thread's errno slot, valid for the thread's life.
+    let errno = unsafe { libc::__errno_location() };
+    // SAFETY: reading this thread's own errno.
+    let saved = unsafe { *errno };
+    FORWARDING.on_signal(signal, kill_live);
+    // SAFETY: restoring this thread's own errno.
+    unsafe { *errno = saved };
+}
+
+/// How the verb ends once the watcher has ended.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum VerbEnd {
+    /// Exit with this code.
+    Code(u8),
+    /// End by this signal, with its default action.
+    Signal(libc::c_int),
+}
+
+/// The verb's end, from the watcher's (its exit `code` or the `signal` that ended it) and the
+/// `stops` that reached the verb, in order of first arrival ([`Forwarding::stops`]).
+///
+/// No stop may be swallowed (review finding 2 and its rechecks), so each stop is accounted for
+/// alone. A stop is answered only when it was passed on while the watcher was alive and the
+/// watcher's end names that very signal: it died by it, or exited 128 + its number, the
+/// convention held-tool-watch keeps for the stop it handles (`return 128 + int(getattr(signal,
+/// watch.signalled))`). Every other stop is unanswered: it reached only an exited watcher or a
+/// zombie, arrived after forwarding was retired, or reached a live watcher that ended for another
+/// reason. If any stop is unanswered the verb ends by the first unanswered one in arrival order;
+/// only when every stop is answered, or none arrived, does the watcher's end pass through (its
+/// code as is, its signal re-raised).
+///
+/// This fits how ark reads an end (ark core lifecycle.rs 201, verdict.rs 235): a shutdown ark
+/// requested ends with no restart whatever the exit class, and a death by a signal ark did not
+/// request is non-clean and enters the restart policy, so a stop is never hidden behind exit 0.
+#[cfg(target_os = "linux")]
+pub(super) fn verb_end(code: Option<i32>, signal: Option<i32>, stops: &[Stop]) -> VerbEnd {
+    let answered = |stop: &&Stop| {
+        stop.answerable && (signal == Some(stop.signal) || code == Some(128 + stop.signal))
+    };
+    if let Some(stop) = stops.iter().find(|stop| !answered(stop)) {
+        return VerbEnd::Signal(stop.signal);
+    }
+    match (code, signal) {
+        (Some(code), _) => VerbEnd::Code(u8::try_from(code).unwrap_or(1)),
+        (None, Some(signal)) => VerbEnd::Signal(signal),
+        (None, None) => VerbEnd::Code(1),
+    }
+}
+
+/// End this process by `signal` with its default action and no core file; 128 + n if it survives.
+#[cfg(target_os = "linux")]
+fn end_by(signal: libc::c_int) -> ExitCode {
+    // SAFETY: restoring the default action, setting a zero core limit, unblocking and raising are
+    // plain libc calls on this process; the verb has nothing left to do but end as decided.
+    unsafe {
+        let none = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+        libc::signal(signal, libc::SIG_DFL);
+        let mut only = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigemptyset(&mut only);
+        libc::sigaddset(&mut only, signal);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &only, std::ptr::null_mut());
+        libc::raise(signal);
+    }
+    ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX))
+}
+
+/// Whether the verb passes `signal` on to the watcher. Ark's stop signal is whatever the child's
+/// declaration names (`Shutdown::signal`, any number; SIGINT by default, ark manifest.rs 357-370 and
+/// 639-645) and is sent to the child's pid alone, then SIGKILL when the grace ends (ark
+/// supervisor.rs 846-853 and 1154-1159, native.rs 188-193). So every catchable signal whose default
+/// action ends a process is passed on, including the real-time signals glibc leaves to programs.
+/// Not passed on, each for its reason:
+/// - SIGKILL, SIGSTOP: cannot be caught (SIGKILL is answered by the parent-death signal);
+/// - SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS: faults of the verb's own code, which must
+///   keep their default action (a handler that returns would re-run the fault);
+/// - SIGPIPE: the verb's own write to a closed pipe, which Rust ignores;
+/// - SIGCHLD, SIGCONT, SIGURG, SIGWINCH: their default action ends nothing;
+/// - SIGTSTP, SIGTTIN, SIGTTOU: their default action stops, it does not end;
+/// - 32 and 33 (below `SIGRTMIN()`): reserved by glibc for its threads.
+#[cfg(target_os = "linux")]
+pub(super) fn forwarded(signal: libc::c_int) -> bool {
+    const KEPT: [libc::c_int; 16] = [
+        libc::SIGKILL,
+        libc::SIGSTOP,
+        libc::SIGSEGV,
+        libc::SIGBUS,
+        libc::SIGILL,
+        libc::SIGFPE,
+        libc::SIGTRAP,
+        libc::SIGSYS,
+        libc::SIGPIPE,
+        libc::SIGCHLD,
+        libc::SIGCONT,
+        libc::SIGURG,
+        libc::SIGWINCH,
+        libc::SIGTSTP,
+        libc::SIGTTIN,
+        libc::SIGTTOU,
+    ];
+    ((1..32).contains(&signal) && !KEPT.contains(&signal))
+        || (libc::SIGRTMIN()..=libc::SIGRTMAX()).contains(&signal)
+}
+
+/// Run the watcher pass as this process's child and end as it ended (C3 defect: a supervised
+/// `carry watch` must stay the process ark launched).
+///
+/// The verb used to replace itself with the pass by exec, so its `/proc/<pid>/exe` became
+/// `python3` and ark's executable-identity readiness rung (ark core declaration.rs 317-331,
+/// checked at supervisor.rs 799-806 against native.rs 199-204) could never hold: ark killed the
+/// watcher five seconds after its ready line. Now the verb stays and:
+///
+/// - the pass inherits stdin, stdout and stderr, so its lines reach ark's pipe readers directly,
+///   with no copy and no buffering added by the verb;
+/// - every [`forwarded`] signal that reaches the verb is passed on to the pass ([`Forwarding`]);
+///   a signal the verb inherited as ignored stays ignored, for the verb and for the pass, as it
+///   was when the verb exec'd;
+/// - the pass is armed with PR_SET_PDEATHSIG = SIGKILL before it execs, and refuses to start if the
+///   verb is already gone, so a SIGKILL of the verb (ark's end of grace or a failed readiness
+///   rung) kills the pass the same way, never leaving it orphaned. The parent-death signal follows
+///   the thread that spawned; that is this process's main thread, which waits here until the end.
+///   It is not inherited by the pass's own children, and the pass's process group is not changed,
+///   so how the pass stops a carried gate is as it was;
+/// - the verb waits for the pass's end without reaping it (waitid with WNOWAIT, so its pid stays
+///   its own as a zombie), retires forwarding, gives every forwarded signal its default action
+///   back (a stop arriving from then on ends the verb), and only then reaps it;
+/// - the verb's end is the pass's ([`verb_end`]): its exit code as is, and a death by signal
+///   re-raised on the verb with that signal's default action (no core file), so ark classifies the
+///   end exactly as it did when the pass was the process it watched; but a stop the pass did not
+///   acknowledge ends the verb by that stop. A signal whose default action does not end the verb
+///   falls back to the conventional 128 + n.
+#[cfg(target_os = "linux")]
+fn run_watcher(mut command: std::process::Command) -> FlowResult<ExitCode> {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    // A SIGCHLD the verb inherited as ignored (or with SA_NOCLDWAIT) would reap the pass before the
+    // wait below could read its end, so the verb gives itself the default action. The pass gets
+    // the inherited action back before it execs (below), so it starts with the SIGCHLD an exec of
+    // the pass by the verb would have given it.
+    // SAFETY: an all-zero sigaction is a valid value; the first call only reads the action in force
+    // into it, the second installs the default in its place.
+    let inherited_sigchld = unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        if libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut now) == 0
+            && (now.sa_sigaction == libc::SIG_IGN || now.sa_flags & libc::SA_NOCLDWAIT != 0)
+        {
+            let mut default: libc::sigaction = std::mem::zeroed();
+            default.sa_sigaction = libc::SIG_DFL;
+            libc::sigemptyset(&mut default.sa_mask);
+            libc::sigaction(libc::SIGCHLD, &default, std::ptr::null_mut());
+            Some(now)
+        } else {
+            None
+        }
+    };
+    let verb = std::process::id();
+    // SAFETY: the closure runs in the child between fork and exec, so it calls only
+    // async-signal-safe functions (prctl, getppid, sigaction) and allocates nothing: every error is
+    // an OS-error value. The parent check closes the window in which the verb died before the
+    // signal was armed. std leaves the child's signal mask as the verb's (it inherits, it does not
+    // reset), and the verb never changes its mask, so the pass starts with the mask it had when the
+    // verb exec'd it; the verb's handlers become default dispositions at exec; and an inherited
+    // ignored SIGCHLD is put back, so it survives the exec as it did before.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if u32::try_from(libc::getppid()).ok() != Some(verb) {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            if let Some(action) = &inherited_sigchld {
+                if libc::sigaction(libc::SIGCHLD, action, std::ptr::null_mut()) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut installed = Vec::new();
+    for signal in (1..=libc::SIGRTMAX()).filter(|signal| forwarded(*signal)) {
+        // SAFETY: an all-zero sigaction is a valid value; the first call only reads the action in
+        // force. `forward` is an `extern "C" fn(c_int)` that makes only async-signal-safe calls;
+        // installing it replaces a default action. SA_RESTART keeps the waits below from failing
+        // with EINTR (they retry it anyway).
+        unsafe {
+            let mut now: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut now) == 0
+                && now.sa_sigaction == libc::SIG_IGN
+            {
+                continue;
+            }
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = forward as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            if libc::sigaction(signal, &action, std::ptr::null_mut()) == -1 {
+                return Err(FlowError::Io(std::io::Error::last_os_error()));
+            }
+        }
+        installed.push(signal);
+    }
+    let mut child = command.spawn()?;
+    let pid = libc::pid_t::try_from(child.id()).map_err(|_| {
+        FlowError::Unavailable(format!("the watcher pid {} is out of range", child.id()))
+    })?;
+    FORWARDING.publish(pid, kill_live);
+    let ended = loop {
+        // SAFETY: an all-zero siginfo_t is a valid value for waitid to fill; WNOWAIT leaves the
+        // child waitable, so its pid is not freed for reuse.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let id = libc::id_t::try_from(pid).unwrap_or_default();
+        // SAFETY: waitid writes only into `info`.
+        let waited =
+            unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if waited == 0 {
+            break Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            break Err(error);
+        }
+    };
+    FORWARDING.retire();
+    for signal in &installed {
+        // SAFETY: an all-zero sigaction with SIG_DFL is the default action; from here a stop ends
+        // the verb instead of being recorded (a stop recorded before this is read below).
+        unsafe {
+            let mut default: libc::sigaction = std::mem::zeroed();
+            default.sa_sigaction = libc::SIG_DFL;
+            libc::sigemptyset(&mut default.sa_mask);
+            libc::sigaction(*signal, &default, std::ptr::null_mut());
+        }
+    }
+    ended?;
+    let status = child.wait()?;
+    Ok(
+        match verb_end(status.code(), status.signal(), &FORWARDING.stops()) {
+            VerbEnd::Code(code) => ExitCode::from(code),
+            VerbEnd::Signal(signal) => end_by(signal),
+        },
+    )
+}
+
+/// Outside Linux ark does not run (its identity rung reads `/proc`), so the verb keeps its exec.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn run_watcher(mut command: std::process::Command) -> FlowResult<ExitCode> {
     use std::os::unix::process::CommandExt;
     Err(FlowError::Io(command.exec()))
 }
 
 #[cfg(not(unix))]
-fn exec(mut command: std::process::Command) -> FlowResult<ExitCode> {
+fn run_watcher(mut command: std::process::Command) -> FlowResult<ExitCode> {
     let status = command.status()?;
     Ok(ExitCode::from(
         u8::try_from(status.code().unwrap_or(1)).unwrap_or(1),

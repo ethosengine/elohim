@@ -2655,3 +2655,329 @@ fn carry_watch_follows_a_symlinked_code_root_ancestor_and_still_contains_the_pas
     );
     assert!(out.stdout.is_empty(), "the pass never ran");
 }
+
+/// The watcher pass stand-in for the supervision stories (C3 defect: ark's identity rung killed
+/// every supervised watcher, because the verb exec'd Python). It reads what to do from `mode` in
+/// its working directory, the code root (the kept environment carries nothing a test could set),
+/// prints and flushes its ready line with its own pid, then acts on the mode.
+#[cfg(target_os = "linux")]
+const SUPERVISED_STUB: &str = r#"#!/usr/bin/env python3
+import os, signal, sys, time
+mode = open("mode").read().strip()
+def note(name):
+    def on(signum, _frame):
+        open(name, "w").write(signal.Signals(signum).name)
+    return on
+if mode == "trap-term":
+    def on_term(signum, _frame):
+        open("got", "w").write(signal.Signals(signum).name)
+        sys.exit(128 + signum)
+    signal.signal(signal.SIGTERM, on_term)
+if mode in ("shrug-term", "term-then-int"):
+    signal.signal(signal.SIGTERM, note("got"))
+if mode == "term-then-int":
+    signal.signal(signal.SIGINT, note("int"))
+print(f"ready under grant {sys.argv[3]} pid {os.getpid()}", flush=True)
+if mode.startswith("exit "):
+    sys.exit(int(mode.split()[1]))
+if mode == "die-by-term":
+    os.kill(os.getpid(), signal.SIGTERM)
+if mode in ("shrug-term", "term-then-int"):
+    while not os.path.exists("go"):
+        time.sleep(0.05)
+    sys.exit(143 if mode == "term-then-int" else 0)
+while True:
+    time.sleep(1)
+"#;
+
+/// One supervised `carry watch` under test: the verb, its stdout, the pid the watcher named in its
+/// ready line, and the code root its stand-in runs in.
+#[cfg(target_os = "linux")]
+struct Watching {
+    verb: std::process::Child,
+    watcher: u32,
+    code: TempDir,
+}
+
+#[cfg(target_os = "linux")]
+impl Watching {
+    /// Start `epr flow carry watch` on a code root whose stand-in acts on `mode`, and read the
+    /// ready line through the verb's stdout pipe while the watcher still runs (a sleeping mode
+    /// never exits by itself), as ark's stdout reader does.
+    fn start(f: &Local, grant: &str, mode: &str) -> (Watching, String) {
+        use std::io::BufRead;
+        let code = TempDir::new().unwrap();
+        carry_local::write(
+            code.path(),
+            "genesis/agentic/bin/held-tool-watch",
+            SUPERVISED_STUB,
+        );
+        std::fs::write(code.path().join("mode"), mode).unwrap();
+        let code_root = code.path().to_string_lossy().into_owned();
+        let mut verb = f
+            .command(&[
+                "flow",
+                "carry",
+                "watch",
+                "--grant",
+                grant,
+                "--code-root",
+                &code_root,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // The guard exists before anything below can fail, so a failure kills the verb.
+        let stdout = verb.stdout.take().unwrap();
+        let mut watching = Watching {
+            verb,
+            watcher: 0,
+            code,
+        };
+        // The read is bounded: a verb that never passes the line on fails here, not by hanging.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = std::io::BufReader::new(stdout).read_line(&mut line);
+            let _ = sender.send(read.map(|_| line));
+        });
+        let line = receiver
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the ready line within 120 s")
+            .unwrap();
+        watching.watcher = line
+            .trim_end()
+            .rsplit(' ')
+            .next()
+            .and_then(|pid| pid.parse().ok())
+            .unwrap_or_else(|| panic!("a ready line naming the watcher's pid: {line:?}"));
+        (watching, line)
+    }
+
+    /// The verb's end, waited for at most 120 s (the guard kills it on a timeout).
+    fn end(&mut self) -> std::process::ExitStatus {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            if let Some(status) = self.verb.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the verb did not end within 120 s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until the watcher's stand-in has written `name` in its code root.
+    fn wrote(&self, name: &str) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(self.code.path().join(name)) {
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the watcher did not write {name} within 120 s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn signal(&self, signal: &str) {
+        let sent = Command::new("kill")
+            .args([&format!("-{signal}"), &self.verb.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "kill -{signal} {}", self.verb.id());
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Watching {
+    fn drop(&mut self) {
+        // The verb only: its parent-death signal ends the watcher, and a pid the watcher had may
+        // be another process's by now.
+        let _ = self.verb.kill();
+        let _ = self.verb.wait();
+    }
+}
+
+/// Whether `pid` runs and is not a zombie.
+#[cfg(target_os = "linux")]
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.get(stat.rfind(')')? + 2..)?.chars().next())
+        .is_some_and(|state| state != 'Z')
+}
+
+/// Wait until `pid` no longer runs; false after thirty seconds.
+#[cfg(target_os = "linux")]
+fn gone(pid: u32) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while running(pid) {
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
+}
+
+/// The verb stays the process its supervisor launched: its executable is still epr while the
+/// watcher runs as its child, and the watcher's flushed ready line reaches the verb's parent
+/// through the inherited stdout before the watcher exits. A SIGTERM to the verb reaches the
+/// watcher, and the watcher's death by that signal is the verb's own death by it.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_stays_the_epr_process_and_hands_its_stop_to_the_watcher() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (mut watching, line) = Watching::start(&f, &grant, "sleep");
+    assert!(
+        line.starts_with(&format!("ready under grant {grant} ")),
+        "{line}"
+    );
+    let verb = watching.verb.id();
+    assert_ne!(
+        watching.watcher, verb,
+        "the watcher is a child, not the verb replaced"
+    );
+    assert!(running(watching.watcher), "read before the watcher exits");
+    let exe = std::fs::read_link(format!("/proc/{verb}/exe")).unwrap();
+    assert_eq!(
+        exe,
+        Path::new(env!("CARGO_BIN_EXE_epr")).canonicalize().unwrap(),
+        "ark's identity rung reads the epr bytes it launched"
+    );
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", watching.watcher)).unwrap();
+    let parent = stat[stat.rfind(')').unwrap() + 2..]
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    assert_eq!(parent, verb.to_string(), "the watcher's parent is the verb");
+
+    watching.signal("TERM");
+    let status = watching.end();
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
+    assert!(gone(watching.watcher), "the watcher received the SIGTERM");
+}
+
+/// The exact signal reaches the watcher, and an exit code the watcher chooses on it is the verb's.
+/// Characterisation: this already held when the verb exec'd the watcher (it passes on the base);
+/// it pins the behaviour the supervised shape must keep.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_passes_the_signal_itself_and_keeps_the_watchers_exit_code() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (mut watching, _) = Watching::start(&f, &grant, "trap-term");
+    watching.signal("TERM");
+    let status = watching.end();
+    assert_eq!(status.code(), Some(143), "{status:?}");
+    assert_eq!(
+        std::fs::read_to_string(watching.code.path().join("got")).unwrap(),
+        "SIGTERM"
+    );
+    let (mut watching, _) = Watching::start(&f, &grant, "sleep");
+    watching.signal("INT");
+    let status = watching.end();
+    assert!(gone(watching.watcher), "a SIGINT stop reached the watcher");
+    // Python ends an unhandled KeyboardInterrupt by re-raising SIGINT; the verb ends the same way.
+    assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?}");
+}
+
+/// The verb ends as the watcher ended: 0 stays 0 (ark's transient restart leaves it stopped), a
+/// non-zero code stays that code (ark restarts it), and a death by a signal is the verb's death by
+/// the same signal, as ark saw it when the watcher was the process it watched. Characterisation:
+/// this already held when the verb exec'd the watcher (it passes on the base); it pins the exit
+/// mapping the supervised shape must keep.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_ends_with_the_watchers_exit_code_or_signal() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    for (mode, code) in [("exit 0", 0), ("exit 1", 1), ("exit 4", 4)] {
+        let (mut watching, _) = Watching::start(&f, &grant, mode);
+        let status = watching.end();
+        assert_eq!(status.code(), Some(code), "{mode}: {status:?}");
+    }
+    let (mut watching, _) = Watching::start(&f, &grant, "die-by-term");
+    let status = watching.end();
+    assert_eq!(status.code(), None, "{status:?}");
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
+    assert!(!status.core_dumped(), "{status:?}");
+}
+
+/// SIGKILL of the verb (ark's end of grace, or a readiness rung out of patience) cannot be passed
+/// on; the watcher's parent-death signal ends it, so no watcher is left running.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_killed_leaves_no_watcher_running() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (mut watching, _) = Watching::start(&f, &grant, "sleep");
+    assert_ne!(watching.watcher, watching.verb.id());
+    watching.signal("KILL");
+    let status = watching.end();
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
+    assert!(gone(watching.watcher), "no watcher outlives a killed verb");
+}
+
+/// Recheck of review finding 2: a stop the watcher does not acknowledge (here it notes SIGTERM and
+/// later exits 0, neither dying by it nor exiting 128 + 15) is not swallowed: the verb ends by
+/// SIGTERM, not by the watcher's 0. The verb at 1063893eba returned 0.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_ends_by_a_stop_the_watcher_did_not_acknowledge() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (mut watching, _) = Watching::start(&f, &grant, "shrug-term");
+    watching.signal("TERM");
+    assert_eq!(
+        watching.wrote("got"),
+        "SIGTERM",
+        "the stop reached the watcher"
+    );
+    std::fs::write(watching.code.path().join("go"), "").unwrap();
+    let status = watching.end();
+    assert_eq!(status.code(), None, "{status:?}");
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
+}
+
+/// Second recheck of review finding 2: the watcher answers TERM (exits 128 + 15) but only notes
+/// the INT that reached it afterwards. The 143 answers TERM alone, so the verb ends by INT. The
+/// verb at a6ec2572 returned 143, swallowing INT.
+#[cfg(target_os = "linux")]
+#[test]
+fn carry_watch_ends_by_a_second_stop_the_watchers_end_does_not_answer() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (mut watching, _) = Watching::start(&f, &grant, "term-then-int");
+    watching.signal("TERM");
+    assert_eq!(watching.wrote("got"), "SIGTERM", "TERM reached the watcher");
+    watching.signal("INT");
+    assert_eq!(watching.wrote("int"), "SIGINT", "INT reached the watcher");
+    std::fs::write(watching.code.path().join("go"), "").unwrap();
+    let status = watching.end();
+    assert_eq!(status.code(), None, "{status:?}");
+    assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?}");
+}

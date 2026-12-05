@@ -947,3 +947,247 @@ fn an_older_reader_sees_a_declined_claim_lapsed() {
     assert_eq!(listed[0].at, 1_000);
     assert!(own_declines(&current, &miss, PROJECT, CLOSURE).is_empty());
 }
+
+// C3 review findings 1 and 2: how `carry watch` passes signals on to its watcher, tested on the
+// record itself, with a recording stand-in for kill(2).
+#[cfg(target_os = "linux")]
+mod forwarding {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use std::sync::Barrier;
+
+    use super::super::watcher::{forwarded, verb_end, Forwarding, Stop, VerbEnd};
+
+    const TERM: libc::c_int = libc::SIGTERM;
+    const INT: libc::c_int = libc::SIGINT;
+
+    fn stop(signal: libc::c_int, answerable: bool) -> Stop {
+        Stop { signal, answerable }
+    }
+
+    /// Finding 2: TERM and then INT before the watcher's pid is published are both passed on when
+    /// it is. The single slot this replaced kept only the second.
+    #[test]
+    fn two_signals_before_the_watcher_exists_are_both_passed_on() {
+        let forwarding = Forwarding::new();
+        let sent = RefCell::new(Vec::new());
+        let kill = |pid, signal| {
+            sent.borrow_mut().push((pid, signal));
+            true
+        };
+        forwarding.on_signal(TERM, kill);
+        forwarding.on_signal(INT, kill);
+        assert!(sent.borrow().is_empty(), "no pid to send to yet");
+        forwarding.publish(42, kill);
+        assert_eq!(
+            *sent.borrow(),
+            [(42, INT), (42, TERM)],
+            "each recorded signal once, in signal-number order"
+        );
+        forwarding.on_signal(TERM, kill);
+        assert_eq!(sent.borrow().last(), Some(&(42, TERM)), "then at once");
+        assert_eq!(sent.borrow().len(), 3, "a drained record is not sent again");
+        assert_eq!(
+            forwarding.stops(),
+            [stop(TERM, true), stop(INT, true)],
+            "kept in the order they first arrived"
+        );
+    }
+
+    /// Finding 1: once retired (the verb retires before it reaps), a signal reaches no pid.
+    #[test]
+    fn no_signal_is_passed_on_after_the_watcher_is_retired() {
+        let forwarding = Forwarding::new();
+        let sent = RefCell::new(Vec::new());
+        let kill = |pid, signal| {
+            sent.borrow_mut().push((pid, signal));
+            true
+        };
+        forwarding.publish(42, kill);
+        forwarding.retire();
+        for signal in [TERM, INT, libc::SIGHUP] {
+            forwarding.on_signal(signal, kill);
+        }
+        assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
+    }
+
+    /// Releases the handler held inside its kill(2) when dropped, so every way out of the test,
+    /// a failed assertion too, lets the scoped threads finish and the scope join.
+    struct Release<'a>(&'a Barrier);
+
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.wait();
+        }
+    }
+
+    /// Finding 1, the race: a handler that read the pid before it was retired finishes its kill(2)
+    /// before `retire` returns, so the reap that follows can never precede it. The test waits,
+    /// bounded, until the retiring thread has stored the retired value, so it cannot pass without
+    /// `retire` having run up to its wait.
+    #[test]
+    fn retire_waits_for_a_handler_already_passing_a_signal_on() {
+        let forwarding = Forwarding::new();
+        forwarding.publish(42, |_, _| true);
+        let entered = Barrier::new(2);
+        let release = Barrier::new(2);
+        let retired = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                forwarding.on_signal(TERM, |_, _| {
+                    entered.wait();
+                    release.wait();
+                    true
+                });
+            });
+            entered.wait();
+            let held = Release(&release);
+            let retiring = scope.spawn(|| {
+                forwarding.retire();
+                retired.store(true, SeqCst);
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !forwarding.retired() {
+                assert!(std::time::Instant::now() < deadline, "retire never ran");
+                std::thread::yield_now();
+            }
+            assert!(!retired.load(SeqCst), "retired while a kill was in flight");
+            drop(held);
+            retiring.join().unwrap();
+        });
+        assert!(retired.load(SeqCst));
+    }
+
+    /// Recheck of finding 2: a stop that reaches the verb after retirement is still kept, and the
+    /// verb ends by it, not by the watcher's exit 0.
+    #[test]
+    fn a_stop_pending_at_retirement_ends_the_verb_by_that_signal() {
+        let forwarding = Forwarding::new();
+        let sent = RefCell::new(Vec::new());
+        let kill = |pid, signal| {
+            sent.borrow_mut().push((pid, signal));
+            true
+        };
+        forwarding.publish(42, kill);
+        forwarding.retire();
+        forwarding.on_signal(TERM, kill);
+        assert!(sent.borrow().is_empty());
+        let stops = forwarding.stops();
+        assert_eq!(stops, [stop(TERM, false)]);
+        assert_eq!(verb_end(Some(0), None, &stops), VerbEnd::Signal(TERM));
+    }
+
+    /// Second recheck: TERM reaches the live watcher, which answers it with 143; INT then reaches
+    /// only its zombie. The 143 answers TERM alone, so the verb ends by INT (at a6ec2572 it
+    /// returned 143 and INT was swallowed).
+    #[test]
+    fn a_second_stop_that_reached_only_a_zombie_ends_the_verb() {
+        let forwarding = Forwarding::new();
+        forwarding.publish(42, |_, _| true);
+        forwarding.on_signal(TERM, |_, _| true);
+        forwarding.on_signal(INT, |_, _| false);
+        let stops = forwarding.stops();
+        assert_eq!(stops, [stop(TERM, true), stop(INT, false)]);
+        assert_eq!(verb_end(Some(143), None, &stops), VerbEnd::Signal(INT));
+    }
+
+    /// Second recheck: among unanswered stops the verb ends by the first to arrive, not the
+    /// lowest-numbered; a repeat keeps its first place.
+    #[test]
+    fn the_first_unanswered_stop_to_arrive_ends_the_verb() {
+        let forwarding = Forwarding::new();
+        forwarding.publish(42, |_, _| true);
+        forwarding.on_signal(TERM, |_, _| true);
+        forwarding.on_signal(INT, |_, _| true);
+        forwarding.on_signal(TERM, |_, _| true);
+        let stops = forwarding.stops();
+        assert_eq!(stops, [stop(TERM, true), stop(INT, true)]);
+        assert_eq!(verb_end(Some(0), None, &stops), VerbEnd::Signal(TERM));
+    }
+
+    /// Each stop is answered alone: passed on while the watcher was alive and named by the
+    /// watcher's end (died by it, or exited 128 + its number). The watcher's end passes through
+    /// only when every stop is answered or none arrived.
+    #[test]
+    fn the_verb_ends_as_the_watcher_did_only_when_every_stop_is_answered() {
+        assert_eq!(verb_end(Some(0), None, &[]), VerbEnd::Code(0));
+        assert_eq!(verb_end(Some(4), None, &[]), VerbEnd::Code(4));
+        assert_eq!(verb_end(None, Some(TERM), &[]), VerbEnd::Signal(TERM));
+        let live_term = [stop(TERM, true)];
+        assert_eq!(
+            verb_end(None, Some(TERM), &live_term),
+            VerbEnd::Signal(TERM)
+        );
+        assert_eq!(verb_end(Some(143), None, &live_term), VerbEnd::Code(143));
+        assert_eq!(verb_end(Some(1), None, &live_term), VerbEnd::Signal(TERM));
+        assert_eq!(
+            verb_end(None, Some(libc::SIGKILL), &live_term),
+            VerbEnd::Signal(TERM)
+        );
+        assert_eq!(
+            verb_end(Some(143), None, &[stop(TERM, false)]),
+            VerbEnd::Signal(TERM),
+            "a 143 from a watcher the stop never reached alive answers nothing"
+        );
+        assert_eq!(
+            verb_end(Some(130), None, &[stop(INT, true), stop(TERM, true)]),
+            VerbEnd::Signal(TERM),
+            "130 answers INT only"
+        );
+        assert_eq!(
+            verb_end(Some(0), None, &[stop(INT, true), stop(TERM, true)]),
+            VerbEnd::Signal(INT)
+        );
+    }
+
+    /// The forwarded set follows what ark can declare as a stop: every catchable signal whose
+    /// default action ends a process, less the verb's own faults and SIGPIPE.
+    #[test]
+    fn every_catchable_ending_signal_is_forwarded_and_the_rest_are_not() {
+        for signal in [
+            libc::SIGHUP,
+            libc::SIGINT,
+            libc::SIGQUIT,
+            libc::SIGABRT,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            libc::SIGALRM,
+            libc::SIGTERM,
+            libc::SIGSTKFLT,
+            libc::SIGXCPU,
+            libc::SIGXFSZ,
+            libc::SIGVTALRM,
+            libc::SIGPROF,
+            libc::SIGIO,
+            libc::SIGPWR,
+            libc::SIGRTMIN(),
+            libc::SIGRTMAX(),
+        ] {
+            assert!(forwarded(signal), "{signal} is forwarded");
+        }
+        for signal in [
+            0,
+            libc::SIGKILL,
+            libc::SIGSTOP,
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGILL,
+            libc::SIGFPE,
+            libc::SIGTRAP,
+            libc::SIGSYS,
+            libc::SIGPIPE,
+            libc::SIGCHLD,
+            libc::SIGCONT,
+            libc::SIGURG,
+            libc::SIGWINCH,
+            libc::SIGTSTP,
+            libc::SIGTTIN,
+            libc::SIGTTOU,
+            32,
+            33,
+            libc::SIGRTMAX() + 1,
+        ] {
+            assert!(!forwarded(signal), "{signal} is not forwarded");
+        }
+    }
+}
