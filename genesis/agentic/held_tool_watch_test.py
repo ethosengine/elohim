@@ -6923,6 +6923,45 @@ class RealCarryEnvExecRootTest(HeldToolTestCase):
         self.assertIs(answer.get("ok"), True, answer.get("why"))
         self.assertEqual(os.listdir(self.pycache), [], "the expectation leaves the prefix empty")
 
+    def test_the_real_eprfs_cargo_expectation_holds_at_both_ends_of_a_run(self):
+        """F3 finding 5 (item 1 review): the real eprfs expectation, its recipe contract and cargo
+        working directory, from the watcher's real environment through the real start and end checks
+        on this checkout. Unchanged passes; a cargo configuration or toolchain file appearing in the
+        cargo working directory's ancestry mid-run, or a contract script changed on disk, is the end
+        check's reason."""
+        env = self.real_env(self.pycache, self.head)
+        captured, why = W["exec_root_start"](W["REPO_ROOT"], W["REPO_ROOT"], self.head, "eprfs", self.head, env,
+                                             W["run_command"], timeout=300)
+        self.assertIsNone(why)
+        for checkout in captured["checkouts"]:
+            self.assertEqual(checkout["expected"]["lookups"]["cargo"]["cwds"], ["elohim/eprfs"])
+            self.assertTrue(checkout["cargoHome"])
+        self.assertIsNone(W["exec_root_end"](captured))
+        repo = Path(W["REPO_ROOT"])
+        for relative in ("elohim/eprfs/.cargo/config.toml", "elohim/rust-toolchain.toml"):
+            with self.subTest(relative):
+                path = repo / relative
+                made = path.parent if not path.parent.exists() else None
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("[build]\n")
+                try:
+                    end = W["exec_root_end"](captured)
+                finally:
+                    path.unlink()
+                    if made:
+                        made.rmdir()
+                self.assertIn(f"undeclared cargo lookup: {relative}", end or "")
+        script = repo / "genesis/orchestrator/gate-eprfs.sh"
+        original = script.read_bytes()
+        try:
+            script.write_bytes(original + b"# changed during the run\n")
+            end = W["exec_root_end"](captured)
+        finally:
+            script.write_bytes(original)
+        self.assertIsNotNone(end)
+        self.assertIn("genesis/orchestrator/gate-eprfs.sh", end)
+        self.assertIsNone(W["exec_root_end"](captured))
+
     def test_an_unsafe_prefix_in_the_same_environment_still_refuses_with_the_same_row(self):
         row = "execution-root coverage incomplete: bootstrap lookup override: PYTHONPYCACHEPREFIX"
         link = self.root / "link"

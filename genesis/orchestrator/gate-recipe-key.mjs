@@ -96,7 +96,7 @@ import picomatch from 'picomatch';
 import { resolveBin } from './gate-evidence.mjs';
 import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
-import { bootstrapInventoryAt } from './gate-bootstrap-inventory.mjs';
+import { auditedPrograms, bootstrapInventoryAt, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
 import { gitEnv, moduleStore } from './suite-inventory.mjs';
 
@@ -380,13 +380,13 @@ function interpreterOf(recipe, lines, settings) {
 const shellLine = line => line.replace(/^(?:@-?|-@?)/, '');
 const asciiShellTrim = line => line.replace(/^[ \t]+|[ \t]+$/g, '');
 
-function closedShellLine(line, reached) {
+function closedShellLine(line, reached, member) {
   // Keep the broad shell walker for finding inputs. Only a complete, ordinary
   // raw command can prove it has no other command, redirect or code expansion.
   if (/[^\t\x20-\x7e]/.test(line)) return false;
   const command = asciiShellTrim(shellLine(line));
   if (!command || command.startsWith('#')) return true;
-  if (AUDITED_NODE_LINES.has(command)) return true;
+  if (auditedLine(command, member)) return true;
   const just = /^just[ \t]+([A-Za-z0-9_][\w-]*)(?:[ \t]+[A-Za-z0-9_][\w-]*)*$/.exec(command);
   if (just) return reached.has(just[1]);
   return /^(?::|true|false|echo|printf)(?:[ \t]+(?:[\w./:@=+,%-]+|'[^'\\]*'|"[^"\\\x24\x60]*"))*$/.test(command);
@@ -445,6 +445,15 @@ const DNA_ENUMS = 'elohim/sdk/schemas/v1/enums';
 const DNA_RUST = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
 const DNA_DOMAINS = ['imagodei', 'lamad', 'infrastructure', 'mishpat'];
 const AUDITED_NODE_LINES = new Map([REACH_PROGRAM, DNA_PROGRAM].map(path => ['node ' + path, path]));
+// H3: a recipe line that runs one repository script under a declared contract
+// (gate-bootstrap-inventory.json `recipes`). It binds only in the recipe the contract names; the
+// script's bytes, everything it runs and how each is resolved are checked against the contract.
+const CONTRACTS = recipeContracts();
+const PROGRAMS = auditedPrograms();
+const CONTRACT_LINES = new Map(Object.entries(CONTRACTS).filter(([, contract]) => contract.binding?.line)
+  .map(([path, contract]) => [contract.binding.line, { path, recipe: contract.binding.recipe }]));
+const auditedLine = (command, member) => AUDITED_NODE_LINES.get(command)
+  ?? (CONTRACT_LINES.get(command)?.recipe === member ? CONTRACT_LINES.get(command).path : undefined);
 const JUSTFILE_MARKER = '@JUSTFILE@';
 const relativeToJustfile = value => value.startsWith(JUSTFILE_MARKER + '/') ? value.slice(JUSTFILE_MARKER.length + 1) : value;
 const leavesTree = path => path === '..' || path.startsWith('../');
@@ -635,11 +644,11 @@ function memberPrograms(dump, reached, justDir) {
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
     // An audited dispatcher only applies to a whole line in the ordinary shell,
     // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
-    if (plainShell && lines.some(line => !closedShellLine(line, reached))) unresolved.add(`${name}: unsupported shell syntax`);
+    if (plainShell && lines.some(line => !closedShellLine(line, reached, name))) unresolved.add(`${name}: unsupported shell syntax`);
     const boundLines = new Set(plainShell && justDir === '.' && !lines.some(line => line.endsWith('\\'))
-      ? lines.filter(line => AUDITED_NODE_LINES.has(asciiShellTrim(shellLine(line)))) : []);
+      ? lines.filter(line => auditedLine(asciiShellTrim(shellLine(line)), name)) : []);
     for (const line of boundLines) {
-      const program = AUDITED_NODE_LINES.get(asciiShellTrim(shellLine(line)));
+      const program = auditedLine(asciiShellTrim(shellLine(line)), name);
       bindings.add(program);
       paths.add(program);
     }
@@ -1000,6 +1009,49 @@ function schemaDnaLookups({ root, commit, read, run, sources, recipe, project, r
   };
 }
 
+// H3 guards on a contract script's own text (its bytes are pinned, so these only catch a contract
+// edited out of step with its script; the command-word lint is a guard, not a proof).
+export function contractTextRows(path, contract, text) {
+  const rows = [];
+  const dir = posix.dirname(path);
+  const named = new Set();
+  for (const [, anchor, target] of text.matchAll(/\$\{?(repo|here)\}?\/([\w./-]+\.(?:sh|bash|mjs|cjs|js|py))\b/g)) {
+    const child = anchor === 'here' ? posix.join(dir, target) : posix.normalize(target);
+    named.add(child);
+    if (!contract.executes.includes(child)) rows.push(`recipe contract omits a program ${path} runs: ${child}`);
+  }
+  for (const child of contract.executes) {
+    if (!named.has(child)) rows.push(`recipe contract names a program ${path} does not run: ${child}`);
+  }
+  for (const [, cwd] of text.matchAll(/(?:^|[\s(;&|])cd[ \t]+([\w./-]+)/gm)) {
+    if (!contract.cwds.includes(cwd)) rows.push(`recipe contract omits a working directory of ${path}: ${cwd}`);
+  }
+  for (const cwd of contract.cargoCwds) {
+    if (!contract.cwds.includes(cwd)) rows.push(`recipe contract cargo working directory is not one of its own: ${cwd}`);
+  }
+  if (/\bcargo\b[^\n]*(?:--config\b|[ \t]-Z|[ \t]\+[\w.-]+)/.test(text)) rows.push(`recipe contract script selects cargo configuration by operand: ${path}`);
+  if (Array.isArray(contract.imports)) {
+    for (const [, from, plain] of text.matchAll(/^(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w.]+))/gm)) {
+      const module = from || plain;
+      if (!contract.imports.includes(module)) rows.push(`recipe contract omits an import of ${path}: ${module}`);
+    }
+  }
+  return rows;
+}
+
+function contractBindingRow(contract, { sources, recipe, file, project }) {
+  const binding = contract.binding;
+  const config = JSON.parse(sources.get(binding.manifest) || 'null')?.gate?.projects?.[binding.project];
+  if (file !== binding.file || recipe !== binding.recipe || config?.run?.recipe !== recipe ||
+      config.run.kind !== binding.kind || config.dir !== binding.dir ||
+      (config.run.cargo?.workspace ?? null) !== (binding.workspace ?? null) ||
+      (project && ((project.name && project.name !== binding.project) || project.dir !== config.dir ||
+        project.run?.kind !== binding.kind || (project.run?.cargo?.workspace ?? null) !== (binding.workspace ?? null)))) {
+    return `recipe contract dispatched outside its binding: ${binding.recipe}`;
+  }
+  return null;
+}
+
 /** Repository programs named by a manifest-selected recipe at a commit. A partial
  * inventory can prove a named file changed. Only a complete one has a digest.
  * Unknown executables (including internals of scripts we can name) stay visible.
@@ -1033,6 +1085,9 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const lookupInventory = { selectors: [], listings: [], targets: [], recipeFiles: [] };
   let lookups = [];
   let unavailable = null;
+  const reviewed = new Map();
+  const contractCwds = new Set();
+  const refusedEnv = new Set();
   const missing = why => { unavailable ||= why; unresolved.add(why); };
   const read = gitRead;
   const pins = new Map();
@@ -1106,6 +1161,33 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     }
     const reach = closure.programs.bindings.includes(REACH_PROGRAM);
     const dna = closure.programs.bindings.includes(DNA_PROGRAM);
+    // H3: each bound contract script, and recursively every program it runs, each either another
+    // contract or an audited bootstrap program; nothing else it reaches counts as reviewed.
+    const walk = path => {
+      if (reviewed.has(path)) return;
+      paths.add(path);
+      if (Object.hasOwn(CONTRACTS, path)) {
+        reviewed.set(path, 'contract');
+        const contract = CONTRACTS[path];
+        for (const cwd of contract.cargoCwds) contractCwds.add(cwd);
+        for (const name of contract.envRefused) refusedEnv.add(name);
+        for (const child of contract.executes) walk(child);
+      } else if (Object.hasOwn(PROGRAMS, path)) {
+        reviewed.set(path, 'program');
+      } else {
+        unresolved.add('recipe contract runs an unreviewed program: ' + path);
+      }
+    };
+    const bound = closure.programs.bindings.filter(path => Object.hasOwn(CONTRACTS, path));
+    for (const path of bound) {
+      walk(path);
+      paths.add(CONTRACTS[path].binding.manifest);
+      reviewed.set(CONTRACTS[path].binding.manifest, 'binding');
+    }
+    const launchEnv = options.env || process.env;
+    for (const name of [...refusedEnv].sort()) {
+      if (launchEnv[name]) unresolved.add('recipe contract lookup override: ' + name);
+    }
     if (dna) {
       paths.add('package.json');
       paths.add(DNA_MANIFEST);
@@ -1123,7 +1205,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         visited.add(path);
         const text = sources.get(path);
         if (text == null) continue;
-        if (!packages.has(path) && !(dna && [DNA_PROGRAM, DNA_MANIFEST, 'package.json'].includes(path)) &&
+        if (!packages.has(path) && !reviewed.has(path) && !(dna && [DNA_PROGRAM, DNA_MANIFEST, 'package.json'].includes(path)) &&
             !(reach && [REACH_PROGRAM, REACH_SCHEMA, 'genesis/build-manifest.json'].includes(path))) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
@@ -1158,12 +1240,31 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             }
             return null;
           });
-          for (const imported of imports) paths.add(imported);
+          for (const imported of imports) {
+            paths.add(imported);
+            // An import of a reviewed program is reviewed only as an audited program itself.
+            if (reviewed.has(path) && Object.hasOwn(PROGRAMS, imported)) reviewed.set(imported, 'program');
+          }
           if (closure.programs.paths.includes(posix.relative(dirname(file), path))) addLiteralChildPrograms(text, dirname(file), paths);
         } else if (/\.(?:ba)?sh$/.test(path) && closure.programs.paths.includes(posix.relative(dirname(file), path))) {
           addLiteralShellPrograms(text, dirname(file), paths);
         }
       }
+    }
+    for (const [path, kind] of reviewed) {
+      const text = sources.get(path);
+      if (text == null) continue; // already a missing-program row
+      if (kind === 'binding') continue;
+      const pin = kind === 'contract' ? CONTRACTS[path] : PROGRAMS[path];
+      if (inputs.get(path)?.[1] !== pin.mode || sha(text) !== pin.sha256) {
+        unresolved.add('unreviewed program lookups: ' + path);
+        continue;
+      }
+      if (kind === 'contract') for (const row of contractTextRows(path, pin, text)) unresolved.add(row);
+    }
+    for (const path of bound) {
+      const why = contractBindingRow(CONTRACTS[path], { sources, recipe, file, project: options.project });
+      if (why) unresolved.add(why);
     }
     const described = path => {
       const [, mode, oid] = dataEntries.get(path) || [];
@@ -1192,13 +1293,13 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   for (const group of Object.values(lookupInventory)) group.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return { paths: [...paths].sort(), inputs: rows, unresolved: [...unresolved].sort(), unavailable,
     digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }) })),
-    lookupInventory };
+    lookupInventory, cargoCwds: [...contractCwds].sort() };
 }
 
 /** The row-141 diagnostic and the lander consume the same committed machinery inventory. */
 export function gateMachineryInventoryAt(root, commit, recipe, options = {}) {
   const programs = recipeProgramInventoryAt(root, commit, recipe, options);
-  const bootstrap = bootstrapInventoryAt(root, commit, options);
+  const bootstrap = bootstrapInventoryAt(root, commit, { ...options, cargoCwds: programs.cargoCwds || [] });
   const paths = [...new Set([...programs.paths, ...bootstrap.paths])].sort();
   const rows = new Map();
   const unresolved = new Set([...programs.unresolved, ...bootstrap.unresolved]);

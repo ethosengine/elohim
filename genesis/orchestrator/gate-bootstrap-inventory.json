@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "d065afd94764960765bb37b92473fd5a74861d0c6036d81c1492c3467c460b7d",
+      "sha256": "01f49eca285a846f5fc3773d39a36fa179e99f5bc5bfc102904d4c1062442b2f",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -477,7 +477,7 @@
       },
       "candidatePolicy": "Check every importable module file and regular package entry, including extension modules, sourceless bytecode, committed cache files and redirecting prefixes. The top-level gitlinks are also keyed by exact commit.",
       "requiresLiveInterpreterAndSearchPathCheck": true,
-      "cargoPreflightSupported": false
+      "cargoPreflightSupported": true
     },
     "cargo": {
       "configNames": [
@@ -492,7 +492,27 @@
         ".cargo/config.toml"
       ],
       "cwdPolicy": "Every directory a gate's cargo or rustup runs in (the runner's slot preflight in the declared workspace, and each cwd a recipe contract names) is checked from that directory up to the checkout root: no configuration or toolchain file other than the audited root configuration, committed or on disk, and no symlinked .cargo directory.",
-      "external": "Configuration and toolchain files above the checkout root and in CARGO_HOME are the trusted device's: digested with their resolved paths at the start and the end of a carried run (absence recorded), never compared with E. The closure evaluator's own cwd is held the same way across its key computation."
+      "external": "Configuration and toolchain files above the checkout root and in CARGO_HOME are the trusted device's: digested with their resolved paths at the start and the end of a carried run (absence recorded), never compared with E. The closure evaluator's own cwd is held the same way across its key computation.",
+      "environment": {
+        "refusedPattern": "^(?:CARGO|CARGO_.*|RUSTC.*|RUSTDOC.*|RUSTFLAGS|RUSTUP_.*)$",
+        "device": [
+          "CARGO_HOME",
+          "RUSTUP_HOME",
+          "CARGO_TARGET_POOL_ROOT"
+        ],
+        "runnerSet": [
+          "CARGO_TARGET_DIR",
+          "RUSTC_WRAPPER"
+        ],
+        "declared": [
+          "CARGO_BUILD_JOBS",
+          "RUST_TEST_THREADS",
+          "RUSTUP_TOOLCHAIN"
+        ],
+        "pinned": "RUSTUP_TOOLCHAIN",
+        "site": "A cargo, rustc, rustdoc or rustup setting in the launch environment selects configuration, wrappers, flags or a toolchain outside the committed machinery. Effective is the launch environment as run-local-gate.sh leaves it: RUSTC_WRAPPER cleared, RUSTFLAGS set when the project declares rustflags, CARGO_TARGET_DIR from the pool slot, then the declared cargo environment (pool-policy cargo_env_overrides and declared_targets, the project's run.cargo.env), whose values are machinery rows. Of the rest only the device's homes and pool root may be set. A declared name must be one of `declared` or the C flags declared_targets derives; the declared environment must pin RUSTUP_TOOLCHAIN, so rustup ignores toolchain files and its default.",
+        "external": "C compiler selection (CC, CXX, AR and their flags) resolves like PATH: a trusted-device assumption, never certified here; the carrier's scrubbed environment carries none of them."
+      }
     },
     "launcher": {
       "programs": [
@@ -504,6 +524,134 @@
         "genesis/agentic/bin/held-tool-watch"
       ],
       "scope": "Committed launcher registrations and program bytes are governance inputs. Process ownership, activation, supervision and handoff require C1/C3 evidence."
+    }
+  },
+  "recipes": {
+    "genesis/orchestrator/gate-eprfs.sh": {
+      "mode": "100644",
+      "sha256": "0987f8eb3389755dc07a6d4a6979703aad635e1bd7b5eb382de937aa4cd5a497",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-eprfs",
+        "line": "bash genesis/orchestrator/gate-eprfs.sh",
+        "project": "eprfs",
+        "manifest": "elohim/eprfs/build-manifest.json",
+        "kind": "root-just",
+        "dir": "elohim/eprfs",
+        "workspace": "elohim/eprfs"
+      },
+      "interpreter": "bash from PATH (trusted device; BASH_ENV, ENV, SHELLOPTS and exported functions are refused), set -u and no -e, as just's sh -cu",
+      "cwd": "the checkout root (root-just --working-directory); repo=$(pwd -P) once, and every child is a literal path under it",
+      "cwds": [
+        "elohim/eprfs"
+      ],
+      "cargoCwds": [
+        "elohim/eprfs"
+      ],
+      "executes": [
+        "genesis/orchestrator/gate-steps.sh",
+        "scripts/ci/publish_eprfs.py",
+        "genesis/orchestrator/cargo-lint.mjs",
+        "genesis/orchestrator/eprfs-ingest.sh",
+        "genesis/orchestrator/device-epr.mjs"
+      ],
+      "envRefused": [
+        "GATE_CARGO_PACKAGES",
+        "EPR_STORE",
+        "BIN_STORE"
+      ],
+      "resolutions": [
+        "source_reader returns before any lookup when GATE_RUN_KIND=carried; otherwise node device-epr.mjs (pinned), else ${EPR_BIN:-epr} on PATH (EPR_BIN is a refused override), resolved once with realpath",
+        "git rev-parse HEAD: git from PATH in the checkout root (trusted device)",
+        "ARK_BIN=${CARGO_TARGET_DIR}/debug/ark: the ark this gate builds in its own slot (run-local-gate.sh sets CARGO_TARGET_DIR)",
+        "\"$@\" is --workspace: GATE_CARGO_PACKAGES is refused",
+        "(cd elohim/eprfs && bash gate-steps.sh …): gate-steps.sh (pinned) runs each literal argv in elohim/eprfs",
+        "fmt, bins, ark, test, nofeature: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
+        "precheck: python3 -I -S scripts/ci/publish_eprfs.py (its own contract)",
+        "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy in its inherited cwd",
+        "bash eprfs-ingest.sh build <before> <head> <reader> (its own contract)"
+      ]
+    },
+    "genesis/orchestrator/eprfs-ingest.sh": {
+      "mode": "100644",
+      "sha256": "305fae758d370f9aead118aa10a9f8e4e6db3925aa89f0ae1bab6aceae9e4211",
+      "interpreter": "bash from PATH, set -u and no -e",
+      "cwd": "inherited: the checkout root",
+      "cwds": [
+        "elohim/eprfs"
+      ],
+      "cargoCwds": [
+        "elohim/eprfs"
+      ],
+      "executes": [
+        "genesis/orchestrator/eprfs-produce.sh",
+        "genesis/orchestrator/device-epr.mjs"
+      ],
+      "envRefused": [
+        "GATE_CARGO_PACKAGES",
+        "EPR_STORE",
+        "BIN_STORE"
+      ],
+      "resolutions": [
+        "with four operands (gate-eprfs.sh) it resolves no reader of its own",
+        "cargo build in elohim/eprfs: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
+        "under GATE_RECORD=off or GATE_RUN_KIND=carried it exits 0 before any ingest or producer: the debug/epr it built and eprfs-produce.sh never run in a carried run"
+      ]
+    },
+    "genesis/orchestrator/eprfs-produce.sh": {
+      "mode": "100644",
+      "sha256": "8bafdd406204e7f85f915428955c313324e20c5a7316fb76b3803bdefe890c91",
+      "interpreter": "bash from PATH, set -uo pipefail",
+      "cwd": "inherited: the checkout root; here=its own directory",
+      "cwds": [],
+      "cargoCwds": [],
+      "executes": [
+        "genesis/orchestrator/c-baseline.mjs"
+      ],
+      "envRefused": [
+        "EPR_PRODUCER_BIN",
+        "EPRFS_C_BASELINE_CHECK"
+      ],
+      "carried": "never run: eprfs-ingest.sh exits before it under GATE_RUN_KIND=carried; its bytes are still a machinery row",
+      "resolutions": [
+        "ordinary runs only: rustc -vV, node c-baseline.mjs (pinned), python3 -c from the checkout root (lookup.python root .), timeout, git, and the debug/epr the gate built"
+      ]
+    },
+    "scripts/ci/publish_eprfs.py": {
+      "mode": "100644",
+      "sha256": "ce83898b9be2bf4931d82f0189d70a54890461393f4784ef9befec9cd83b6f00",
+      "interpreter": "python3 -I -S from PATH: no script-directory, cwd, user-site or site path entries",
+      "cwd": "inherited: elohim/eprfs; the script names its repository by its own resolved path",
+      "cwds": [],
+      "cargoCwds": [],
+      "executes": [],
+      "imports": [
+        "__future__",
+        "argparse",
+        "collections",
+        "gzip",
+        "hashlib",
+        "io",
+        "json",
+        "os",
+        "subprocess",
+        "sys",
+        "tarfile",
+        "time",
+        "tomllib",
+        "pathlib",
+        "urllib.error",
+        "urllib.parse",
+        "urllib.request"
+      ],
+      "envRefused": [
+        "CARGO_REGISTRIES_ELOHIM_INDEX"
+      ],
+      "resolutions": [
+        "--precheck reads .cargo/config.toml (a pinned row) for the registry index, which must equal the index the script pins",
+        "the registry is read over HTTPS with no redirects (network: a trusted-device assumption)",
+        "git ls-files from PATH in the checkout root; the crate trees it compares are candidate data"
+      ]
     }
   }
 }

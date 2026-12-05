@@ -19,7 +19,7 @@ import { gitEnv, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
-  clearRecipeKeyCache, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
+  clearRecipeKeyCache, contractTextRows, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -1195,4 +1195,97 @@ test('X2 an unresolved lookup or an incomplete gate inventory never yields an ex
   for (const [execRoot, commit] of [['e'.repeat(40), E], [E, 'HEAD'], [E, '0'.repeat(40)]]) {
     assert.equal(execRootExpectation({ root, execRoot, commit, project: 'schema-dna', env }).ok, false);
   }
+});
+
+
+// ---------------------------------------------------------------- F3 H3: eprfs under its recipe contract
+
+const EPRFS_SCRIPT = 'genesis/orchestrator/gate-eprfs.sh';
+const EPRFS_DECLARED = JSON.parse(readFileSync(join(import.meta.dirname, 'gate-bootstrap-inventory.json'), 'utf8')).recipes;
+
+function eprfsProject(root, commit) {
+  const manifest = JSON.parse(git(root, ['show', `${commit}:elohim/eprfs/build-manifest.json`]));
+  return { name: 'eprfs', manifestPath: 'elohim/eprfs/build-manifest.json', ...manifest.gate.projects.eprfs };
+}
+
+test('F3 H3: eprfs is covered by its recipe contract, with its cargo working directory', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const project = eprfsProject(root, base);
+  const inventory = gateMachineryInventoryAt(root, base, '_gate-eprfs', { env, project });
+  assert.match(inventory.digest || '', /^[0-9a-f]{64}$/, inventory.unresolved.join('; '));
+  assert.deepEqual(inventory.cargoCwds, ['elohim/eprfs']);
+  for (const path of [EPRFS_SCRIPT, 'genesis/orchestrator/eprfs-ingest.sh', 'genesis/orchestrator/eprfs-produce.sh',
+    'scripts/ci/publish_eprfs.py', 'genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs',
+    'genesis/orchestrator/c-baseline.mjs', 'genesis/orchestrator/device-epr.mjs']) {
+    assert.ok(inventory.programs.inputs.some(([row]) => row === path), path);
+  }
+  // The real expectation for a candidate that changes only source: E's rows and the cargo cwds.
+  git(root, ['switch', '-qc', 'candidate']);
+  const candidate = commitFiles(root, { 'elohim/eprfs/epr-cli/src/lib.rs': '// candidate source\n' }, 'candidate source only');
+  const answer = execRootExpectation({ root, execRoot: base, commit: candidate, project: 'eprfs', env });
+  assert.equal(answer.ok, true, answer.why);
+  assert.deepEqual(answer.trusted.lookups.cargo.cwds, ['elohim/eprfs']);
+  assert.deepEqual(answer.candidate.lookups.cargo.audited, ['.cargo/config.toml']);
+});
+
+test('F3 H3: every departure from the eprfs contract withholds coverage', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const project = eprfsProject(root, base);
+  const read = (commit, options = {}) => gateMachineryInventoryAt(root, commit, options.recipe || '_gate-eprfs',
+    { env, project, ...options });
+  const at = (files, message) => {
+    git(root, ['switch', '-q', '--detach', base]);
+    return commitFiles(root, files, message);
+  };
+  const original = name => git(root, ['show', `${base}:${name}`]) + '\n';
+  // A one-byte edit to the script, or to a program it runs.
+  for (const path of [EPRFS_SCRIPT, 'genesis/orchestrator/eprfs-ingest.sh', 'scripts/ci/publish_eprfs.py']) {
+    const edited = read(at({ [path]: original(path) + '#' }, `edit ${path}`));
+    assert.equal(edited.digest, null, path);
+    assert.ok(edited.unresolved.includes('unreviewed program lookups: ' + path), `${path}: ${edited.unresolved}`);
+  }
+  // An extra argument on the bound line: the line no longer binds, and bash is an unresolved command.
+  const justfile = original('justfile');
+  const extra = read(at({ justfile: justfile.replace('bash genesis/orchestrator/gate-eprfs.sh\n', 'bash genesis/orchestrator/gate-eprfs.sh --x\n') }, 'extra argv'));
+  assert.ok(extra.unresolved.includes('_gate-eprfs: unresolved command bash'), extra.unresolved.join('; '));
+  // The same line in a recipe the contract does not name does not bind there.
+  const foreignLine = at({ justfile: `${justfile}\n_gate-other:\n    bash genesis/orchestrator/gate-eprfs.sh\n` }, 'another recipe');
+  assert.ok(read(foreignLine, { recipe: '_gate-other' }).unresolved.includes('_gate-other: unresolved command bash'));
+  // Another project dispatching the bound recipe.
+  const foreign = read(base, { project: { ...project, name: 'eprfs-live-corpus' } });
+  assert.ok(foreign.unresolved.includes('recipe contract dispatched outside its binding: _gate-eprfs'), foreign.unresolved.join('; '));
+  // An omitted (missing) child.
+  git(root, ['switch', '-q', '--detach', base]);
+  git(root, ['rm', '-q', 'genesis/orchestrator/eprfs-ingest.sh']);
+  git(root, ['commit', '-q', '--no-verify', '-m', 'child removed']);
+  const missing = read(git(root, ['rev-parse', 'HEAD']));
+  assert.ok(missing.unresolved.includes('unreadable or non-regular program genesis/orchestrator/eprfs-ingest.sh'), missing.unresolved.join('; '));
+  // A refused environment variable.
+  for (const name of ['GATE_CARGO_PACKAGES', 'EPR_PRODUCER_BIN', 'CARGO_REGISTRIES_ELOHIM_INDEX']) {
+    const refused = read(base, { env: { ...env, [name]: 'x' } });
+    assert.ok(refused.unresolved.includes('recipe contract lookup override: ' + name), name);
+  }
+  // A committed cargo configuration shadow on the contract's working directory.
+  const shadow = read(at({ 'elohim/eprfs/.cargo/config.toml': '[build]\nrustc-wrapper = "x"\n' }, 'committed shadow'));
+  assert.ok(shadow.unresolved.includes('committed cargo lookup: elohim/eprfs/.cargo/config.toml'), shadow.unresolved.join('; '));
+});
+
+test('F3 H3: the contract lint names a script run, a working directory, an operand or an import the contract omits', () => {
+  const source = name => readFileSync(join(import.meta.dirname, '../..', name), 'utf8');
+  for (const [path, contract] of Object.entries(EPRFS_DECLARED)) {
+    assert.deepEqual(contractTextRows(path, contract, source(path)), [], path);
+  }
+  const gate = EPRFS_DECLARED[EPRFS_SCRIPT];
+  const text = source(EPRFS_SCRIPT);
+  assert.deepEqual(contractTextRows(EPRFS_SCRIPT, gate, `${text}\nbash "$repo/genesis/orchestrator/other.sh"\n`),
+    [`recipe contract omits a program ${EPRFS_SCRIPT} runs: genesis/orchestrator/other.sh`]);
+  assert.deepEqual(contractTextRows(EPRFS_SCRIPT, gate, `${text}\n(cd elohim/other && true)\n`),
+    [`recipe contract omits a working directory of ${EPRFS_SCRIPT}: elohim/other`]);
+  assert.deepEqual(contractTextRows(EPRFS_SCRIPT, gate, `${text}\ncargo build --config build.rustc-wrapper=x\n`),
+    [`recipe contract script selects cargo configuration by operand: ${EPRFS_SCRIPT}`]);
+  assert.deepEqual(contractTextRows(EPRFS_SCRIPT, gate, text.replace('"$repo/genesis/orchestrator/cargo-lint.mjs"', 'cargo-lint')),
+    [`recipe contract names a program ${EPRFS_SCRIPT} does not run: genesis/orchestrator/cargo-lint.mjs`]);
+  const py = 'scripts/ci/publish_eprfs.py';
+  assert.deepEqual(contractTextRows(py, EPRFS_DECLARED[py], `import shadowed\n${source(py)}`),
+    [`recipe contract omits an import of ${py}: shadowed`]);
 });

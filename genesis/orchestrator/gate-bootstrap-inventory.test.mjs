@@ -103,7 +103,7 @@ test('the real orchestrator gate has a complete committed bootstrap and finite p
   assert.ok(covered.inputs.some(([path, mode]) => path === 'elohim/brit' && mode === '160000'));
   assert.equal(covered.lookup.submodules.requiresPinnedManifestRead, true);
   assert.equal(covered.lookup.python.requiresLiveInterpreterAndSearchPathCheck, true);
-  assert.equal(covered.lookup.python.cargoPreflightSupported, false);
+  assert.equal(covered.lookup.python.cargoPreflightSupported, true);
   assert.ok(reads.every(([bin]) => bin === 'git'), 'discovery never invokes a gate or candidate interpreter');
   assert.ok(reads.some(([, args]) => args.includes('ls-tree')));
   t.diagnostic(`${covered.inputs.length} committed inputs, ${reads.length} local Git calls`);
@@ -157,19 +157,78 @@ test('the ark route inventories committed freshness inputs but does not attest t
   assert.ok(obstructed.unresolved.includes('committed file obstructs the Ark freshness lookup'));
 });
 
-test('typed Cargo preflight and Python interpreter overrides withhold bootstrap coverage', t => {
+test('typed Cargo preflight is supported (python3 -I -S); Python interpreter overrides still withhold coverage', t => {
   const { root, commit } = fixture(t);
-  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark' } } };
+  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark/cli' } } };
+  assert.ok(bootstrapInventoryAt(root, commit, { project: cargo, env: {} }).digest);
   const result = bootstrapInventoryAt(root, commit, {
     project: cargo, env: { PYTHON: '/override', PYTHONPYCACHEPREFIX: '/override/cache', PYTHONPATH: '/override/path' },
   });
   assert.equal(result.digest, null);
   assert.deepEqual(result.unresolved, [
-    'bootstrap Cargo preflight Python lookup is unsupported',
     'bootstrap lookup override: PYTHON',
     'bootstrap lookup override: PYTHONPATH',
     'bootstrap lookup override: PYTHONPYCACHEPREFIX',
   ]);
+  assert.deepEqual(result.cargoCwds, ['elohim/ark/cli']);
+});
+
+test('F3 H3: a committed cargo configuration or toolchain file along a cargo working directory withholds coverage', t => {
+  const { root, commit } = fixture(t);
+  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark/cli' } } };
+  const at = (files, message, options = {}) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    const id = record(root, message);
+    for (const path of Object.keys(files)) rmSync(join(root, path), { force: true });
+    return bootstrapInventoryAt(root, id, { project: cargo, env: {}, ...options });
+  };
+  for (const path of ['elohim/ark/cli/.cargo/config.toml', 'elohim/.cargo/config', 'elohim/ark/rust-toolchain.toml',
+    'rust-toolchain']) {
+    const found = at({ [path]: '[build]\n' }, `committed ${path}`);
+    assert.equal(found.digest, null, path);
+    assert.ok(found.unresolved.includes(`committed cargo lookup: ${path}`), `${path}: ${found.unresolved}`);
+  }
+  // A recipe contract's working directory (gate-recipe-key.mjs) is held the same way.
+  const contracted = at({ 'genesis/orchestrator/.cargo/config.toml': '' }, 'shadow on a contract cwd',
+    { cargoCwds: ['genesis/orchestrator'] });
+  assert.ok(contracted.unresolved.includes('committed cargo lookup: genesis/orchestrator/.cargo/config.toml'));
+  assert.deepEqual(contracted.cargoCwds, ['elohim/ark/cli', 'genesis/orchestrator']);
+  // The audited root configuration (a pinned row) stays allowed.
+  const clean = bootstrapInventoryAt(root, record(root, 'clean again'), { project: cargo, env: {} });
+  assert.ok(clean.digest, clean.unresolved.join('; '));
+});
+
+test('F3 finding 4: cargo, rustc and rustup settings in the launch environment withhold coverage unless the runner sets them', t => {
+  const { root, commit } = fixture(t);
+  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark/cli', rustflags: '', env: { CARGO_BUILD_JOBS: '2' } } } };
+  const read = env => bootstrapInventoryAt(root, commit, { project: cargo, env });
+  // The device's homes and pool root, and what run-local-gate.sh sets itself or from the declared
+  // environment (RUSTFLAGS, RUSTC_WRAPPER, CARGO_BUILD_JOBS here, RUSTUP_TOOLCHAIN from the policy).
+  assert.ok(read({ CARGO_HOME: '/h', RUSTUP_HOME: '/r', CARGO_TARGET_POOL_ROOT: '/p', RUSTFLAGS: '--cfg x', RUSTC_WRAPPER: 'sccache',
+    CARGO_BUILD_JOBS: '24', RUSTUP_TOOLCHAIN: 'nightly', CC: 'gcc' }).digest);
+  for (const name of ['CARGO_BUILD_RUSTC_WRAPPER', 'RUSTC', 'RUSTDOC', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTDOCFLAGS',
+    'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER', 'RUSTUP_DIST_SERVER', 'CARGO', 'CARGO_UNSTABLE_BUILD_STD', 'RUSTC_BOOTSTRAP']) {
+    const found = read({ [name]: 'x' });
+    assert.deepEqual(found.unresolved, [`bootstrap cargo setting in the launch environment: ${name}`], name);
+  }
+  // RUSTFLAGS reaches cargo unchanged when the project declares no rustflags of its own.
+  const inherited = { ...cargo, run: { ...cargo.run, cargo: { workspace: 'elohim/ark/cli' } } };
+  assert.deepEqual(bootstrapInventoryAt(root, commit, { project: inherited, env: { RUSTFLAGS: '--cfg x' } }).unresolved,
+    ['bootstrap cargo setting in the launch environment: RUSTFLAGS']);
+  // A declared name outside the contract, and a declared environment with no toolchain pin.
+  const declared = { ...cargo, run: { ...cargo.run, cargo: { workspace: 'elohim/ark/cli', env: { RUSTC_WORKSPACE_WRAPPER: 'w' } } } };
+  assert.ok(bootstrapInventoryAt(root, commit, { project: declared, env: {} }).unresolved
+    .includes('bootstrap declared cargo environment outside the contract: RUSTC_WORKSPACE_WRAPPER'));
+  const policy = join(root, 'genesis/agentic/pool-policy.json');
+  const text = readFileSync(policy, 'utf8');
+  const parsed = JSON.parse(text);
+  delete parsed.cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
+  writeFileSync(policy, JSON.stringify(parsed, null, 2) + '\n');
+  const unpinned = bootstrapInventoryAt(root, record(root, 'no toolchain pin'), { project: cargo, env: {} });
+  assert.ok(unpinned.unresolved.includes('bootstrap declared cargo environment does not pin RUSTUP_TOOLCHAIN'), unpinned.unresolved.join('; '));
 });
 
 test('EPR_STORE and BIN_STORE, which select the bin store a device-epr read resolves, withhold coverage', t => {

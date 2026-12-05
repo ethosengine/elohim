@@ -38,7 +38,7 @@ const x2bMissing = (() => {
   return null;
 })();
 
-function x2bLander(t, { modules = true } = {}) {
+function x2bLander(t, { modules = true, extra = [] } = {}) {
   const root = x2bTmp(x2bJoin(x2bTmpdir(), 'x2b-lander-'));
   t.after(() => x2bRm(root, { recursive: true, force: true }));
   x2bGit(root, ['init', '-q', '-b', 'dev']);
@@ -63,7 +63,7 @@ function x2bLander(t, { modules = true } = {}) {
   // Every literal governance path is a bootstrap input the inventory requires in E's tree, so one
   // this checkout adds (a gate script a recipe now runs) is part of the lander's machinery too.
   const governed = X2B_GOVERNANCE.filter(path => !path.includes('*'));
-  for (const path of [...new Set([declared, reader, ...pinned, ...governed])]) {
+  for (const path of [...new Set([declared, reader, ...pinned, ...governed, ...extra])]) {
     let text;
     try { text = x2bRead(x2bJoin(X2B_CHECKOUT, path), 'utf8'); } catch { continue; }
     const r = x2bSpawn('git', ['show', `${X2B_BASE}:${path}`], { cwd: root, env: X2B_BASE_ENV, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -168,6 +168,68 @@ test('X2b (3): unreadable or unresolved machinery is refused', async t => {
     assert.match(admission.detail, /execution-root coverage incomplete/);
     assert.equal(decision.reuse, false);
   });
+});
+
+// F3 finding 5 (item 1 review): a real cargo gate's expectation through the verdict consumer. E is
+// the pinned base with this checkout's machinery, its root justfile and the eprfs manifest written
+// over it; the lander's own execRootRefusal reads eprfs's recipe contract at E and at the verdict.
+function x2bLandEprfs(root, { verdict, execRoot }) {
+  const closure = 'x2b-eprfs-closure';
+  const device = 'did:key:z6MkX2bFixtureCarrierDevice';
+  const manifest = JSON.parse(x2bGit(root, ['show', `${execRoot}:elohim/eprfs/build-manifest.json`]));
+  const project = { name: 'eprfs', ...manifest.gate.projects.eprfs };
+  const record = {
+    admit: false, reason: 'exec-root-unverified', checks: [],
+    execRoot: { execRootCommit: execRoot, commit: verdict, project: 'eprfs', closure, device },
+    grant: x2bRawCid('x2b grant'), clause: x2bRawCid('x2b clause'), asOf: '2026-12-03T10:00:00Z',
+  };
+  const spawn = (bin, args, opts) => {
+    if (args[0] === 'peer' && args[1] === 'verdicts') {
+      return { status: 0, stdout: JSON.stringify([{ device, project: 'eprfs', closure, commit: verdict, success: true }]) };
+    }
+    if (args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict') {
+      return { status: 1, stdout: JSON.stringify(record), stderr: '' };
+    }
+    return x2bClean(bin, args, opts);
+  };
+  let admission = null;
+  const decision = x2bDecideReuse(project, { key: closure, project: 'eprfs', rows: [], unverifiable: [], dirty: false },
+    { mode: 'reuse', enabled: true, selfId: 'x2b-lander-self', selectorCheck: () => ({ ok: true }) },
+    {
+      root, env: { ...process.env, GATE_CARRY_ADMIT: 'on' }, spawn, carryAdmit: 'on',
+      admitSibling: row => (admission = grantAdmission({
+        root, project: 'eprfs', closure, commit: row.commit, device: row.device, env: process.env, epr: 'fixture-epr', spawn,
+      })),
+    });
+  return { decision, admission };
+}
+
+test('F3 finding 5: a carried eprfs verdict whose E is on dev and whose contract machinery matches is ADMITTED and reused', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
+  const { root, e: X2B_E } = x2bLander(t, { extra: ['justfile', 'elohim/eprfs/build-manifest.json'] });
+  const verdict = x2bCommit(root, X2B_E, { 'elohim/eprfs/epr-cli/src/x2b_fixture.rs': '// candidate source\n' }, 'candidate source');
+  const { decision, admission } = x2bLandEprfs(root, { verdict, execRoot: X2B_E });
+  assert.equal(admission.admit, true, admission.detail);
+  assert.equal(admission.reason, 'exec-root');
+  assert.equal(decision.reuse, true, decision.why);
+  assert.equal(decision.independence, 'sibling');
+});
+
+test('F3 finding 5: a carried eprfs verdict whose contract script or cargo lookup differs from E is refused', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
+  const { root, e: X2B_E } = x2bLander(t, { extra: ['justfile', 'elohim/eprfs/build-manifest.json'] });
+  const script = 'genesis/orchestrator/gate-eprfs.sh';
+  const changed = x2bCommit(root, X2B_E, { [script]: x2bGit(root, ['show', `${X2B_E}:${script}`]) + '\n# changed\n' }, 'changed script');
+  const one = x2bLandEprfs(root, { verdict: changed, execRoot: X2B_E });
+  assert.equal(one.admission.admit, false);
+  assert.ok(one.admission.detail.includes(script), one.admission.detail);
+  assert.equal(one.decision.reuse, false);
+  const shadow = x2bCommit(root, X2B_E, { 'elohim/eprfs/.cargo/config.toml': '[build]\nrustc-wrapper = "x"\n' }, 'cargo shadow');
+  const two = x2bLandEprfs(root, { verdict: shadow, execRoot: X2B_E });
+  assert.equal(two.admission.admit, false);
+  // The fence names it first: the committed shadow is a path the eprfs inventory observes.
+  assert.match(two.admission.detail, /elohim\/eprfs\/\.cargo\/config\.toml/);
+  assert.equal(two.decision.reuse, false);
 });
 
 test('X2b (4): an E outside the lander\'s own dev history is refused', t => {

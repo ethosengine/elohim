@@ -137,6 +137,81 @@ function inspectPythonTree(entries, prefix, observed, unresolved) {
   }
 }
 
+/** The declared recipe contracts (H3) and audited programs, from the trusted declaration. */
+export function recipeContracts() {
+  return structuredClone(declaration.recipes || {});
+}
+export function auditedPrograms() {
+  return structuredClone(declaration.programs);
+}
+
+// H3/finding 4: the cargo, rustc, rustdoc and rustup settings a cargo gate's launch environment may
+// carry once run-local-gate.sh has applied its own (gate-bootstrap-inventory.json lookup.cargo.environment).
+function cargoEnvironmentRows(env, project, declared, unresolved) {
+  const spec = declaration.lookup.cargo?.environment;
+  if (!spec) {
+    unresolved.add('bootstrap Cargo environment declaration is missing');
+    return;
+  }
+  const pattern = new RegExp(spec.refusedPattern);
+  const cflags = name => /^C(?:XX)?FLAGS_[A-Za-z0-9_]+$/.test(name);
+  for (const name of Object.keys(declared)) {
+    if (!spec.declared.includes(name) && !cflags(name) && !(name === 'CC_ENABLE_DEBUG_OUTPUT')) {
+      unresolved.add(`bootstrap declared cargo environment outside the contract: ${name}`);
+    }
+  }
+  const runner = new Set([...spec.runnerSet, ...Object.keys(declared),
+    ...(Object.hasOwn(project.run.cargo, 'rustflags') ? ['RUSTFLAGS'] : [])]);
+  for (const [name, value] of Object.entries(env)) {
+    if (value == null || value === '' || !pattern.test(name)) continue;
+    if (spec.device.includes(name) || runner.has(name)) continue;
+    unresolved.add(`bootstrap cargo setting in the launch environment: ${name}`);
+  }
+  if (!declared[spec.pinned]) unresolved.add(`bootstrap declared cargo environment does not pin ${spec.pinned}`);
+}
+
+// H6/H3: from each cargo working directory up to the checkout root, the commit holds no cargo
+// configuration or toolchain file other than the audited root configuration, no symlinked or
+// non-directory `.cargo`, and every component of the working directory is a committed directory.
+function committedCargoRows(tree, cwds, observed, unresolved) {
+  const cargo = declaration.lookup.cargo;
+  const names = [...cargo.configNames, ...cargo.toolchainNames];
+  const checked = new Set();
+  for (const cwd of cwds) {
+    const parts = cwd === '.' ? [] : cwd.split('/');
+    if (parts.some(part => !part || part === '.' || part === '..')) {
+      unresolved.add(`cargo working directory undescribed: ${cwd}`);
+      continue;
+    }
+    for (let depth = 1; depth <= parts.length; depth++) {
+      const component = parts.slice(0, depth).join('/');
+      if (tree.has(component)) {
+        observed.add(component);
+        unresolved.add(`cargo working directory is not a committed directory: ${component}`);
+      }
+    }
+    for (let depth = parts.length; depth >= 0; depth--) {
+      const dir = parts.slice(0, depth).join('/');
+      if (checked.has(dir)) continue;
+      checked.add(dir);
+      const dot = dir ? `${dir}/.cargo` : '.cargo';
+      if (tree.has(dot)) {
+        observed.add(dot);
+        unresolved.add(`committed cargo configuration directory is not a directory: ${dot}`);
+      }
+      for (const name of names) {
+        const path = dir ? `${dir}/${name}` : name;
+        for (const [entry, row] of tree) {
+          if (entry !== path && !entry.startsWith(`${path}/`)) continue;
+          if (entry === path && cargo.audited.includes(path) && row.type === 'blob' && REGULAR.has(row.mode)) continue;
+          observed.add(entry);
+          unresolved.add(`committed cargo lookup: ${entry}`);
+        }
+      }
+    }
+  }
+}
+
 function blobId(bytes, width) {
   const body = Buffer.from(bytes);
   return createHash(width === 40 ? 'sha1' : 'sha256')
@@ -149,7 +224,7 @@ function blobId(bytes, width) {
  * execution lookup; it is deliberately not forwarded to Git. A partial result
  * still names readable committed inputs, but has no digest.
  */
-export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync, run, project } = {}) {
+export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync, run, project, cargoCwds: recipeCargoCwds = [] } = {}) {
   const inputs = new Map();
   const observed = new Set();
   const unresolved = new Set();
@@ -179,7 +254,11 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
   if (project?.run && !['root-just', 'just'].includes(project.run.kind)) {
     unresolved.add('bootstrap dispatch supports typed local recipes only');
   }
-  if (project?.run?.cargo) unresolved.add('bootstrap Cargo preflight Python lookup is unsupported');
+  // The runner's slot preflight filters cargo's member list with `python3 -I -S` once the declared
+  // pin is exported (run-local-gate.sh, a pinned row); an older declaration still refuses.
+  if (project?.run?.cargo && declaration.lookup.python.cargoPreflightSupported !== true) {
+    unresolved.add('bootstrap Cargo preflight Python lookup is unsupported');
+  }
   for (const name of LOOKUP_OVERRIDES) {
     if (env[name]) unresolved.add(`bootstrap lookup override: ${name}`);
   }
@@ -216,6 +295,9 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       const manifest = tree.get(`${workspace}/Cargo.toml`);
       cargoCwds.add(manifest?.type === 'blob' ? workspace : project.dir);
     }
+    // A recipe contract's cargo working directories (gate-recipe-key.mjs) are held the same way.
+    for (const cwd of recipeCargoCwds) cargoCwds.add(cwd);
+    if (cargoCwds.size) committedCargoRows(tree, [...cargoCwds], observed, unresolved);
     // pnpm expected entries are installed by trusted tooling. The commit may not
     // fill any of these resolver locations, including by replacing a parent.
     const nodeLookup = declaration.lookup.node;
@@ -289,6 +371,18 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       for (const name of Object.keys(policyEnv || {})) {
         if (configuredLookup(name)) unresolved.add(`bootstrap lookup override in declared cargo environment: ${name}`);
       }
+    }
+    if (project?.run?.cargo) {
+      // The declared map as gate-runner.mjs gateChildEnv builds it: the "*" pin, the project's
+      // override, the manifest's run.cargo.env, then the declared target's C flags and env.
+      const declared = { ...(overrides['*'] || {}), ...(overrides[project.name] || {}), ...(project.run.cargo.env || {}) };
+      for (const [triple, target] of Object.entries(policy?.declared_targets || {})) {
+        if (triple.startsWith('_') || !target?.workspaces?.includes(project.run.cargo.workspace)) continue;
+        const suffix = triple.replace(/-/g, '_');
+        if (typeof target.cflags === 'string') Object.assign(declared, { [`CFLAGS_${suffix}`]: target.cflags, [`CXXFLAGS_${suffix}`]: target.cflags });
+        Object.assign(declared, target.env || {});
+      }
+      cargoEnvironmentRows(env, project, declared, unresolved);
     }
     for (const [path, { mode, sha256, site }] of Object.entries(declaration.programs)) {
       const text = source(path);
