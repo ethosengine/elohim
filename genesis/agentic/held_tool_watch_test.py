@@ -2777,7 +2777,69 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
         self.assertEqual(self.records(), [], "no veto and no verdict")
         self.assertTrue(any("declined exec-root: no usable stage (the stage names another project, commit or "
-                            "closure than this carrier computed)" in line for line in lines), lines)
+                            "closure than this carrier computed: " in line for line in lines), lines)
+        named = f"stage closure {'c' * 64} is not this carrier's {self.closure}"
+        self.assertTrue(any(f"carried stage decline: no usable stage (the stage names another project, commit "
+                            f"or closure than this carrier computed: {named}); exit 0 publishes nothing" in line
+                            for line in lines), lines)
+        self.assertTrue(any(f"declined exec-root: no usable stage (the stage names another project, commit or "
+                            f"closure than this carrier computed: {named})" in line for line in lines), lines)
+        self.assertFalse([line for line in lines if "stage project" in line or "stage commit" in line], lines)
+        [summary] = [line for line in lines if "stage summary:" in line]
+        self.assertIn(f"project=eprfs commit={self.commit} closure={'c' * 64} outcome=verdict", summary)
+        self.assertIn("keys=cargoEnv,closure,commit,cost,dirty,endedAt,jobs,nativeKey,outcome,project,seconds,"
+                      "success,v ", summary)
+
+    def run_watch_staging(self, **staged):
+        """The carried gate stages a green whose fields are this carrier's except `staged`."""
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            fields = {"project": project, "commit": commit, "closure": self.closure, **staged}
+            stage_carried(env[W["CARRY_STAGE_ENV"]], fields.pop("project"), fields.pop("commit"),
+                          fields.pop("closure"), self.gate_code == 0, **fields)
+            return result
+        self.gate = gate
+        return self.run_watch()
+
+    def test_f3_a_mismatched_stage_names_each_differing_field_with_both_values(self):
+        code, lines = self.run_watch_staging(project="other", commit="d" * 40, closure=None)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        self.assertEqual(self.records(), [], "the decision is unchanged: no veto and no verdict")
+        [line] = [line for line in lines if "carried stage decline:" in line]
+        self.assertIn("the stage names another project, commit or closure than this carrier computed: "
+                      "stage project other is not this carrier's eprfs; "
+                      f"stage commit {'d' * 40} is not this carrier's {self.commit}; "
+                      f"stage closure absent is not this carrier's {self.closure})", line)
+        self.assertTrue(any("declined exec-root: no usable stage (the stage names another project" in line
+                            for line in lines), lines)
+
+    def test_f3_a_staged_verdict_without_a_closure_names_the_absent_field(self):
+        code, lines = self.run_watch_staging(closure=None)
+        [line] = [line for line in lines if "carried stage decline:" in line]
+        self.assertIn("no usable stage (the staged verdict names no closure: stage closure absent is not this "
+                      f"carrier's {self.closure}); exit 0 publishes nothing", line)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        [summary] = [line for line in lines if "stage summary:" in line]
+        self.assertIn(f"project=eprfs commit={self.commit} closure=absent outcome=verdict", summary)
+
+    def test_f3_a_red_with_a_mismatched_stage_vetoes_and_names_the_field(self):
+        self.gate_code = 1
+        self.gate_verdict = False
+        code, lines = self.run_watch_staging(commit="e" * 40)
+        [line] = [line for line in lines if "carried stage veto:" in line]
+        self.assertIn(f"stage commit {'e' * 40} is not this carrier's {self.commit}); exit 1", line)
+        self.assertNotIn("stage closure", line)
+        self.assertTrue(any("stage summary:" in line for line in lines), lines)
+
+    def test_f3_a_staged_value_is_bounded_and_one_line(self):
+        self.assertEqual(W["_staged_value"](None), "absent")
+        self.assertEqual(W["_staged_value"](""), '""')
+        self.assertEqual(W["_staged_value"](7), "7")
+        long = W["_staged_value"]("x\n" * 400)
+        self.assertNotIn("\n", long)
+        self.assertEqual(len(long), W["CARRY_STAGE_VALUE_LIMIT"] + 1)
 
     def test_f3_a_staged_not_run_declines_for_capacity_and_writes_no_carrier_record(self):
         real_gate = self.gate
