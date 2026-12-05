@@ -1105,15 +1105,16 @@ def prune_carry_family(checkout, pool, worktree, runner):
                 re.sub(r"[^a-z0-9-]", "-", base.lower()).rstrip("-")):
             return [f"pool family for {base} left: the worktree name is not its own family name"]
         return []
-    # Cleanup review 2: contained against the canonical pool root, with no symlink at the pool root,
-    # at `family`, or at the family directory itself; nothing is resolved before it is checked.
-    family_root = os.path.join(pool, "family")
+    # Cleanup review 2 and recheck 2: the pool root is device configuration, trusted like PATH, and
+    # may be a symlink to another volume, so it is resolved first (cargo_pool_root does too); beneath
+    # that canonical root a symlink at `family` or at the family directory itself is refused.
+    root = os.path.realpath(pool)
+    family_root = os.path.join(root, "family")
     path = os.path.join(family_root, name)
     if not os.path.lexists(path):
         return []
-    canonical = os.path.join(os.path.realpath(pool), "family", name)
-    if (any(os.path.islink(link) for link in (os.path.normpath(pool), family_root, path))
-            or not os.path.isdir(path) or os.path.realpath(path) != canonical):
+    if (os.path.islink(family_root) or os.path.islink(path)
+            or not os.path.isdir(path) or os.path.realpath(path) != path):
         return [f"pool family {name} left: not a directory of the pool's own"]
     env = dict(os.environ)
     env["CARGO_TARGET_POOL_ROOT"] = pool
@@ -1232,10 +1233,14 @@ def _path_is_within(path, parent):
 
 
 def _carry_paths_in_use(worktree, pool=None, proc_root="/proc"):
-    """Whether a process cwd or CARGO_TARGET_DIR names this carry's retained assets."""
+    """Whether a process cwd, executable or CARGO_TARGET_DIR names this carry's retained assets: the
+    worktree, its suffixed slots, and (F3 cleanup recheck 1) its own unsuffixed pool family."""
     targets = [os.path.realpath(worktree)]
     if pool:
         targets.extend(_carry_slots(pool, worktree))
+        family = carry_family_name(worktree)
+        if family:
+            targets.append(os.path.realpath(os.path.join(pool, "family", family)))
     try:
         pids = [name for name in os.listdir(proc_root) if name.isdigit()]
     except OSError:
@@ -1248,6 +1253,14 @@ def _carry_paths_in_use(worktree, pool=None, proc_root="/proc"):
                 return True
         except FileNotFoundError:
             continue
+        except (OSError, PermissionError):
+            return True
+        try:
+            exe = os.path.realpath(os.readlink(os.path.join(proc, "exe")))
+            if any(_path_is_within(exe, target) for target in targets):
+                return True
+        except FileNotFoundError:
+            pass  # a kernel thread, or a process that just exited: no executable to name
         except (OSError, PermissionError):
             return True
         try:
@@ -4326,7 +4339,8 @@ class CarryWatch:
         # late-commits review 6): the grant, its runner, how many projects it covers and its end.
         projects = bound.get("projects") or []
         self.line(f"grant verified: {self.grant} runner={bound.get('runner') or '?'} "
-                  f"projects={len(projects)} until={rfc3339(bound['until'])}")
+                  f"projects={len(projects)} until={rfc3339(bound['until'])} "
+                  f"(checked now; admission checks again)")
         try:  # P5
             misses = [miss for miss in self.covered_misses(self.intents(), bound) if self.valid(miss)]
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -4936,7 +4950,7 @@ class CarryWatch:
                 return "exec-root", f"{path}: module link names another registration than {admin}"
         return None
 
-    def remove_carry_and_family(self, worktree, registration, admins, modules=None):
+    def remove_carry_and_family(self, worktree, registration, admins, modules=None, probe=True):
         """F3, the one order every carry removal takes (cleanup review 1, 3): (1) no process names
         the worktree or its slots, so the gate's process group is gone (a worktree still named is
         retained, and nothing below runs); (2) the worktree and its registrations go
@@ -4946,9 +4960,11 @@ class CarryWatch:
         supported can start a build there between family_busy's last probe and the deletion. A
         worktree that was not removed (refused, skipped or still present) keeps its family; a
         module registration that failed does not, once the worktree itself is gone.
+        `probe=False` is the start-up prune's (H5: it selects by its receipts and by no process scan);
+        there the family's own guard (pool-lib family_busy) is the process check before the prune.
         Returns (lines, failed, retained); CarryRemovalRefused and other exceptions are the caller's."""
         pool = self.pool or cargo_pool_root()
-        if os.path.lexists(worktree) and _carry_paths_in_use(worktree, pool):
+        if probe and os.path.lexists(worktree) and _carry_paths_in_use(worktree, pool):
             return ["carry worktree retained: a process still names it"], False, True
         lines, failed = self.remove_carry_owned(worktree, registration, admins, modules, pool)
         if os.path.lexists(worktree):
@@ -4956,10 +4972,16 @@ class CarryWatch:
             if name:
                 lines.append(f"pool family {name} kept: the carry worktree is still present")
             return lines, failed, False
-        # The invariant, in this order: the gate's process group is gone (no process names the
-        # worktree, above), THEN the worktree is removed, THEN its family is pruned. With the
-        # worktree gone, no supported launcher can resolve this family, so no build can start in it
-        # after family_busy's last probe. Worktree kept or removal refused => no prune.
+        # The invariant, in this order: the gate's process group is gone (no process's cwd,
+        # executable or CARGO_TARGET_DIR names the worktree, its slots or its family, above), THEN
+        # the worktree is removed, THEN its family is pruned. With the worktree gone, no supported
+        # launcher resolves this family. Worktree kept or removal refused => no prune.
+        # Accepted residuals (F3 cleanup recheck 1): (a) another checkout that deliberately sets
+        # CARGO_TARGET_POOL_FAMILY or a `.family` file to this carry's family name; (b) a detached
+        # grandchild of candidate code that leaves the worktree and clears its environment (same-user
+        # candidate code, the slice's declared residual); (c) the window between family_busy's last
+        # probe and the deletion. In each, what can be lost is build cache of a run whose verdict is
+        # already settled; no verdict depends on it.
         lines.extend(prune_carry_family(self.trusted, pool, worktree, self.runner))
         return lines, failed, False
 
@@ -5115,7 +5137,7 @@ class CarryWatch:
         """H5 (a): the worktree a receipt names, through the one guarded path (G). Why it was not
         (wholly) removed, or None; the lines it says (F4's left registrations) are appended."""
         try:
-            lines, failed, retained = self.remove_carry_and_family(worktree, registration, admins)
+            lines, failed, retained = self.remove_carry_and_family(worktree, registration, admins, probe=False)
         except CarryRemovalRefused as refused:
             return str(refused)
         except Exception as error:

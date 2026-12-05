@@ -1925,6 +1925,8 @@ describe('manifest-driven local gate registry', () => {
   // pool-policy, every key read and every recipe launch in gate-runner.mjs takes that object, and the
   // toolchain it yields for every non-attested project from the real manifests is the expected one;
   // then real rustc on both sides for the opted-out DNA gate and for a pinned gate without run.cargo.
+  // The guard catches an accidental second builder; a deliberate one inside an allowed file (an
+  // Object.assign, a bracketed key) is for review and the governance fence, not for this test.
   test('one gate environment (gateChildEnv) feeds both the recipe launch and the key read, for every gate project', t => {
     const read = name => readFileSync(resolve(ROOT, name), 'utf8');
     const runner = read('genesis/orchestrator/gate-runner.mjs');

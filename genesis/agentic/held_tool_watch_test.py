@@ -2974,7 +2974,7 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(len(verified), 1, lines)
         line = lines[verified[0]]
         self.assertIn(f"grant verified: {GRANT} runner=did:key:z6MkLOCAL projects=2 until=", line)
-        self.assertRegex(line, r"until=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertRegex(line, r"until=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \(checked now; admission checks again\)$")
         passed = [i for i, line in enumerate(lines) if " pass E=" in line]
         self.assertTrue(passed and passed[-1] < verified[0], lines)
         self.assertIn("no covered sibling miss", lines[verified[0] + 1])
@@ -7428,8 +7428,9 @@ class CarryPoolFamilyPruneTest(HeldToolTestCase):
         self.assertFalse(watch.cleanup_failed)
 
 
-    # F3 cleanup review 2: containment against the canonical pool root, never through a symlink.
-    def test_a_symlinked_family_directory_or_pool_root_is_never_followed(self):
+    # F3 cleanup review 2 and recheck 2: the pool root is device configuration and may be a symlink
+    # (it is resolved first); beneath it a symlinked `family` directory is never followed.
+    def test_a_symlinked_family_directory_is_never_followed_and_a_symlinked_pool_root_is_resolved(self):
         outside = os.path.realpath(tempfile.mkdtemp(prefix="carry-family-outside-"))
         self.addCleanup(shutil.rmtree, outside, True)
         keep = os.path.join(outside, "family", f"carry-{self.C12}-eprfs", "elohim__eprfs", "dev", "keep")
@@ -7440,13 +7441,42 @@ class CarryPoolFamilyPruneTest(HeldToolTestCase):
         os.symlink(os.path.join(outside, "family"), os.path.join(self.pool, "family"))
         self.assertEqual(self.prune(), [f"pool family carry-{self.C12}-eprfs left: not a directory of the pool's own"])
         self.assertTrue(os.path.exists(keep))
-        # The pool root is a symlink.
+        # A pool root that is itself a symlink (to another volume) is resolved, and its family pruned.
+        os.remove(os.path.join(self.pool, "family"))
+        os.makedirs(os.path.join(self.slot(), "debug"))
+        Path(self.slot(), "debug", "artifact").write_text("bytes\n")
         linked = os.path.join(os.path.realpath(tempfile.mkdtemp(prefix="carry-family-link-")), "pool")
         self.addCleanup(shutil.rmtree, os.path.dirname(linked), True)
-        os.symlink(outside, linked)
+        os.symlink(self.pool, linked)
         lines = W["prune_carry_family"](self.CHECKOUT, linked, self.worktree, W["run_command"])
-        self.assertEqual(lines, [f"pool family carry-{self.C12}-eprfs left: not a directory of the pool's own"])
+        self.assertEqual(lines, [f"pool family carry-{self.C12}-eprfs slots removed"])
+        self.assertFalse(os.path.exists(self.slot()))
         self.assertTrue(os.path.exists(keep))
+
+    # F3 cleanup recheck 1: a process whose cwd, executable or CARGO_TARGET_DIR lies under the carry's
+    # own unsuffixed family is "in use", so the worktree and the family are kept.
+    def test_a_process_under_the_carry_family_marks_it_in_use(self):
+        family = os.path.join(self.pool, "family", f"carry-{self.C12}-eprfs")
+        probe = W["_carry_paths_in_use"]
+        self.assertFalse(probe(self.worktree, self.pool))
+        bindir = os.path.join(family, "elohim__eprfs", "dev", "debug")
+        exe = os.path.join(bindir, "sleeper")
+        # An ELF of its own under the family (this device's /bin/sleep is a coreutils shebang script).
+        shutil.copy(os.path.realpath(shutil.which("coreutils") or "/usr/bin/coreutils"), exe)
+        for name, kwargs in (("cwd", {"cwd": family, "args": ["sleep", "30"]}),
+                             ("CARGO_TARGET_DIR", {"args": ["sleep", "30"],
+                                                   "env": {**os.environ, "CARGO_TARGET_DIR": os.path.join(family, "x")}}),
+                             ("exe", {"args": [exe, "--coreutils-prog=sleep", "30"]})):
+            with self.subTest(by=name):
+                args = kwargs.pop("args")
+                sleeper = subprocess.Popen(args, **kwargs)
+                try:
+                    self.assertTrue(probe(self.worktree, self.pool), name)
+                finally:
+                    sleeper.kill()
+                    sleeper.wait()
+        self.assertFalse(probe(self.worktree, self.pool))
+        self.assertFalse(probe(os.path.join(self.pool, "not-a-carry"), self.pool))
 
     def test_a_worktree_name_that_is_not_its_own_family_name_prunes_nothing(self):
         for base in (f"carry-{self.C12}-EPRFS", f"carry-{self.C12}-eprfs-", f"carry-{self.C12}-eprfs_",
