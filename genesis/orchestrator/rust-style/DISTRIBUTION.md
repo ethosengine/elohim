@@ -91,8 +91,14 @@ device and Jenkins, with an independent review. During shadow, v1 supplies the
 gate result and paired lines record v2's comparison on each push in the trial.
 Build and exercise the paired fixture matrix with `rust-style.sh --verify-shadow`.
 The successor has its own Cargo workspace, and each shadow invocation has a
-120-second deadline. Jenkins uses `RUST_STYLE_SHADOW_V2=0` to disable shadow for
-a run. A timeout is reported separately and preserves the authoritative exit.
+120-second deadline. The Jenkins job honors `[skip rust-style shadow]` in
+the HEAD commit message or `RUST_STYLE_SHADOW_V2=0` in its environment. Both
+disable only the advisory run. A timeout preserves the authoritative exit.
+
+During the trial, Jenkins exercises the paired fixtures as advisory evidence.
+The keyed `rust-style-checker` recipe qualifies v1. Before cut-over, that
+recipe must also enforce fmt, Clippy, tests for the successor workspace and
+the paired fixture matrix (`--verify-shadow`).
 
 Land the switch, runner and pre-push changes as one batch outside an active
 carry interval. Re-pin the carry inventory for the changed wrappers and all
