@@ -2816,10 +2816,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-04d (RED preserved, inactive; the first carried gate). The first gate was carried on two devices: `schema-dna` ran about 2.5 s on the carrier and was reused on Shem with `independence: sibling`. It was attended, on a candidate not landed on dev, and the lander admitted it as an ordinary sibling green, not as a carried verdict. Stops 11 and 12 came on the way; the fix for stop 12 is on dev at `1eb3416302`.
-    evidence-fingerprint: sha256:f0c4433f1522803f
-    evidence-bytes: 73507
-    evidence-entries: 66
+      DELTA 2026-12-05a (RED preserved, inactive; the runner fix landed, F3 slice 1 built, the joint head gated). The slot preflight fix is on dev at `e8d5e3dab0` (gates 71 s with reuse; the lease claim waited 246 s). F1 cannot land alone: it is an Edge input and the fleet-roll check refuses it without `[edge:roll]`. The ThinkPad's `4c461777d7` and F1 are joined on `carry/joint-roll-1` (`16355c1832`), 21 gate rows at the joint head with `dialogue-stasis` red; the roll waits on the steward. F3 slice 1 (`carry/f3-slice1`, 14 commits) makes `eprfs` covered; not landed, and no carried `eprfs` run has happened. No carrier time exists.
+    evidence-fingerprint: sha256:839b1691bfa9ee4e
+    evidence-bytes: 74140
+    evidence-entries: 67
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
