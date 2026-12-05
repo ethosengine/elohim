@@ -602,12 +602,17 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // sit under the rust-style directory those two already read. Computed against dev c0d0b51b81: each
   // read set differs from that dev's by those three paths and nothing was removed; elohim-storage,
   // steward-node and elohim-ark did not move. So a change to the shadow crate re-keys both bridges.
+  // 2026-12-05 (carrier notPublished slot): cargo-bridge and jenkins-bridge each gained one read,
+  // elohim/eprfs/epr-cli/tests/fixtures/carrier-record-before-not-published.json, which carrier.rs's
+  // test module embeds (a carrier record written before the slot existed). Computed against dev
+  // 3e09f99938: each read set differs from that dev's by that one path and nothing was removed;
+  // elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '243900d362b540ff7617427808b0a1a3efeb75c3db286b7ab0f1a5e378d8b7cf'],
-    ['jenkins-bridge', 'f287bf6976505fcfcbf3037e0e5f884368447fcf46355a61ea9c0d3a99caef84'],
+    ['cargo-bridge', 'e33cfb75603dee554e84c6d9774e8db6467de9c6f8c420726f92d274636eb8d8'],
+    ['jenkins-bridge', '0a4440699bcf100c2f111bea46c440bb8600263d6f7965de78833c7604285e17'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
