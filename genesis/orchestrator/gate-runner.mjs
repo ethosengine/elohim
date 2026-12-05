@@ -609,7 +609,30 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   const star = overrides['*'] || {};
   const shared = project.run.cargo ? star
     : Object.hasOwn(star, 'RUSTUP_TOOLCHAIN') ? { RUSTUP_TOOLCHAIN: star.RUSTUP_TOOLCHAIN } : {};
-  const merged = { ...shared, ...(overrides[project.name] || {}), ...((project.run.cargo || {}).env || {}) };
+  const own = overrides[project.name] || {};
+  const cargoDeclared = (project.run.cargo || {}).env || {};
+  const merged = { ...shared, ...own, ...cargoDeclared };
+  // A per-project null removes that variable from the gate's environment: the recipe does not see
+  // it and, because every key computation reads the environment returned here (gate-runner's
+  // gateEvidence calls, held-tool-watch's recomputation, carryExecutionEnv), neither does the key.
+  // dna-extern-lints declares RUSTUP_TOOLCHAIN null: its WASM clippy resolves the device's rustup
+  // default, as on dev before item 6, because the pin is not known to carry wasm32 std on every
+  // device (pool-policy _cargo_env_overrides_dna_extern_lints). A gate that declares run.cargo may
+  // not opt out of a variable this way: the null is refused and the value it would have removed stands.
+  const removed = [];
+  for (const [key, value] of Object.entries(merged)) {
+    if (value !== null) continue;
+    if (project.run.cargo) {
+      warn(`gate ${project.name}: cargo_env_overrides ${key}=null refused: a gate that declares run.cargo `
+        + `may not remove ${key} this way`);
+      if (Object.hasOwn(cargoDeclared, key) && cargoDeclared[key] !== null) merged[key] = cargoDeclared[key];
+      else if (Object.hasOwn(shared, key) && shared[key] !== null) merged[key] = shared[key];
+      else delete merged[key];
+      continue;
+    }
+    removed.push(key);
+    delete merged[key];
+  }
   const targetEnv = declaredTargetEnv(project, policy);
   for (const [key, value] of Object.entries(targetEnv)) {
     if (Object.hasOwn(merged, key) && String(merged[key]) !== value) {
@@ -619,6 +642,7 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   }
   const declared = { ...merged, ...targetEnv };
   const childEnv = { ...baseEnv };
+  for (const key of removed) if (!Object.hasOwn(targetEnv, key)) delete childEnv[key];
   // A git hook exports GIT_DIR (the pre-push pins it absolute so gate cwds resolve the repo);
   // a gate that spawns `git` in a TEMP repo then operates on the main repo instead
   // (eprfs flow_acceptance: "pathspec 'scope.md' did not match", 11 tests, 2026-09-11).
@@ -763,6 +787,28 @@ function finiteSeconds(value) {
 
 function oneLine(value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+// A gate with no cargo slot has nothing to hold and no slot-wait file to carry a reason, so its exit
+// GATE_SLOT_BUSY_EXIT is run-local-gate.sh's block(). The one block such a gate meets on its own is a
+// toolchain pin this device has not installed (F3 slice 1 item 6); name it, else point at the
+// BLOCKED line run-local-gate.sh printed (F3 late-commits review, small 2).
+export function slotlessBlockReason(childEnv, spawn = spawnSync) {
+  // The declared pin travels in GATE_CARGO_ENV (run-local-gate.sh exports it); an inherited one is read as is.
+  let declared = {};
+  try { declared = JSON.parse(childEnv?.GATE_CARGO_ENV || '{}') || {}; } catch { declared = {}; }
+  const pin = declared.RUSTUP_TOOLCHAIN ?? childEnv?.RUSTUP_TOOLCHAIN;
+  if (pin) {
+    const env = { ...childEnv };
+    delete env.RUSTUP_TOOLCHAIN;
+    delete env.GATE_CARGO_ENV;
+    try {
+      const listed = spawn('rustup', ['toolchain', 'list'], { encoding: 'utf8', env, timeout: 10000 });
+      const names = listed.status === 0 ? String(listed.stdout).split('\n').map(line => line.split(/\s+/)[0]).filter(Boolean) : null;
+      if (names && !names.some(name => name === pin || name.startsWith(`${pin}-`))) return `toolchain pin ${pin} not installed`;
+    } catch { /* fall through to the BLOCKED line */ }
+  }
+  return 'see the BLOCKED line above';
 }
 
 export function slotWaitResult(path) {
@@ -1650,7 +1696,11 @@ export function runProject(project, printOnly, namesOnly, {
     });
     return GATE_SLOT_BUSY_EXIT;
   };
-  const notRunGate = slotWait => (slotWait.blocked ? blockedGate(slotWait) : slotBusyGate(slotWait));
+  const notRunGate = (slotWait, childEnv) => {
+    if (slotWait.blocked) return blockedGate(slotWait);
+    if (!cargo.workspace && !targetDir) return blockedGate({ ...slotWait, blocked: slotlessBlockReason(childEnv, spawn) });
+    return slotBusyGate(slotWait);
+  };
   const complete = (status, outcome, seconds = null) => {
     if (!readingComplete) {
       readingComplete = true;
@@ -1687,7 +1737,7 @@ export function runProject(project, printOnly, namesOnly, {
     }, { spawn, env, tap });
     const status = ran.result.status ?? 1;
     const slotWait = collectSlotWait(slotAttempt);
-    if (status === GATE_SLOT_BUSY_EXIT) return notRunGate(slotWait);
+    if (status === GATE_SLOT_BUSY_EXIT) return notRunGate(slotWait, recipeEnv);
     emitSlotWaitReading(slotWait, 'ran');
     return complete(status, 'ran');
   }
@@ -2366,7 +2416,7 @@ export function runProject(project, printOnly, namesOnly, {
     if (carried && fact) {
       stageCarried({ outcome: 'not-run', reason: fact, project: project.name, commit: gateCommit, closure: evidence.key || null });
     }
-    return notRunGate(slotWait);
+    return notRunGate(slotWait, childEnv);
   }
   emitSlotWaitReading(slotWait, 'ran');
   const cost = tapped ? Object.fromEntries(COST_FIELDS.map(k => [k, tapped[k] ?? null])) : undefined;

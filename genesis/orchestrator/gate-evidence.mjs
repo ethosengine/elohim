@@ -375,7 +375,7 @@ function gitlinksAt(root, commit, sources, spawn) {
   }).sort((a, b) => a.path.localeCompare(b.path));
 }
 
-function rustcHash(project, root, env, cargoEnv, spawn, execution = null) {
+export function rustcHash(project, root, env, cargoEnv, spawn, execution = null) {
   try {
     const options = execution
       ? { cwd: execution.cwd, encoding: 'utf8', env: execution.env }

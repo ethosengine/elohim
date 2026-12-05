@@ -35,8 +35,11 @@ source_reader() {
   real="$(realpath -e "$found" 2>/dev/null)" || return 0
   # A bin-store launcher refuses to run under its own name (launch.rs launcher-name-invalid), so its
   # real path reads nothing. Ask it, through the name it was found by, which release it selects, once.
+  # The resolver's own exit decides: a failing resolver that still prints path JSON selects nothing.
   if [ "${real##*/}" = bin-launch ]; then
-    real="$("$found" bin resolve --tool epr --json 2>/dev/null | node -e 'let s = "";
+    local resolved
+    resolved="$("$found" bin resolve --tool epr --json 2>/dev/null)" || return 0
+    real="$(printf '%s' "$resolved" | node -e 'let s = "";
 process.stdin.on("data", d => { s += d; }).on("end", () => {
   try { const p = JSON.parse(s).path; if (typeof p === "string") process.stdout.write(p); } catch {}
 });')" || return 0

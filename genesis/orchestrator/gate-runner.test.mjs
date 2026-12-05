@@ -1,10 +1,11 @@
-import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence } from './gate-evidence.mjs';
+import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcHash } from './gate-evidence.mjs';
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
@@ -25,6 +26,7 @@ import {
   runProject,
   startEnrichSample,
   selectGateProjects,
+  slotlessBlockReason,
   worktreeTargetDir,
   parseStepTimes,
 } from './gate-runner.mjs';
@@ -1888,6 +1890,78 @@ describe('manifest-driven local gate registry', () => {
     assert.match(run.stdout, /CARGO_TARGET_DIR=\[<unset>\]/, 'no cargo slot is taken for a gate with no cargo path');
   });
 
+  // F3 late-commits review, must 1: a per-project null removes a variable from the gate's environment
+  // in gateChildEnv, the one place both the recipe's launch and every key computation read; a gate
+  // that declares run.cargo may not remove one this way.
+  test('a null override removes the variable for a gate without run.cargo and is refused for a cargo gate', t => {
+    const fixture = mkdtempSync(resolve(tmpdir(), 'gate-null-override-'));
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    mkdirSync(resolve(fixture, 'genesis/agentic'), { recursive: true });
+    writeFileSync(resolve(fixture, 'genesis/agentic/pool-policy.json'), JSON.stringify({
+      cargo_env_overrides: {
+        '*': { RUSTUP_TOOLCHAIN: '1.100.0', CARGO_INCREMENTAL: '0' },
+        'opts-out': { RUSTUP_TOOLCHAIN: null },
+        'cargo-opts-out': { RUSTUP_TOOLCHAIN: null, CARGO_INCREMENTAL: null, NOT_SHARED: null },
+      },
+    }));
+    const removed = gateChildEnv({ name: 'opts-out', run: { kind: 'root-just' } },
+      { RUSTUP_TOOLCHAIN: 'nightly', PATH: '/bin' }, fixture, { warn: line => assert.fail(line) });
+    assert.equal(Object.hasOwn(removed, 'RUSTUP_TOOLCHAIN'), false, 'an inherited value is removed too');
+    assert.equal(Object.hasOwn(removed, 'GATE_CARGO_ENV'), false, 'nothing is declared, and no null travels');
+    assert.equal(removed.PATH, '/bin');
+    const warned = [];
+    const refused = gateChildEnv({ name: 'cargo-opts-out', run: { kind: 'root-just', cargo: { workspace: 'x' } } },
+      { RUSTUP_TOOLCHAIN: 'nightly', NOT_SHARED: 'kept' }, fixture, { warn: line => warned.push(line) });
+    assert.deepStrictEqual(JSON.parse(refused.GATE_CARGO_ENV), { RUSTUP_TOOLCHAIN: '1.100.0', CARGO_INCREMENTAL: '0' },
+      'a cargo gate keeps the pin and every shared value its null would have removed');
+    assert.equal(refused.NOT_SHARED, 'kept', 'a refused null removes nothing from the inherited environment');
+    assert.equal(warned.length, 3, warned.join('\n'));
+    assert.match(warned[0], /cargo-opts-out: cargo_env_overrides RUSTUP_TOOLCHAIN=null refused: a gate that declares run\.cargo/);
+  });
+
+  // The recipe and the key resolve the same toolchain for every gate project in this tree, and the
+  // real rustc -vV each side reads agrees for the opted-out DNA gate (the device default) and for a
+  // pinned gate without run.cargo (rakia-codegen, whose rustfmt output is identical either way).
+  test('for every gate project the toolchain its recipe sees is the one its key reads', t => {
+    const base = { ...process.env };
+    for (const key of ['RUSTUP_TOOLCHAIN', 'GATE_CARGO_ENV', 'CARGO_TARGET_DIR']) delete base[key];
+    const pin = JSON.parse(readFileSync(resolve(ROOT, 'genesis/agentic/pool-policy.json'), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
+    const seen = {};
+    for (const [name, project] of registry) {
+      if (!project.run || project.run.kind === 'attested') continue;
+      const child = gateChildEnv(project, base, ROOT, { warn: () => {} });
+      const declared = JSON.parse(child.GATE_CARGO_ENV || '{}');
+      // run-local-gate.sh exports the declared map over the child environment; rustcHash reads { ...env, ...cargoEnv }.
+      const recipe = { ...child, ...declared }.RUSTUP_TOOLCHAIN ?? null;
+      const key = { ...child, ...declared }.RUSTUP_TOOLCHAIN ?? null;
+      assert.equal(recipe, key, name);
+      seen[name] = recipe;
+    }
+    assert.equal(seen['dna-extern-lints'], null, 'the DNA WASM clippy gate runs and keys on the device default');
+    assert.equal(seen['rakia-codegen'], pin, 'rakia-codegen stays on the pin');
+    for (const [name, project] of registry) {
+      if (project.run?.cargo) assert.equal(seen[name], pin, `${name} declares run.cargo and keeps the pin`);
+    }
+
+    const fixture = mkdtempSync(resolve(tmpdir(), 'gate-toolchain-probe-'));
+    t.after(() => rmSync(fixture, { recursive: true, force: true }));
+    writeFileSync(resolve(fixture, 'justfile'), '_probe:\n    @rustc -vV\n');
+    const rustc = env => spawnSync('rustc', ['-vV'], { encoding: 'utf8', env });
+    const deviceDefault = rustc(base).stdout;
+    const pinned = rustc({ ...base, RUSTUP_TOOLCHAIN: pin }).stdout;
+    for (const [name, expected] of [['dna-extern-lints', deviceDefault], ['rakia-codegen', pinned]]) {
+      const project = registry.get(name);
+      const child = gateChildEnv(project, base, ROOT, { warn: () => {} });
+      const ran = spawnSync('bash', [resolve(ROOT, 'genesis/orchestrator/run-local-gate.sh'),
+        fixture, name, '.', 'root-just', '_probe', '', '', 'dev', '__inherit__'], { encoding: 'utf8', env: child });
+      assert.equal(ran.status, 0, ran.stderr);
+      const recipeSaw = ran.stdout.slice(ran.stdout.indexOf('rustc '));
+      assert.equal(recipeSaw, expected, `${name}: the recipe's rustc`);
+      const keyHash = rustcHash(project, ROOT, child, JSON.parse(child.GATE_CARGO_ENV || '{}'), spawnSync);
+      assert.equal(keyHash, createHash('sha256').update(recipeSaw).digest('hex'), `${name}: the key's rustc is the recipe's`);
+    }
+  });
+
   test('cargo env merges the manifest with pool-policy overrides, manifest winning', () => {
     // The rakia schema accepts run.cargo.env since 2b2cedb, and every capped project now
     // declares its cap on its own manifest project (storage first; eprfs and memory-ceremony
@@ -1928,8 +2002,11 @@ describe('manifest-driven local gate registry', () => {
         `${name} declares its build jobs and test threads on its manifest`);
     }
     const realOverrides = JSON.parse(readFileSync(resolve(ROOT, 'genesis/agentic/pool-policy.json'), 'utf8')).cargo_env_overrides;
-    assert.deepStrictEqual(Object.keys(realOverrides), ['*'],
-      'no per-project cap is left in pool-policy; a cap lives on the gate project it caps');
+    for (const [name, values] of Object.entries(realOverrides)) {
+      if (name === '*') continue;
+      assert.deepStrictEqual(Object.values(values).filter(value => value !== null), [],
+        `${name}: no per-project cap is left in pool-policy (a cap lives on the gate project it caps); only a removal (null) is`);
+    }
 
     const storage = registry.get('elohim-storage');
     assert.deepStrictEqual(JSON.parse(gateChildEnv(storage, {}).GATE_CARGO_ENV), { CARGO_BUILD_JOBS: '1', RUSTUP_TOOLCHAIN: '1.100.0' },
@@ -2572,6 +2649,43 @@ test('--recipe runs another recipe of one project in its gate slot, never throug
   const busy = cli('--recipe', '_tool-deliver');
   assert.equal(busy.status, GATE_SLOT_BUSY_EXIT, busy.stdout + busy.stderr);
   assert.match(busy.stdout, /NOT RUN: slot held by holder details unavailable/);
+});
+
+// F3 late-commits review, small 2: a gate with no cargo slot that run-local-gate.sh blocks has no
+// slot-wait file to carry the reason, and its summary used to say "slot held". It now names what
+// happened: the toolchain pin not installed, read from the real rustup.
+test('a slotless gate blocked for a missing toolchain pin says so, never "slot held"', t => {
+  const root = mkdtempSync(resolve(tmpdir(), 'gate-slotless-pin-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = { dir:'tool', steps:[], run:{ kind:'root-just', recipe:'_gate-tool' } };
+  mkdirSync(resolve(root, 'tool'), { recursive:true });
+  writeFileSync(resolve(root, 'tool/build-manifest.json'), JSON.stringify({ pipeline:'tool', steps:{}, gate:{ projects:{ tool:project } } }));
+  mkdirSync(resolve(root, 'genesis/orchestrator'), { recursive:true });
+  mkdirSync(resolve(root, 'genesis/agentic'), { recursive:true });
+  writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'),
+    JSON.stringify({ cargo_env_overrides: { '*': { RUSTUP_TOOLCHAIN: '0.0.1-never-installed' } } }));
+  writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'),
+    'echo "gate tool: BLOCKED (environment): pinned Rust toolchain $RUSTUP_TOOLCHAIN is not installed" >&2\nexit 73\n');
+  const env = { ...process.env, GATE_ROOT:root, GATE_RUN_KIND:'pre-push' };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'RUSTUP_TOOLCHAIN']) delete env[key];
+  const blocked = spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), '--target', 'tool', '--recipe', '_gate-tool'],
+    { cwd:root, env, encoding:'utf8', timeout:30000 });
+  assert.equal(blocked.status, GATE_SLOT_BUSY_EXIT, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stdout, /NOT RUN: blocked by the environment \(toolchain pin 0\.0\.1-never-installed not installed\)/);
+  assert.doesNotMatch(blocked.stdout, /slot held/);
+});
+
+test('slotlessBlockReason names a missing pin, and points at the BLOCKED line otherwise', () => {
+  const lister = stdout => () => ({ status: 0, stdout });
+  assert.equal(slotlessBlockReason({ RUSTUP_TOOLCHAIN: '1.100.0' }, lister('stable-x86_64-unknown-linux-gnu (default)\n')),
+    'toolchain pin 1.100.0 not installed');
+  assert.equal(slotlessBlockReason({ RUSTUP_TOOLCHAIN: '1.100.0' }, lister('1.100.0-x86_64-unknown-linux-gnu\n')),
+    'see the BLOCKED line above');
+  assert.equal(slotlessBlockReason({ GATE_CARGO_ENV: JSON.stringify({ RUSTUP_TOOLCHAIN: '1.100.0' }) }, lister('stable\n')),
+    'toolchain pin 1.100.0 not installed', 'the declared pin travels in GATE_CARGO_ENV');
+  assert.equal(slotlessBlockReason({}, lister('')), 'see the BLOCKED line above');
+  assert.equal(slotlessBlockReason({ RUSTUP_TOOLCHAIN: '1.100.0' }, () => ({ status: 1, stdout: '' })), 'see the BLOCKED line above');
+  assert.equal(slotlessBlockReason({ RUSTUP_TOOLCHAIN: '1.100.0' }, () => { throw new Error('no rustup'); }), 'see the BLOCKED line above');
 });
 
 test('a red run keeps its non-zero status when its same-device green note is kept', t => {

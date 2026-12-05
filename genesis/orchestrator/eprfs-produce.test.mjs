@@ -670,7 +670,7 @@ if (require('node:path').basename(process.argv[1]) === 'bin-launch') {
 }
 if (args.join(' ') === 'bin resolve --tool epr --json') {
   console.log(JSON.stringify({ cid: 'bafyreistublaunched', path: process.env.STUB_RELEASE, source: 'session-pin' }));
-  process.exit(0);
+  process.exit(Number(process.env.STUB_RESOLVE_EXIT || 0));
 }
 process.exit(3);
 `;
@@ -718,4 +718,30 @@ test("gate_eprfs_resolves_a_launcher_symlink_reader_to_its_selected_release", (t
   assert.equal(r.status, 101, r.stdout + r.stderr);
   assert.deepEqual(readFileSync(f.log + ".readers", "utf8").trim().split("\n"), [release],
     "the before-read is the launcher's selected release, not none");
+});
+
+// F3 late-commits review, small 2: the resolver's own exit decides. A launcher that prints a valid
+// path but exits non-zero selects no reader in either script (a pipe into the JSON parser used to
+// lose that exit).
+test("a_failing_resolver_selects_no_reader_even_when_it_prints_a_path", (t) => {
+  const { f, release } = launched(t);
+  const r = run(f, "build", { STUB_RELEASE: release, STUB_EPR: release, STUB_RESOLVE_EXIT: "1" });
+  assert.deepEqual(r.readers, [], "eprfs-ingest.sh reads no source state through a failing resolver");
+  for (const script of ["gate-eprfs.sh", "gate-steps.sh"]) {
+    copyFileSync(join(ROOT, "genesis/orchestrator", script), join(f.repo, "genesis/orchestrator", script));
+  }
+  writeFileSync(join(f.repo, "genesis/orchestrator/cargo-lint.mjs"), "process.exit(101);\n");
+  mkdirSync(join(f.repo, "scripts/ci"), { recursive: true });
+  writeFileSync(join(f.repo, "scripts/ci/publish_eprfs.py"), "\n");
+  rmSync(f.log + ".readers", { force: true });
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
+  }
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+    STUB_EPR: release, STUB_RELEASE: release, STUB_RESOLVE_EXIT: "1" });
+  const g = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
+    { env, encoding: "utf8", timeout: 60000 });
+  assert.equal(g.status, 101, g.stdout + g.stderr);
+  assert.ok(!existsSync(f.log + ".readers"), "gate-eprfs.sh reads no source state through a failing resolver");
 });
