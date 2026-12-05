@@ -813,7 +813,17 @@ try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}'); } catch {}
 const executionEnv = carryExecutionEnv(env, cargoEnv, process.env.HELD_TOOL_CARRY_CARGO_HOME);
 const execution = { cwd: process.env.HELD_TOOL_CARRY_EXECUTION_ROOT, env: executionEnv };
 const evidence = gateEvidence(project, { env, root: candidate, commit, cargoEnv, execution, warn: () => {} });
-process.stdout.write(JSON.stringify({ key: evidence.key || null, line: evidence.line || '' }));
+// Slice (b): the key again exactly as the carried gate reads it (gate-runner: gateEvidence with its
+// child env and no `execution`). rustc -vV then runs in the candidate's project dir under env and
+// cargoEnv merged, and the native evaluator under env alone, as they will in the gate; the
+// candidate's cargo config was already held equal to the code root's.
+const asGate = gateEvidence(project, { env, root: candidate, commit, cargoEnv, warn: () => {} });
+const fields = m => { try { return JSON.parse(m); } catch { return null; } };
+const a = fields(evidence.material), b = fields(asGate.material);
+const differs = a && b ? [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()
+  .filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k])) : [];
+process.stdout.write(JSON.stringify({ key: evidence.key || null, line: evidence.line || '',
+  gateKey: asGate.key || null, gateLine: asGate.line || '', differs }));
 """
 
 _GOVERNANCE_PROGRAM = r"""
@@ -1487,7 +1497,43 @@ def recompute_closure(trusted_root, worktree, commit, project, runner=run_comman
     if not isinstance(key, str) or not _CLOSURE.match(key):
         why = data.get("line") if isinstance(data, dict) else ""
         raise RuntimeError(f"closure unavailable: {_one_line(why) or 'no key'}")
-    return key
+    if "gateKey" not in data:  # an older key program (a stub runner) reports no gate-shaped read
+        return key
+    gate_key = data.get("gateKey")
+    if not isinstance(gate_key, str) or not _CLOSURE.match(gate_key):
+        raise GateKeyDiffers(key, None, data.get("differs") or [], data.get("gateLine") or "")
+    # Slice (b): the key the carried gate will compute is the one a claim must name; the fenced read
+    # beside it only says which material moved when the two differ.
+    return GateKey(gate_key, key, data.get("differs") or [])
+
+
+class GateKey(str):
+    """The gate-shaped closure key, carrying the fenced start-check key and the fields they differ in."""
+
+    def __new__(cls, key, start_key, differs):
+        self = super().__new__(cls, key)
+        self.start_key, self.differs = start_key, list(differs) if start_key != key else []
+        return self
+
+    def detail(self):
+        if not self.differs and self.start_key == self:
+            return ""
+        return f"; start check {self.start_key[:12]}, fields differ: {', '.join(self.differs) or 'none named'}"
+
+
+class GateKeyDiffers(RuntimeError):
+    """Slice (b): the carried gate could not key the candidate (no rustc or native state resolves under
+    its env). Declined before launch, in seconds, not after a gate."""
+
+    def __init__(self, key, gate_key, differs, line=""):
+        self.key, self.gate_key, self.differs = key, gate_key, list(differs)
+        super().__init__(f"the gate would compute no key ({_one_line(line) or 'unavailable'}), "
+                         f"the start check {key[:12]}")
+
+
+# Slice (b): the start check's key read (both reads, about 16 s for eprfs) is bounded on its own, so a
+# hung evaluator declines in minutes rather than spending the pass budget.
+KEY_READ_S = 180
 
 
 def candidate_governance_change(trusted_root, worktree, project, checkout_env, runner=run_command,
@@ -3201,10 +3247,18 @@ def _cmd_carry_locked(args, repo, status_dir, runner, gate_runner):
                 say(carry_line(miss, f"{CARGO_CONFIG_UNREADABLE}: {_one_line(error)}"))
                 continue
             remaining = max(1, pass_s - (time.monotonic() - started))
-            computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner, timeout=remaining,
-                                         cargo_config=cargo_config)
+            try:
+                computed = recompute_closure(REPO_ROOT, worktree, commit, project, runner,
+                                             timeout=min(remaining, KEY_READ_S),
+                                             cargo_config=cargo_config)
+            except GateKeyDiffers as error:
+                reason = f"closure mismatch: announced {announced[:12]}; {error}"
+                decline_once(status_dir, repo, miss, reason, runner)
+                say(carry_line(miss, reason))
+                continue
             if computed != announced:
-                reason = f"closure mismatch: announced {announced[:12]}, computed {computed[:12]}"
+                reason = (f"closure mismatch: announced {announced[:12]}, the gate would compute {computed[:12]}"
+                          f"{computed.detail() if isinstance(computed, GateKey) else ''}")
                 decline_once(status_dir, repo, miss, reason, runner)
                 say(carry_line(miss, reason))
                 continue
@@ -4967,21 +5021,26 @@ class CarryWatch:
         why = self._add_worktree(worktree, commit, state)
         if why:
             return self.decline(miss, "key", why)
-        # F1: the key is read under the tool lookup the gate child will get. The step fingerprints come
-        # from `brit` (gate-evidence resolveBin: BRIT_BIN, else PATH), which the pin below changes.
-        key_env = None
-        if self.unattended:
-            key_env = dict(os.environ)
-            why = pin_verified_tools(key_env, self.bin_store, self.barrier_heads)
+        # F1, slice (b) rev 3: ONE environment, built here, is both the one the key is read under and
+        # the one the gate child is launched with, so the key read and the gate resolve the same
+        # evaluators (EPR_BIN the device head, the verified Brit and epr when unattended).
+        gate_env = _carry_gate_env(self.head)
+        gate_env.update({"GATE_CARRY_GRANT": self.grant, "GATE_CARRY_COMMITMENT": commitment})
+        if self.unattended:  # F1: the gate child runs the pair the follow barrier verified
+            why = pin_verified_tools(gate_env, self.bin_store, self.barrier_heads)
             if why:
                 return self.decline(miss, "exec-root", f"tools: {why}")
         try:
-            computed = recompute_closure(self.trusted, worktree, commit, project, runner, timeout=remaining(),
-                                         cargo_config=cargo_config, base_env=key_env)
+            computed = recompute_closure(self.trusted, worktree, commit, project, runner,
+                                         timeout=min(remaining(), KEY_READ_S),
+                                         cargo_config=cargo_config, base_env=gate_env)
+        except GateKeyDiffers as error:
+            return self.decline(miss, "key", f"announced {closure[:12]}; {error}")
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return self.decline(miss, "key", f"closure unavailable: {error}")
         if computed != closure:
-            return self.decline(miss, "key", f"announced {closure[:12]}, computed {computed[:12]}")
+            detail = computed.detail() if isinstance(computed, GateKey) else ""
+            return self.decline(miss, "key", f"announced {closure[:12]}, the gate would compute {computed[:12]}{detail}")
         # P13: the existing merge-base governance decline, from trusted code.
         try:
             governance = candidate_governance_change(self.trusted, worktree, project, self._checkout_env(),
@@ -4994,13 +5053,7 @@ class CarryWatch:
         decline = self.materialise_modules(worktree, exec_rows, candidate_rows, state)
         if decline:
             return self.decline(miss, *decline)
-        # R8, then P14: both worktrees installed by trusted code, then X2's start check.
-        gate_env = _carry_gate_env(self.head)
-        gate_env.update({"GATE_CARRY_GRANT": self.grant, "GATE_CARRY_COMMITMENT": commitment})
-        if self.unattended:  # F1: the gate child runs the pair the follow barrier verified
-            why = pin_verified_tools(gate_env, self.bin_store, self.barrier_heads)
-            if why:
-                return self.decline(miss, "exec-root", f"tools: {why}")
+        # R8, then P14: both worktrees installed by trusted code, then X2's start check (gate_env above).
         if self.trusted_install:
             self.trusted_stale = True
             return self.decline(miss, "exec-root", f"trusted checkout: {self.trusted_install}")
