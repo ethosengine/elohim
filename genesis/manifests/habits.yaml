@@ -2720,10 +2720,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-02 (X1, Groovy recipe input). On shem the gate-tree inventory of `9d0cce5485` names the committed `baseline-recovery-test.groovy` blob `05227d4854`. A script-only edit refuses sibling reuse for the gate that runs it. Displayed commands and script arguments leave reuse eligible in the focused controls. The classpath and script internals remain unresolved.
-    evidence-fingerprint: sha256:f1948643af94adb7
-    evidence-bytes: 52344
-    evidence-entries: 55
+      DELTA 2026-12-05 (CD-rust-style-once baseline): on a599c680e1, the existing checker ran two comparisons for baseline a599c680e1 and commit tree b05296367d, with EPRFS 12.963 s and Ark 2.614 s, both green. With a deliberate dirty Rust suppression, EPRFS passed in 12.095 s and Ark refused in 1.946 s. A real-Git parity fixture passed on the existing checker, including scoped identity multiplicity, changed baselines, equal-count replacement, and dirty repairs. Evidence: genesis/a2o/reports/recovery/cd-rust-style-once-20261205/. The checker method and reuse behavior have not changed.
+    evidence-fingerprint: sha256:14f64c1182808c99
+    evidence-bytes: 52931
+    evidence-entries: 56
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
