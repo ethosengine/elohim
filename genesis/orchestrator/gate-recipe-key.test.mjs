@@ -334,7 +334,8 @@ test('the lander verifies the recorded E against its own dev history and the exa
       status: 1, stdout: JSON.stringify({ admit: false, reason: 'exec-root-unverified', checks: [], execRoot,
         grant: rawCid('grant'), clause: rawCid('clause'), asOf: '2026-12-02T10:00:00Z', ...fields }),
     } : spawnSync(bin, args, opts);
-    return grantAdmission({ ...q, spawn });
+    // Real git work: its own generous bound, so the answer is not raced (gate-x2b-lander.test.mjs).
+    return grantAdmission({ ...q, spawn, timeout: 60_000 });
   };
   for (const own of [false, true]) {
     const matched = inquire(base, head, own);

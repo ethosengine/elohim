@@ -1,7 +1,11 @@
 // X2b, the lander (commitment bafyreifrpnz4vtwfxncalprbzj35e6yvh4azgwmua2jpm2lrbyztmxy33y).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantAdmission } from './gate-grant.mjs';
+import { CARRY_ADMIT_TIMEOUT_MS, grantAdmission } from './gate-grant.mjs';
+// The functional admission tests ask whether an admission is RIGHT, so they pass their own generous
+// bound (grantAdmission's timeout, which is execRootRefusal's deadline) and never race real git work
+// under parallel load. One test below exercises the production budget itself.
+const X2B_ADMIT_TIMEOUT_MS = 60_000;
 // A controlled signed carrier record for schema-dna, replayed through the normal
 // reuse path (decideReuse -> reusableHit -> admitGreen -> grantAdmission -> execRootRefusal). The
 // fixture borrows this device's object store and submodule stores (read only) under a throwaway
@@ -89,8 +93,9 @@ function x2bCommit(root, parent, files, message) {
   return x2bGit(root, ['commit-tree', tree, '-p', parent, '-m', message], { env });
 }
 
-/** One landing's reuse decision for a sibling's carried schema-dna green on `verdict`, executed at `execRoot`. */
-function x2bLand(root, { verdict, execRoot }) {
+/** One landing's reuse decision for a sibling's carried schema-dna green on `verdict`, executed at
+ * `execRoot`. `timeout: null` asks under the production budget; `observe` sees every spawn first. */
+function x2bLand(root, { verdict, execRoot, timeout = X2B_ADMIT_TIMEOUT_MS, observe = null }) {
   const closure = 'x2b-schema-dna-closure';
   const device = 'did:key:z6MkX2bFixtureCarrierDevice';
   const manifest = JSON.parse(x2bGit(root, ['show', `${X2B_BASE}:elohim/holochain/dna/build-manifest.json`]));
@@ -102,6 +107,7 @@ function x2bLand(root, { verdict, execRoot }) {
   };
   const asked = [];
   const spawn = (bin, args, opts) => {
+    observe?.(bin, args, opts);
     if (args[0] === 'peer' && args[1] === 'verdicts') {
       return { status: 0, stdout: JSON.stringify([{ device, project: 'schema-dna', closure, commit: verdict, success: true }]) };
     }
@@ -118,6 +124,7 @@ function x2bLand(root, { verdict, execRoot }) {
       root, env: { ...process.env, GATE_CARRY_ADMIT: 'on' }, spawn, carryAdmit: 'on',
       admitSibling: row => (admission = grantAdmission({
         root, project: 'schema-dna', closure, commit: row.commit, device: row.device, env: process.env, epr: 'fixture-epr', spawn,
+        ...(timeout === null ? {} : { timeout }),
       })),
     });
   return { decision, admission };
@@ -133,6 +140,42 @@ test('X2b (1): a carried schema-dna verdict whose E is in the lander\'s dev hist
   assert.equal(decision.reuse, true, decision.why);
   assert.equal(decision.independence, 'sibling');
   assert.equal(decision.row.commit, verdict);
+});
+
+test('X2b budget: an execution-root check that outruns the production admission budget fails closed and writes nothing', t => {
+  assert.equal(x2bMissing, null, x2bMissing);
+  assert.equal(CARRY_ADMIT_TIMEOUT_MS, 20_000);
+  const { root, e: X2B_E } = x2bLander(t);
+  // The verdict would be ADMITTED with time to spare (X2b (1)); only the budget differs.
+  const verdict = x2bCommit(root, X2B_E, { 'genesis/docs/x2b-fixture-note.md': 'an ordinary candidate edit\n' }, 'candidate');
+  const refs = () => x2bGit(root, ['for-each-ref', '--format=%(refname) %(objectname)']);
+  const before = refs();
+  // A controlled clock: frozen while grantAdmission sets its deadline and epr answers, then the
+  // first read of the execution-root check spends the whole budget (a stub that exceeds it).
+  let now = 1_000;
+  t.mock.method(performance, 'now', () => now);
+  let answered = false;
+  const checks = [];
+  const { decision, admission } = x2bLand(root, {
+    verdict, execRoot: X2B_E, timeout: null,
+    observe: (bin, args, opts) => {
+      if (args[0] === 'flow' && args[2] === 'admit-verdict') { answered = true; return; }
+      if (!answered) return;
+      checks.push({ args: [bin, ...args], timeout: opts?.timeout, killSignal: opts?.killSignal });
+      if (checks.length === 1) now += CARRY_ADMIT_TIMEOUT_MS + 1;
+    },
+  });
+  // The first read ran under the whole production budget, killed hard at its end ...
+  assert.equal(checks[0]?.timeout, CARRY_ADMIT_TIMEOUT_MS, JSON.stringify(checks));
+  assert.equal(checks[0].killSignal, 'SIGKILL');
+  // ... and once it was spent, no further child started.
+  assert.equal(checks.length, 1, JSON.stringify(checks.map(c => c.args.join(' '))));
+  assert.equal(admission.admit, false);
+  assert.equal(admission.reason, 'exec-root-unverified');
+  assert.equal(admission.detail, 'execution-root check unavailable: execution-root check timed out');
+  assert.deepEqual(decision, { reuse: false, why: 'sibling green not admitted (exec-root-unverified)' });
+  // No partial state: the lander's refs are untouched (the admission path is read-only).
+  assert.equal(refs(), before);
 });
 
 test('X2b (2): a carried verdict whose covered machinery changed from E is refused, naming the file', t => {
@@ -199,6 +242,7 @@ function x2bLandEprfs(root, { verdict, execRoot }) {
       root, env: { ...process.env, GATE_CARRY_ADMIT: 'on' }, spawn, carryAdmit: 'on',
       admitSibling: row => (admission = grantAdmission({
         root, project: 'eprfs', closure, commit: row.commit, device: row.device, env: process.env, epr: 'fixture-epr', spawn,
+        timeout: X2B_ADMIT_TIMEOUT_MS,
       })),
     });
   return { decision, admission };
@@ -981,6 +1025,7 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   // The lander's own reading of that answer (gate-grant.mjs): E, this scratch commit, is in no
   // origin/dev history here, so the green is not admitted, for that reason and no other.
   const lander = grantAdmission({ root: d.e, project: 'eprfs', closure, commit: F3_HEAD, own: true, env: d.env, epr: epr.path,
+    timeout: X2B_ADMIT_TIMEOUT_MS,
     spawn: (command, args, options) => f3Spawn(command, args, { ...options, env: d.env }) });
   assert.equal(lander.admit, false);
   assert.equal(lander.reason, 'exec-root-unverified', lander.detail);

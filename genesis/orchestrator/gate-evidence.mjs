@@ -928,11 +928,24 @@ export function execRootRefusal({ root, base, head, project: name, spawn = spawn
   if (!fullId.test(base) || !fullId.test(head)) return 'execution root and verdict must name full commit IDs';
   const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+  // A read cut by the admission budget (gate-grant.mjs CARRY_ADMIT_TIMEOUT_MS) can be swallowed as
+  // an unreadable answer on the way out; once one is, the check says it timed out and never admits.
+  let timedOut = false;
   const run = (bin, args, opts) => {
     const left = Math.floor(deadline - performance.now());
-    if (left <= 0) throw new Error('execution-root check timed out');
-    return spawn(bin, args, { ...opts, env, timeout: Math.min(left, opts?.timeout || left), killSignal: 'SIGKILL' });
+    if (left <= 0) {
+      timedOut = true;
+      throw new Error('execution-root check timed out');
+    }
+    const r = spawn(bin, args, { ...opts, env, timeout: Math.min(left, opts?.timeout || left), killSignal: 'SIGKILL' });
+    if (r?.error?.code === 'ETIMEDOUT') timedOut = true;
+    return r;
   };
+  const answer = execRootAnswer({ root, base, head, name, env, run, fullId });
+  return timedOut ? 'execution-root check unavailable: execution-root check timed out' : answer;
+}
+
+function execRootAnswer({ root, base, head, name, env, run, fullId }) {
   try {
     for (const commit of new Set([base, head])) {
       if (gitRead(root, ['cat-file', '-t', commit], run)?.trim() !== 'commit') return 'execution root or verdict commit unavailable';

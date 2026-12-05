@@ -70,7 +70,7 @@ test('an admitting answer with exit 0 admits, asked with the sibling device, pro
     '--device', DID, '--json', '--root', '/device',
   ]);
   assert.equal(call.opts.timeout, CARRY_ADMIT_TIMEOUT_MS);
-  assert.equal(CARRY_ADMIT_TIMEOUT_MS, 10_000);
+  assert.equal(CARRY_ADMIT_TIMEOUT_MS, 20_000);
   assert.equal(call.opts.cwd, '/device');
   for (const reason of ['own-device', 'steward-device']) {
     assert.equal(grantAdmission({ ...ask, spawn: spawnWith({ status: 0, stdout: answer(true, reason) }).spawn }).admit, true, reason);
@@ -133,7 +133,7 @@ test('every unreadable answer fails closed as admission-unreadable, and nothing 
   assert.deepEqual([thrown.admit, thrown.reason], [false, UNREADABLE]);
   assert.match(thrown.detail, /boom/);
   const timeout = grantAdmission({ ...ask, spawn: spawnWith({ status: null, error: { code: 'ETIMEDOUT' } }).spawn });
-  assert.match(timeout.detail, /timeout after 10 s/);
+  assert.match(timeout.detail, /timeout after 20 s/);
 });
 
 test('a malformed question refuses without spawning', () => {

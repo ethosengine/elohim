@@ -307,6 +307,8 @@ export function decideReuse(project, evidence, reuseContext, {
  * row names). When `enforce`, the reuse stands only when the answer admits; otherwise `decision` is
  * returned unchanged, after a print-only ask when `shadow` and an asker is given.
  */
+const admitTook = decision => (Number.isFinite(decision?.admitMs) ? ` [admission ${decision.admitMs} ms]` : '');
+
 function admitGreen(project, evidence, decision, { root, env, spawn, own, enforce, shadow, ask }) {
   if (!enforce && !shadow) return decision;
   const row = decision.row;
@@ -318,6 +320,7 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
     : null);
   if (!asker) return decision;
   let answer;
+  const asked = performance.now();
   try {
     answer = asker(row);
   } catch (error) {
@@ -325,7 +328,12 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
   }
   if (!enforce) return decision;
   if (answer?.admit === true) return decision;
-  return { reuse: false, why: `${own ? 'own' : 'sibling'} green not admitted (${refusalReason(answer)})` };
+  const refused = { reuse: false, why: `${own ? 'own' : 'sibling'} green not admitted (${refusalReason(answer)})` };
+  // The enforced ask's wall time rides beside the decision (not enumerable, so the decision's shape
+  // is unchanged) and is printed on the existing `not reused` line, so the admission budget
+  // (gate-grant.mjs CARRY_ADMIT_TIMEOUT_MS) is read from logs, not guessed.
+  Object.defineProperty(refused, 'admitMs', { value: Math.round(performance.now() - asked), enumerable: false });
+  return refused;
 }
 
 /**
@@ -2059,7 +2067,7 @@ export function runProject(project, printOnly, namesOnly, {
   // read-shadow, fence-scope and grade share (a spent budget, or an epr that predates the command, is
   // one stop line per process and no more asks); its span is taken out of the gate's timed span, and the
   // decision is unchanged. An enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own
-  // path) has its own 10 s bound and no budget: the green stands in only when the
+  // path) has its own 20 s bound (CARRY_ADMIT_TIMEOUT_MS) and no budget: the green stands in only when the
   // command admits, and a refusal or an unreadable answer runs the gate with `evidence: not reused:
   // <sibling|own> green not admitted (<reason>)`. `off` asks nothing. `on-own` is not the default: it
   // waits for the carrier's record writer on every lander and a second-device run.
@@ -2100,7 +2108,7 @@ export function runProject(project, printOnly, namesOnly, {
   // own name, so a reader of `evidence: miss` finds the why beside it (arrival backlog row 101).
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
   if (env.GATE_EVIDENCE === 'reuse' && !decision.reuse) {
-    write(`[gate] ${project.name} evidence: not reused: ${decision.why}\n`);
+    write(`[gate] ${project.name} evidence: not reused: ${decision.why}${admitTook(decision)}\n`);
   }
   // GATE_FENCE_SCOPE=shadow (default; `off` adds no read, spawn or write; there is no `on`):
   // beside the already-made reuse decision, classify the destination tip's J/K/S fence and say
@@ -2299,7 +2307,7 @@ export function runProject(project, printOnly, namesOnly, {
     });
     return completed;
   }
-  if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${decision.why}\n`);
+  if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${decision.why}${admitTook(decision)}\n`);
   // A suite's named half is handed what its key expects (the gated sha and the inventory, package
   // and node digests); the builder reports in its result whether its view held those bytes.
   if (SUITE_READ_LISTS[project.name]) {

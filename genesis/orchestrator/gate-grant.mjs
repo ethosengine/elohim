@@ -27,7 +27,7 @@
 // several projects (`just gate orchestrator` runs both halves, and `just gate` with no target
 // every changed project), so every later reuse in it still prints one `admit (shadow): not asked
 // (<why>)` line and asks nothing: no reuse is silent. Each asked line carries the ask's wall time
-// in milliseconds. An enforced ask has its own 10 s bound and no budget, and fails
+// in milliseconds. An enforced ask has its own 20 s bound and no budget, and fails
 // closed on every ask. A carried record that passes the native grant checks still requires the
 // lander's independently verified execution root and a complete X1 machinery inventory.
 //
@@ -39,7 +39,11 @@ import { deviceEpr } from './device-epr.mjs';
 import { EXEC_ROOT_MATCH, deviceRoot, execRootRefusal } from './gate-evidence.mjs';
 
 /** The bound on one admission read, as for the other bounded reads beside a gate. */
-export const CARRY_ADMIT_TIMEOUT_MS = 10_000;
+// 20 s (F3 slice 1): a timeout costs the whole gate (eprfs is 1,300 to 2,600 s on this device) and
+// a larger budget costs seconds. Measured: about 3 s against a device's real folded history with one
+// cargo build running; over 10 s for the fixture's execution-root check under parallel node load; and
+// the lander asks while a push's other work runs. A timeout only loses reuse; it writes no veto.
+export const CARRY_ADMIT_TIMEOUT_MS = 20_000;
 
 export const CARRY_ADMIT_MODES = Object.freeze(['on-own', 'on', 'shadow', 'off']);
 
@@ -106,7 +110,7 @@ function unreadable(detail) {
  * Returns `{ admit, reason, detail, answer }`: `answer` is the parsed JSON when the command
  * decided, else null. Exit 0 with `admit: true` admits; exit 1 with `admit: false` is a decided
  * refusal. Every other shape is `admission-unreadable`: exit 2 or any other status, a signal, a
- * spawn error, the 10 s timeout, output that is not one JSON object, an `admit` that is not a
+ * spawn error, the 20 s timeout, output that is not one JSON object, an `admit` that is not a
  * boolean, a missing reason, `admit: true` beside a non-zero exit or a reason that is not an
  * admitting one, and `admit: false` beside exit 0.
  */

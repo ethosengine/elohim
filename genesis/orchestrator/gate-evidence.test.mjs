@@ -2688,7 +2688,9 @@ test('through runProject: on with a refusing command runs the gate; on with an a
   const { runProject } = await import('./gate-runner.mjs');
   const refused = taskSiblingFixture(t, { admit: admitReply(false, 'candidate-machinery'), extraEnv: { GATE_CARRY_ADMIT: 'on' } });
   assert.equal(refused.status(runProject), 0);
-  assert.match(refused.lines.join(''), /\[gate\] elohim-storage evidence: not reused: sibling green not admitted \(candidate-machinery\)/);
+  assert.match(refused.lines.join(''), /\[gate\] elohim-storage evidence: not reused: sibling green not admitted \(candidate-machinery\) \[admission \d+ ms\]\n/);
+  // The enforced ask's wall time is on the existing line only: the decision's own shape is unchanged.
+  assert.match(refused.lines.join(''), /\[gate\] elohim-storage not reused: sibling green not admitted \(candidate-machinery\) \[admission \d+ ms\]\n/);
   assert.doesNotMatch(refused.lines.join(''), /reused: green/);
   assert.doesNotMatch(refused.lines.join(''), /admit \(shadow\)/, 'on prints no shadow line');
   assert.equal(refused.taskRuns(), 1, 'the gate runs');
