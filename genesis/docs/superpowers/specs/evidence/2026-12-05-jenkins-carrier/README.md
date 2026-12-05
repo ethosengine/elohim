@@ -36,3 +36,8 @@ Orchestrator #2573 selected an edge pod with ci-builder:latest and a separate ru
 **Smallest change to test.** Run the existing key reader and gate in the same pinned environment. For the orchestrator builder provide the pinned compiler there and select the suite's Node patch. For eprfs first probe inside the already-declared flake. Provide the existing approved epr and brit tools to both. No global gate re-key is needed for this experiment. Archive each runner's material beside commit, actual node identity, image digest and tool versions. Compare each file byte-for-byte to its device counterpart. A differing field identifies the next change. Matching keys qualify the inputs only. Eligibility also requires the exact recipe, approved execution root and grant. No available reading establishes an image change sufficient for both nodes yet.
 
 To repeat a reading, run the adjacent read-material.mjs by absolute path from the root of a clean checkout of the specified commit, inside the proposed gate environment. Pass the project and full SHA. Redirect stdout to a file outside the checkout and compare with cmp. Stderr reports the key or a refusal. The probe starts no gate, signs nothing and requests no grant.
+
+**Settled dev reading.** After the runner batch landed, the checked-in probe ran again from a clean checkout of `518e533250b91ed8ab42e2736570b628c92d378a`. The new device keys are below. The runner readings for both projects on both edge nodes remain unmeasured.
+
+- orchestrator: `4067fc9f63c3aba6040066f17c52481216ca4fd12b5b269768cde214c4fd7fa7`
+- eprfs: `25b8a06c3767134a3ab2e1bbc378833f78230fa4de8f1a50990f68074d19d22a`
