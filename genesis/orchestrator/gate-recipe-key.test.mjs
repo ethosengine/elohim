@@ -19,7 +19,7 @@ import { gitEnv, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
-  clearRecipeKeyCache, contractTextRows, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
+  PINNED_JUST, clearRecipeKeyCache, contractTextRows, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -426,6 +426,27 @@ test('X1 checks the committed directory where a nested Just invocation searches 
     assert.ok(result.paths.includes(candidate));
     assert.ok(result.unresolved.some(reason => reason.includes('nested Just lookup')));
   }
+});
+
+test('a just on PATH other than the pinned one is named with its version and cure', { skip }, t => {
+  const file = 'p/justfile';
+  const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
+  const reasons = version => {
+    // A just that reports `version` and otherwise is the real one, first on PATH.
+    const bin = mkdtempSync(join(tmpdir(), 'just-pin-'));
+    t.after(() => rmSync(bin, { recursive: true, force: true }));
+    writeFileSync(join(bin, 'just'), `#!/bin/sh\n[ "$1" = --version ] && { echo "${version}"; exit 0; }\nexec "${JUST}" "$@"\n`);
+    chmodSync(join(bin, 'just'), 0o755);
+    clearRecipeKeyCache();
+    return recipeProgramInventoryAt(repo, base, 'start', { env: { PATH: `${bin}:${PATH}` }, file }).unresolved;
+  };
+  assert.equal(PINNED_JUST, 'just 1.58.0');
+  const other = reasons('just 1.59.0');
+  assert.ok(other.includes(justPinMismatch('just 1.59.0')), JSON.stringify(other));
+  assert.ok(other.includes('just on PATH is just 1.59.0, not the pinned just 1.58.0 (cure: put just 1.58.0 first on PATH)'));
+  const pinned = reasons(PINNED_JUST);
+  assert.ok(!pinned.some(reason => reason.startsWith('just on PATH is')), JSON.stringify(pinned));
 });
 
 test('X1 inventories reach-drift from its actual declared recipe, script, policy and flat candidate reads', { skip }, t => {
