@@ -735,16 +735,26 @@ impl Store {
         self.git_ok(repo, &args)
     }
 
-    /// Whether the installed complete release covers this published descendant's source.
+    /// Whether the installed complete release covers this published descendant's source. The
+    /// installed commit and the release CID come from one read of `current.json`, so a concurrent
+    /// activation cannot pair one release's ancestry with another's admissibility; activation
+    /// still rechecks on its own.
     pub fn installed_covers(&self, repo: &Path, commit: &str) -> Result<bool> {
-        let landed: Value =
-            files::read_json(&self.root.join("current.json")).unwrap_or(Value::Null);
-        let Some(old) = landed["commit"].as_str() else {
+        let current = self.root.join("current.json");
+        let landed: Value = if current.is_file() {
+            files::read_json(&current).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        let (Some(old), Some(cid)) = (
+            landed["commit"].as_str(),
+            landed["cid"]
+                .as_str()
+                .filter(|cid| files::require_cid(cid).is_ok()),
+        ) else {
             return Ok(false);
         };
-        Ok(self
-            .committed_current()
-            .is_some_and(|cid| self.admissible(&cid))
+        Ok(self.admissible(cid)
             && self.descends(repo, old, commit)?
             && self.same_source_paths(repo, old, commit))
     }
