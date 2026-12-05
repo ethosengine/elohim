@@ -2,7 +2,7 @@ import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcH
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -1919,29 +1919,62 @@ describe('manifest-driven local gate registry', () => {
     assert.match(warned[0], /cargo-opts-out: cargo_env_overrides RUSTUP_TOOLCHAIN=null refused: a gate that declares run\.cargo/);
   });
 
-  // The recipe and the key resolve the same toolchain for every gate project in this tree, and the
-  // real rustc -vV each side reads agrees for the opted-out DNA gate (the device default) and for a
-  // pinned gate without run.cargo (rakia-codegen, whose rustfmt output is identical either way).
-  test('for every gate project the toolchain its recipe sees is the one its key reads', t => {
+  // F3 cleanup review 5: the launch and the key read share ONE environment object in runProject
+  // (childEnv = gateRunEnv(), which calls gateChildEnv), so there is no second computation to compare.
+  // This asserts that single source: no other runtime source builds a gate environment from
+  // pool-policy, every key read and every recipe launch in gate-runner.mjs takes that object, and the
+  // toolchain it yields for every non-attested project from the real manifests is the expected one;
+  // then real rustc on both sides for the opted-out DNA gate and for a pinned gate without run.cargo.
+  test('one gate environment (gateChildEnv) feeds both the recipe launch and the key read, for every gate project', t => {
+    const read = name => readFileSync(resolve(ROOT, name), 'utf8');
+    const runner = read('genesis/orchestrator/gate-runner.mjs');
+    const runtime = [
+      ...readdirSync(resolve(ROOT, 'genesis/orchestrator'))
+        .filter(name => /\.(mjs|sh)$/.test(name) && !/\.test\.mjs$/.test(name))
+        .map(name => `genesis/orchestrator/${name}`),
+      'genesis/agentic/bin/held-tool-watch',
+    ];
+    // Readers of cargo_env_overrides other than the builder, each for a stated non-environment use.
+    const readers = runtime.filter(name => read(name).includes('cargo_env_overrides')).sort();
+    assert.deepEqual(readers, [
+      'genesis/orchestrator/gate-bootstrap-inventory.mjs', // variable names, for coverage
+      'genesis/orchestrator/gate-change-class.mjs', // classification of a policy change
+      'genesis/orchestrator/gate-preflight.mjs', // the "*" pin's version, and gateChildEnv itself
+      'genesis/orchestrator/gate-runner.mjs', // gateChildEnv, the builder
+      'genesis/orchestrator/rust-style.sh', // the rust-style checker's own cargo, not a gate recipe
+    ], 'a new reader of cargo_env_overrides would be a second place a gate environment can come from');
+    const assigners = runtime.filter(name => /GATE_CARGO_ENV\s*=(?!=)/.test(read(name).replace(/\[\[[^\n]*GATE_CARGO_ENV[^\n]*\]\]/g, '')));
+    assert.deepEqual(assigners, ['genesis/orchestrator/gate-runner.mjs'], 'only gateChildEnv assigns GATE_CARGO_ENV');
+    assert.equal((runner.match(/GATE_CARGO_ENV = /g) || []).length, 1);
+    // In runProject: one environment, built by gateRunEnv through gateChildEnv, for key and launch.
+    assert.match(runner, /const gateRunEnv = \(slotWaitPath = null\) => \{\n    const child = gateChildEnv\(project, env, root\);/);
+    assert.equal((runner.match(/const childEnv = gateRunEnv\(\);/g) || []).length, 1);
+    const keyReads = runner.match(/gateEvidence\(project, \{[^}]*\}/g) || [];
+    assert.ok(keyReads.length >= 1);
+    for (const call of keyReads) {
+      assert.match(call, /env: childEnv\b/, call);
+      assert.match(call, /cargoEnv: cargoEnvOf\(childEnv\)/, call);
+    }
+    const launches = runner.match(/run-local-gate\.sh'\), \.\.\.slotAttempt\.argv\], \{[^}]*\}/g) || [];
+    assert.equal(launches.length, 2, 'the --recipe launch and the gate launch');
+    for (const call of launches) assert.match(call, /env: (childEnv|recipeEnv),/, call);
+    assert.match(runner, /const recipeEnv = gateRunEnv\(slotAttempt\.path\);/);
+    // The watcher's recomputation builds its key environment through the same function.
+    assert.match(read('genesis/agentic/bin/held-tool-watch'), /const env = gateChildEnv\(trustedProject, process\.env, trusted/);
+
     const base = { ...process.env };
     for (const key of ['RUSTUP_TOOLCHAIN', 'GATE_CARGO_ENV', 'CARGO_TARGET_DIR']) delete base[key];
     const pin = JSON.parse(readFileSync(resolve(ROOT, 'genesis/agentic/pool-policy.json'), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
-    const seen = {};
+    let projects = 0;
     for (const [name, project] of registry) {
       if (!project.run || project.run.kind === 'attested') continue;
+      projects += 1;
       const child = gateChildEnv(project, base, ROOT, { warn: () => {} });
-      const declared = JSON.parse(child.GATE_CARGO_ENV || '{}');
-      // run-local-gate.sh exports the declared map over the child environment; rustcHash reads { ...env, ...cargoEnv }.
-      const recipe = { ...child, ...declared }.RUSTUP_TOOLCHAIN ?? null;
-      const key = { ...child, ...declared }.RUSTUP_TOOLCHAIN ?? null;
-      assert.equal(recipe, key, name);
-      seen[name] = recipe;
+      // run-local-gate.sh exports the declared map over the child; rustcHash reads { ...env, ...cargoEnv }.
+      const toolchain = { ...child, ...JSON.parse(child.GATE_CARGO_ENV || '{}') }.RUSTUP_TOOLCHAIN ?? null;
+      assert.equal(toolchain, name === 'dna-extern-lints' ? null : pin, name);
     }
-    assert.equal(seen['dna-extern-lints'], null, 'the DNA WASM clippy gate runs and keys on the device default');
-    assert.equal(seen['rakia-codegen'], pin, 'rakia-codegen stays on the pin');
-    for (const [name, project] of registry) {
-      if (project.run?.cargo) assert.equal(seen[name], pin, `${name} declares run.cargo and keeps the pin`);
-    }
+    assert.ok(projects > 20, `${projects} gate projects read`);
 
     const fixture = mkdtempSync(resolve(tmpdir(), 'gate-toolchain-probe-'));
     t.after(() => rmSync(fixture, { recursive: true, force: true }));

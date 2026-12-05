@@ -1087,9 +1087,12 @@ POOL_FAMILY_PRUNE_LABEL = "cargo-pool-family-prune"
 
 def carry_family_name(worktree):
     """The pool family detect_family gives this carry worktree, or None when its directory is not
-    a carry worktree's (carry-<12 hex>-<project>): no other family is ever named here."""
-    name = re.sub(r"[^a-z0-9-]", "-", os.path.basename(os.path.normpath(worktree or "")).lower()).rstrip("-")
-    return name if _CARRY_FAMILY.fullmatch(name) else None
+    a carry worktree's (carry-<12 hex>-<project>): no other family is ever named here. The
+    directory's name must already be its own sanitised form (cleanup review 2), so two worktree
+    names can never alias one family."""
+    base = os.path.basename(os.path.normpath(worktree or ""))
+    name = re.sub(r"[^a-z0-9-]", "-", base.lower()).rstrip("-")
+    return name if name == base and _CARRY_FAMILY.fullmatch(name) else None
 
 
 def prune_carry_family(checkout, pool, worktree, runner):
@@ -1097,12 +1100,20 @@ def prune_carry_family(checkout, pool, worktree, runner):
     run from `checkout` (trusted code). Lines to say; never raises, and nothing here fails a pass."""
     name = carry_family_name(worktree)
     if not pool or not name:
+        base = os.path.basename(os.path.normpath(worktree or ""))
+        if pool and base.lower().startswith("carry-") and _CARRY_FAMILY.fullmatch(
+                re.sub(r"[^a-z0-9-]", "-", base.lower()).rstrip("-")):
+            return [f"pool family for {base} left: the worktree name is not its own family name"]
         return []
-    family_root = os.path.realpath(os.path.join(pool, "family"))
+    # Cleanup review 2: contained against the canonical pool root, with no symlink at the pool root,
+    # at `family`, or at the family directory itself; nothing is resolved before it is checked.
+    family_root = os.path.join(pool, "family")
     path = os.path.join(family_root, name)
     if not os.path.lexists(path):
         return []
-    if os.path.islink(path) or not os.path.isdir(path) or os.path.dirname(os.path.realpath(path)) != family_root:
+    canonical = os.path.join(os.path.realpath(pool), "family", name)
+    if (any(os.path.islink(link) for link in (os.path.normpath(pool), family_root, path))
+            or not os.path.isdir(path) or os.path.realpath(path) != canonical):
         return [f"pool family {name} left: not a directory of the pool's own"]
     env = dict(os.environ)
     env["CARGO_TARGET_POOL_ROOT"] = pool
@@ -4311,6 +4322,11 @@ class CarryWatch:
             self.line(f"grant not verified ({kind}); no miss chosen")
             return "idle"
         self.bound = bound
+        # Readiness is read from this line, never from the absence of a failure line (F3
+        # late-commits review 6): the grant, its runner, how many projects it covers and its end.
+        projects = bound.get("projects") or []
+        self.line(f"grant verified: {self.grant} runner={bound.get('runner') or '?'} "
+                  f"projects={len(projects)} until={rfc3339(bound['until'])}")
         try:  # P5
             misses = [miss for miss in self.covered_misses(self.intents(), bound) if self.valid(miss)]
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -4584,19 +4600,14 @@ class CarryWatch:
             # start-up prune uses; a check that fails leaves them, and fails the step.
             if not worktree or not state.get("created"):
                 return False  # F1: nothing of this run's was created
-            if os.path.exists(worktree) and _carry_paths_in_use(worktree, self.pool):
-                kept[0] = True  # its modules stay with it; the receipt says retained
-                self.say(carry_line(miss, "carry worktree retained: a process still names it"))
-                return False
             modules = {module["admin"]: module for module in state.get("modules", {}).values()}
-            lines, failed_here = self.remove_carry_owned(worktree, state.get("registration"),
-                                                         sorted(modules), modules, self.pool)
+            # F3: the one order (remove_carry_and_family): in use => retained; worktree; then family.
+            lines, failed_here, retained = self.remove_carry_and_family(
+                worktree, state.get("registration"), sorted(modules), modules)
+            if retained:
+                kept[0] = True  # its modules stay with it; the receipt says retained
             for line in lines:
                 self.say(carry_line(miss, line))
-            # F3: once the worktree is gone, its own pool family too (logged, never a failed step).
-            if not failed_here and not os.path.lexists(worktree):
-                for line in prune_carry_family(self.trusted, self.pool, worktree, self.runner):
-                    self.say(carry_line(miss, line))
             return failed_here
         step("carry worktree cleanup", remove_owned)
         step("carry receipt cleanup", lambda: self.close_receipt(state, retained=kept[0]))
@@ -4925,6 +4936,33 @@ class CarryWatch:
                 return "exec-root", f"{path}: module link names another registration than {admin}"
         return None
 
+    def remove_carry_and_family(self, worktree, registration, admins, modules=None):
+        """F3, the one order every carry removal takes (cleanup review 1, 3): (1) no process names
+        the worktree or its slots, so the gate's process group is gone (a worktree still named is
+        retained, and nothing below runs); (2) the worktree and its registrations go
+        (remove_carry_owned); (3) only once the worktree is gone is its pool family pruned. The
+        family is named after the worktree's directory (pool-lib detect_family), so the only
+        launcher that resolves it runs inside that worktree: with the worktree removed, nothing
+        supported can start a build there between family_busy's last probe and the deletion. A
+        worktree that was not removed (refused, skipped or still present) keeps its family; a
+        module registration that failed does not, once the worktree itself is gone.
+        Returns (lines, failed, retained); CarryRemovalRefused and other exceptions are the caller's."""
+        pool = self.pool or cargo_pool_root()
+        if os.path.lexists(worktree) and _carry_paths_in_use(worktree, pool):
+            return ["carry worktree retained: a process still names it"], False, True
+        lines, failed = self.remove_carry_owned(worktree, registration, admins, modules, pool)
+        if os.path.lexists(worktree):
+            name = carry_family_name(worktree)
+            if name:
+                lines.append(f"pool family {name} kept: the carry worktree is still present")
+            return lines, failed, False
+        # The invariant, in this order: the gate's process group is gone (no process names the
+        # worktree, above), THEN the worktree is removed, THEN its family is pruned. With the
+        # worktree gone, no supported launcher can resolve this family, so no build can start in it
+        # after family_busy's last probe. Worktree kept or removal refused => no prune.
+        lines.extend(prune_carry_family(self.trusted, pool, worktree, self.runner))
+        return lines, failed, False
+
     def remove_carry_owned(self, worktree, registration, admins, modules=None, pool=None):
         """G: the one removal path of the unattended watcher, used by the start-up prune and by
         in-pass cleanup alike, for a carry worktree a receipt (or this run's state) records.
@@ -5077,11 +5115,13 @@ class CarryWatch:
         """H5 (a): the worktree a receipt names, through the one guarded path (G). Why it was not
         (wholly) removed, or None; the lines it says (F4's left registrations) are appended."""
         try:
-            lines, failed = self.remove_carry_owned(worktree, registration, admins)
+            lines, failed, retained = self.remove_carry_and_family(worktree, registration, admins)
         except CarryRemovalRefused as refused:
             return str(refused)
         except Exception as error:
             return _raised(error)
+        if retained:
+            return "a process still names it"
         self.receipt_lines.extend(lines)
         if failed:
             return "; ".join(line for line in lines if "cleanup failed" in line)

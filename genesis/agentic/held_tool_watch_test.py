@@ -2964,6 +2964,25 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.observed, [("carry-grant-expired@1", GRANT)])
         self.assertEqual((self.granted_claims(), self.declined()), ([], []))
 
+    def test_p4_a_verified_grant_says_so_before_any_miss_is_chosen(self):
+        # F3 late-commits review 6: readiness is a line of its own, after the pass line names E and
+        # the tools, never read from a missing failure line.
+        self.misses = []
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0)
+        verified = [i for i, line in enumerate(lines) if "grant verified: " in line]
+        self.assertEqual(len(verified), 1, lines)
+        line = lines[verified[0]]
+        self.assertIn(f"grant verified: {GRANT} runner=did:key:z6MkLOCAL projects=2 until=", line)
+        self.assertRegex(line, r"until=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        passed = [i for i, line in enumerate(lines) if " pass E=" in line]
+        self.assertTrue(passed and passed[-1] < verified[0], lines)
+        self.assertIn("no covered sibling miss", lines[verified[0] + 1])
+        # An unverified grant prints no such line.
+        self.verify = [self.refused("grant signature verifies")]
+        _code, lines = self.run_watch()
+        self.assertFalse([line for line in lines if "grant verified: " in line], lines)
+
     def test_p5_only_a_covered_waiting_uncarried_sibling_miss_is_considered(self):
         for name, miss in (("outside the grant", self.miss(project="other")),
                            ("own", self.miss(announcer="did:key:z6MkLOCAL")),
@@ -7408,6 +7427,86 @@ class CarryPoolFamilyPruneTest(HeldToolTestCase):
         self.assertTrue(any("slots removed" in line for line in said), said)
         self.assertFalse(watch.cleanup_failed)
 
+
+    # F3 cleanup review 2: containment against the canonical pool root, never through a symlink.
+    def test_a_symlinked_family_directory_or_pool_root_is_never_followed(self):
+        outside = os.path.realpath(tempfile.mkdtemp(prefix="carry-family-outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        keep = os.path.join(outside, "family", f"carry-{self.C12}-eprfs", "elohim__eprfs", "dev", "keep")
+        os.makedirs(os.path.dirname(keep))
+        Path(keep).write_text("x\n")
+        # `family` itself links outside the pool.
+        shutil.rmtree(os.path.join(self.pool, "family"))
+        os.symlink(os.path.join(outside, "family"), os.path.join(self.pool, "family"))
+        self.assertEqual(self.prune(), [f"pool family carry-{self.C12}-eprfs left: not a directory of the pool's own"])
+        self.assertTrue(os.path.exists(keep))
+        # The pool root is a symlink.
+        linked = os.path.join(os.path.realpath(tempfile.mkdtemp(prefix="carry-family-link-")), "pool")
+        self.addCleanup(shutil.rmtree, os.path.dirname(linked), True)
+        os.symlink(outside, linked)
+        lines = W["prune_carry_family"](self.CHECKOUT, linked, self.worktree, W["run_command"])
+        self.assertEqual(lines, [f"pool family carry-{self.C12}-eprfs left: not a directory of the pool's own"])
+        self.assertTrue(os.path.exists(keep))
+
+    def test_a_worktree_name_that_is_not_its_own_family_name_prunes_nothing(self):
+        for base in (f"carry-{self.C12}-EPRFS", f"carry-{self.C12}-eprfs-", f"carry-{self.C12}-eprfs_",
+                     f"Carry-{self.C12}-eprfs"):
+            with self.subTest(name=base):
+                self.assertIsNone(W["carry_family_name"](os.path.join(self.pool, base)))
+                lines = W["prune_carry_family"](self.CHECKOUT, self.pool, os.path.join(self.pool, base),
+                                                W["run_command"])
+                self.assertEqual(lines, [f"pool family for {base} left: the worktree name is not its own family name"])
+                self.assertTrue(os.path.exists(os.path.join(self.slot(), "debug", "artifact")))
+
+    # F3 cleanup review 1 and 3: one order for every removal path: in use => retained and nothing
+    # removed; the worktree; then, only once it is gone, the family.
+    def watch(self, removal):
+        watch = W["CarryWatch"].__new__(W["CarryWatch"])
+        watch.trusted, watch.pool, watch.runner = self.CHECKOUT, self.pool, W["run_command"]
+        watch.remove_carry_owned = removal
+        return watch
+
+    def test_a_kept_worktree_keeps_its_family(self):
+        os.makedirs(self.worktree)
+        calls = []
+        watch = self.watch(lambda *args: (calls.append(args) or (["refused nothing"], True)))
+        with mock.patch.dict(W["CarryWatch"].cleanup.__globals__, {"_carry_paths_in_use": lambda *a: False}):
+            lines, failed, retained = watch.remove_carry_and_family(self.worktree, None, [])
+        self.assertEqual((failed, retained, len(calls)), (True, False, 1))
+        self.assertIn(f"pool family carry-{self.C12}-eprfs kept: the carry worktree is still present", lines)
+        self.assertTrue(os.path.exists(os.path.join(self.slot(), "debug", "artifact")))
+
+    def test_a_worktree_still_in_use_is_retained_and_neither_it_nor_its_family_is_touched(self):
+        os.makedirs(self.worktree)
+        calls = []
+        watch = self.watch(lambda *args: (calls.append(args) or ([], False)))
+        with mock.patch.dict(W["CarryWatch"].cleanup.__globals__, {"_carry_paths_in_use": lambda *a: True}):
+            lines, failed, retained = watch.remove_carry_and_family(self.worktree, None, [])
+        self.assertEqual((lines, failed, retained, calls),
+                         (["carry worktree retained: a process still names it"], False, True, []))
+        self.assertTrue(os.path.exists(os.path.join(self.slot(), "debug", "artifact")))
+
+    def test_a_failed_module_registration_does_not_keep_the_family_once_the_worktree_is_gone(self):
+        watch = self.watch(lambda *args: (["module registration x cleanup failed: OSError: busy"], True))
+        lines, failed, retained = watch.remove_carry_and_family(self.worktree, None, ["x"])
+        self.assertEqual((failed, retained), (True, False))
+        self.assertIn(f"pool family carry-{self.C12}-eprfs slots removed", lines)
+        self.assertFalse(os.path.exists(self.slot()))
+
+    def test_the_restart_prune_removes_the_family_after_the_worktree(self):
+        order = []
+        watch = self.watch(lambda *args: (order.append("worktree") or ([], False)))
+        watch.receipt_lines = []
+        real = W["prune_carry_family"]
+
+        def pruning(*args):
+            order.append("family")
+            return real(*args)
+        with mock.patch.dict(W["CarryWatch"].cleanup.__globals__, {"prune_carry_family": pruning}):
+            self.assertIsNone(watch._remove_receipted(self.worktree, None, []))
+        self.assertEqual(order, ["worktree", "family"])
+        self.assertIn(f"pool family carry-{self.C12}-eprfs slots removed", watch.receipt_lines)
+        self.assertFalse(os.path.exists(self.slot()))
 
 if __name__ == "__main__":
     unittest.main()

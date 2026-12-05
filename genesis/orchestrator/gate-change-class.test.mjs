@@ -113,6 +113,23 @@ test('pool policy classified by key', async function pool_policy_classified_by_k
     pair({ cargo_env_overrides: { '*': 1 } }, { cargo_env_overrides: { '*': 2 } })[0].reuseOff,
     ['*'],
   );
+  // A per-project override that removes a variable, or names RUSTUP_TOOLCHAIN at all, changes what
+  // compiles and what keys: governance. A resource cap keeps its low class (F3 cleanup review 4).
+  const caps = pair({ cargo_env_overrides: { eprfs: { CARGO_BUILD_JOBS: '2' } } },
+    { cargo_env_overrides: { eprfs: { CARGO_BUILD_JOBS: '4', RUST_TEST_THREADS: '2' } } });
+  assert.deepEqual(caps.map(row => row.class), ['low', 'low']);
+  for (const [before, after] of [
+    [{}, { 'dna-extern-lints': { RUSTUP_TOOLCHAIN: null } }],
+    [{ 'dna-extern-lints': { RUSTUP_TOOLCHAIN: null } }, {}],
+    [{ x: { CARGO_INCREMENTAL: '0' } }, { x: { CARGO_INCREMENTAL: null } }],
+    [{ x: { RUSTUP_TOOLCHAIN: '1.99.0' } }, { x: { RUSTUP_TOOLCHAIN: '1.100.0' } }],
+    [{}, { x: { RUSTUP_TOOLCHAIN: '1.100.0', CARGO_BUILD_JOBS: '1' } }],
+    [{ '*': { RUSTUP_TOOLCHAIN: '1.99.0' } }, { '*': { RUSTUP_TOOLCHAIN: '1.100.0' } }],
+  ]) {
+    const rows = pair({ cargo_env_overrides: before }, { cargo_env_overrides: after });
+    assert.deepEqual(rows.map(row => row.class), ['governance'], JSON.stringify([before, after]));
+    assert.equal(rows[0].reuseOff, undefined);
+  }
   assert.equal(pair({ gate_reuse: 1 }, { gate_reuse: 2 })[0].class, 'governance');
   assert.equal(pair({ _comment: 1 }, { _comment: 2 })[0].class, '0');
   assert.equal(classifyPoolPolicy('{', '{}')[0].class, 'governance');

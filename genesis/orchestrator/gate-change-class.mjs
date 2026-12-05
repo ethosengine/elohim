@@ -161,6 +161,17 @@ function declaredTargetWorkspaces(key, base, head) {
   ];
 }
 
+const valueAt = (record, path) => path.reduce(
+  (value, segment) => (value && typeof value === 'object' && Object.hasOwn(value, segment) ? value[segment] : undefined),
+  record,
+);
+// A null anywhere, or a RUSTUP_TOOLCHAIN key anywhere, under an override value.
+function compilerOverride(value) {
+  if (value === null) return true;
+  if (!value || typeof value !== 'object') return false;
+  return Object.entries(value).some(([name, inner]) => name === 'RUSTUP_TOOLCHAIN' || compilerOverride(inner));
+}
+
 export function classifyPoolPolicy(baseText, headText, { projectsOn = workspaceProjects() } = {}) {
   let base;
   let head;
@@ -188,6 +199,18 @@ export function classifyPoolPolicy(baseText, headText, { projectsOn = workspaceP
   return leaves.map(key => {
     if (key.startsWith('cargo_env_overrides.')) {
       const project = key.split('.')[1];
+      // Removing a variable (a null) or naming RUSTUP_TOOLCHAIN at all changes what compiles a
+      // gate and what its key reads (gateChildEnv): governance, not a resource cap (F3 cleanup
+      // review 4). Other per-project values (CARGO_BUILD_JOBS, RUST_TEST_THREADS) stay low.
+      const path = key.split('.').slice(1);
+      if (path.includes('RUSTUP_TOOLCHAIN') ||
+          [base, head].some(policy => compilerOverride(valueAt(policy?.cargo_env_overrides, path)))) {
+        return {
+          path: 'genesis/agentic/pool-policy.json',
+          class: 'governance',
+          why: `${key} (removes a variable or names RUSTUP_TOOLCHAIN)`,
+        };
+      }
       return {
         path: 'genesis/agentic/pool-policy.json',
         class: 'low',
