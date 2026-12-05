@@ -2978,30 +2978,86 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.declined(), ["capacity"], lines)
         self.assertTrue(any("declined capacity: reason unrenderable" in line for line in lines), lines)
 
-    def test_f3_a_deeply_nested_stage_reads_as_unreadable(self):
-        directory, path = W["make_carry_stage"]()
-        self.addCleanup(shutil.rmtree, directory, True)
+    DEEP_STAGE_MARK = '"x": [[['
+
+    def forced_recursion(self):
+        """The stage reader's decoder raises RecursionError on a stage holding DEEP_STAGE_MARK,
+        whatever this interpreter's own limit is (Python 3.14 decodes 20,000 levels without one)."""
+        real_loads = json.loads
+
+        def loads(text, *args, **kwargs):
+            if self.DEEP_STAGE_MARK in (text.decode() if isinstance(text, bytes) else str(text)):
+                raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+            return real_loads(text, *args, **kwargs)
+        patch = mock.patch.object(W["read_carry_stage"].__globals__["json"], "loads", loads)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def write_stage(path, text):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write('{"v": 1, "x": ' + "[" * 20000 + "]" * 20000 + "}")
+            f.write(text)
+
+    def test_f3_a_stage_the_decoder_cannot_nest_reads_as_unreadable(self):
+        self.forced_recursion()
+        directory, path = W["make_carry_stage"]()
+        self.addCleanup(shutil.rmtree, directory, True)
+        self.write_stage(path, '{"v": 1, "x": [[[]]]}')
         entry, why = W["read_carry_stage"](path)
         self.assertIsNone(entry)
         self.assertTrue(why.startswith("unreadable ("), why)
         self.assertIsNone(W["carry_stage_summary"](path))
 
-    def test_f3_a_deeply_nested_stage_declines_and_does_not_crash_the_watcher(self):
+    def test_f3_a_stage_the_decoder_cannot_nest_declines_and_does_not_crash_the_watcher(self):
+        self.forced_recursion()
         real_gate = self.gate
 
         def gate(trusted, worktree, commit, project, env, *args, **kwargs):
             result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
-            fd = os.open(env[W["CARRY_STAGE_ENV"]], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w") as f:
-                f.write('{"v": 1, "x": ' + "[" * 20000 + "]" * 20000 + "}")
+            self.write_stage(env[W["CARRY_STAGE_ENV"]], '{"v": 1, "x": [[[]]]}')
             return result
         self.gate = gate
         code, lines = self.run_watch()
         self.assert_declined_after_the_gate(lines)
         self.assertTrue(any("carried stage decline: no usable stage (unreadable (" in line for line in lines), lines)
+
+    def test_f3_a_really_deep_stage_settles_through_the_bounded_formatter_whatever_the_interpreter(self):
+        # Invariant only: no exception escapes and the stage is refused, either as unreadable (an
+        # interpreter whose decoder recurses) or as naming another project, the deep value shown
+        # through the bounded formatter (one that decodes it, Python 3.14).
+        deep = "[" * 20000 + "]" * 20000
+        real_gate = self.gate
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""}, *args, **kwargs)
+            self.write_stage(env[W["CARRY_STAGE_ENV"]], json.dumps(
+                {"v": 1, "outcome": "verdict", "commit": commit, "closure": self.closure, "success": True})[:-1]
+                + ', "project": ' + deep + "}")
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assert_declined_after_the_gate(lines)
+        [line] = [line for line in lines if "carried stage decline:" in line]
+        named = re.search(r"stage project (.*?) is not this carrier's eprfs", line)
+        self.assertTrue("no usable stage (unreadable (" in line or named, line)
+        if named:
+            self.assertLessEqual(len(named.group(1)), W["CARRY_STAGE_VALUE_LIMIT"], line)
+            self.assertRegex(named.group(1), r"\A[\x20-\x7e]+\Z")
+
+    def test_f3_a_decoded_deep_value_renders_bounded_without_raising(self):
+        # The branch an interpreter that decodes deep input takes: json.dumps of the decoded value
+        # may itself recurse, and the formatter's fallback answers instead.
+        deep = []
+        for _ in range(20000):
+            deep = [deep]
+        rendered = W["_staged_value"](deep)
+        self.assertLessEqual(len(rendered), W["CARRY_STAGE_VALUE_LIMIT"])
+        self.assertRegex(rendered, r"\A[\x20-\x7e]+\Z")
+        entry = {"v": 1, "outcome": "verdict", "project": deep, "commit": "a" * 40, "closure": "b" * 64}
+        refusal = W["_stage_refusal"]("the stage names another project, commit or closure than this carrier computed",
+                                      entry, "eprfs", "a" * 40, "b" * 64)
+        self.assertIn(f"stage project {rendered} is not this carrier's eprfs", refusal)
 
     def test_f3_a_staged_not_run_declines_for_capacity_and_writes_no_carrier_record(self):
         real_gate = self.gate
