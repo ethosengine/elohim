@@ -4159,3 +4159,15 @@ The hook for `3897ee1376` reran, with seconds as run: `seam-guidance-contracts` 
 ## Row 214 — the rehearsal harness's stops cost about three hours (OPEN; owner: shem carry session; 2026-12-05)
 
 The local rehearsal of a carried `eprfs` run lost about three hours to harness stops; runs 9 and 12 reached the real cold gate and both reds were faults of the harness's stub of the brit build ref. A reusable harness needs a real-tool passthrough stub and its lane flag read before the watcher's environment scrub.
+
+## Row 215 — a carried stop could never confirm, because a fake answered for a contract the real tool does not keep (OPEN; owner: shem carry session; 2026-12-05)
+
+Found by rehearsal run 13 (2026-12-05): `gate-live stop --now` confirms only after the run closes, but a carried run is closed by the watcher after confirmation, so every carried stop (deadline, yield, switch-off) was "unconfirmed after 3 attempts" and retained its worktree and about 7 GB of pool family. It failed closed. The suite's fake gate-live wrote the close itself, so the tests passed; a fake that answers for a contract the real tool does not keep hides exactly this. Closed by `327eb76a27` once it lands (`--until-stopped`, the watcher's own wait for its child, tests against the real gate-live). Residual: a real deadline stop on a carried gate has not yet been seen end to end. Wanted, as in row 197: one test per seam that uses the real program on both sides.
+
+## Row 216 — a DNA Jenkinsfile edit selects an Edge build and deploy (OPEN; owner: shem carry session; 2026-12-05)
+
+The roll of 2026-12-05 left the DNA pipeline red (Edge 1954 deploy refused, DNA 1544 failed), and the fix `e4e356426d` edits `elohim/holochain/dna/Jenkinsfile`, which selects an Edge build and its deploy step. A CI-only fix therefore cannot land without an `[edge:roll]` declaration, which needs the steward's word. A selection cost. Would close it: a ruling on whether a DNA Jenkinsfile edit that changes no artifact should select the Edge deploy.
+
+## Row 217 — the DNA flake floats on upstream holonix (OPEN; owner: shem carry session; 2026-12-05)
+
+`elohim/holochain/dna/elohim/flake.nix` asks `main-0.7` while `flake.lock` records `main-0.6`, so each run re-locks to upstream's tip, and the persistent cargo target keeps build scripts whose loader is gone. Described in `genesis/data/timeline/backlog/ci-sweettest-target-cache-outlives-nix-shell.md` (lands separately). Would close it: the lock regenerated against `main-0.7` at the rev CI runs, and the target keyed on the nix shell (`e4e356426d`).
