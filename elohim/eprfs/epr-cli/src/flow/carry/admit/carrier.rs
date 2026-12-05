@@ -660,6 +660,10 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         if observed.is_some() && !same_second(record) {
             differs.push("carrier record's builtAt is the verdict's observedAt".to_string());
         }
+        // A verdict that states no carry claim is not refused here, so one published in the same
+        // second by the same signer still pairs with this record. A carried verdict names its
+        // claim, because the watcher passes it to the publisher. Refusing an unnamed verdict
+        // when the record comes from a granted claim is still owed.
         if carry
             .as_deref()
             .is_some_and(|carry| carry != record.carry.to_string())
