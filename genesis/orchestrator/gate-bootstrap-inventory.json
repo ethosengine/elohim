@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "6f0e2ac58738cfc720704395481b30bf128a468b825ff341398be60399b8d48e",
+      "sha256": "6037fcee57aab0dfe0bdf2bc659ae2df76d5ac17878926d1e7e133442587d6ba",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -290,12 +290,12 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "d7be7b00cf7389462aee6b897820ee8d62217f34ad98ee92797973c6b654e974",
+      "sha256": "77e967ffdb90782238b25d6543fa191ce9ea71651dca2558f0f7ea0a41575d4a",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
       "mode": "100755",
-      "sha256": "604e17a8e17381c564918200fabde55016bb8f54f839c4ab0ae518d62c15f2b5",
+      "sha256": "8329f19f3629914d188abc4ebc4c4c066cced4fefe0c585729aea4e94abece17",
       "site": "style build environment, pool policy, native checker and lockfile"
     },
     "genesis/orchestrator/rust-style/Cargo.lock": {
@@ -318,10 +318,20 @@
       "sha256": "cdc1a5537ef115516a2ed7cb75f9231ad9892c071b549f17a841110b05a28fd6",
       "site": "native Rust style compiler, local program and policy reader"
     },
-    "genesis/orchestrator/rust-style/src/bin/epr-rust-style-v2.rs": {
+    "genesis/orchestrator/rust-style/shadow/Cargo.lock": {
       "mode": "100644",
-      "sha256": "7fa6d122617777df263381a188049913dc800441bf1cb67803698df5931e3e52",
-      "site": "run-scoped Rust style successor built beside the v1 checker"
+      "sha256": "4506633f4395a3d40f84c1e0212316f03ba995bf714ffc526085fceed34233ba",
+      "site": "isolated Rust style successor workspace for paired comparison"
+    },
+    "genesis/orchestrator/rust-style/shadow/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "a718fc008fffc972591a237317a7455efa99e72c4967a3be954bec9592ec3d2a",
+      "site": "isolated Rust style successor workspace for paired comparison"
+    },
+    "genesis/orchestrator/rust-style/shadow/src/main.rs": {
+      "mode": "100644",
+      "sha256": "de4a1af5264735d38e17d0da70759e7279e0d63fcac376f36131799b3c6599a8",
+      "site": "isolated Rust style successor workspace for paired comparison"
     },
     "genesis/orchestrator/rust-style/src/discipline.rs": {
       "mode": "100644",

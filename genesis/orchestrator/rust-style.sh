@@ -26,8 +26,8 @@ if [[ "${1:-}" == "--hook" ]]; then
     echo "Rust style UNMEASURED: run just gate rust-style to build the native checker." >&2
     exit 2
   fi
-  shopt -s globstar nullglob
-  for style_input in "$style_root"/.cargo/config.toml "$style_root"/genesis/orchestrator/rust-style/{Cargo.toml,Cargo.lock,src/**/*.rs}; do
+  for style_input in "$style_root"/.cargo/config.toml \
+    "$style_root"/genesis/orchestrator/rust-style/{Cargo.toml,Cargo.lock,src/{discipline,lib,main,repository}.rs,scan/{Cargo.toml,src/lib.rs}}; do
     if [[ "$style_input" -nt "$style_binary" ]]; then
       echo "Rust style UNMEASURED: checker inputs changed; run just gate rust-style." >&2
       exit 2
@@ -35,20 +35,18 @@ if [[ "${1:-}" == "--hook" ]]; then
   done
   exec "$style_binary" --root "$style_root" "$@"
 fi
-# Cargo's fingerprint checks are the freshness authority. Never use an arbitrary PATH binary.
-if [[ "${1:-}" != --verify* ]]; then
-  cargo build --quiet --locked --manifest-path "$style_root/genesis/orchestrator/rust-style/Cargo.toml"
-fi
 if [[ "${1:-}" == --prepare-v2 ]]; then
   shift
-  if [[ "${1:-}" == --export-method || "${1:-}" == --method-cid ]]; then
-    exec "${style_binary}-v2" "$@"
-  fi
-  if [[ "${1:-}" == --paired ]]; then
-    shift
-    exec "${style_binary}-v2" --root "$style_root" --against "$style_binary" "$@"
-  fi
-  exec "${style_binary}-v2" --root "$style_root" "$@"
+  rust_style_prepare "$style_root" "$style_binary" "$@"
+  exit $?
+fi
+if [[ "${1:-}" == --verify-shadow ]]; then
+  rust_style_prepare "$style_root" "$style_binary" --verify-shadow
+  exit $?
+fi
+# Cargo's fingerprint checks are the freshness authority. Never use an arbitrary PATH binary.
+if [[ "${1:-}" != --verify* ]]; then
+  cargo build --quiet --locked --manifest-path "$style_root/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style
 fi
 if [[ "${1:-}" == "--acceptance" ]]; then
   shift
@@ -73,7 +71,7 @@ style_hooks_leg=(
   hooks -- python3 "$style_root/genesis/orchestrator/rust-style/hook_test.py"
 )
 style_check_leg=(
-  check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" && rust_style_check_with_shadow "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" "${@:2}"' _ "$style_root"
+  check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style && rust_style_check_with_shadow "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" "${@:2}"' _ "$style_root"
 )
 case "${1:-}" in
   --verify-checker)
