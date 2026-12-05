@@ -600,9 +600,15 @@ function defaultTargetWarn(line) {
 export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTargetWarn } = {}) {
   const policy = loadPoolPolicy(root);
   const overrides = policy.cargo_env_overrides || {};
-  // "*" is the all-cargo-projects default (the local gate's RUSTUP_TOOLCHAIN pin); only a
-  // project that goes through the cargo path (declares run.cargo) receives it.
-  const shared = project.run.cargo ? overrides['*'] || {} : {};
+  // "*" is the all-cargo-projects default (the local gate's RUSTUP_TOOLCHAIN pin); a project that
+  // goes through the cargo path (declares run.cargo) receives all of it. Every other project
+  // receives the toolchain pin alone (F3 slice 1 item 6): its key reads `rustc -vV` in this
+  // environment (gate-evidence.mjs rustcHash), so without the pin the key named the device's
+  // rustup default and two devices with different defaults could not share a verdict, and with it
+  // any rustc or cargo such a recipe runs is the pinned one the key names.
+  const star = overrides['*'] || {};
+  const shared = project.run.cargo ? star
+    : Object.hasOwn(star, 'RUSTUP_TOOLCHAIN') ? { RUSTUP_TOOLCHAIN: star.RUSTUP_TOOLCHAIN } : {};
   const merged = { ...shared, ...(overrides[project.name] || {}), ...((project.run.cargo || {}).env || {}) };
   const targetEnv = declaredTargetEnv(project, policy);
   for (const [key, value] of Object.entries(targetEnv)) {

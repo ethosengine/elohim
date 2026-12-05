@@ -1829,7 +1829,8 @@ describe('manifest-driven local gate registry', () => {
     // A project with no declared env gets only the pool-policy toolchain pin, and must not inherit a stale
     // GATE_CARGO_ENV from the parent environment.
     assert.equal(gateChildEnv(bare, { GATE_CARGO_ENV: '{"X":"1"}' }).GATE_CARGO_ENV, '{"RUSTUP_TOOLCHAIN":"1.100.0"}');
-    assert.equal(Object.hasOwn(gateChildEnv(none, {}), 'GATE_CARGO_ENV'), false);
+    // F3 slice 1 item 6: a project with no cargo path receives the toolchain pin alone.
+    assert.equal(gateChildEnv(none, {}).GATE_CARGO_ENV, '{"RUSTUP_TOOLCHAIN":"1.100.0"}');
     assert.equal(Object.hasOwn(gateChildEnv(declared, { cargoEnv: undefined, PATH: '/bin' }), 'PATH'), true);
     // Push-scoped git config (`git -c …`) never reaches the temp repositories a gate creates.
     const scrubbed = gateChildEnv(none, {
@@ -1859,6 +1860,28 @@ describe('manifest-driven local gate registry', () => {
     assert.equal(uncapped.status, 0, uncapped.stderr);
     assert.match(uncapped.stdout, /CARGO_BUILD_JOBS=\[<unset>\]/);
     assert.match(uncapped.stdout, /RUST_TEST_THREADS=\[<unset>\]/);
+  });
+
+  test('F3 item 6: a gate with no cargo path keys and runs on the pinned toolchain, not the rustup default', () => {
+    const none = { name: 'no-cargo', run: { kind: 'root-just', recipe: '_gate-selftest-env' } };
+    const pin = JSON.parse(readFileSync(resolve(ROOT, 'genesis/agentic/pool-policy.json'), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
+    const rustc = env => spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: { ...process.env, ...env } });
+    const pinned = rustc({ RUSTUP_TOOLCHAIN: pin });
+    assert.equal(pinned.status, 0, `the pinned toolchain ${pin} is installed: ${pinned.stderr}`);
+    // What rustcHash reads: rustc -vV in { ...env, ...cargoEnv }, whatever the launch environment's
+    // own RUSTUP_TOOLCHAIN (another device's default stands in as 'stable').
+    for (const launch of [{}, { RUSTUP_TOOLCHAIN: 'stable' }]) {
+      const cargoEnv = JSON.parse(gateChildEnv(none, launch).GATE_CARGO_ENV);
+      assert.deepEqual(cargoEnv, { RUSTUP_TOOLCHAIN: pin });
+      assert.equal(rustc({ ...launch, ...cargoEnv }).stdout, pinned.stdout, JSON.stringify(launch));
+    }
+    // And what the recipe runs under: run-local-gate.sh exports the pin over the launch default.
+    const child = gateChildEnv(none, { ...process.env, RUSTUP_TOOLCHAIN: 'stable' });
+    const run = spawnSync('bash', [resolve(ROOT, 'genesis/orchestrator/run-local-gate.sh'),
+      ROOT, 'no-cargo', '.', 'root-just', '_gate-selftest-env', '', '', 'dev', ''], { encoding: 'utf8', env: child });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`\\[no-cargo\\] rust toolchain: ${pin.replace(/\./g, '\\.')}`));
+    assert.match(run.stdout, /CARGO_TARGET_DIR=\[<unset>\]/, 'no cargo slot is taken for a gate with no cargo path');
   });
 
   test('cargo env merges the manifest with pool-policy overrides, manifest winning', () => {
@@ -1911,8 +1934,8 @@ describe('manifest-driven local gate registry', () => {
     const neither = { name: 'not-a-real-project-xyz', run: { cargo: { workspace: 'x' } } };
     assert.deepStrictEqual(JSON.parse(gateChildEnv(neither, {}).GATE_CARGO_ENV), { RUSTUP_TOOLCHAIN: '1.100.0' },
       'the "*" pool-policy entry pins the local gate toolchain for every cargo project');
-    assert.equal(Object.hasOwn(gateChildEnv({ name: 'not-a-real-project-xyz', run: {} }, {}), 'GATE_CARGO_ENV'), false,
-      'a project without run.cargo gets no toolchain pin');
+    assert.deepStrictEqual(JSON.parse(gateChildEnv({ name: 'not-a-real-project-xyz', run: {} }, {}).GATE_CARGO_ENV),
+      { RUSTUP_TOOLCHAIN: '1.100.0' }, 'a project without run.cargo gets the toolchain pin alone (F3 item 6)');
     assert.equal(
       JSON.parse(gateChildEnv({ name: 'x', run: { cargo: { workspace: 'x', env: { RUSTUP_TOOLCHAIN: '1.94.0' } } } }, {}).GATE_CARGO_ENV).RUSTUP_TOOLCHAIN,
       '1.94.0', 'a manifest may override the pinned toolchain per project');
@@ -1969,8 +1992,8 @@ describe('manifest-driven local gate registry', () => {
       const stored = JSON.parse(gateChildEnv(storage, {}, root).GATE_CARGO_ENV);
       assert.deepStrictEqual(stored, { RUSTUP_TOOLCHAIN: '1.100.0', CARGO_BUILD_JOBS: '1' },
         'a project off the listed workspaces gets nothing new (cc 1.11.1 already pushes -march there)');
-      assert.equal(Object.hasOwn(gateChildEnv({ name: 'js', run: {} }, {}, root), 'GATE_CARGO_ENV'), false,
-        'a project without run.cargo gets no C flags');
+      assert.deepStrictEqual(JSON.parse(gateChildEnv({ name: 'js', run: {} }, {}, root).GATE_CARGO_ENV),
+        { RUSTUP_TOOLCHAIN: '1.100.0' }, 'a project without run.cargo gets no C flags, only the toolchain pin');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
