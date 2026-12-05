@@ -12,7 +12,9 @@ const START = '# ── Read-shadow push ledger ──────────�
 const END = '# ── Read-shadow push ledger end ─────────────────────────────────';
 const LEDGER = HOOK.slice(HOOK.indexOf(START), HOOK.indexOf(END) + END.length);
 const GATE_CALL = HOOK.match(
-  /GATE_RUN_KIND=pre-push node genesis\/orchestrator\/gate-runner\.mjs --target "\$PROJECT"/,
+  // Further one-word environment assignments may sit between the run kind and node (the style
+  // shadow's RUST_STYLE_SHADOW_V2=0 does); the call under test is still the hook's own line.
+  /GATE_RUN_KIND=pre-push (?:[A-Z][A-Z0-9_]*=\S* )*node genesis\/orchestrator\/gate-runner\.mjs --target "\$PROJECT"/,
 )?.[0];
 
 test('the pre-push gate loop exports one read-shadow ledger to every runner and cleans it', t => {
