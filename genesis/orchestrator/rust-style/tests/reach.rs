@@ -336,6 +336,57 @@ fn strict_module_requires_zero_while_siblings_can_retain_debt() {
 }
 
 #[test]
+fn paired_reports_preserve_scope_transfer_and_exclusions() {
+    let (dir, _) = fixture();
+    let root = dir.path();
+    let debt = "#[allow(dead_code)] fn existing() {}\n";
+    write(root, "crate/src/lib.rs", debt);
+    write(
+        root,
+        ".epr-meta/rust-style-policy.json",
+        r#"{"version":1,"rules":["RS-GOV-04"],"external_roots":[],"scope_roots":["crate/src"]}"#,
+    );
+    let base = commit(root);
+    write(root, "crate/src/lib.rs", "pub fn clean() {}\n");
+    write(root, "crate/excluded/moved.rs", debt);
+    let transfer = commit(root);
+    let result = run(
+        root,
+        &["--base", &base, "--head", &transfer, "--scope", "crate"],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stdout).contains("boundary transfer is not paydown"));
+
+    fs::remove_file(root.join("crate/excluded/moved.rs")).unwrap();
+    write(root, "crate/excluded/compile_fail.rs", "{\n");
+    let paydown = commit(root);
+    assert!(run(
+        root,
+        &["--base", &base, "--head", &paydown, "--scope", "crate"]
+    )
+    .status
+    .success());
+}
+
+#[test]
+fn paired_reports_refuse_weakening_a_strict_binding() {
+    let (dir, _) = fixture();
+    let root = dir.path();
+    let binding = "crate/src/.epr-meta";
+    write(root, binding, "---\nepr-meta-version: 1\nid: strict-module\ncovers: subtree\nrules:\n  - id: rust-style-strict\n    policy: rust-style-strict@1\n---\n");
+    let base = commit(root);
+    fs::remove_file(root.join(binding)).unwrap();
+    let head = commit(root);
+    let result = run(
+        root,
+        &["--base", &base, "--head", &head, "--scope", "crate"],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stdout)
+        .contains("permanent strict scope was removed or weakened"));
+}
+
+#[test]
 fn compiler_refuses_stale_expectations_with_warning_denial() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("lib.rs");
