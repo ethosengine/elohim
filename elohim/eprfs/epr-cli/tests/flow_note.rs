@@ -169,8 +169,14 @@ fn dated_by_uses_the_named_commits_author_date_not_heads() {
         String::from_utf8_lossy(&output.stderr)
     );
     let event = note_events(root).pop().expect("dated note");
-    assert_eq!(event.occurred_at, judged_at.replace("+00:00", "Z"));
-    assert_ne!(event.occurred_at, head_at.replace("+00:00", "Z"));
+    let utc = |git_date: &str| {
+        chrono::DateTime::parse_from_rfc3339(git_date)
+            .unwrap()
+            .to_utc()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    assert_eq!(event.occurred_at, utc(&judged_at));
+    assert_ne!(event.occurred_at, utc(&head_at));
     assert_eq!(
         event.provider.0, "head@example.test",
         "dating changes no author attribution"

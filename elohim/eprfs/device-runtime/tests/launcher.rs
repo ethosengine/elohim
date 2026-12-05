@@ -231,12 +231,12 @@ fn alias_argv_zero_and_non_utf8_arguments_survive_exec() {
 }
 #[test]
 fn two_processes_publish_one_pin_using_bin_store_override() {
-    let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/echo"));
+    let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/bash"));
     let mut children = Vec::new();
     for _ in 0..2 {
         children.push(
             Command::new(bin.join("epr"))
-                .arg("hello")
+                .arg("/dev/null")
                 .env_clear()
                 .env("BIN_STORE", store.root().parent().unwrap())
                 .env("ELOHIM_SESSION_ID", "same")
@@ -385,9 +385,11 @@ fn under_ignored_sigchld(command: &mut Command) -> &mut Command {
 /// passes on when nothing resets it.
 #[test]
 fn the_launcher_execs_its_tool_with_sigchld_at_its_default() {
-    let (tmp, store, bin, _) = setup("brit", Path::new("/bin/cat"));
-    let direct = under_ignored_sigchld(&mut Command::new("/bin/cat"))
-        .arg("/proc/self/status")
+    // Invoke cat by its own name, including on hosts where it is a multicall binary.
+    let args = ["--noprofile", "-c", "exec /bin/cat /proc/self/status"];
+    let (tmp, store, bin, _) = setup("brit", Path::new("/bin/bash"));
+    let direct = under_ignored_sigchld(&mut Command::new("/bin/bash"))
+        .args(args)
         .output()
         .unwrap();
     assert!(direct.status.success());
@@ -397,7 +399,7 @@ fn the_launcher_execs_its_tool_with_sigchld_at_its_default() {
     );
 
     let launched = under_ignored_sigchld(&mut Command::new(bin.join("brit")))
-        .arg("/proc/self/status")
+        .args(args)
         .env_clear()
         .env("BIN_STORE", store.root().parent().unwrap())
         .current_dir(tmp.path())

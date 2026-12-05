@@ -53,7 +53,16 @@ fn epr_with_env(base: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Outpu
         .env("ELOHIM_STATE_DIR", base.join("state"))
         .env("BIN_STORE_SKIP_TOOLS", "epr,brit")
         .env("ELOHIM_SESSION_ID", "arrival-test")
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env(
+            "PATH",
+            std::env::join_paths([
+                base.join("test-bin"),
+                "/usr/local/bin".into(),
+                "/usr/bin".into(),
+                "/bin".into(),
+            ])
+            .unwrap(),
+        )
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_COUNT", "0")
@@ -70,6 +79,19 @@ const PUSH_CHANGED_FILES: &str =
     include_str!("../../../../genesis/orchestrator/push-changed-files.sh");
 
 fn install_push_changed_files(base: &Path) {
+    // Expose only the Node executable the forecast needs on the fixture's restricted PATH.
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .expect("node runs");
+    assert!(node.status.success());
+    let bin = base.join("test-bin");
+    fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink(
+        String::from_utf8(node.stdout).unwrap().trim_end(),
+        bin.join("node"),
+    )
+    .unwrap();
     let orchestrator = base.join("repo/genesis/orchestrator");
     fs::create_dir_all(&orchestrator).unwrap();
     fs::write(
