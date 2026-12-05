@@ -4688,12 +4688,42 @@ class CarryPreflightAndStopNoticeTest(CarryWatchFixture):
 
     def setUp(self):
         super().setUp()
-        if not shutil.which("node"):
-            self.skipTest("node is not installed")
+        for tool in ("node", "git", "bash"):
+            if not shutil.which(tool):
+                self.skipTest(f"{tool} is not installed")
+        # The real tmpdir row refuses a TMPDIR inside any Git repository; this host's temp root is
+        # not something a fixture can choose, so such a host skips rather than reads another row.
+        for parent in [Path(self.tmp), *Path(self.tmp).parents]:
+            if (parent / ".git").exists():
+                self.skipTest(f"the fixture's TMPDIR sits inside the repository at {parent}")
 
-    def real_preflight(self, installed):
-        """The real preflight on the candidate checkout; `installed` is what pnpm leaves behind."""
+    def host_tools(self, cargo_deny=None):
+        """The real preflight's whole PATH: the fixture's just/pnpm, then a directory holding only
+        node, git and bash, so no cargo, cargo-deny or other host tool reaches it. With
+        `cargo_deny` an exit status, a stub `cargo-deny` is present and `cargo deny …` exits with it."""
+        tools = self.root / "preflight-tools"
+        tools.mkdir(exist_ok=True)
+        for name in ("node", "git", "bash"):
+            if not (tools / name).exists():
+                (tools / name).symlink_to(shutil.which(name))
+        for name in ("cargo-deny", "cargo"):
+            (tools / name).unlink(missing_ok=True)
+        if cargo_deny is not None:
+            for name, status in (("cargo-deny", 0), ("cargo", cargo_deny)):
+                (tools / name).write_text(f"#!/bin/sh\nexit {status}\n")
+                (tools / name).chmod(0o755)
+        return f"{self.bin}{os.pathsep}{tools}"
+
+    def real_preflight(self, installed, cargo_deny=None):
+        """The real preflight on the candidate checkout; `installed` is what pnpm leaves behind.
+        PATH and the device-store variables are this test's, never the host's (review finding 6)."""
         self.preflight_real = True
+        env = mock.patch.dict(os.environ, {"PATH": self.host_tools(cargo_deny)})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("EPR_STORE", "BIN_STORE", "GATE_PUSH_REFS", "GATE_PUSH_TARGETS", "GATE_CHANGED_FILES",
+                     "GATE_NARROW_BASE", "GATE_ALLOW_EPR_BIN"):
+            os.environ.pop(name, None)
         # The commit holds the manifest; the trusted reader declares it, as it would a real one.
         data = json.dumps(self.MANIFEST).encode()
         self.trees[self.commit]["build-manifest.json"] = self.blob(data)
@@ -4736,19 +4766,56 @@ class CarryPreflightAndStopNoticeTest(CarryWatchFixture):
         self.assertFalse(self.carry_worktree().exists())
         self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
 
+    def warned(self, lines):
+        return sorted(re.search(r"gate preflight WARN ([^:]+):", line).group(1)
+                      for line in lines if "gate preflight WARN " in line)
+
     def test_warn_rows_are_said_and_do_not_block_the_gate(self):
-        self.real_preflight(installed=True)
+        # Every WARN the real preflight gives this fixture, named: the device head is unreadable
+        # under the fixture HOME (epr-bin), the checkout's Git link names no real repository
+        # (submodules; the read-set audit throws, `preflight`; doc-cut cannot resolve origin/dev),
+        # and cargo-deny is absent from the test's PATH. With a stub cargo-deny whose `cargo deny`
+        # passes, that row is `ok` instead; the host's own tools are never on the PATH either way.
+        common = ["doc-cut", "epr-bin", "preflight", "submodules"]
+        for name, cargo_deny, expected in (("cargo-deny absent", None, sorted(common + ["cargo-deny-bans"])),
+                                           ("cargo-deny present, bans pass", 0, common)):
+            with self.subTest(case=name):
+                self.calls.clear()
+                self.declined_reset()
+                self.live_claim = None
+                self.real_preflight(installed=True, cargo_deny=cargo_deny)
+                code, lines = self.run_watch()
+                self.assertEqual(self.declined(), [], lines)
+                self.assertEqual(len(self.gates()), 1, lines)
+                [call] = self.preflight_calls()
+                self.assertEqual(self.warned(lines), expected, lines)
+                self.assertTrue(any("gate preflight WARN submodules: git submodule status failed" in line
+                                    for line in lines), lines)
+                self.assertFalse(any("REFUSED" in line for line in lines), lines)
+                # Said before the launch.
+                self.assertLess(next(i for i, c in enumerate(self.calls) if c is call),
+                                next(i for i, c in enumerate(self.calls) if c["argv"][:2] == ["just", "gate"]))
+
+    def test_a_refused_cargo_deny_row_from_the_real_check_declines(self):
+        # The same real check refusing: a stub cargo-deny whose `cargo deny` fails.
+        self.real_preflight(installed=True, cargo_deny=1)
+        code, lines = self.run_watch()
+        CarryWatchTest.assert_declined(self, "exec-root", lines)
+        self.assertIn("declined exec-root: gate preflight REFUSED cargo-deny-bans: deny.toml boundary violation",
+                      "\n".join(lines))
+
+    def test_an_unknown_row_status_is_said_and_not_read_as_a_refusal(self):
+        # Defensive, synthetic: the program's own answer shape carrying a status gate-preflight does
+        # not print today (it prints ok, WARN and REFUSED only).
+        self.preflight_reply = (0, json.dumps({"rows": [
+            {"check": "tmpdir", "level": "ok", "why": "", "cure": ""},
+            {"check": "future-check", "level": "MAYBE", "why": "something new", "cure": ""}]}), "")
         code, lines = self.run_watch()
         self.assertEqual(self.declined(), [], lines)
         self.assertEqual(len(self.gates()), 1, lines)
-        [call] = self.preflight_calls()
-        # The fixture checkout's Git link names no real repository, so the real check WARNs.
-        self.assertTrue(any("gate preflight WARN submodules: git submodule status failed" in line
-                            for line in lines), lines)
-        self.assertFalse(any("REFUSED" in line for line in lines), lines)
-        # Said before the launch.
-        self.assertLess(next(i for i, c in enumerate(self.calls) if c is call),
-                        next(i for i, c in enumerate(self.calls) if c["argv"][:2] == ["just", "gate"]))
+        said = [line for line in lines if "gate preflight row future-check has an unknown status 'MAYBE'" in line]
+        self.assertEqual(len(said), 1, lines)
+        self.assertIn("not read as a refusal", said[0])
 
     def test_a_preflight_read_that_cannot_run_launches_the_gate_with_one_line(self):
         for name, reply in (("exit", (1, "", "SyntaxError: boom")),
@@ -4829,22 +4896,41 @@ class CarryPreflightAndStopNoticeTest(CarryWatchFixture):
         self.assertTrue(rendered[1].startswith("[gate-live] NOTICE eprfs carry-stopped: the carry was stopped"),
                         rendered)
 
-    def test_a_notice_write_failure_never_changes_the_settlement(self):
-        for name, reply in (("exit", (1, "", "could not append event")),
-                            ("raised", OSError(5, "Input/output error"))):
-            with self.subTest(case=name):
-                self.calls.clear()
-                self.declined_reset()
-                self.live_claim, self.holder = None, None  # the last stop left a landing holder
-                self.gate_stop, self.notice_reply = "landing", reply
-                code, lines = self.run_watch()
-                [record] = self.records()
-                self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "yield")
-                self.assertEqual(self.declined(), ["stopped"], lines)
-                self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
-                self.assertFalse(self.carry_worktree().exists())
-                said = [line for line in lines if "stop notice not written to the live log" in line]
-                self.assertEqual(len(said), 1, lines)
+    def assert_stop_settled_as_without_a_notice(self, lines):
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "yield")
+        self.assertEqual(self.declined(), ["stopped"], lines)
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        self.assertEqual(self.seats()[-1][1:3], ["release", "cargo"])
+        self.assertFalse(self.carry_worktree().exists())
+        said = [line for line in lines if "stop notice not written to the live log" in line]
+        self.assertEqual(len(said), 1, lines)
+        return said[0]
+
+    def test_a_notice_the_real_writer_cannot_append_never_changes_the_settlement(self):
+        # The real gate-live `event` against a run log in a directory that does not exist: it
+        # exits 0 and says `[gate-live] could not append event to …` on stderr, which the watcher
+        # reads as the failure it is; the settlement is the one it would have been.
+        unappendable = str(self.root / "no-such-dir" / "run.jsonl")
+        fixture_gate = self.gate
+
+        def gate(*args, **kwargs):
+            result = fixture_gate(*args, **kwargs)
+            return result[:4] + (unappendable,) + result[5:]
+        self.gate_stop = "landing"
+        code, lines = self.run_watch_on(gate)
+        [written] = [c for c in self.calls if c["argv"][:1] == ["node"] and len(c["argv"]) > 2
+                     and c["argv"][1].endswith("gate-live.mjs") and c["argv"][2] == "event"]
+        self.assertEqual(written["argv"][written["argv"].index("--run") + 1], unappendable)
+        said = self.assert_stop_settled_as_without_a_notice(lines)
+        self.assertIn("could not append event to", said)
+        self.assertFalse(Path(unappendable).exists())
+
+    def test_defensive_a_notice_writer_that_cannot_be_spawned_never_changes_the_settlement(self):
+        # Defensive, synthetic: the spawn itself raises (no node, an I/O error).
+        self.gate_stop, self.notice_reply = "landing", OSError(5, "Input/output error")
+        code, lines = self.run_watch()
+        self.assertIn("Input/output error", self.assert_stop_settled_as_without_a_notice(lines))
 
     def test_a_gate_that_was_not_stopped_writes_no_notice(self):
         code, lines = self.run_watch()

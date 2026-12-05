@@ -5022,7 +5022,9 @@ class CarryWatch:
                                         "--json", json.dumps(event)], timeout=30, cwd=self.trusted)
         except Exception as error:  # best-effort: the settlement already stands
             code, err = None, _raised(error)
-        if code != 0:
+        # gate-live's `event` exits 0 when its append fails and says so on stderr (one
+        # `[gate-live] could not append …` line); it prints nothing when the append succeeds.
+        if code != 0 or (err or "").strip():
             self.say(carry_line(miss, f"stop notice not written to the live log: "
                                       f"{_one_line(err) or f'exit {code}'}"))
 
@@ -5041,6 +5043,10 @@ class CarryWatch:
         for row in rows:
             if row["level"] == "WARN":
                 self.say(carry_line(miss, f"gate preflight WARN {row['check']}: {_one_line(row.get('why'))}"))
+            elif row["level"] not in ("ok", "REFUSED"):
+                # A status gate-preflight does not print today: said, never read as a refusal.
+                self.say(carry_line(miss, f"gate preflight row {row['check']} has an unknown status "
+                                          f"{_one_line(row['level'], 40)!r}; not read as a refusal"))
         refused = [row for row in rows if row["level"] == "REFUSED"]
         if not refused:
             return None
