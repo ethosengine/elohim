@@ -157,6 +157,9 @@ function push(fx, lines, env = {}) {
     env: {
       ...cleanEnv,
       PATH: `${join(fx.dir, "bin")}:${cleanEnv.PATH}`,
+      // The hook puts PNPM_HOME (default /nix/xdg/cache/pnpm) first on PATH when it exists, which
+      // would shadow the stub pnpm on a device that installs pnpm there.
+      PNPM_HOME: join(fx.dir, "bin"),
       BRIT_BUILD_REF_BIN: join(fx.dir, "bin/brit-build-ref"),
       ELOHIM_DEVICE_KEY_FILE: join(fx.dir, "no-device-key"),
       EPR_BIN: "/nonexistent/epr",
