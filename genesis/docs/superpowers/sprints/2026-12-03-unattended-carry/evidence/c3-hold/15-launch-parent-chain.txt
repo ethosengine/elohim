@@ -1,0 +1,10 @@
+# Read 2026-12-06T01:49Z, about 70 s after the carried eprfs gate launched for proposal #7829
+# (miss bafyreiakdxxjqr42lhplzfgurxbh2qfva6m5cycwpr6sez77qzfb6gytja, commit a930d891ab, acked 01:47:48Z).
+# ps -o pid,ppid,etime,args -p 1143491 ; then its parent:
+    PID    PPID     ELAPSED COMMAND
+1143491 4041287       01:09 just gate eprfs
+    PID COMMAND
+4041287 /usr/bin/python3 /projects/elohim/.worktrees/carry-root/genesis/agentic/bin/held-tool-watch carry-watch --grant bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e --store-root /projects/elohim ...
+# 4041287 is the pass the supervised verb runs: the verb (epr flow carry watch, ark process
+# carry-watch, supervisor pid 2239290 at manifest bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi)
+# is its parent, as in 9-watcher-lines-across-restart.txt and the supervise status files.

@@ -1,0 +1,2 @@
+device ark: reloading — stopping pid 3869091 (manifest bafyreia3cx67zc3n76ofnbdv2mmb76ktiflwpp4yecqwowtnceebso6fh4) for head bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi
+device ark: started pid 2239290 at manifest bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi (log /projects/elohim/.eprfs/status/ark/device/ark.log; ark /projects/elohim/genesis/local-dev/sync-2026-11-15/ark-51bbf5976, recorded in supervise.json)
