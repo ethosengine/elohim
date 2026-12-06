@@ -1,4 +1,7 @@
 // X2b, the lander (commitment bafyreifrpnz4vtwfxncalprbzj35e6yvh4azgwmua2jpm2lrbyztmxy33y).
+// Rule for authors (finding 6, ruled 2026-12-06): the F3 tests assert this tree's JS with this
+// device's head epr. A Rust rule they read lands first; the JS assertion of it lands after the
+// devices' heads follow that epr, or every device on an older head goes red, rightly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CARRY_ADMIT_TIMEOUT_MS, grantAdmission } from './gate-grant.mjs';
@@ -650,6 +653,26 @@ function f3HeadEpr() {
 }
 
 /**
+ * A test of this tree's code with this device's head epr. Those two are the pair that runs, so the
+ * gates running this file key the head epr's CID (gate-evidence deviceEprRow, finding 6, ruled
+ * 2026-12-06), and a failure names the epr it ran and the cure.
+ */
+function f3EprTest(name, body) {
+  test(name, async t => {
+    const head = f3HeadEpr();
+    try {
+      await body(t, head);
+    } catch (error) {
+      let commit = 'unknown';
+      try { commit = JSON.parse(x2bRead(f3Join(head.store, 'current.json'), 'utf8')).commit || commit; } catch { /* named unknown */ }
+      error.message += `\n  device head epr ${head.cid} was built at ${commit}; if that predates the rule asserted here, `
+        + 'follow epr from a clean worktree at dev and run this gate again';
+      throw error;
+    }
+  });
+}
+
+/**
  * E, the trusted checkout: a scratch repository that reads this device's objects (read only, by
  * alternates) and holds a copy of this checkout's orchestrator (the bytes under test) and the
  * eprfs manifest, so E's own gate-runner runs from E. Its HEAD is not the carried commit, so a
@@ -696,8 +719,7 @@ function f3NativeStage(f, epr, closure, success) {
 const f3Fields = put => ({ success: put[put.indexOf('--success') + 1], inputs: put[put.indexOf('--inputs-hash') + 1] });
 const f3Slots = note => Object.fromEntries(note.flatMap((arg, i) => (arg === '--env' ? [note[i + 1].split(/=(.*)/s).slice(0, 2)] : [])));
 
-test('F3 review (1): a native gate carried in C, with E elsewhere, publishes from E\'s program and checks C\'s tested source', async t => {
-  const head = f3HeadEpr();
+f3EprTest('F3 review (1): a native gate carried in C, with E elsewhere, publishes from E\'s program and checks C\'s tested source', async (t, head) => {
   for (const success of [true, false]) {
     await t.test(success ? 'green' : 'red', t2 => {
       const f = f3Fixture(t2);
@@ -975,8 +997,7 @@ exec "${epr.path}" "$@"
   return { fx, e, env, run, grant: grant.commitment, device, stage: f3Join(fx, 'stage', 'verdict.json') };
 }
 
-test('F3 review (3, 4): the carrier record states the settlement\'s end, which the real writer and admission accept', t => {
-  const epr = f3HeadEpr();
+f3EprTest('F3 review (3, 4): the carrier record states the settlement\'s end, which the real writer and admission accept', (t, epr) => {
   const d = f3Device(t, epr);
   const closure = 'c4'.repeat(32);
   const execRoot = x2bGit(d.e, ['rev-parse', 'HEAD']);

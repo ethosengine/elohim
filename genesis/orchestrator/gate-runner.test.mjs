@@ -2784,6 +2784,7 @@ test('a red run keeps its non-zero status when its same-device green note is kep
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
     if (args[3] === 'get') return ok(JSON.stringify({ inputsHash: key, success: true, agentId, stepName: 'gate:fixture' }));
@@ -2825,6 +2826,7 @@ test('recorded evidence duration excludes a simulated cargo slot wait', t => {
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
     if (args[3] === 'get') return ok('[]');
@@ -2871,6 +2873,7 @@ test('a cargo slot timeout records only its not-run slot-wait reading and live e
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
     if (args[3] === 'get') return ok(JSON.stringify({ inputsHash: key, success: true, agentId, stepName: 'gate:fixture' }));
@@ -2925,6 +2928,7 @@ function preflightRefusalRun(t, { status, blocked }) {
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
     if (args[3] === 'get') return ok('[]');
@@ -2990,6 +2994,7 @@ test('a signal during slot wait records no evidence, cycle reading, crossing, or
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') return ok('[]');
     if (args[2] === 'signer') return ok(JSON.stringify({ agentId: 'ab'.repeat(32) }));
