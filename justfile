@@ -824,6 +824,12 @@ _gate-steward-node:
 _gate-doorway:
     bash genesis/orchestrator/gate-doorway.sh
 
+# The elohim-storage gate: fmt, migration hygiene, image includes, lint, the iroh lint and test of
+# elohim/elohim-storage, in that directory, under the manifest's CARGO_BUILD_JOBS; see the script
+# (F3b: one audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
+_gate-elohim-storage:
+    bash genesis/orchestrator/gate-elohim-storage.sh
+
 # Native seam guidance's non-Rust contracts: the declaration and method schemas hold every
 # declaration the opt-in binding names, and the hook adapter stays private and fails visibly.
 _gate-seam-guidance-contracts:

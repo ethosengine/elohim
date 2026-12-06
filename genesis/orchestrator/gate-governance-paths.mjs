@@ -27,6 +27,7 @@ export const RECIPE_PROGRAMS = Object.freeze({
   '_gate-memory-ceremony': Object.freeze(['genesis/orchestrator/gate-memory-ceremony.sh']),
   '_gate-steward-node': Object.freeze(['genesis/orchestrator/gate-steward-node.sh']),
   '_gate-doorway': Object.freeze(['genesis/orchestrator/gate-doorway.sh']),
+  '_gate-elohim-storage': Object.freeze(['genesis/orchestrator/gate-elohim-storage.sh', 'scripts/ci/check-image-include-targets.py']),
 });
 
 // D5: "the space never rides what it upgrades". A sibling verdict cannot judge candidate

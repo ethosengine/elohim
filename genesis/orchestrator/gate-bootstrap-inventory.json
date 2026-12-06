@@ -748,6 +748,62 @@
         "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy --all-targets in its inherited cwd",
         "RUSTFLAGS is the manifest's declared empty value, exported by run-local-gate.sh; the script reads no environment variable of its own"
       ]
+    },
+    "genesis/orchestrator/gate-elohim-storage.sh": {
+      "mode": "100644",
+      "sha256": "3c1fb81c46440391faa5b4bf11c7e0eda9a847f48a16c0a8683448c02bfef6ee",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-elohim-storage",
+        "line": "bash genesis/orchestrator/gate-elohim-storage.sh",
+        "project": "elohim-storage",
+        "manifest": "elohim/holochain/build-manifest.json",
+        "kind": "root-just",
+        "dir": "elohim/elohim-storage",
+        "workspace": "elohim/elohim-storage"
+      },
+      "interpreter": "bash from PATH (trusted device; BASH_ENV, ENV, SHELLOPTS and exported functions are refused), set -u and no -e, as just's sh -cu",
+      "cwd": "the checkout root (root-just --working-directory); repo=$(pwd -P) once, and every child is a literal path under it",
+      "cwds": [
+        "elohim/elohim-storage"
+      ],
+      "cargoCwds": [
+        "elohim/elohim-storage"
+      ],
+      "executes": [
+        "genesis/orchestrator/gate-steps.sh",
+        "scripts/ci/check-image-include-targets.py",
+        "genesis/orchestrator/cargo-lint.mjs"
+      ],
+      "envRefused": [],
+      "resolutions": [
+        "CARGO_BUILD_JOBS: the one variable the script reads; it refuses (exit 2, before any cargo) unless it is a positive integer. run-local-gate.sh exports it from the manifest's run.cargo.env (\"1\"); cargo reads it for build, clippy and test",
+        "(cd elohim/elohim-storage && bash gate-steps.sh …): gate-steps.sh (pinned) runs each literal argv in elohim/elohim-storage",
+        "fmt, test: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
+        "migration-hygiene: bash from PATH runs the script text this file holds (ls, sed, sort and uniq from PATH over migrations/)",
+        "image-includes: python3 -I -S check-image-include-targets.py (its own contract) with --crate naming this crate",
+        "lint, clippy-iroh: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy in its inherited cwd",
+        "RUSTFLAGS is the manifest's declared --cfg getrandom_backend=\"custom\", exported by run-local-gate.sh"
+      ]
+    },
+    "scripts/ci/check-image-include-targets.py": {
+      "mode": "100644",
+      "sha256": "d21b4f88a221e6f197b2ceab075ff8ee360e1eec9377b156a5bf53c4c90382b4",
+      "interpreter": "python3 -I -S from PATH: no script-directory, cwd, user-site or site path entries",
+      "cwd": "inherited: elohim/elohim-storage; the script names its repository by its own resolved path and changes to it",
+      "cwds": [],
+      "cargoCwds": [],
+      "executes": [],
+      "imports": [
+        "argparse",
+        "os",
+        "re",
+        "sys"
+      ],
+      "envRefused": [],
+      "resolutions": [
+        "reads the crate named by --crate (src/**/*.rs) and its Dockerfile, both candidate data under the project tree; runs no program"
+      ]
     }
   }
 }
