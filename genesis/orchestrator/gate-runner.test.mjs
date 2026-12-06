@@ -1618,7 +1618,7 @@ test('recipe-scoped selection modes preserve, add, and narrow projectsForChanges
   };
   const today = [
     'epr-app-package', 'eprfs-live-corpus', 'seam-guidance-contracts', 'memory-ceremony',
-    'dialogue-stasis', 'agentic-shift', 'rust-style-checker',
+    'dialogue-stasis', 'agentic-shift', 'cargo-coverage', 'rust-style-checker',
   ];
   assert.deepEqual(select('shadow').names, today);
   assert.deepEqual(select('add').names, [...today, 'orchestrator', 'orchestrator-tree']);
@@ -1645,7 +1645,7 @@ test('a throw inside recipe-scoped selection never fails selection: shadow keeps
   };
   const today = [
     'epr-app-package', 'eprfs-live-corpus', 'seam-guidance-contracts', 'memory-ceremony',
-    'dialogue-stasis', 'agentic-shift', 'rust-style-checker',
+    'dialogue-stasis', 'agentic-shift', 'cargo-coverage', 'rust-style-checker',
   ];
   const shadow = select('shadow');
   assert.deepEqual(shadow.names, today);
