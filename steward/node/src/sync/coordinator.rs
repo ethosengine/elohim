@@ -26,7 +26,7 @@ struct PeerSyncState {
 /// Commands sent from the coordinator to the swarm task.
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
 )]
 pub enum SwarmCommand {
     /// Send a sync request to a peer.
