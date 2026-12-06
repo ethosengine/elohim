@@ -3574,3 +3574,93 @@ test('a braced store override never starts a Task: the gate runs direct, compare
   assert.equal(run.viaArk, 0, 'no Task started');
   assert.equal(run.status, 1, 'the direct run read the overridden store and was observed');
 });
+
+// The orchestrator-tree envelope (suite-env.mjs, suite-reads.json treeEnv) at the gate runner.
+function envelopeFixture(t, { tools = ['just', 'cargo'] } = {}) {
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  for (const name of ['just', 'cargo', 'beside-just']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const epr = join(root, 'lane-epr');
+  writeFileSync(epr, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
+  writeFileSync(join(root, 'genesis/orchestrator/suite-reads.json'), JSON.stringify({ treeEnv: {
+    tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: { HOME: 'presence' },
+    runner: ['GATE_*'], launcher: [],
+  } }));
+  const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', steps: ['build'],
+    manifestPath: 'build-manifest.json', run: {
+      kind: 'just', recipe: 'gate-tree', cargo: { targetDir: resolve(root, 'slot'), rustflags: '' },
+    } };
+  return { root, bin, epr, project, base: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, EPR_BIN: epr } };
+}
+
+test('orchestrator-tree: gateChildEnv starts from the envelope; seeded EPR_FOLLOW_SIBLING and PNPM_HOME change nothing', t => {
+  const f = envelopeFixture(t);
+  const plain = gateChildEnv(f.project, f.base, f.root, { warn: () => {} });
+  const seeded = gateChildEnv(f.project, { ...f.base, EPR_FOLLOW_SIBLING: '1', PNPM_HOME: '/elsewhere/pnpm', UNDECLARED: 'x' }, f.root, { warn: () => {} });
+  assert.deepEqual(seeded, plain);
+  for (const name of ['EPR_FOLLOW_SIBLING', 'PNPM_HOME', 'UNDECLARED']) assert.equal(Object.hasOwn(seeded, name), false, name);
+  assert.equal(seeded.EPR_BIN, f.epr);
+  assert.equal(Object.hasOwn(seeded, 'GATE_TREE_ENV_REFUSED'), false);
+  // An undeclared executable beside a declared tool is not on the child's PATH.
+  const child = spawnSync('/bin/sh', ['-c', 'command -v beside-just || echo absent'], { env: seeded, encoding: 'utf8' });
+  assert.equal(child.stdout, 'absent\n');
+  // Another project is not touched: the caller's environment, as before.
+  const other = gateChildEnv({ ...f.project, name: 'orchestrator' }, { ...f.base, EPR_FOLLOW_SIBLING: '1' }, f.root, { warn: () => {} });
+  assert.equal(other.EPR_FOLLOW_SIBLING, '1');
+});
+
+test('orchestrator-tree: a missing declared tool is NOT RUN (73): one line, nothing spawned, nothing recorded', t => {
+  const f = envelopeFixture(t, { tools: ['just', 'cargo', 'never-installed-tool'] });
+  const live = openRun({ root: f.root, sha: 'a'.repeat(40), target: 'just gate', session: 'test' });
+  const calls = [];
+  let output = '';
+  const spawn = (command, args) => {
+    calls.push({ command, args });
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const status = runProject(f.project, false, false, { root: f.root, spawn,
+    env: { ...f.base, GATE_LIVE_RUN: live.path, GATE_TASK: 'off', GATE_EVIDENCE: 'reuse', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+    write: line => { output += line; }, warn: line => { output += line; } });
+  assert.equal(status, GATE_SLOT_BUSY_EXIT, 'NOT RUN: exit 73, which pre-push refuses and records nothing for');
+  assert.notEqual(status, 75, 'never the Task path\'s ran-direct');
+  assert.notEqual(status, 0, 'never a deferral\'s skip');
+  assert.equal(calls.some(call => call.command === 'bash'), false, 'no recipe and no rust-style preflight ran');
+  assert.equal(calls.some(call => call.args?.includes('put')), false, 'no evidence written');
+  assert.match(output, /^\[gate\] orchestrator-tree NOT RUN: envelope cannot be satisfied on this device: never-installed-tool does not resolve on PATH \(install never-installed-tool, then rerun: just gate orchestrator-tree\); no evidence, verdict, or cycle recorded$/m);
+  const events = readRun(live.path).events;
+  const notRun = events.find(event => event.kind === 'not-run');
+  assert.equal(notRun.reason, 'environment', 'pre-push prints the holder line as is');
+  assert.match(notRun.holder, /^blocked: envelope cannot be satisfied on this device: never-installed-tool/);
+  assert.equal(events.some(event => event.kind === 'gate-start' || event.kind === 'gate-verdict'), false);
+});
+
+test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PNPM_HOME seeded and HOME moved', t => {
+  const project = loadGateRegistry(ROOT).get('orchestrator-tree');
+  const home = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-home-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  // The other HOME keeps this device's version-control settings (repository trust), and nothing else.
+  for (const dotfile of ['.gitconfig']) {
+    try { writeFileSync(join(home, dotfile), readFileSync(join(process.env.HOME || '/nonexistent', dotfile))); } catch { /* none */ }
+  }
+  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['EPR_FOLLOW_SIBLING', 'PNPM_HOME', 'NODE_TEST_CONTEXT'].includes(name)));
+  const keyOf = callerEnv => {
+    const env = gateChildEnv(project, callerEnv, ROOT, { warn: () => {} });
+    if (env.GATE_TREE_ENV_REFUSED) return { line: env.GATE_TREE_ENV_REFUSED };
+    return gateKeyMaterial(project, { env, root: ROOT, commit: 'HEAD', cargoEnv: JSON.parse(env.GATE_CARGO_ENV || '{}') });
+  };
+  const plain = keyOf(base);
+  const seeded = keyOf({ ...base, EPR_FOLLOW_SIBLING: '1', PNPM_HOME: '/elsewhere/pnpm', HOME: home });
+  assert.equal(seeded.line, plain.line);
+  assert.equal(seeded.key, plain.key);
+  assert.equal(seeded.material, plain.material);
+  if (plain.material) {
+    const row = JSON.parse(plain.material).envelope;
+    assert.ok(row, 'the key carries the envelope row');
+    assert.doesNotMatch(JSON.stringify(row), new RegExp(`${home}|${process.env.HOME || '/nonexistent-home'}`));
+  } else {
+    t.diagnostic(`no key on this tree (${plain.line}); both sides agree on that`);
+  }
+});

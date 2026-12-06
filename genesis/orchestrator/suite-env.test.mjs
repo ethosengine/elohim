@@ -1,0 +1,216 @@
+// The tree half's envelope (suite-env.mjs): declared, constructed once, and closed. Every fixture here
+// is built under a temporary directory; nothing reads this device's tools, store or HOME.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
+  fileSha256, namedEnv, resolveTool, treeEnvelope,
+} from './suite-env.mjs';
+import { nativeGateState } from './gate-source-state.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const LIST = JSON.parse(readFileSync(join(HERE, 'suite-reads.json'), 'utf8'));
+const HEAD_CID = 'bafyreiheadheadheadheadheadheadheadheadheadheadheadheadhea';
+
+function fixture(t, { tools = ['just', 'cargo', 'pnpm', 'brit'], neighbours = [] } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'suite-env-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  for (const name of [...tools, ...neighbours]) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // A bin store with a head, as the device's: <store>/current.json names <store>/<cid>/epr.
+  const store = join(root, 'store');
+  mkdirSync(join(store, HEAD_CID), { recursive: true });
+  writeFileSync(join(store, HEAD_CID, 'epr'), '#!/bin/sh\necho head\n', { mode: 0o755 });
+  writeFileSync(join(store, 'current.json'), JSON.stringify({ cid: HEAD_CID }));
+  const decl = {
+    tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' },
+    pass: { HOME: 'presence', EPR_STORE: 'presence' },
+    runner: ['CARGO_TARGET_POOL_ROOT', 'GATE_*'], launcher: ['CARGO_TARGET_DIR', 'GATE_DEVICE_EPR_READS'],
+  };
+  const home = join(root, 'home');
+  mkdirSync(home);
+  return { root, bin, store, decl, base: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, EPR_STORE: store } };
+}
+
+test('suite-reads.json declares a usable envelope with no mode switch in it', () => {
+  const decl = LIST.treeEnv;
+  assert.deepEqual(declarationProblems(decl), []);
+  const passed = [...Object.keys(decl.pass), ...decl.runner, ...decl.launcher, ...Object.keys(decl.fixed)];
+  for (const name of ['EPR_FOLLOW_SIBLING', 'PNPM_HOME', 'JENKINS_URL', 'JAVA_HOME', 'HTTPS_PROXY', 'https_proxy', 'XDG_CONFIG_HOME', 'NODE_OPTIONS', 'EPR_BIN']) {
+    assert.equal(passed.includes(name), false, `${name} is not declared`);
+  }
+  // Only the gate machinery's own prefix is a pattern; nothing device-wide is passed by prefix.
+  assert.deepEqual(decl.runner.filter(name => name.endsWith('*')), ['GATE_*']);
+  // No value in the declaration names a device, a person or a checkout path.
+  assert.doesNotMatch(JSON.stringify({ ...decl, _comment: undefined }), /\/projects|\/home\/|shem|thinkpad|ethosengine|matthew/i);
+});
+
+test('seeded EPR_FOLLOW_SIBLING and PNPM_HOME leave the constructed environment and the key row unchanged', t => {
+  const f = fixture(t);
+  const plain = treeEnvelope(f.base, f.decl);
+  const seeded = treeEnvelope({ ...f.base, EPR_FOLLOW_SIBLING: '1', PNPM_HOME: '/somewhere/pnpm', JENKINS_URL: 'https://ci.example' }, f.decl);
+  assert.equal(plain.refused, null);
+  assert.deepEqual(seeded.env, plain.env);
+  for (const name of ['EPR_FOLLOW_SIBLING', 'PNPM_HOME', 'JENKINS_URL']) assert.equal(Object.hasOwn(seeded.env, name), false);
+  assert.deepEqual(envelopeRow(f.decl, seeded.env, { deviceEprHead: HEAD_CID }), envelopeRow(f.decl, plain.env, { deviceEprHead: HEAD_CID }));
+});
+
+test('the native source state is read in the envelope: a caller\'s EPR_FOLLOW_SIBLING cannot move the key', t => {
+  const f = fixture(t);
+  writeFileSync(join(f.root, 'build-manifest.json'), '{}\n');
+  const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', manifestPath: 'build-manifest.json',
+    run: { kind: 'just', recipe: 'gate-tree', cargo: { workspace: 'elohim/eprfs' } } };
+  const head = 'c'.repeat(40);
+  const seen = [];
+  // A stand-in evaluator whose closure follows the mode switch, as `epr bin source-state` does.
+  const run = (bin, args, options) => {
+    if (bin === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: `${head}\n` };
+    if (bin === 'git' && args[0] === 'show') return { status: 0, stdout: '{}\n' };
+    seen.push(options.env.EPR_FOLLOW_SIBLING ?? null);
+    const peer = options.env.EPR_FOLLOW_SIBLING === '1';
+    return { status: 0, stdout: JSON.stringify({ clean: true, status: '', head, closure: ['elohim/eprfs'],
+      closureCid: `bafkr4i${(peer ? 'p' : 'd').repeat(52)}` }) };
+  };
+  const key = base => nativeGateState(project, { root: f.root, env: treeEnvelope(base, f.decl).env, run, toolchain: '1.100.0', commit: 'HEAD' }).key;
+  const before = key(f.base);
+  const after = key({ ...f.base, EPR_FOLLOW_SIBLING: '1' });
+  assert.ok(before, 'the stand-in evaluator keyed');
+  assert.deepEqual(after, before);
+  assert.deepEqual(seen, [null, null], 'the evaluator never saw the mode switch');
+  // Without the envelope, the caller's switch reaches it and the key moves: the leak this closes.
+  const raw = nativeGateState(project, { root: f.root, env: { ...f.base, EPR_FOLLOW_SIBLING: '1' }, run, toolchain: '1.100.0', commit: 'HEAD' }).key;
+  assert.notDeepEqual(raw, before);
+});
+
+test('two HOME paths give the same key row; the environment differs in HOME alone', t => {
+  const f = fixture(t);
+  const other = join(f.root, 'other-home');
+  mkdirSync(other);
+  const a = treeEnvelope(f.base, f.decl);
+  const b = treeEnvelope({ ...f.base, HOME: other }, f.decl);
+  assert.deepEqual(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID }), envelopeRow(f.decl, b.env, { deviceEprHead: HEAD_CID }));
+  assert.deepEqual({ ...a.env, HOME: null }, { ...b.env, HOME: null });
+  assert.notEqual(a.env.HOME, b.env.HOME);
+  assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID })), new RegExp(f.root));
+});
+
+test('PATH is node\'s directory, a private tool directory and the system directories; a neighbour is not found', t => {
+  const f = fixture(t, { neighbours: ['undeclared-neighbour'] });
+  const { env, toolDir, refused } = treeEnvelope(f.base, f.decl, { execPath: '/opt/node/bin/node' });
+  assert.equal(refused, null);
+  assert.equal(env.PATH, `/opt/node/bin:${toolDir}:/usr/local/bin:/usr/bin:/bin`);
+  assert.deepEqual(readdirSync(toolDir).sort(), [...f.decl.tools].sort());
+  assert.equal(resolveTool('just', env.PATH).real, join(f.bin, 'just'));
+  assert.equal(resolveTool('undeclared-neighbour', env.PATH), null);
+  const child = spawnSync('/bin/sh', ['-c', 'command -v undeclared-neighbour || echo absent; command -v just'], { env, encoding: 'utf8' });
+  assert.equal(child.stdout, `absent\n${join(toolDir, 'just')}\n`);
+});
+
+test('a missing declared tool is one refusal line naming it and its cure, and builds nothing', t => {
+  const f = fixture(t, { tools: ['just', 'cargo'] });
+  const built = treeEnvelope(f.base, { ...f.decl, tools: ['just', 'cargo', 'never-installed-tool'] });
+  assert.equal(built.toolDir, null);
+  assert.match(built.refused, new RegExp(`^${REFUSAL_PREFIX}: never-installed-tool does not resolve on PATH \\(install never-installed-tool, then rerun: just gate orchestrator-tree\\)$`));
+  assert.doesNotMatch(built.refused, /\/projects|\/home\//);
+});
+
+test('an epr that cannot be named refuses; EPR_BIN, when set, is the epr that runs', t => {
+  const f = fixture(t);
+  const noHead = treeEnvelope({ PATH: f.base.PATH, HOME: f.base.HOME, EPR_STORE: join(f.root, 'no-store') }, f.decl);
+  assert.match(noHead.refused, /^envelope cannot be satisfied on this device: no epr to run: EPR_BIN is unset .*\(run: epr device arrive, or set EPR_BIN to an epr file\)$/);
+  assert.match(treeEnvelope({ ...f.base, EPR_BIN: 'relative/epr' }, f.decl).refused, /EPR_BIN=relative\/epr is not an absolute path/);
+  assert.equal(treeEnvelope(f.base, f.decl).env.EPR_BIN, join(f.store, HEAD_CID, 'epr'));
+  const own = join(f.root, 'lane-epr');
+  writeFileSync(own, '#!/bin/sh\necho lane\n', { mode: 0o755 });
+  assert.equal(treeEnvelope({ ...f.base, EPR_BIN: own }, f.decl).env.EPR_BIN, own);
+});
+
+test('the epr identity is keyed once: the head by its CID whatever path names it, others by release or bytes', t => {
+  const f = fixture(t);
+  const cachePath = join(f.root, 'hash-cache.json');
+  let hashed = 0;
+  const hash = path => { hashed += 1; return fileSha256(path, { cachePath }); };
+  const headPath = join(f.store, HEAD_CID, 'epr');
+  const env = { ...f.base };
+  assert.deepEqual(eprIdentity(headPath, env, { hash }), { head: HEAD_CID });
+  assert.equal(hashed, 0, 'the head is named by its store CID, never hashed');
+  // The same bytes outside the store are the head.
+  const copy = join(f.root, 'copy-of-head');
+  writeFileSync(copy, readFileSync(headPath), { mode: 0o755 });
+  assert.deepEqual(eprIdentity(copy, env, { hash }), { head: HEAD_CID });
+  // A link to the head is the head.
+  const link = join(f.root, 'link-to-head');
+  symlinkSync(headPath, link);
+  assert.deepEqual(eprIdentity(link, env, { hash }), { head: HEAD_CID });
+  // Another release in the store is that release.
+  const release = 'bafyreiotherotherotherotherotherotherotherotherotherother';
+  mkdirSync(join(f.store, release));
+  writeFileSync(join(f.store, release, 'epr'), 'other', { mode: 0o755 });
+  assert.deepEqual(eprIdentity(join(f.store, release, 'epr'), env, { hash }), { release });
+  // Different bytes outside the store are their sha256.
+  const lane = join(f.root, 'lane-epr');
+  writeFileSync(lane, 'lane bytes', { mode: 0o755 });
+  const id = eprIdentity(lane, env, { hash });
+  assert.match(id.sha256, /^[0-9a-f]{64}$/);
+  // The key row says 'head' when the device-epr row already names that head, so it is one field.
+  const headEnv = treeEnvelope(f.base, f.decl).env;
+  assert.equal(envelopeRow(f.decl, headEnv, { deviceEprHead: HEAD_CID }).epr, 'head');
+  assert.equal(envelopeRow(f.decl, { ...headEnv, EPR_BIN: copy }, { deviceEprHead: HEAD_CID }).epr, 'head');
+  assert.deepEqual(envelopeRow(f.decl, { ...headEnv, EPR_BIN: lane }, { deviceEprHead: HEAD_CID }).epr, id);
+});
+
+test('a file\'s hash is cached by path, size, mtime and inode', t => {
+  const f = fixture(t);
+  const cachePath = join(f.root, 'cache.json');
+  const file = join(f.root, 'blob');
+  writeFileSync(file, 'one');
+  const first = fileSha256(file, { cachePath });
+  const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+  assert.equal(Object.values(cached.entries)[0], first);
+  // A planted cache entry for the same identity is what is returned: the bytes are not read again.
+  writeFileSync(cachePath, JSON.stringify({ v: 1, entries: Object.fromEntries(Object.keys(cached.entries).map(k => [k, 'planted'])) }));
+  assert.equal(fileSha256(file, { cachePath }), 'planted');
+  writeFileSync(file, 'two, longer');
+  assert.notEqual(fileSha256(file, { cachePath }), 'planted', 'a changed file is hashed again');
+});
+
+test('the tests stage reuses the gate stage\'s tool directory and values; the gate\'s bookkeeping does not reach a test', t => {
+  const f = fixture(t);
+  const gate = treeEnvelope({ ...f.base, CARGO_TARGET_POOL_ROOT: '/pool', GATE_LIVE_RUN: '/run/live.jsonl', GATE_COMMIT: 'abc' }, f.decl);
+  assert.equal(gate.env[TREE_ENV_MARKER], gate.toolDir);
+  assert.equal(gate.env.GATE_LIVE_RUN, '/run/live.jsonl', 'the runner names reach the launcher');
+  assert.equal(gate.env.CARGO_TARGET_POOL_ROOT, '/pool');
+  // What the launcher, just and pnpm add on the way, then the tests stage.
+  const reached = { ...gate.env, CARGO_TARGET_DIR: '/slot', npm_lifecycle_event: 'test:tree', NODE_TEST_CONTEXT: 'child',
+    PATH: `/work/node_modules/.bin:${gate.env.PATH}`, GATE_DEVICE_EPR_READS: '/run/reads' };
+  const tests = treeEnvelope(reached, f.decl, { stage: 'tests' });
+  assert.equal(tests.toolDir, gate.toolDir, 'one tool directory: the gate\'s');
+  assert.equal(tests.env.PATH, gate.env.PATH);
+  for (const name of ['GATE_LIVE_RUN', 'GATE_COMMIT', TREE_ENV_MARKER, 'npm_lifecycle_event', 'NODE_TEST_CONTEXT', 'CARGO_TARGET_POOL_ROOT']) {
+    assert.equal(Object.hasOwn(tests.env, name), false, `${name} does not reach a test`);
+  }
+  assert.equal(tests.env.CARGO_TARGET_DIR, '/slot');
+  assert.equal(tests.env.GATE_DEVICE_EPR_READS, '/run/reads');
+  assert.equal(tests.env.EPR_BIN, gate.env.EPR_BIN);
+  // Building it again from its own output changes nothing.
+  assert.deepEqual(treeEnvelope(tests.env, f.decl, { stage: 'tests' }).env, tests.env);
+});
+
+test('a refused envelope carries no refusal line inherited from its caller, and a malformed declaration refuses', t => {
+  const f = fixture(t);
+  const built = treeEnvelope({ ...f.base, [ENVELOPE_REFUSED_ENV]: 'stale' }, f.decl);
+  assert.equal(Object.hasOwn(built.env, ENVELOPE_REFUSED_ENV), false);
+  assert.match(treeEnvelope(f.base, { ...f.decl, pass: { HOME: 'raw' } }).refused, /malformed \(pass\.HOME is neither "presence" nor "unkeyed"\)/);
+});
+
+test('the named environment is still the one constructor\'s: nothing ambient reaches a test', () => {
+  const env = namedEnv('/s', { execPath: '/opt/node/bin/node' });
+  assert.deepEqual(Object.keys(env).sort(), ['GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'TZ']);
+  assert.equal(env.PATH, '/opt/node/bin:/usr/local/bin:/usr/bin:/bin');
+});
