@@ -93,7 +93,7 @@ impl Default for OperatorPermissions {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
 )]
 impl OperatorPermissions {
     /// Full permissions for owner
@@ -151,7 +151,7 @@ impl OperatorPermissions {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
 )]
 impl Operator {
     /// Create owner operator from join key data
@@ -193,7 +193,7 @@ impl Operator {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
 )]
 fn now() -> u64 {
     std::time::SystemTime::now()
