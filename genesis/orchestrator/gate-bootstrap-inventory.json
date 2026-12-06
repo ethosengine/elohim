@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "603208f9b0bd669ab373510bfda8bb61e31f1a117f0fbe9e9b476572982efe90",
+      "sha256": "565eddbb3b504db007d27410480f190d3a5581ab8a81c65b032c97e17354cc4c",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -370,7 +370,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "dd5e1ad5584231a113949a1e129b48a731535952db0d8fa319d079b31ed10b39",
+      "sha256": "470b062bf2cdbf85e3d1cfdb7ac4c77fda7855a69fe272cbe88fd710a7a14700",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {

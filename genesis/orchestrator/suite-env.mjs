@@ -108,6 +108,13 @@ export function declarationProblems(decl) {
   for (const [name, value] of Object.entries(decl.fixed || {})) {
     if (typeof value !== 'string') problems.push(`fixed.${name} is not a string`);
   }
+  // versions: a tool not from a bin store is keyed by the token its pattern matches in `--version`.
+  const versions = decl.versions;
+  if (!versions || typeof versions !== 'object' || Array.isArray(versions)) problems.push('versions is not an object');
+  for (const [name, pattern] of Object.entries(versions || {})) {
+    if (!(decl.tools || []).includes(name)) problems.push(`versions.${name} names no declared tool`);
+    try { if (typeof pattern !== 'string') throw new Error(); new RegExp(pattern, 'm'); } catch { problems.push(`versions.${name} is not a pattern`); }
+  }
   for (const name of Object.keys(decl.toolDirs || {})) {
     if (!(decl.tools || []).includes(name)) problems.push(`toolDirs.${name} names no declared tool`);
   }
@@ -172,14 +179,26 @@ export function repositoryMarkerAbove(dir) {
   }
 }
 
-/** The start time of process `pid` (field 22 of /proc/<pid>/stat), or null when it is not running. */
-export function processStart(pid) {
+/**
+ * What /proc says of process `pid`: `{ gone: true }` only when its entry does not exist (ENOENT),
+ * `{ start }` (field 22 of /proc/<pid>/stat) when it is there, else `{ unknown: why }`: any other
+ * error, or a stat line that cannot be read, is no evidence either way.
+ */
+export function processState(pid, { read = path => readFileSync(path, 'utf8') } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) return { unknown: 'not a pid' };
+  let stat;
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] || null;
-  } catch {
-    return null;
+    stat = read(`/proc/${pid}/stat`);
+  } catch (error) {
+    return error?.code === 'ENOENT' ? { gone: true } : { unknown: error?.code || String(error?.message || error) };
   }
+  const start = String(stat).slice(String(stat).lastIndexOf(')') + 2).split(' ')[19];
+  return /^\d+$/.test(start || '') ? { start } : { unknown: 'unreadable stat line' };
+}
+
+/** The start time of process `pid`, or null when it cannot be read. */
+export function processStart(pid) {
+  return processState(pid).start ?? null;
 }
 
 function readOwner(top) {
@@ -191,8 +210,12 @@ function readOwner(top) {
   }
 }
 
-/** Removes this user's run directories under `real` whose recorded owner process is gone. */
-export function sweepRunTops(real) {
+/**
+ * Removes this user's run directories under `real` whose recorded owner process is gone, on positive
+ * evidence only: its /proc entry does not exist, or it exists with another start time. An owner that
+ * cannot be read, or a /proc read that fails any other way, keeps the directory.
+ */
+export function sweepRunTops(real, { state = processState } = {}) {
   const uid = uidNow();
   let names = [];
   try { names = readdirSync(real); } catch { return; }
@@ -203,8 +226,10 @@ export function sweepRunTops(real) {
       const st = lstatSync(top);
       if (!st.isDirectory() || st.uid !== uid) continue;
       const owner = readOwner(top);
-      if (!owner || processStart(owner.pid) === owner.start) continue;
-      rmSync(top, { recursive: true, force: true });
+      if (!owner) continue;
+      const now = state(owner.pid);
+      const dead = now.gone === true || (typeof now.start === 'string' && now.start !== owner.start);
+      if (dead) rmSync(top, { recursive: true, force: true });
     } catch { /* another run's, or gone */ }
   }
 }
@@ -218,7 +243,8 @@ export function validRunTop(top, realBase) {
     if (!st.isDirectory() || st.uid !== uidNow() || (st.mode & 0o7777) !== 0o755) return false;
     const tmp = lstatSync(join(top, 'tmp'));
     if (!tmp.isDirectory() || tmp.uid !== uidNow() || (tmp.mode & 0o7777) !== 0o1777) return false;
-    return repositoryMarkerAbove(top) === null;
+    // From tmp/ itself up: a .git planted in tmp/ (1777) counts as much as one above the base.
+    return repositoryMarkerAbove(join(top, 'tmp')) === null;
   } catch {
     return false;
   }
@@ -282,7 +308,7 @@ function headEnv(env) {
  * what suite-run hands the tests: the declared variables and the `launcher` names the gate's launcher
  * set. Returns `{ env, refused, toolDir }`; `refused` is the one line, or null.
  */
-export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath, tempBase = RUN_TEMP_BASE } = {}) {
+export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath, tempBase = RUN_TEMP_BASE, cargoEnv = null } = {}) {
   const refuse = (items, env = {}) => ({ env, refused: `${REFUSAL_PREFIX}: ${items.join('; ')}`, toolDir: null });
   const problems = declarationProblems(decl);
   if (problems.length) return refuse([`the treeEnv declaration in suite-reads.json is malformed (${problems.join(', ')}) (correct it and rerun: just gate orchestrator-tree)`]);
@@ -338,18 +364,29 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];
   if (stage !== 'gate') delete carry[TREE_ENV_MARKER];
-  return { env: constructEnv({ execPath, toolDirs: [toolDir, ...exceptionDirs], fixed: decl.fixed, carry }), refused: null, toolDir };
+  const env = constructEnv({ execPath, toolDirs: [toolDir, ...exceptionDirs], fixed: decl.fixed, carry });
+  // The gate stage is what is keyed: each tool's identity must be known here, before anything runs, or
+  // the envelope is not satisfied (never a run with no key).
+  if (stage === 'gate') {
+    const cargoJson = cargoEnv ? JSON.stringify(cargoEnv) : base.GATE_CARGO_ENV;
+    try {
+      declaredToolIdentities(decl, cargoJson ? { ...env, GATE_CARGO_ENV: cargoJson } : env);
+    } catch (error) {
+      return refuse([`${String(error?.message || error).split('\n')[0]} (install one whose --version the pattern in suite-reads.json treeEnv.versions matches, or declare its pattern, then rerun: just gate orchestrator-tree)`]);
+    }
+  }
+  return { env, refused: null, toolDir };
 }
 
 /**
  * The gate stage for `project` over `base`: its envelope env, or a refused env carrying the line in
  * ENVELOPE_REFUSED_ENV; null when the project declares no envelope.
  */
-export function gateEnvelope(project, base, root) {
+export function gateEnvelope(project, base, root, { cargoEnv = null } = {}) {
   const declared = envelopeDeclaration(project, root);
   if (!declared) return null;
   if (declared.error) return { env: {}, refused: `${REFUSAL_PREFIX}: ${declared.error} (restore it and rerun: just gate ${project.name})` };
-  return treeEnvelope(base, declared.decl, { stage: 'gate' });
+  return treeEnvelope(base, declared.decl, { stage: 'gate', cargoEnv });
 }
 
 const hashes = new Map();
@@ -424,16 +461,24 @@ function launchedRelease(name, launcher) {
   throw new Error(`${name} runs through ${launcher}, and no current release in ${store} holds it`);
 }
 
+/** A version token: what a declared pattern may put in the key. No path, host or space fits it. */
+const VERSION_TOKEN = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+
 /**
  * A declared tool's identity, as the key names it: `{ store: '<family>/<cid>' }` when it comes from a
- * bin store (directly, or through the store's launcher, as its current release), else `{ version }`,
- * the first line `<tool> --version` prints, from one bounded call per process for the file as it is
- * on disk. Throws when neither can be read, so a key is never made without it. A system tool's bytes
- * are not keyed, only its reported version.
+ * bin store (directly, or through the store's launcher, as its current release), else
+ * `{ version: <token> }`, the token the tool's declared pattern (treeEnv.versions) matches in what
+ * `<tool> --version` prints (its first group, else the whole match), from one bounded call per
+ * process for the file as it is on disk under that cargo env. Only the token enters the key, never
+ * the rest of the output (paths, hosts, dates). Throws when neither can be read, when the tool has no
+ * pattern, or when the match is no plain token: an unknown identity, which the envelope refuses. A
+ * system tool's bytes are not keyed, only its reported version.
  */
-export function toolIdentity(name, real, env, { run = spawnSync, invoke = real } = {}) {
+export function toolIdentity(name, real, env, { run = spawnSync, invoke = real, pattern = null } = {}) {
   const st = statSync(real);
-  const id = [name, real, st.size, st.mtimeMs, st.ino].join('\0');
+  let cargoEnv = {};
+  try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}') || {}; } catch { /* none */ }
+  const id = [name, real, st.size, st.mtimeMs, st.ino, pattern ?? '', JSON.stringify(cargoEnv)].join('\0');
   const known = toolIdentities.get(id);
   if (known) return known;
   let identity;
@@ -441,19 +486,29 @@ export function toolIdentity(name, real, env, { run = spawnSync, invoke = real }
   if (resident) {
     identity = { store: resident };
   } else {
+    if (typeof pattern !== 'string') throw new Error(`${name} is not from a bin store and declares no version pattern`);
     // Called by its own name (`invoke`, the run's link), since rustup's proxies dispatch on it, under the
     // cargo env the run gets, so cargo and rustc report the pinned toolchain.
-    let cargoEnv = {};
-    try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}') || {}; } catch { /* none */ }
     const result = run(invoke, ['--version'], { env: { ...env, ...cargoEnv }, encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 20 });
-    const line = String(result.stdout || '').split('\n').map(text => text.trim()).find(Boolean);
-    if (result.error || result.status !== 0 || !line) {
+    if (result.error || result.status !== 0) {
       throw new Error(`${name} --version ${result.error ? `did not run (${result.error.code || result.error.message})` : `exited ${result.status}`}`);
     }
-    identity = { version: line };
+    const match = String(result.stdout || '').match(new RegExp(pattern, 'm'));
+    const token = match ? (match[1] ?? match[0]) : null;
+    if (!token || !VERSION_TOKEN.test(token)) {
+      throw new Error(`${name} --version printed no version its declared pattern matches as a plain token`);
+    }
+    identity = { version: token };
   }
   toolIdentities.set(id, identity);
   return identity;
+}
+
+/** Every declared tool's identity in `env`, or throws naming the first that is unknown. */
+export function declaredToolIdentities(decl, env, { tool = toolIdentity } = {}) {
+  const files = declaredToolFiles(decl, env);
+  return Object.fromEntries(Object.keys(files).sort().map(name =>
+    [name, tool(name, files[name].real, env, { invoke: files[name].found, pattern: decl.versions?.[name] ?? null })]));
 }
 
 /** Each declared tool in `env`: the path the run calls it by and its real file. */
@@ -472,15 +527,15 @@ function declaredToolFiles(decl, env) {
  * `tools` names each declared tool's identity (toolIdentity). `epr` is 'tree-built' when no EPR_BIN is
  * given (the recipe builds this tree's epr), 'head' when the given epr is the head the key's device-epr
  * row already names (one fact, one field), else its identity. HOME and the stores enter by presence
- * only. Device paths (HOME, the run directory, the homes) never enter it.
+ * only. No device path enters it: tools are a store CID or a plain version token (VERSION_TOKEN), the
+ * epr a CID, 'head', 'tree-built' or a sha256, the rest declared names and values.
  */
 export function envelopeRow(decl, env, { deviceEprHead = null, identity = eprIdentity, tool = toolIdentity } = {}) {
   // No EPR_BIN: the recipe builds this tree's epr, whose identity is the tree and toolchain the key holds.
   const epr = env.EPR_BIN ? identity(env.EPR_BIN, env) : 'tree-built';
-  const files = declaredToolFiles(decl, env);
   return {
     node: process.version,
-    tools: Object.fromEntries(Object.keys(files).sort().map(name => [name, tool(name, files[name].real, env, { invoke: files[name].found })])),
+    tools: declaredToolIdentities(decl, env, { tool }),
     toolDirs: Object.keys(decl.toolDirs).sort(),
     fixed: decl.fixed,
     present: Object.entries(decl.pass).filter(([name, how]) => how === 'presence' && env[name]).map(([name]) => name).sort(),

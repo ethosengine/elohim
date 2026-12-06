@@ -3625,7 +3625,7 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
   // `envelope`: the project is orchestrator-tree, whose environment is a declared envelope (suite-env.mjs).
   if (envelope) {
     writeFileSync(resolve(root, 'genesis/orchestrator/suite-reads.json'), JSON.stringify({ treeEnv: {
-      tools: [], toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: {}, runner: {}, launcher: {},
+      tools: [], toolDirs: {}, versions: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: {}, runner: {}, launcher: {},
     } }));
   }
   const project = { name: envelope ? 'orchestrator-tree' : 'fixture', dir: 'fixture', steps: ['build'],
@@ -3771,12 +3771,13 @@ function envelopeFixture(t, { tools = ['just', 'cargo'] } = {}) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin');
   mkdirSync(bin);
-  for (const name of ['just', 'cargo', 'beside-just']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (const name of ['just', 'cargo', 'beside-just']) writeFileSync(join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo '${name} 1.0'\nexit 0\n`, { mode: 0o755 });
   const epr = join(root, 'lane-epr');
   writeFileSync(epr, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
   writeFileSync(join(root, 'genesis/orchestrator/suite-reads.json'), JSON.stringify({ treeEnv: {
-    tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: { HOME: 'presence' },
+    tools, toolDirs: {}, versions: Object.fromEntries(tools.map(name => [name, '^\\S+ (\\d+\\.\\d+)'])),
+    fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: { HOME: 'presence' },
     runner: { GATE_EVIDENCE_RECORD: 'the evidence lookup' }, launcher: {},
   } }));
   const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', steps: ['build'],
@@ -3877,6 +3878,61 @@ test('orchestrator-tree: a carried run with an unsatisfied envelope stages a not
   assert.match(entry.reason, /^environment: envelope cannot be satisfied on this device: never-installed-tool does not resolve on PATH/);
   assert.match(output, /evidence: staged for the carrier/);
   assert.deepEqual(spawned.map(args => args[0]), ['rev-parse'], 'only the commit is read');
+});
+
+test('orchestrator-tree: a tool that disappears between the gate\'s check and the tests stage is NOT RUN, and a staged decline for a carrier', t => {
+  for (const carriedRun of [false, true]) {
+    const f = envelopeFixture(t);
+    const stageDir = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-late-')));
+    t.after(() => rmSync(stageDir, { recursive: true, force: true }));
+    const stage = join(stageDir, 'stage.json');
+    const sha = 'd'.repeat(40);
+    const live = openRun({ root: f.root, sha, target: 'just gate', session: 'test' });
+    let output = '', recipeRuns = 0;
+    const calls = [];
+    const status = runProject(f.project, false, false, { root: f.root, carryStage: carriedRun ? stage : null,
+      spawn: (command, args) => {
+        calls.push({ command, args });
+        if (command === 'bash' && String(args[0]).endsWith('run-local-gate.sh')) {
+          // The tests stage (suite-run.mjs) finds cargo gone and exits 73 with its own NOT RUN line.
+          recipeRuns++;
+          rmSync(join(f.bin, 'cargo'));
+          return { status: 73, stdout: '[suite] tree: NOT RUN: envelope cannot be satisfied on this device: cargo does not resolve on PATH\n', stderr: '' };
+        }
+        if (args[0] === 'rev-parse') return { status: 0, stdout: `${sha}\n`, stderr: '' };
+        if (String(args[0]).endsWith('rust-style.sh')) return { status: 0, stdout: '', stderr: '' };
+        return { status: 7, stdout: '', stderr: '' };
+      },
+      env: { ...f.base, GATE_LIVE_RUN: live.path, GATE_TASK: 'off', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off',
+        ...(carriedRun ? { GATE_RUN_KIND: 'carried' } : {}) },
+      write: line => { output += line; }, warn: line => { output += line; } });
+    assert.equal(recipeRuns, 1, `the early check passed and the recipe ran (carried ${carriedRun}, status ${status}):\n${output}\n${JSON.stringify(calls).slice(0, 1500)}`);
+    assert.equal(status, GATE_SLOT_BUSY_EXIT, output);
+    assert.match(output, /\[gate\] orchestrator-tree NOT RUN: envelope cannot be satisfied on this device: cargo does not resolve on PATH .*; no evidence, verdict, or cycle recorded/);
+    assert.doesNotMatch(output, /slot|RED|green/i, 'not read as a held slot, a red or a green');
+    assert.equal(calls.some(call => call.args?.includes('put')), false, 'no evidence written');
+    const events = readRun(live.path).events;
+    assert.equal(events.some(event => event.kind === 'gate-verdict'), false, 'no verdict');
+    if (carriedRun) {
+      const entry = JSON.parse(readFileSync(stage, 'utf8'));
+      assert.equal(entry.outcome, 'not-run');
+      assert.equal(entry.commit, sha);
+      assert.match(entry.reason, /^environment: envelope cannot be satisfied on this device: cargo does not resolve on PATH/);
+    }
+  }
+});
+
+test('orchestrator-tree: a tool whose version its declared pattern does not match is NOT RUN (73) before anything runs', t => {
+  const f = envelopeFixture(t);
+  writeFileSync(join(f.bin, 'cargo'), '#!/bin/sh\n[ "$1" = --version ] && echo "cargo, nightly"\nexit 0\n', { mode: 0o755 });
+  const calls = [];
+  let output = '';
+  const status = runProject(f.project, false, false, { root: f.root,
+    spawn: (command, args) => { calls.push({ command, args }); return { status: 7, stdout: '', stderr: '' }; },
+    env: { ...f.base, GATE_TASK: 'off' }, write: line => { output += line; }, warn: line => { output += line; } });
+  assert.equal(status, GATE_SLOT_BUSY_EXIT, output);
+  assert.match(output, /NOT RUN: envelope cannot be satisfied on this device: cargo --version printed no version its declared pattern matches as a plain token/);
+  assert.deepEqual(calls, [], 'no recipe, no key, no evidence');
 });
 
 test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PNPM_HOME seeded and HOME moved', t => {

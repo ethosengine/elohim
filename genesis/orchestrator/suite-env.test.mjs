@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, RUN_TEMP_BASE, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
-  fileSha256, namedEnv, processStart, repositoryMarkerAbove, resolveTool, sweepRunTops, toolIdentity, treeEnvelope,
+  fileSha256, namedEnv, processStart, processState, repositoryMarkerAbove, resolveTool, sweepRunTops, toolIdentity, treeEnvelope,
 } from './suite-env.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 
@@ -30,7 +30,8 @@ function fixture(t, { tools = ['just', 'cargo', 'pnpm', 'brit'], neighbours = []
   writeFileSync(join(store, HEAD_CID, 'epr'), '#!/bin/sh\necho head\n', { mode: 0o755 });
   writeFileSync(join(store, 'current.json'), JSON.stringify({ cid: HEAD_CID }));
   const decl = {
-    tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' },
+    tools, toolDirs: {}, versions: Object.fromEntries(tools.map(name => [name, '(\\d+\\.\\d+(?:\\.\\d+)?)'])),
+    fixed: { LANG: 'C.UTF-8', TZ: 'UTC' },
     pass: { HOME: 'presence', EPR_STORE: 'presence' },
     runner: { CARGO_TARGET_POOL_ROOT: 'the slot', GATE_EVIDENCE_RECORD: 'the evidence lookup' },
     launcher: { CARGO_TARGET_DIR: 'the slot', GATE_DEVICE_EPR_READS: 'the read record' },
@@ -304,6 +305,24 @@ test('the sweep removes only this user\'s run directories whose recorded owner p
     'a live owner is kept, an owner file that cannot be read is kept, a dead or reused pid is swept');
 });
 
+test('the sweep deletes only on positive evidence: no /proc entry, or another start time; any other read error keeps it', t => {
+  const base = scratchBase(t);
+  const owners = { 'gt-enoent': 101, 'gt-eacces': 102, 'gt-other-start': 103, 'gt-same-start': 104, 'gt-garbled': 105, 'gt-eio': 106 };
+  for (const [name, pid] of Object.entries(owners)) {
+    mkdirSync(join(base, name, 'tmp'), { recursive: true });
+    writeFileSync(join(base, name, 'owner'), JSON.stringify({ pid, start: '555' }));
+  }
+  const fail = code => { const error = new Error(code); error.code = code; throw error; };
+  const stat = start => `${'x'} (a name) S ${Array.from({ length: 18 }, () => '0').join(' ')} ${start} 0 0`;
+  const reads = {
+    101: () => fail('ENOENT'), 102: () => fail('EACCES'), 103: () => stat('777'), 104: () => stat('555'),
+    105: () => 'garbled', 106: () => fail('EIO'),
+  };
+  assert.deepEqual(processState(103, { read: reads[103] }), { start: '777' });
+  sweepRunTops(base, { state: pid => processState(pid, { read: reads[pid] }) });
+  assert.deepEqual(readdirSync(base).sort(), ['gt-eacces', 'gt-eio', 'gt-garbled', 'gt-same-start']);
+});
+
 test('a run directory is made with its owner recorded, and a handed one is checked again before it is reused', t => {
   const base = scratchBase(t);
   const f = fixture(t);
@@ -325,6 +344,11 @@ test('a run directory is made with its owner recorded, and a handed one is check
   mkdirSync(join(base, 'gt-planted', 'tmp'), { recursive: true });
   const planted = treeEnvelope({ ...gate.env, TMPDIR: join(base, 'gt-planted', 'tmp') }, f.decl, { stage: 'tests', tempBase: base });
   assert.notEqual(planted.env.TMPDIR, join(base, 'gt-planted', 'tmp'));
+  // A .git planted inside tmp/ itself (1777) is seen when it is handed in.
+  mkdirSync(join(top, 'tmp', '.git'));
+  const inside = treeEnvelope(gate.env, f.decl, { stage: 'tests', tempBase: base });
+  assert.notEqual(inside.env.TMPDIR, gate.env.TMPDIR);
+  rmSync(join(top, 'tmp', '.git'), { recursive: true });
   // A repository marker that appears above it after creation is seen when it is handed in.
   mkdirSync(join(base, '.git'));
   const marked = treeEnvelope(gate.env, f.decl, { stage: 'tests', tempBase: base });
@@ -336,16 +360,53 @@ test('each declared tool enters the key by identity: a changed version moves it,
   // A node directory holding none of the tools, so each resolves to the fixture's.
   const { env } = treeEnvelope(f.base, f.decl, { execPath: join(f.root, 'no-node', 'node') });
   const before = envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID });
-  assert.deepEqual(before.tools.just, { version: 'just 1.0' });
+  assert.deepEqual(before.tools.just, { version: '1.0' }, 'the token alone');
   assert.deepEqual(Object.keys(before.tools), [...f.decl.tools].sort());
   // The same file, a new version: the row moves.
   writeFileSync(join(f.bin, 'just'), '#!/bin/sh\n[ "$1" = --version ] && echo \'just 1.1 (newer)\'\nexit 0\n', { mode: 0o755 });
   const after = envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID });
-  assert.deepEqual(after.tools.just, { version: 'just 1.1 (newer)' });
+  assert.deepEqual(after.tools.just, { version: '1.1' });
   assert.notDeepEqual(after, before);
   // A tool whose version cannot be read leaves the key unavailable, never a guess.
   writeFileSync(join(f.bin, 'cargo'), '#!/bin/sh\nexit 3\n#padding so the file differs in size\n', { mode: 0o755 });
   assert.throws(() => envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID }), /cargo --version exited 3/);
+});
+
+test('only the version token is keyed: a path, a host and a date in the output key the same as none', t => {
+  const f = fixture(t, { tools: ['just'] });
+  const decl = { ...f.decl, versions: { just: '^just (\\d+\\.\\d+\\.\\d+)\\b' } };
+  const say = text => writeFileSync(join(f.bin, 'just'), `#!/bin/sh\n[ "$1" = --version ] && printf '%s\\n' '${text}'\nexit 0\n${'#'.repeat(text.length)}\n`, { mode: 0o755 });
+  const rowOf = () => {
+    const built = treeEnvelope(f.base, decl, { execPath: join(f.root, 'no-node', 'node') });
+    assert.equal(built.refused, null, built.refused);
+    return envelopeRow(decl, built.env, { deviceEprHead: HEAD_CID });
+  };
+  say('just 1.58.0');
+  const plain = rowOf();
+  say('just 1.58.0 (built 2026-11-05T10:00:00Z on host-7.example.net from /var/tmp/gt-abc123/tools-x/just)');
+  const noisy = rowOf();
+  assert.deepEqual(noisy, plain);
+  assert.deepEqual(plain.tools.just, { version: '1.58.0' });
+  assert.doesNotMatch(JSON.stringify(noisy), /example|2026-11-05|\/var\/tmp/);
+});
+
+test('a version the declared pattern does not match is an unknown identity: the envelope refuses, nothing is keyed', t => {
+  const f = fixture(t, { tools: ['just'] });
+  writeFileSync(join(f.bin, 'just'), '#!/bin/sh\n[ "$1" = --version ] && echo "just, a command runner"\nexit 0\n', { mode: 0o755 });
+  const decl = { ...f.decl, versions: { just: '^just (\\d+\\.\\d+\\.\\d+)\\b' } };
+  const built = treeEnvelope(f.base, decl, { execPath: join(f.root, 'no-node', 'node') });
+  assert.match(built.refused, new RegExp(`^${REFUSAL_PREFIX}: just --version printed no version its declared pattern matches as a plain token \\(install one`));
+  // A pattern whose match is no plain token (here a whole path) is unknown too.
+  const loose = treeEnvelope(f.base, { ...decl, versions: { just: '(\\S*/\\S*)' } }, { execPath: join(f.root, 'no-node', 'node') });
+  writeFileSync(join(f.bin, 'just'), '#!/bin/sh\n[ "$1" = --version ] && echo "just /opt/just/1.0"\nexit 0\n# differs\n', { mode: 0o755 });
+  const path = treeEnvelope(f.base, { ...decl, versions: { just: '(\\S*/\\S*)' } }, { execPath: join(f.root, 'no-node', 'node') });
+  assert.ok(loose.refused);
+  assert.match(path.refused, /no version its declared pattern matches as a plain token/);
+  // No pattern at all, for a tool not from a store: unknown.
+  const none = treeEnvelope(f.base, { ...decl, versions: {} }, { execPath: join(f.root, 'no-node', 'node') });
+  assert.match(none.refused, /just is not from a bin store and declares no version pattern/);
+  // The tests stage does not key, so it does not ask.
+  assert.equal(treeEnvelope(f.base, { ...decl, versions: {} }, { stage: 'tests', execPath: join(f.root, 'no-node', 'node') }).refused, null);
 });
 
 test('a tool from a bin store is keyed by its release CID, directly or through the store\'s launcher, without running it', t => {

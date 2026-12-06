@@ -23,9 +23,9 @@
       "PATH is node's directory, a private directory with one link per name in tools (to the file it resolves to on the caller's PATH), then /usr/local/bin:/usr/bin:/bin.",
       "A tool that cannot work through a link is named in toolDirs with its reason; its own directory then goes on PATH. None does today.",
       "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73), never deferred, recorded, reused or carried.",
-      "The key names each tool by identity: its bin-store release (epr, brit, brit-build-ref), else the first line of `<tool> --version`, read once per run.",
+      "The key names each tool by identity: its bin-store release (epr, brit, brit-build-ref), else the token its pattern in versions matches in `<tool> --version` (its first group), read once per run. Only that token is keyed, and it must be a plain token (no path, host, space or date). A tool with no store release and no pattern, or whose output the pattern does not match, has an unknown identity: the envelope is not satisfied and the gate is NOT RUN (exit 73).",
       "EPR_BIN: the caller's, when it names an executable file (else a refusal); the key names it once: 'head' when it is the head the key's device-epr row names, else its release CID or its bytes' sha256. Unset, it stays unset: the recipe builds this tree's epr (keyed as 'tree-built', its identity being the tree and toolchain the key already holds).",
-      "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No path value enters the key.",
+      "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No device path enters the key: tools are a store CID or a version token, the epr a CID, 'head', 'tree-built' or a sha256, the rest names and declared values.",
       "fixed: set to this value on every device. runner: names the gate machinery reads, handed to the launcher (run-local-gate.sh, gate-tap.mjs, just), never to a node test. launcher: names the launcher sets, handed on to the tests. Each is an exact name with its reason; no pattern.",
       "TMPDIR is <run directory>/tmp, the run directory being /var/tmp/gt-XXXXXX (0755, this user's; tmp/ inside is 1777): outside /tmp and every repository, short for socket paths, made before the run, removed after, not keyed.",
       "Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING, PNPM_HOME, JENKINS_URL, XDG_*, proxies, any other GATE_*): a fixture that needs one sets it itself.",
@@ -33,6 +33,15 @@
     ],
     "tools": ["just", "cargo", "rustc", "rustup", "pnpm", "epr", "brit", "brit-build-ref"],
     "toolDirs": {},
+    "versions": {
+      "just": "^just (\\d+\\.\\d+\\.\\d+)\\b",
+      "cargo": "^cargo (\\d+\\.\\d+\\.\\d+(?:-[a-z]+(?:\\.\\d+)?)?)\\b",
+      "rustc": "^rustc (\\d+\\.\\d+\\.\\d+(?:-[a-z]+(?:\\.\\d+)?)?)\\b",
+      "rustup": "^rustup (\\d+\\.\\d+\\.\\d+)\\b",
+      "pnpm": "^(\\d+\\.\\d+\\.\\d+)$",
+      "epr": "\"version\":\"(\\d+\\.\\d+\\.\\d+)\"",
+      "brit": "^brit (\\d+\\.\\d+\\.\\d+)\\b"
+    },
     "fixed": { "LANG": "C.UTF-8", "TZ": "UTC" },
     "pass": { "HOME": "presence", "CARGO_HOME": "presence", "RUSTUP_HOME": "presence", "EPR_STORE": "presence", "BIN_STORE": "presence" },
     "runner": {

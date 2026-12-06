@@ -3358,7 +3358,7 @@ test('E11: orchestrator keys on its suite list, orchestrator-tree on the whole t
   writeFileSync(join(dir, 'run-local-gate.sh'), '#!/bin/sh\n');
   writeFileSync(join(dir, '.epr-meta', 'h.habit.md'), '---\nid: h\n---\n');
   // orchestrator-tree's declared envelope (suite-env.mjs): no tools, the epr the fixture names.
-  const treeEnv = { tools: [], toolDirs: {}, fixed: { LANG: 'C.UTF-8' }, pass: { HOME: 'presence' }, runner: { GATE_EVIDENCE_RECORD: 'the evidence lookup' }, launcher: {} };
+  const treeEnv = { tools: [], toolDirs: {}, versions: {}, fixed: { LANG: 'C.UTF-8' }, pass: { HOME: 'presence' }, runner: { GATE_EVIDENCE_RECORD: 'the evidence lookup' }, launcher: {} };
   const list = reads => JSON.stringify({ treeEnv, modules: { '.': ['p'] }, groups: [{ runner: 'node', files: [
     { file: 'a.test.mjs', reads }, { file: '../agentic/b.test.mjs', reads: [] }, { file: 'c.test.mjs', tree: 'reads the tree' }] }] });
   writeFileSync(join(dir, 'suite-reads.json'), list(['shared/data.json']));
