@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-edge-image-keys.mjs": {
       "mode": "100644",
-      "sha256": "996df8cec6cae5acae80bd4026cb38b554e93dc7a9b8626ea489fdc7e691044f",
+      "sha256": "040b59b0590148d232e35a29ff7a289a37b97733ca4eb7e0c4f36399e2a36350",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-evidence.mjs": {

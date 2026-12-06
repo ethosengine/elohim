@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { git, gitEnv } from './suite-inventory.mjs';
 
 const program = 'scripts/ci/closure-input-digest.sh';
+// Repository programs this reader executes. Its inline Node reads the other
+// shell scripts as text. fleet-roll-guard.test pins the reader reviewed here.
+const readerPrograms = [program];
 const images = ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk'];
 const here = fileURLToPath(import.meta.url);
 const warning = why => ({ check: 'edge-image-key', level: 'WARN', why, cure: '' });
@@ -58,9 +61,7 @@ function compare({ root, base, head, target, scratch }) {
     }
     const before = objectIndex(base, tip);
     const after = objectIndex(head, tip);
-    // The entry is self-contained today. Compare its entire repository helper
-    // directory before letting that same entry run against a different checkout.
-    if (!after.has(program) || before.get('scripts/ci')?.oid !== after.get('scripts/ci')?.oid) {
+    if (readerPrograms.some(path => !after.has(path) || objectAt(before, path) !== objectAt(after, path))) {
       return skipped('a matching base material reader is unavailable');
     }
     // A private index and worktree at base, backed by the same local objects.
