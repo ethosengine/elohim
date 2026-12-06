@@ -814,12 +814,49 @@ phase_l_agent_listen() {
   return 0
 }
 
+# What berth's last answer said of the override (backlog row 224): the device it waits on and when
+# the override takes effect, which is ttl + max_skew_s + fence_margin_s after that device was last
+# seen, so a later effective time is a new sighting. Sets PHASE_L_WAIT_DEV, PHASE_L_WAIT_AT (unix s)
+# and counts each move in PHASE_L_WAIT_MOVES; the deadline refusal names them.
+phase_l_agent_sighting() {
+  local at=""
+  [[ "$PHASE_L_OUT" =~ unconfirmed:\ (did:key:[A-Za-z0-9]+) ]] && PHASE_L_WAIT_DEV="${BASH_REMATCH[1]}"
+  if [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]]; then
+    at=$((BASH_REMATCH[1] / 1000))
+  elif [[ "$PHASE_L_OUT" =~ override\ effective\ at\ ([0-9TZ:-]+) ]]; then
+    at=$(date -u -d "${BASH_REMATCH[1]}" +%s 2>/dev/null) || at=""
+  fi
+  [ -n "$at" ] || return 0
+  if [ -n "$PHASE_L_WAIT_AT" ] && [ "$at" -gt "$PHASE_L_WAIT_AT" ]; then
+    PHASE_L_WAIT_MOVES=$((PHASE_L_WAIT_MOVES + 1))
+  fi
+  PHASE_L_WAIT_AT=$at
+}
+
+# The refusal at the end of the override wait: the device it waited on, how long ago it was last seen
+# and that each sighting moved the override, rather than a guess at how many devices were silent.
+phase_l_agent_override_refusal() { # waited seconds
+  local who="${PHASE_L_WAIT_DEV:-a sibling berth did not name}" seen="" moved
+  if [ -n "$PHASE_L_WAIT_AT" ]; then
+    seen=$(( $(date +%s) - (PHASE_L_WAIT_AT - BERTH_TTL_S - PHASE_L_SKEW - PHASE_L_MARGIN) ))
+    seen=", last seen ${seen}s ago"
+  fi
+  if [ "${PHASE_L_WAIT_MOVES:-0}" -gt 0 ]; then
+    moved="each sighting of it moved the override out (${PHASE_L_WAIT_MOVES} times; last effective at $(phase_l_rfc3339 "$PHASE_L_WAIT_AT"))"
+  else
+    moved="the override takes effect only ${PHASE_L_MAX}s after its last sighting, and each sighting moves it out"
+  fi
+  PHASE_L_OUT="[pre-push] REFUSED: the override did not take effect within $1s: it waited on ${who}${seen}; ${moved}. The override covers a sibling that stays silent, not one still exchanging: restart that device's peer daemon, or wait. Nothing was pushed."
+}
+
 # berth refused the claim with an override on the record: observe it read-only until it is effective,
 # then renew once to confirm (R-K). The ordinary ttl/3 renewal remains. 0 = held, 2 = the parent
 # asked or went away, else berth's refusal.
 phase_l_agent_override_wait() {
   local start now until_s deadline next poll_at poll_s min_poll ms="" rc step
   start=$(date +%s)
+  PHASE_L_WAIT_DEV="" PHASE_L_WAIT_AT="" PHASE_L_WAIT_MOVES=0
+  phase_l_agent_sighting
   [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]] && ms="${BASH_REMATCH[1]}"
   phase_l_agent_token
   until_s=$((start + PHASE_L_MAX))
@@ -843,11 +880,12 @@ phase_l_agent_override_wait() {
   while :; do
     now=$(date +%s)
     if [ "$now" -ge "$deadline" ]; then
-      PHASE_L_OUT="[pre-push] REFUSED: the override did not take effect within $((now - start))s (one silent sibling is covered; two are not). Nothing was pushed."
+      phase_l_agent_override_refusal "$((now - start))"
       return 3
     fi
     if [ "$now" -ge "$next" ]; then
       phase_l_agent_renew || return 3
+      phase_l_agent_sighting
       if [ "$PHASE_L_RENEW_EFFECTIVE" = 1 ]; then
         phase_l_agent_say say "[pre-push] Phase L: the claim became effective $(( $(date +%s) - start ))s into the override wait; proceeding (override not needed)"
         return 0
@@ -859,6 +897,7 @@ phase_l_agent_override_wait() {
     if [ "$now" -ge "$poll_at" ]; then
       phase_l_agent_check
       rc=$?
+      phase_l_agent_sighting
       if [ "$rc" -eq 0 ]; then
         phase_l_agent_claim_patient
         rc=$?
@@ -879,6 +918,7 @@ phase_l_agent_override_wait() {
         fi
         phase_l_agent_overridden || return "$rc"
         phase_l_agent_token
+        phase_l_agent_sighting
       elif [ "$rc" -eq 3 ]; then
         return 3
       fi

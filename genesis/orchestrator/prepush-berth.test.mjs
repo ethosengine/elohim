@@ -80,6 +80,7 @@ case "$1" in
     Q) echo "$2: WAITING — unconfirmed: sibling — override on the record" >&2; exit 1;;
     X) echo "the steward lease view did not answer" >&2; exit 1;;
     H) echo "$2: REFUSED — held by did:key:z6MkDeviceA/claude-1 since 2026-10-23T15:28:09Z" >&2; exit 3;;
+    M) echo x >> "$here/sightings"; k=$(wc -l < "$here/sightings"); at=$(( $(date +%s) + 60 + 30 * k )); echo "$2: WAITING — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)" >&2; exit 1;;
    esac
   fi
   [ "$m" != N ] || [ "$n" -lt 2 ] || token=1009.500
@@ -90,6 +91,7 @@ case "$1" in
    L) if [ "$n" -eq 2 ]; then echo "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" >&2; exit 1; fi;;
    K) if [ "$n" -ge 2 ]; then echo "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" >&2; exit 1; fi;;
    E) echo Traceback >&2; exit 1;;
+   M) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    W|D)
     f="$here/override-at"; [ -f "$f" ] || printf %s "$(( $(date +%s%3N) + \${STUB_OVERRIDE_IN_MS:-1500} ))" > "$f"; at=$(cat "$f")
     if [ "$(date +%s%3N)" -lt "$at" ]; then extra=""; [ "$m" != D ] || extra=" (this device's peer daemon is not running: start it with epr peer serve)"; echo "$2: REFUSED — unconfirmed: sibling$extra — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi;;
@@ -518,10 +520,28 @@ test("the_override_wait_is_bounded", async (t) => {
       },
     });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /one silent sibling/);
+  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on a sibling berth did not name, last seen \d+s ago/);
+  assert.doesNotMatch(r.out, /two are not/);
   assert.doesNotMatch(r.out, /proceeding \(override not needed\)/);
   const c = await pollCalls(fx, (x) => !!release(x));
   assert.match(argv(release(c)), /1001\.125$/);
+});
+// Join 8 (2026-12-06): one sibling, alive and slow; each sighting moved the override, and the refusal
+// said "one silent sibling is covered; two are not". It names the device, its age and the moves.
+test("the_override_deadline_names_the_device_its_last_sighting_and_the_moves", (t) => {
+  const r = runBlock(fixture(t), {
+    env: {
+      BERTH_MODES: '{"dev-integration":"M"}',
+      BERTH_OVERRIDE_POLL_S: "1",
+      BERTH_PREPUSH_OVERRIDE_MAX_S: "1",
+    },
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.match(
+    r.out,
+    /\[pre-push\] REFUSED: the override did not take effect within \d+s: it waited on did:key:z6MkSlow, last seen \d+s ago; each sighting of it moved the override out \([1-9]\d* times; last effective at \d{4}-\d\d-\d\dT[\d:]+Z\)\. The override covers a sibling that stays silent, not one still exchanging: restart that device's peer daemon, or wait\. Nothing was pushed\./,
+  );
+  assert.doesNotMatch(r.out, /two are not/);
 });
 test("the_daemon_down_line_is_printed_during_the_override_wait", (t) => {
   const r = runBlock(fixture(t), {
