@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { killReaderSession } from './scripts/run-key-reader.mjs';
 
 function running(pid) {
   try {
@@ -98,3 +99,50 @@ while True: signal.pause()
     if (stop === 'reader timeout') assert.equal(readFileSync(join(cwd, 'out/eprfs-error.txt'), 'utf8').trim(), 'READER_TIMEOUT (Error)');
   });
 }
+
+function procFixture(t) {
+  const proc = mkdtempSync(join(tmpdir(), 'reader-proc-'));
+  t.after(() => rmSync(proc, { recursive: true, force: true }));
+  function write(pid, group, sid, start) {
+    mkdirSync(join(proc, String(pid)), { recursive: true });
+    const fields = ['S', 1, group, sid, ...Array(15).fill(0), start, 0];
+    writeFileSync(join(proc, String(pid), 'stat'), `${pid} (name ) with spaces) ${fields.join(' ')}\n`);
+  }
+  return { proc, write };
+}
+
+test('a reused leader PID cancels cleanup, even if the replacement session has the same ID', t => {
+  const { proc, write } = procFixture(t);
+  write(100, 100, 100, 1001);
+  write(110, 110, 100, 1011);
+  const signals = [];
+  killReaderSession(100, '1000', { proc, signal: group => signals.push(group) });
+  assert.deepEqual(signals, []);
+});
+
+test('a gone leader permits only observed member groups; a reused PID between passes stops cleanup', t => {
+  const { proc, write } = procFixture(t);
+  write(110, 110, 100, 1011);
+  write(200, 200, 200, 2000);
+  const signals = [];
+  killReaderSession(100, '1000', { proc, signal(group) {
+    signals.push(group);
+    write(100, 100, 100, 2001); // another process acquired the original numeric PID
+    write(120, 120, 100, 2002);
+  } });
+  assert.deepEqual(signals, [110]);
+});
+
+test('session cleanup stops after twenty passes or two seconds while groups continue appearing', t => {
+  for (const millisecondsPerSignal of [0, 500]) {
+    const { proc, write } = procFixture(t);
+    write(100, 100, 100, 1000);
+    let elapsed = 0, count = 0;
+    killReaderSession(100, '1000', { proc, now: () => elapsed, signal() {
+      count++;
+      write(100 + count, 100 + count, 100, 1000 + count);
+      elapsed += millisecondsPerSignal;
+    } });
+    assert.equal(count, millisecondsPerSignal ? 4 : 20);
+  }
+});
