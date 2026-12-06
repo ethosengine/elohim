@@ -53,6 +53,11 @@ if [ "${1-}" = rev-parse ]; then
   echo "${sum%% *}"
   exit 0
 fi
+if [ "${1-}" = cat-file ]; then
+  [ "${2-}" = blob ] && [ -n "$p" ] && [ -f "$p" ] || exit 1
+  cat "$p"
+  exit 0
+fi
 if [ "${1-}" = ls-tree ]; then
   path="${!#}"
   if [ "$path" = elohim/holochain-conductor ] || [ "$path" = vendor/fork ]; then
@@ -151,7 +156,9 @@ STUB
 chmod +x "$T/bin/"*
 mkdir -p "$T/repo/doorway/doorway-app/dist/doorway-app/browser" "$T/repo/workspace/package"
 cat > "$T/repo/elohim/holochain/build-manifest.json" <<'JSON'
-{"steps":{"cargo-build-storage":{"inputs":{"sources":["declared/**"]}},"cargo-build-doorway":{"inputs":{"sources":["declared/**"]}},"build-doorway-app":{"inputs":{"sources":["doorway/doorway-app/**","workspace/package/**","pnpm-lock.yaml"],"buildProcess":["scripts/ci/build-doorway-app-image.sh","scripts/ci/closure-input-digest.sh","scripts/ci/harbor-oracle.sh","elohim/holochain/Jenkinsfile"]}},"build-agent-sdk":{"inputs":{"sources":["elohim/elohim-agent/elohim-agent-sdk/**"],"buildProcess":["scripts/ci/build-agent-sdk-image.sh","scripts/ci/closure-input-digest.sh","scripts/ci/harbor-oracle.sh","elohim/holochain/Jenkinsfile"]}}}}
+{"steps":{"cargo-build-storage":{"inputs":{"sources":["declared/**"]}},"cargo-build-doorway":{"inputs":{"sources":["declared/**"]}},"build-doorway-app":{"inputs":{"sources":["doorway/doorway-app/**","workspace/package/**","pnpm-lock.yaml"],"buildProcess":["scripts/ci/build-doorway-app-image.sh","scripts/ci/closure-input-digest.sh","scripts/ci/harbor-oracle.sh","elohim/holochain/Jenkinsfile"]}},"build-agent-sdk":{"inputs":{"sources":["elohim/elohim-agent/elohim-agent-sdk/**"],"buildProcess":["scripts/ci/build-agent-sdk-image.sh","scripts/ci/closure-input-digest.sh","scripts/ci/harbor-oracle.sh","elohim/holochain/Jenkinsfile"]}}},
+"gate":{"projects":{"doorway":{"dir":"doorway/doorway-service","steps":["cargo-build-doorway"],"run":{"kind":"just","recipe":"gate","cargo":{"workspace":"doorway/doorway-service","profile":"dev","rustflags":""}}},
+"elohim-storage":{"dir":"elohim/elohim-storage","steps":["cargo-build-storage"],"run":{"kind":"just","recipe":"gate","cargo":{"workspace":"elohim/elohim-storage","profile":"dev","rustflags":"--cfg getrandom_backend=\"custom\"","env":{"CARGO_BUILD_JOBS":"1"}}}}}}}
 JSON
 cat > "$T/repo/elohim/holochain/Jenkinsfile" <<'GROOVY'
 def runQualityGates() {
@@ -242,6 +249,83 @@ done
 if DIRTY=1 key build-agent-sdk > "$T/dirty-agent-out" 2>/dev/null; then fail 'dirty agent SDK closure accepted'; fi
 [ ! -s "$T/dirty-agent-out" ] || fail 'dirty agent SDK closure printed a key'
 echo 'PASS: build-agent-sdk ignores unrelated app sources and keys Dockerfile, package, tsconfig, src and dirty refusal'
+# The Edge manifest enters every image key as a projection: canonical JSON with each gate
+# project's run kind and run recipe removed, and nothing else.
+IMAGES=(build-storage build-doorway build-doorway-app build-agent-sdk)
+MANIFEST=elohim/holochain/build-manifest.json
+cp "$MANIFEST" "$T/manifest-saved"
+keys() { local s; for s in "${IMAGES[@]}"; do printf '%s=%s\n' "$s" "$(key "$s")"; done; }
+edit_manifest() {
+    node -e 'const fs = require("node:fs"); const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      (new Function("m", process.argv[2]))(m); fs.writeFileSync(process.argv[1], JSON.stringify(m, null, Number(process.argv[3])));' \
+        "$MANIFEST" "$1" "${2:-2}"
+}
+key_of() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
+base_keys="$(keys)"
+edit_manifest 'for (const p of Object.values(m.gate.projects)) { p.run.kind = "root-just"; p.run.recipe = "_gate-elsewhere"; }'
+[ "$base_keys" = "$(keys)" ] || fail 'a gate run kind and recipe edit moved an image key'
+edit_manifest 'delete m.gate.projects.doorway.run.kind; delete m.gate.projects.doorway.run.recipe;' 0
+[ "$base_keys" = "$(keys)" ] || fail 'dropping run kind and recipe, or reformatting the manifest, moved an image key'
+cp "$T/manifest-saved" "$MANIFEST"
+edit_manifest 'const p = m.gate.projects; m.gate = { projects: Object.fromEntries(Object.entries(p).reverse()) };'
+[ "$base_keys" = "$(keys)" ] || fail 'reordering manifest keys moved an image key'
+cp "$T/manifest-saved" "$MANIFEST"
+echo 'PASS: gate run kind and recipe, whitespace and key order leave all four image keys unchanged'
+for change in 'm.gate.projects["elohim-storage"].run.cargo.env.CARGO_BUILD_JOBS = "2";' \
+    'm.gate.projects.doorway.run.cargo.rustflags = "-Dwarnings";' 'm.gate.projects.doorway.dir = "doorway";' \
+    'm.gate.projects.doorway.run.extra = true;' 'm.gate.projects.doorway.inputs = { sources: ["x"] };' \
+    'm.gate.projects["epr-new"] = { dir: "x" };' 'm.deployment = { targets: {} };'; do
+    edit_manifest "$change"
+    moved="$(keys)"
+    for s in build-storage build-doorway; do
+        [ "$(key_of "$base_keys" "$s")" != "$(key_of "$moved" "$s")" ] || fail "$change left the $s key unchanged"
+    done
+    cp "$T/manifest-saved" "$MANIFEST"
+done
+echo 'PASS: any other gate or manifest field, CARGO_BUILD_JOBS included, moves the storage and doorway keys'
+for s in "${IMAGES[@]}"; do
+    step="$s"; case "$s" in build-storage|build-doorway) step="cargo-$s" ;; esac
+    edit_manifest "m.steps[\"$step\"].inputs.sources.push(\"source/value\");"
+    [ "$(key_of "$base_keys" "$s")" != "$(key "$s")" ] || fail "a $step inputs edit left the $s key unchanged"
+    cp "$T/manifest-saved" "$MANIFEST"
+done
+echo 'PASS: a step inputs edit moves that image key'
+cp elohim/holochain/Jenkinsfile "$T/saved"
+printf '\n// rewired\n' >> elohim/holochain/Jenkinsfile
+moved="$(keys)"
+for s in "${IMAGES[@]}"; do [ "$(key_of "$base_keys" "$s")" != "$(key_of "$moved" "$s")" ] || fail "a Jenkinsfile edit left the $s key unchanged"; done
+cp "$T/saved" elohim/holochain/Jenkinsfile
+echo 'PASS: a Jenkinsfile edit moves all four image keys'
+for broken in '{"steps":' '[]' '{"steps":{},"gate":{"projects":[]}}' '{"steps":{},"gate":{"projects":{"doorway":{"run":"just"}}}}'; do
+    printf '%s' "$broken" > "$MANIFEST"
+    for s in "${IMAGES[@]}"; do
+        if key "$s" > "$T/broken-out" 2> "$T/broken-err"; then fail "manifest '$broken' accepted for $s"; fi
+        [ ! -s "$T/broken-out" ] || fail "manifest '$broken' printed a key for $s"
+    done
+done
+cp "$T/manifest-saved" "$MANIFEST"
+grep -q 'unparseable elohim/holochain/build-manifest.json' "$T/broken-err" || grep -q 'run entry that is not an object' "$T/broken-err" || fail 'refusal did not name the manifest'
+echo 'PASS: an unparseable manifest, or a gate project shape it cannot account for, refuses every image key'
+# Guard (lexical): a closure script or Jenkinsfile helper that reads a run kind or recipe refuses.
+cp scripts/ci/nested.sh "$T/saved"
+for read in 'node -e "console.log(m.gate.projects.doorway.run.kind)"' 'jq -r ".gate.projects.doorway.run.recipe" m.json' \
+    'node -e "x.run?.kind"' "node -e 'x[\"run\"][\"recipe\"]'"; do
+    printf '%s\n' "$read" > scripts/ci/nested.sh
+    if key build-storage > "$T/guard-out" 2> "$T/guard-err"; then fail "closure script reading a dispatch leaf accepted: $read"; fi
+    grep -q 'dispatch leaf' "$T/guard-err" || fail "guard refusal not named: $(cat "$T/guard-err")"
+done
+printf '# reads .run.kind only in a comment\nrun.kindness=1\n' > scripts/ci/nested.sh
+key build-storage > /dev/null || fail 'a comment or a longer name tripped the dispatch-leaf guard'
+cp "$T/saved" scripts/ci/nested.sh
+cp elohim/holochain/Jenkinsfile "$T/saved"
+printf 'def runDoorwayAppStageBody() {\n    echo manifest.gate.projects.doorway.run.recipe\n}\n' > "$T/helper"
+node -e 'const fs = require("node:fs"); const p = process.argv[1];
+  fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(/def runDoorwayAppStageBody\(\) \{\n[^}]*\}\n/, fs.readFileSync(process.argv[2], "utf8")));' \
+    elohim/holochain/Jenkinsfile "$T/helper"
+if key build-doorway-app > /dev/null 2>&1; then fail 'Jenkinsfile helper reading a dispatch leaf accepted'; fi
+cp "$T/saved" elohim/holochain/Jenkinsfile
+[ "$base_keys" = "$(keys)" ] || fail 'fixture not restored'
+echo 'PASS: guard (lexical) refuses a closure script or Jenkinsfile helper that reads run kind or recipe'
 [ "$(key build-storage)" = "$(bash scripts/ci/storage-input-digest.sh)" ] || fail 'wrapper differs'
 # Uncloned path inside a gitlink resolves to the superproject pin.
 printf 'COPY vendor/fork/schema/ /schema\n' >> elohim/elohim-storage/Dockerfile
