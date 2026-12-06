@@ -35,15 +35,10 @@
  * unreadable head it prints nothing on stdout, so the caller runs its own resolution unchanged;
  * the line that says why is on stderr. `--json` prints `{command, source, why}`.
  */
-import { accessSync, appendFileSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * The installed launcher, as a real path ending in `/bin/bin-launch`: the first `epr` on PATH that
- * resolves to one, else ~/.local/bin/epr. An `epr` on PATH that is something else (a plain binary,
- * a wrapper) is passed over, never trusted as a store location. Throws when none is found.
- */
 /**
  * The tool directory's entry for one tool: a two-line sh wrapper that execs the absolute path the tool
  * was found at on PATH, not a symlink. A shim that locates its real program by `dirname "$0"` (pnpm's
@@ -55,23 +50,48 @@ export function toolWrapper(found) {
   return `#!/bin/sh\nexec '${found.replaceAll("'", `'\\''`)}' "$@"\n`;
 }
 
-/** The absolute path a toolWrapper file execs, or null when `file` is not one. */
-export function wrappedTool(file) {
+/**
+ * The absolute path a toolWrapper file execs, or null when `file` is not one the tree envelope wrote.
+ * A wrapper is followed only when, before its contents are read, all of these hold: it is a regular
+ * file (not a link) that is executable and owned by this uid; its directory is owned by this uid and
+ * writable by neither group nor other; and, when the caller names the envelope's tool directory
+ * (`within`), it is inside that directory. Anything else is an ordinary PATH entry and is never
+ * unwrapped: a wrapper-shaped text file elsewhere on PATH cannot move the device store or a tool's
+ * identity.
+ */
+export function wrappedTool(file, { within = null } = {}) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   let text;
-  try { if (statSync(file).size > 4096) return null; text = readFileSync(file, 'utf8'); } catch { return null; }
+  try {
+    if (uid === null) return null;
+    if (within !== null && dirname(file) !== within) return null;
+    const st = lstatSync(file);
+    if (!st.isFile() || st.uid !== uid || st.size > 4096) return null;
+    accessSync(file, constants.X_OK);
+    const dir = lstatSync(dirname(file));
+    if (!dir.isDirectory() || dir.uid !== uid || (dir.mode & 0o022) !== 0) return null;
+    text = readFileSync(file, 'utf8');
+  } catch { return null; }
   const m = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(text);
   if (!m) return null;
   const target = m[1].replaceAll(`'\\''`, "'");
   return isAbsolute(target) && toolWrapper(target) === text ? target : null;
 }
 
+/**
+ * The installed launcher, as a real path ending in `/bin/bin-launch`: the first `epr` on PATH that
+ * resolves to one, else ~/.local/bin/epr. An `epr` on PATH that is something else (a plain binary,
+ * a wrapper) is passed over, never trusted as a store location. Throws when none is found.
+ */
 function launcherPath(env) {
   const candidates = String(env.PATH || '').split(':').filter(Boolean).map(dir => join(dir, 'epr'));
   if (env.HOME) candidates.push(join(env.HOME, '.local/bin/epr'));
   for (const candidate of candidates) {
     let real;
-    // The tree envelope's tool directory holds a wrapper for epr (toolWrapper): read through it.
-    try { real = realpathSync(wrappedTool(candidate) ?? candidate); } catch { continue; }
+    // The tree envelope's tool directory holds a wrapper for epr (toolWrapper): read through one
+    // the envelope wrote (wrappedTool), and through nothing else. GATE_TREE_ENV (suite-env.mjs
+    // TREE_ENV_MARKER) names the envelope's tool directory when this runs inside it.
+    try { real = realpathSync(wrappedTool(candidate, { within: env.GATE_TREE_ENV || null }) ?? candidate); } catch { continue; }
     if (real.endsWith('/bin/bin-launch')) return real;
   }
   throw new Error('no epr launcher on PATH or at ~/.local/bin/epr resolves to a bin store');

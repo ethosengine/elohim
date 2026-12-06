@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -449,4 +449,61 @@ test('the device store is found through the tree envelope\'s epr wrapper, with n
   writeFileSync(join(root, 'tools', 'epr'), toolWrapper(join(root, 'bin', 'epr')), { mode: 0o755 });
   assert.equal(storeOf({ PATH: join(root, 'tools') }), join(root, 'store', 'epr'));
   assert.equal(storeOf({ PATH: join(root, 'tools') }), storeOf({ PATH: join(root, 'bin') }));
+});
+
+// A wrapper-shaped file is followed only when the envelope wrote it (wrappedTool). Each case puts a
+// decoy first on PATH that names another store's launcher; the device's own launcher comes after it.
+function decoyFixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'device-epr-decoy-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const store of ['store', 'other']) {
+    mkdirSync(join(root, store, 'bin'), { recursive: true });
+    writeFileSync(join(root, store, 'bin', 'bin-launch'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  mkdirSync(join(root, 'bin'));
+  symlinkSync(join(root, 'store', 'bin', 'bin-launch'), join(root, 'bin', 'epr'));
+  mkdirSync(join(root, 'decoy'), { mode: 0o755 });
+  chmodSync(join(root, 'decoy'), 0o755);
+  const decoy = join(root, 'decoy', 'epr');
+  writeFileSync(decoy, toolWrapper(join(root, 'other', 'bin', 'bin-launch')), { mode: 0o755 });
+  chmodSync(decoy, 0o755);
+  const env = { PATH: `${join(root, 'decoy')}:${join(root, 'bin')}` };
+  return { root, decoy, env, own: join(root, 'store', 'epr'), other: join(root, 'other', 'epr') };
+}
+
+test('a wrapper the envelope could have written moves the store: the control for the decoy cases', t => {
+  const f = decoyFixture(t);
+  assert.equal(storeOf(f.env), f.other);
+});
+
+test('a non-executable wrapper-shaped epr first on PATH is ignored', t => {
+  const f = decoyFixture(t);
+  chmodSync(f.decoy, 0o644);
+  assert.equal(storeOf(f.env), f.own);
+});
+
+test('a wrapper-shaped epr in a group- or other-writable directory is ignored', t => {
+  const f = decoyFixture(t);
+  chmodSync(join(f.root, 'decoy'), 0o775);
+  assert.equal(storeOf(f.env), f.own);
+  chmodSync(join(f.root, 'decoy'), 0o757);
+  assert.equal(storeOf(f.env), f.own);
+});
+
+test('a wrapper-shaped epr owned by another uid is ignored', t => {
+  const f = decoyFixture(t);
+  try {
+    chownSync(f.decoy, 65534, 65534);
+  } catch (error) {
+    t.skip(`cannot give the decoy another owner here (${error.code || error.message})`);
+    console.log(`# skipped: cannot chown the decoy to uid 65534 (${error.code || error.message})`);
+    return;
+  }
+  assert.equal(storeOf(f.env), f.own);
+});
+
+test('a wrapper outside the named tool directory is ignored; the envelope\'s own wrapper still resolves with HOME moved', t => {
+  const f = decoyFixture(t);
+  assert.equal(storeOf({ ...f.env, GATE_TREE_ENV: join(f.root, 'elsewhere') }), f.own);
+  assert.equal(storeOf({ ...f.env, GATE_TREE_ENV: join(f.root, 'decoy'), HOME: join(f.root, 'moved-home') }), f.other);
 });

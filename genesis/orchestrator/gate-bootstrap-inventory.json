@@ -120,7 +120,7 @@
     },
     "genesis/orchestrator/device-epr.mjs": {
       "mode": "100644",
-      "sha256": "81b1cecb0fcf784e2df2f8573cfdccc1adc13625e0d49be2e7ffd463c51c47cf",
+      "sha256": "b3104db069421803f10d61cc56df2cb947b34eef705e242559f81404a1917960",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/doc-cut-guard.mjs": {
@@ -370,7 +370,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "31f70b53e60301079bde891c081c93e998da79dd5b2d6d8c39cfc00492c24620",
+      "sha256": "38fec99d931fde7c9f19dc4af23fdb7e03acd2007f4c9fcdbf152482a7bd91a0",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {

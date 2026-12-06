@@ -136,14 +136,15 @@ export function envelopeDeclaration(project, root) {
 }
 
 /** The first file `name` resolves to on `pathValue`, skipping relative and node_modules entries. */
-export function resolveTool(name, pathValue) {
+export function resolveTool(name, pathValue, { toolDir = null } = {}) {
   for (const dir of String(pathValue || '').split(':')) {
     if (!isAbsolute(dir) || /(^|\/)node_modules(\/|$)/.test(dir)) continue;
     let found = join(dir, name);
     try {
-      // A tool directory's wrapper (toolWrapper) stands for the path it execs: the key and a reused
-      // tool directory see the tool itself, never the wrapper.
-      found = wrappedTool(found) ?? found;
+      // A wrapper the envelope wrote (wrappedTool) stands for the path it execs: the key and a reused
+      // tool directory see the tool itself, never the wrapper. `toolDir`, when known, is the only
+      // directory a wrapper is followed in.
+      found = wrappedTool(found, { within: toolDir }) ?? found;
       const real = realpathSync(found);
       if (!statSync(real).isFile()) continue;
       accessSync(real, constants.X_OK);
@@ -326,7 +327,7 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   // a same-named program beside node (an image's own just) does not replace the one the caller pinned.
   const searchPath = [base.PATH || '', dirname(execPath)].join(':');
   for (const name of decl.tools) {
-    const tool = resolveTool(name, searchPath);
+    const tool = resolveTool(name, searchPath, { toolDir: base[TREE_ENV_MARKER] || null });
     if (!tool) { missing.push(`${name} does not resolve on PATH (install ${name}, then rerun: just gate orchestrator-tree)`); continue; }
     // A tool that cannot work through a link is declared with its directory, by name and reason.
     if (Object.hasOwn(decl.toolDirs, name)) exceptionDirs.push(dirname(tool.found));
@@ -522,7 +523,7 @@ export function declaredToolIdentities(decl, env, { tool = toolIdentity } = {}) 
 function declaredToolFiles(decl, env) {
   const files = {};
   for (const name of decl.tools) {
-    const found = resolveTool(name, env.PATH);
+    const found = resolveTool(name, env.PATH, { toolDir: env[TREE_ENV_MARKER] || null });
     if (!found) throw new Error(`${name} does not resolve`);
     files[name] = found;
   }
