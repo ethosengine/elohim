@@ -14,7 +14,7 @@
     "A file with tree is keyed on the whole commit tree: it runs in the orchestrator-tree gate project, with its reason.",
     "notInSuite names the test files under genesis/orchestrator that no orchestrator recipe runs, with the reason."
   ],
-  "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"]],
+  "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
   "allowedSkips": [],
   "modules": { ".": ["ajv", "ajv-formats", "js-yaml", "picomatch", "yaml"], "genesis/orchestrator": ["yaml"] },
   "groups": [
@@ -22,6 +22,7 @@
       {"file": "devfile.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: /bin/bash --noprofile --norc; not yet retried in the view"},
       {"file": "serving-receipt.test.mjs", "tree": "git ls-tree and git status over real-repo subtrees, and for-each-ref over refs/notes/brit/validate: a ref read no key covers"},
       {"file": "prepush-berth.test.mjs", "reads": [".husky/pre-push.bash"]},
+      {"file": "lint-jenkinsfiles-fast.test.mjs", "reads": ["genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh", ".claude/hooks/jenkinsfile-method-size.py"]},
       {"file": "prepush-head-landing.test.mjs", "reads": [".husky/pre-push.bash"]},
       {"file": "../../.husky/hooks-path.test.mjs", "tree": "the hand-over trace saw node child without the read fence: /usr/local/bin/node /projects/elohim/.worktrees/nt-e11/.husky/hooks-path.mjs; not yet retried in the view"},
       {"file": "prepush-landing.test.mjs", "reads": [".husky/pre-push.bash"]},
