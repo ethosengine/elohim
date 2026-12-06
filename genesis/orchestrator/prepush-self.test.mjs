@@ -85,7 +85,7 @@ function fixture(t, { hook = readFileSync(HOOK_PATH, "utf8") } = {}) {
   exe(join(dir, "genesis/orchestrator/scripts/t2-receipt.sh"), `#!/usr/bin/env bash\n${log.replace('"$*"', '"T2 $*"')}\n`);
   exe(join(dir, "genesis/orchestrator/gate-runner.mjs"), `import {appendFileSync, readFileSync} from "node:fs";
 const a = process.argv.slice(2);
-if (a.includes("--names")) { readFileSync(0, "utf8"); console.log("alpha"); console.log("beta"); process.exit(0); }
+if (a.includes("--names")) { appendFileSync("names.log", readFileSync(0, "utf8").trim().split("\\n").join(",") + "\\n"); console.log("alpha"); console.log("beta"); process.exit(0); }
 appendFileSync("stub.log", "GATE " + a.join(" ") + "\\n");
 appendFileSync("stub.log", "GATE_INTENT " + (process.env.GATE_LANDING_INTENT ?? "unset") + "\\n");
 `);
@@ -282,6 +282,21 @@ test("a self-only push runs the seconds checks, no project gate, and records the
   assert.deepEqual(rec.unreadable, [{ project: "gamma", state: "unverifiable", reason: "bad signature" }]);
   assert.match(r.out, /hand-over [0-9a-f]{12} → refs\/heads\/self\/topic: verdicts this device holds for this head: alpha green, beta red; UNREADABLE evidence: gamma \(unverifiable: bad signature\)/);
   assert.match(r.out, /landing this head on dev demands every gate/);
+});
+
+test("a hand-over to an existing self/ ref selects gates against dev, not the ref's old head", t => {
+  // Finding 3 (2026-12-06): re-handing over to a ref that held commit one selected gates only for
+  // one..two, so a gate the whole branch needs got no miss. The selection reads origin/dev...two.
+  const fx = fixture(t);
+  const r = push(fx, [line("refs/heads/topic", fx.two, "refs/heads/self/topic", fx.one)]);
+  assertHandOver(r);
+  const names = readFileSync(join(fx.dir, "names.log"), "utf8").trim().split("\n");
+  assert.deepEqual(names.at(-1).split(",").filter(Boolean).sort(), ["src/x.txt", "src/y.txt"], r.out);
+  rmSync(join(fx.dir, "names.log"));
+  // An ordinary feature branch still reads only what it adds to its destination.
+  push(fx, [line("refs/heads/topic", fx.two, "refs/heads/feat-topic", fx.one)]);
+  const ordinary = readFileSync(join(fx.dir, "names.log"), "utf8").trim().split("\n");
+  assert.deepEqual(ordinary.at(-1).split(",").filter(Boolean), ["src/y.txt"]);
 });
 
 test("an empty inventory is recorded and printed as none", t => {

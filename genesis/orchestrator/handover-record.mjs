@@ -230,6 +230,9 @@ export function crossingReport({ epr, store, root, env = process.env, spawn = sp
   }
 }
 
+/** The native raise's refusal of a second live intent for one change, and the incumbent it names. */
+const INCUMBENT = /already has live intent (b[a-z2-7]{20,}); pass --supersedes \1 to replace it/;
+
 /**
  * Raise the landing intent and append its open gate misses. The inventory has already been made
  * durable when this runs; every thrown error is rendered by main as one advisory line.
@@ -302,7 +305,19 @@ export function postMisses(record, projects, {
   // worktree's: an intent written beside a worktree is read by no sibling.
   const store = deviceRoot(root, spawn);
   raiseArgs.push('--root', store, '--json');
-  const raised = JSON.parse(run(spawn, epr, raiseArgs, root));
+  // A change re-handed over with another base or other closures already has a live intent, and the
+  // native verb refuses a second one naming that incumbent. The hand-over replaces it: it raises once
+  // more with --supersedes naming exactly the intent the refusal named, so the misses go on the new
+  // intent (finding 4 of the first supervised carry, 2026-12-06). Any other refusal stands.
+  let raisedText;
+  try {
+    raisedText = run(spawn, epr, raiseArgs, root);
+  } catch (error) {
+    const incumbent = INCUMBENT.exec(String(error?.message || ''))?.[1];
+    if (!incumbent) throw error;
+    raisedText = run(spawn, epr, [...raiseArgs, '--supersedes', incumbent], root);
+  }
+  const raised = JSON.parse(raisedText);
   if (typeof raised?.intent !== 'string' || !raised.intent) throw new Error('epr raise returned no intent');
 
   const ref = record.destinations[0];
