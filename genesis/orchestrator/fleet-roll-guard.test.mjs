@@ -4,6 +4,7 @@
 // manifests and policy are read from git objects, never the working tree. Habit
 // `careless-reds-cost-seconds`.
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -604,6 +605,13 @@ test('real manifests: a brit or rakia pin alone is a WARN about CI\'s checkout',
   }
 });
 
+test('review the digest reader executable dependencies when its implementation changes', () => {
+  const entry = readFileSync(join(ROOT, 'scripts/ci/closure-input-digest.sh'));
+  const digest = createHash('sha256').update(entry).digest('hex');
+  assert.equal(digest, '2d7a789a138d059b1566fc697f9e21d26e0953a74d41c274230cd3bfc66636de',
+    'review readerPrograms in gate-edge-image-keys.mjs, including any helper the new entry executes');
+});
+
 test('Edge image-key CLI exits zero for moved, unchanged and unexamined images', t => {
   const { dir, commit, write } = repo(t);
   const manifest = 'elohim/holochain/build-manifest.json';
@@ -692,6 +700,6 @@ if git rev-parse --verify HEAD:dep >/dev/null 2>&1; then echo "dep/path $(git re
   }
   const newRecipe = commit({ [script]: recipe + '\n', hang: null }, 'change reader');
   assert.match(only(judge(newRecipe, stuck)), /not examined.*base material reader/);
-  const helper = commit({ 'scripts/ci/material-helper.sh': 'exit 1' }, 'change helper with identical entry');
-  assert.match(only(judge(helper, newRecipe)), /not examined.*base material reader/);
+  const unrelated = commit({ 'scripts/ci/unrelated.sh': 'exit 1' }, 'change unrelated CI script');
+  assert.deepEqual(judge(unrelated, newRecipe), []);
 });
