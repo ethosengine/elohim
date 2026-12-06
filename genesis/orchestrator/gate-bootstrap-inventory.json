@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "dc1a8087fe5ee0e067217544b1259a831e16d43899f8fbbeb0d7e14896874e3b",
+      "sha256": "c397f75c7c2c75252de772d5c14766362d0ca18a26f4279e65c293dca40aa5a3",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -703,6 +703,39 @@
         "(cd steward/node && bash gate-steps.sh …): gate-steps.sh (pinned) runs each literal argv in steward/node",
         "fmt, test: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
         "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy in its inherited cwd",
+        "RUSTFLAGS is the manifest's declared empty value, exported by run-local-gate.sh; the script reads no environment variable of its own"
+      ]
+    },
+    "genesis/orchestrator/gate-doorway.sh": {
+      "mode": "100644",
+      "sha256": "dcf6c9a3cceaa4d3c950d1d97fd1e32cef3e5b72153df150938a423e555e1abe",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-doorway",
+        "line": "bash genesis/orchestrator/gate-doorway.sh",
+        "project": "doorway",
+        "manifest": "elohim/holochain/build-manifest.json",
+        "kind": "root-just",
+        "dir": "doorway/doorway-service",
+        "workspace": "doorway/doorway-service"
+      },
+      "interpreter": "bash from PATH (trusted device; BASH_ENV, ENV, SHELLOPTS and exported functions are refused), set -u and no -e, as just's sh -cu",
+      "cwd": "the checkout root (root-just --working-directory); repo=$(pwd -P) once, and every child is a literal path under it",
+      "cwds": [
+        "doorway/doorway-service"
+      ],
+      "cargoCwds": [
+        "doorway/doorway-service"
+      ],
+      "executes": [
+        "genesis/orchestrator/gate-steps.sh",
+        "genesis/orchestrator/cargo-lint.mjs"
+      ],
+      "envRefused": [],
+      "resolutions": [
+        "(cd doorway/doorway-service && bash gate-steps.sh …): gate-steps.sh (pinned) runs each literal argv in doorway/doorway-service",
+        "fmt, test, schema: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
+        "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy --all-targets in its inherited cwd",
         "RUSTFLAGS is the manifest's declared empty value, exported by run-local-gate.sh; the script reads no environment variable of its own"
       ]
     }

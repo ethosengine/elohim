@@ -819,6 +819,11 @@ _gate-eprfs-live-corpus:
 _gate-steward-node:
     bash genesis/orchestrator/gate-steward-node.sh
 
+# The doorway gate: fmt, lint, test and schema of doorway/doorway-service, in that directory; see the
+# script (F3b: one audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
+_gate-doorway:
+    bash genesis/orchestrator/gate-doorway.sh
+
 # Native seam guidance's non-Rust contracts: the declaration and method schemas hold every
 # declaration the opt-in binding names, and the hook adapter stays private and fails visibly.
 _gate-seam-guidance-contracts:
