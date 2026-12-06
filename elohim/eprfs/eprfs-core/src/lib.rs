@@ -112,6 +112,8 @@ mod boundary {
         ("meta.rs", include_str!("meta.rs")),
         ("projection.rs", include_str!("projection.rs")),
         ("reach.rs", include_str!("reach.rs")),
+        ("source.rs", include_str!("source.rs")),
+        ("source/tests.rs", include_str!("source/tests.rs")),
         ("storage.rs", include_str!("storage.rs")),
         ("tier.rs", include_str!("tier.rs")),
         ("tree.rs", include_str!("tree.rs")),
