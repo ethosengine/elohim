@@ -542,3 +542,108 @@ The ticks are the orchestrator's decision on those two verdicts, under the stewa
 - replacing the watch verb's forwarding code with a blocked-set synchronous loop;
 - the F1 bootstrap gap: a carrier whose `epr` predates F1's follow form cannot heal itself;
 - the style shadow's cold build against its bound.
+
+## The third join, the runner rungs and C3 held under the supervisor, 2026-12-05/06 (22:35Z to 01:02Z)
+
+The same conventions hold as in the two sections above: receipts and logs are under `genesis/local-dev/carry-1203/` on Shem, times are UTC, and what another device reported by berth note is marked as its report, with the note number. No checklist box moves in this section.
+
+### The join
+
+Head `aba8dd0cda` is dev `3e09f99938` plus 21 commits: the ThinkPad's eleven (its ref `self/thinkpad-carrier-verified` at `9c56291e84`, which sits directly on that dev and so keeps its hashes), one plan commit, one hold commit, and Ethosengine's eight (its ref `self/carrier-rust-on-dev` at `bf0dd8e639`, cherry-picked, so they carry new hashes). Every cherry-pick applied without conflict. The bootstrap inventory's 74 pinned programs and the five pinned read-set digests in `gate-input-audit.test.mjs` matched the joined bytes with no recompute. Both seconds preflights exit 0 at the joined head (`logs/handover-join3.log`, `logs/dev-landing-join3.log`, lines 2 and 3). The dev landing selects eleven gates: `address-profile-lint`, `rust-style`, `cargo-bridge`, `eprfs-live-corpus`, `orchestrator`, `jenkins-bridge`, `agentic-shift`, `agentic-tools`, `orchestrator-tree`, `memory-ceremony`, `eprfs`.
+
+| commit | from | what |
+|---|---|---|
+| `ef63e7b688` | ThinkPad | launcher, forecast and timestamp fixtures portable to a non-root device |
+| `3408d64191` | ThinkPad | pre-push: group deadlines enforced, selected tool order kept |
+| `54720bf151` | ThinkPad | the attestation reader accepts the three undispatched producer outcomes |
+| `68a80838a9` | ThinkPad | the sponsored-Jenkins carry spec and the device gate-key probes |
+| `8fb9f1ae52` | ThinkPad | the edge Node mismatch and the absent runner keys recorded |
+| `1efcc131c3` | ThinkPad | both gate keys measured again at the settled runner tip |
+| `a84b113d62` | ThinkPad | tool and object-store fixtures isolated on non-root devices |
+| `0c8da41b11` | ThinkPad | berth layout and carry process fixtures isolated |
+| `72ea65301f` | ThinkPad | the containment limit described as a carrier decline |
+| `ded26629da` | ThinkPad | the reviewed graph validator pinned in the gate bootstrap |
+| `9c56291e84` | ThinkPad | two captured `eprfs` path lists classed as evidence mentions |
+| `7846bfd6ea` | Shem | plan: C1 and F2 ticked on the reviewer's verdicts |
+| `dc3f811f93` | Shem | hold: the launcher fixture waits for the next deliberate roll |
+| `a1c38b09fb` | Ethosengine (`d4435f50c3`) | `exec-root-unverified` text says every grant check passed and names the execution root |
+| `e2ed1f5713` | Ethosengine (`9d92107022`) | serve and status count withheld `dev-landing` grant and carried records |
+| `87c7b1ea12` | Ethosengine (`e29fbf7cef`) | the carrier record says why a verdict was not published (`notPublished`) |
+| `ba2833ae5c` | Ethosengine (`a09a6ad922`) | an unpublished record refuses only its own run |
+| `42fe211e5a` | Ethosengine (`34b43729ed`) | a same-run unpublished record refuses before clean evidence is accepted |
+| `472dc5c19e` | Ethosengine (`a53b1be0a2`) | a verdict that names no carry claim pairs with no carrier record |
+| `ef416503a0` | Ethosengine (`150b31b955`) | runbook findings from the ThinkPad's first walk; the cure for a missing pin store named |
+| `aba8dd0cda` | Ethosengine (`bf0dd8e639`) | the two bridges' read sets gain the pre-slot carrier record fixture |
+
+Not kept as a log under `carry-1203`: the cherry-pick run itself and the inventory and digest comparison. They are the integrator's record of the join.
+
+### The fleet-roll hold
+
+The ThinkPad's head alone was refused by the fleet-roll preflight (exit 3). `ef63e7b688` changes `elohim/eprfs/device-runtime/tests/launcher.rs`, an Edge build input, and CI would select `cargo-build-storage`, `build-edge-image` and `deploy-manifests` for it (the message of `dc3f811f93`). No roll word is in force, so `dc3f811f93` restores that one file to its content on `3e09f99938`; the other two fixtures in `ef63e7b688` stay. The change is kept on the author's ref and lands with the next deliberate roll. Effects: selection went from fifteen gates to ten, then eleven with Ethosengine's commits; the launcher's two fixture tests stay red on a non-root device and green on a root one.
+
+### Reviews
+
+All four rounds below were read-only Codex reviews (gpt-6-astra) of committed objects. Each receipt says no write, cargo, test or gate ran, and that runtime behaviour is unverified.
+
+| subject | receipt | verdict | what it found |
+|---|---|---|---|
+| ThinkPad `3e09f99938..9c56291e84` | `receipts/thinkpad-carrier-verified-review.md` | APPROVED, no blocking item | no new outcome reaches either attestation writer and an unknown one is refused by name; the hook change turns no red green; no fixture weakens a product assertion; the spec contributes zero independent witnesses and presents its missing adapters as missing; the four evidence files hold no credential, home path, name or email |
+| Ethosengine rev 1 `ddd8095eb` | `receipts/carrier-rust-followups-review.md` | CHANGES REQUESTED | a real `end-check` record written with candidate machinery was refused as `candidate-machinery` before pairing, and blocked a later published run |
+| Ethosengine rev 2 `71334b802` | `receipts/carrier-rust-followups-recheck.md` | CHANGES REQUESTED | the unpublished label exempted candidate machinery, and unpublished checks ran only when no clean record agreed, so a contradicting clean record could pass |
+| Ethosengine rev 3 `0426f7d4a` | `receipts/carrier-rust-followups-recheck2.md` | APPROVED | a same-run unpublished record (by carry claim, else by second) refuses as `carrier-not-published` before clean evidence; follow-up: bind a verdict that names no claim |
+| Ethosengine `a53b1be0a2`, `150b31b955`, `bf0dd8e639` | `receipts/carrier-rust-on-dev-delta-review.md` | APPROVED, no blocking item | ordinary reuse survives (`steward-device` for a sibling, `own-device` for `--own`); the landed proof verdict names `env:carry`, so its judgment is unchanged; `150b31b955` is diagnostic only; `bf0dd8e639` replaces two digests with assertions unchanged |
+
+The delta review left two residuals: a test case with a matching-time clean record, which would isolate claim binding (the new unnamed regression also differs in timestamp); and saying in a test what an ordinary rerun gets when it shares device, project, closure and commit with a carried run, since such a rerun enters the carried path. Ethosengine reports both done on a local branch held for the next tip (its note 7809): the same-second case refuses on claim binding alone, and an ordinary own rerun beside a carried run of the same closure is judged under the carried grant and refused `carrier-record-mismatch`, not admitted as own. The orchestrator ruled at 00:12Z, under the steward's delegation and not as his acceptance, that it stays refused: admitting such a verdict as own would let a carried run drop its claim to escape the carrier checks. The cost is a lost reuse in a rare case. Owed: refusal text that names the cause, and a runbook line that under `GATE_CARRY_ADMIT=on-own` a carrier re-runs such a closure. Ethosengine reports both written and held with its next ref (its note 7811).
+
+### Pre-checks on Shem, on the exact head
+
+| check | from | to | result |
+|---|---|---|---|
+| `orchestrator` | 23:34:57Z | 23:46:28Z | green (`logs/join3-prechecks.orch.log`) |
+| `orchestrator-tree` | 23:46:29Z | 23:55:33Z | green (`logs/join3-prechecks.tree.log`) |
+| `held_tool_watch_test` | about 23:41:31Z | 23:48:20Z | 402 tests in 408.9 s, OK, one skip (`logs/join3-prechecks.htw.log`) |
+| `berth_test` | about 23:48:20Z | 23:49:34Z | 379 tests in 74.1 s, OK (`logs/join3-prechecks.berth.log`) |
+| `agentic-shift` | 23:34:57Z | 23:41:29Z | red: `lsp_flycheck_test`, 62 tests in 91.2 s, 2 errors (`logs/join3-prechecks.shift.log`) |
+| `agentic-shift`, alone | 23:56:03Z | 00:01:29Z | green: the same file, 62 tests in 60.5 s, OK; no failed recipe line (`logs/join3-prechecks2.shift.log`) |
+
+The red was one test, `test_timeout_stops_cargo_and_children_and_releases_for_both_modes`, in both of its subtests (`run_check` and `run_build_scripts`): the fake cargo never wrote its capture file (`FileNotFoundError: …/cargo.json`). The first run had the `orchestrator` gate beside it, whose log opens in the same second; the other test files in its own chain started after it had failed. It was red under load and green alone. The cause is attributed to load and not established. The join touches none of the flycheck files.
+
+### Capabilities the gates met
+
+- **ThinkPad.** It cannot run `agentic-shift`: host AppArmor restricts unprivileged user namespaces for its uid, as the section above recorded. Its session reports the other selected gates green at `9c56291e84` (`orchestrator`, `orchestrator-tree`, `rust-style`, `address-profile-lint`, its note 110; `eprfs` exit 0, note 111). Shem ran `agentic-shift` on the joined head, above. At 00:44Z the ThinkPad reported eleven more gate exits at its head, ten of them 0 and `agentic-tools` 1; that gate is green on Shem on the joined head (585 s in the landing below), and the failing test on the ThinkPad is not yet named.
+- **Ethosengine.** `/usr/local/bin/just` there is 1.59.0; Shem's is 1.58.0. Under 1.59.0, five recipe-key and X1 tests are red on plain dev `3e09f99938`; with 1.58.0 first on `PATH` they pass. Ethosengine re-ran its gates under 1.58.0 (its note 7800): `eprfs` 0 and `agentic-tools` 0. One red remained on both its head and plain dev: berth `test_guest_uid_meeting_the_hosts_root_owned_lock` exits 3, not 4, on an enrolled carrier, because berth reads the device's enrolled carry root and the guest uid cannot read it (its note 7801). A tool version on a device is part of what a gate measures there and is not in the gate's key.
+
+### The Jenkins runners: four rungs
+
+The ThinkPad's lane, set at 22:20Z, mints no grant and uses no credential.
+
+1. **The reader of the archived graph.** `genesis/orchestrator/scripts/brit-attest.mjs` now accepts the three producer outcomes the orchestrator writes for a pipeline that did not run (`SKIPPED-BY-UPSTREAM-FAILURE`, `SKIPPED-PRODUCER-NOT-STARTED`, `NOT_PROVISIONED`) and refuses an unknown one by name (`invalid results.<pipeline>.result: "<value>"`). None of the three reaches an attestation writer (`54720bf151`; the review above). This is what made orchestrator builds #2566 onward unreadable on the device: whenever an upstream pipeline fails, a doomed dependent is written with one of those outcomes, and the validator rejected the whole graph as `invalid results.elohim: result record required`. The error is not in any Jenkins console; it is raised by the device's consumer of `actual-build-graph.json` (`receipts/jenkins-runner-readings.md`). The ThinkPad reports #2566 to #2573 all replay through the planner (its note 106).
+2. **Key readings.** The device's gate keys at `c0d0b51b81` are recorded (`specs/evidence/2026-12-05-jenkins-carrier/README.md`): `eprfs` `2ad2ecd93cc04227…`, `orchestrator` `f93c777b5601…`; at the settled tip `518e533250`, `eprfs` `25b8a06c3767…` and `orchestrator` `4067fc9f63c3…`. Both edge runners read `unmeasured` for both projects, because no runner job computes a gate key today. The `eprfs` key at `c0d0b51b81` begins `2ad2ecd93cc0`, the prefix of the key the carrier matched for the two-device proof at `900a4baeec` (the section above). The plan records only those twelve digits, so the full-key equality is not read from the plan. Edge readings so far differ in at least one keyed field: Node v24.23.0 in orchestrator #2573 against the device's v24.21.0.
+3. **The spec** (`specs/2026-12-05-jenkins-sponsored-carry.md`, Draft). A runner is a sponsored service agent with its own signing key, under a steward-issued, expiring grant that names the sponsor, refs, gate projects, validity and compute limits. Two runners under one sponsor contribute zero independent witnesses, and a requester's decision reports `carrier: Jenkins; basis: under-grant; independence: none`. Two adapters are missing: the miss-feed export, and the signed return and import. Only a gate with verified execution-root coverage is eligible, today `eprfs`. The first trial is shadow-only on an exact closure, with admission activation reserved to the steward.
+4. **Assigned, not done:** a shadow stage that archives each runner's key material as build artifacts, so each field can be compared byte for byte with the device's.
+
+### C3 on the carrier
+
+As Ethosengine reports (its note 7803): the watcher was declared again under the supervisor with its ready line (manifest `bafyreibcob5g…`), reached ready with no identity kill, received SIGTERM at 23:39:20Z, and was restarted ready in under 20 s. The last item asked for a proposal, so Shem handed `aba8dd0cda` over on `refs/heads/self/carry-trial-7`: start 00:01:55Z, `PUSH_EXIT=0` at 00:05:52Z, five misses posted (`address-profile-lint`, `cargo-bridge`, `eprfs-live-corpus`, `jenkins-bridge`, `eprfs`; `logs/handover-join3.log`). As Ethosengine reports (note 7808): the restarted watcher showed proposal #7804 for `eprfs`, its session acknowledged it at 00:07:23Z after checking the grant, and the watcher declined before launch with `governance: elohim/eprfs/epr-cli/src/peer.rs`, then stayed ready under the supervisor. The decline is the expected answer: the candidate changes a governance-class path.
+
+Not shown: a launch and a carried verdict from the supervised watcher after a restart. The evidence directory (`genesis/local-dev/unattended-carry/c3-hold/`) is on the carrier and was not read from Shem.
+
+### The dev landing of the join
+
+| start | dev | what | exit | duration | per gate | settle |
+|---|---|---|---|---|---|---|
+| 2026-12-06T00:05:54Z | `aba8dd0cda` | the third join, 21 commits on `3e09f99938` | `PUSH_EXIT=0` at 01:01:35Z | ALL CLEAR 3,217 s | `address-profile-lint` 30 s, `rust-style` 39 s, `cargo-bridge` 134 s, `eprfs-live-corpus` 182 s, `orchestrator` 14 s, `jenkins-bridge` 124 s, `agentic-shift` 336 s, `agentic-tools` 585 s, `orchestrator-tree` 12 s, `memory-ceremony` 486 s, `eprfs` 1,272 s (own run) | 01:01:42Z, `landed … tool=brit held=11s released=ok` |
+
+The hook printed `[carry] shadow: nothing carried: eprfs: second-seat: builds with 6 jobs, not 1 (operator)`, and each gate's carry line read `shadow: no admitted device carries this miss; waited 0s` (`logs/dev-landing-join3.log`). This push changes gate machinery, so no carried verdict could stand in for any of its gates, and it could not demonstrate a carried gate.
+
+### What is not landed or not shown
+
+- the launcher fixture change in `ef63e7b688`, which waits for the next deliberate roll;
+- the DNA cache fix and a second `[edge:roll]`, which wait for the steward's word;
+- a real push that prints the admit line for a carried verdict;
+- key readings from either edge runner, and the shadow stage that would archive them;
+- the spec's two missing adapters, the miss-feed export and the signed return and import;
+- the `GATE_CARRY_ADMIT` default, still `shadow`, the steward's decision;
+- a carry grant for the ThinkPad, which holds none;
+- the two delta-review residuals, the just-version cure line and the watch-verb rewrite, which Ethosengine reports done on a local branch and which are not handed over;
+- a launch and a carried verdict from the supervised watcher after a restart.
