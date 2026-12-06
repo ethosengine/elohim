@@ -123,6 +123,9 @@
     ] },
     { "runner": "bash", "files": [
       {"file": "../../scripts/ci/grow-conductor-pvc.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"},
+      {"file": "../../app/elohim-app/scripts/__tests__/hc-start-persistent-join-alpha.test.sh", "tree": "checks launch arguments and identity classification against hc-start.sh"},
+      {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-orphan-guard.test.sh", "tree": "classifies an owned process through /proc after removal of its sandbox"},
+      {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-lamad-readiness.test.sh", "tree": "drives the sourced mesh readiness loop against fixture responses"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-storage-port.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-closure-staleness.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-initialization-continuation.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"}

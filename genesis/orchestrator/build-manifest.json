@@ -200,8 +200,7 @@
             "genesis/scripts/ci/edge-1672-inputs.json",
             "app/elohim-app/scripts/hc-mesh.sh",
             "app/elohim-app/scripts/__tests__/hc-test-report.sh",
-            "app/elohim-app/scripts/__tests__/hc-mesh-storage-port.test.sh",
-            "app/elohim-app/scripts/__tests__/hc-mesh-closure-staleness.test.sh",
+            "app/elohim-app/scripts/__tests__/hc-*.test.sh",
             "genesis/agentic/bin/berth",
             "genesis/agentic/berth_test.py",
             "genesis/agentic/pool-policy.json"
@@ -227,8 +226,7 @@
             "genesis/scripts/ci/edge-1672-inputs.json",
             "app/elohim-app/scripts/hc-mesh.sh",
             "app/elohim-app/scripts/__tests__/hc-test-report.sh",
-            "app/elohim-app/scripts/__tests__/hc-mesh-storage-port.test.sh",
-            "app/elohim-app/scripts/__tests__/hc-mesh-closure-staleness.test.sh",
+            "app/elohim-app/scripts/__tests__/hc-*.test.sh",
             "genesis/agentic/bin/berth",
             "genesis/agentic/berth_test.py",
             "genesis/agentic/pool-policy.json"
