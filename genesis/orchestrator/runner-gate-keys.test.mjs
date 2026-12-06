@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { runKeyReader } from './scripts/run-key-reader.mjs';
 import { fileURLToPath } from 'node:url';
 
 test('the shadow archives exact bytes and preserves a reading when the other project is unavailable', t => {
@@ -70,29 +71,31 @@ test('the stage reports collection and archive outcomes with at most one warning
   const mock = `
     def env = [NODE_NAME:'agent', EDGE_RUNNER_NODE:'edge', GIT_COMMIT_FULL:'built']
     def reason = new File('runner-gate-keys/collector-error.txt').text
+    def bounded = false
     for (collection in ['ok', 'project errors', 'interrupted', 'failed']) {
       for (archiveFails in [false, true]) {
         def deadlines = [], warnings = [], archived = [], written = [:]
         def report = [commit:'built', runner:'edge', projects:[:]]
         if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
         if (collection == 'ok') report.projects.orchestrator = [file:'orchestrator.json', key:'example']
-        def binding = new Binding([env:env, timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; body()},
+        def binding = new Binding([env:env, timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
           container:{name, body -> body()}, dir:{name, body -> body()}, deleteDir:{},
           sh:{opts ->
             assert opts.returnStatus
+            assert opts.script == 'timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh'
             if (collection == 'interrupted') throw new IOException('collector stopped')
             return collection == 'failed' ? 1 : 0
           },
           fileExists:{path -> path != 'reading.json' || collection != 'failed'}, readJSON:{opts -> report},
           readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
           writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
-          echo:{line -> warnings << line}, archiveArtifacts:{opts ->
+          echo:{line -> assert bounded; warnings << line}, archiveArtifacts:{opts ->
             assert !opts.fingerprint
             archived << opts.artifacts
             if (archiveFails) throw new IOException('private exception detail')
           }])
         new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
-        assert deadlines == [90, 60]
+        assert deadlines == [90]
         assert written['reading.json'].stageSeconds >= 0
         if (collection == 'interrupted') {
           assert archived[0].contains('runner-gate-keys/eprfs.json')
@@ -118,4 +121,26 @@ test('the stage reports collection and archive outcomes with at most one warning
   writeFileSync(join(cwd, 'exercise.groovy'), mock);
   const classpath = join(repo, 'genesis/orchestrator/node_modules/npm-groovy-lint/lib/java/groovy/lib/*');
   execFileSync('java', ['-cp', classpath, 'groovy.ui.GroovyMain', 'exercise.groovy'], { cwd });
+});
+
+test('the reader deadline reaps a descendant holding a pipe after its parent exits', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-process-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = join(cwd, 'reader.mjs');
+  const pidFile = join(cwd, 'descendant.pid');
+  writeFileSync(script, `
+    import { spawn } from 'node:child_process';
+    spawn(process.execPath, ['-e', \`process.on('SIGTERM', () => {});
+      require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+      setInterval(() => {}, 1000);\`, process.argv[2]], { stdio: 'inherit' }).unref();
+  `);
+  const result = await runKeyReader(script, pidFile, 'unused', performance.now() + 2000);
+  assert.equal(result.reason, 'READER_TIMEOUT (Error)');
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  // PID 1 in a container may take time to reap a dead orphan.
+  try {
+    assert.equal(readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ')[1][0], 'Z');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
 });
