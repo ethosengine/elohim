@@ -1375,6 +1375,89 @@ test('F3b: every departure from the steward-node contract withholds coverage', {
   assert.ok(shadow.unresolved.includes('committed cargo lookup: steward/node/.cargo/config.toml'), shadow.unresolved.join('; '));
 });
 
+// ---------------------------------------------------------------- F3b: doorway under its recipe contract
+
+const DOORWAY_SCRIPT = 'genesis/orchestrator/gate-doorway.sh';
+const DOORWAY_MANIFEST = 'elohim/holochain/build-manifest.json';
+
+function doorwayProject(root, commit) {
+  const manifest = JSON.parse(git(root, ['show', `${commit}:${DOORWAY_MANIFEST}`]));
+  return { name: 'doorway', manifestPath: DOORWAY_MANIFEST, ...manifest.gate.projects.doorway };
+}
+
+// The fixture holds no crate source; the contract's working directory must be a committed directory.
+function doorwayFixture(t) {
+  const { root, base: fixture } = execRootFixture(t);
+  git(root, ['switch', '-qc', 'doorway', fixture]);
+  const base = commitFiles(root, { 'doorway/doorway-service/Cargo.toml': '[package]\nname = "doorway"\nversion = "0.1.0"\n' },
+    'doorway crate manifest');
+  return { root, base };
+}
+
+test('F3b: doorway is covered by its recipe contract, with its cargo working directory', { skip }, t => {
+  const { root, base } = doorwayFixture(t);
+  const project = doorwayProject(root, base);
+  assert.equal(project.run.kind, 'root-just');
+  assert.equal(project.run.recipe, '_gate-doorway');
+  assert.equal(project.run.cargo.rustflags, '');
+  const inventory = gateMachineryInventoryAt(root, base, '_gate-doorway', { env, project });
+  assert.match(inventory.digest || '', /^[0-9a-f]{64}$/, inventory.unresolved.join('; '));
+  assert.deepEqual(inventory.cargoCwds, ['doorway/doorway-service']);
+  for (const path of [DOORWAY_SCRIPT, 'genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs']) {
+    assert.ok(inventory.programs.inputs.some(([row]) => row === path), path);
+  }
+  // The real expectation for a candidate that changes only source: E's rows and the cargo cwds.
+  git(root, ['switch', '-qc', 'candidate']);
+  const candidate = commitFiles(root, { 'doorway/doorway-service/src/lib.rs': '// candidate source\n' }, 'candidate source only');
+  const answer = execRootExpectation({ root, execRoot: base, commit: candidate, project: 'doorway', env });
+  assert.equal(answer.ok, true, answer.why);
+  assert.deepEqual(answer.trusted.lookups.cargo.cwds, ['doorway/doorway-service']);
+  assert.deepEqual(answer.candidate.lookups.cargo.audited, ['.cargo/config.toml']);
+});
+
+test('F3b: every departure from the doorway contract withholds coverage', { skip }, t => {
+  const { root, base } = doorwayFixture(t);
+  const project = doorwayProject(root, base);
+  const read = (commit, options = {}) => gateMachineryInventoryAt(root, commit, options.recipe || '_gate-doorway',
+    { env, project, ...options });
+  const at = (files, message) => {
+    git(root, ['switch', '-q', '--detach', base]);
+    return commitFiles(root, files, message);
+  };
+  const original = name => git(root, ['show', `${base}:${name}`]) + '\n';
+  // A one-byte edit to the script, or to a program it runs.
+  for (const path of [DOORWAY_SCRIPT, 'genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs']) {
+    const edited = read(at({ [path]: original(path) + '#' }, `edit ${path}`));
+    assert.equal(edited.digest, null, path);
+    assert.ok(edited.unresolved.includes('unreviewed program lookups: ' + path), `${path}: ${edited.unresolved}`);
+  }
+  // An extra argument on the bound line: the line no longer binds, and bash is an unresolved command.
+  const justfile = original('justfile');
+  const extra = read(at({ justfile: justfile.replace('bash genesis/orchestrator/gate-doorway.sh\n', 'bash genesis/orchestrator/gate-doorway.sh --x\n') }, 'extra argv'));
+  assert.ok(extra.unresolved.includes('_gate-doorway: unresolved command bash'), extra.unresolved.join('; '));
+  // The same line in a recipe the contract does not name does not bind there.
+  const foreignLine = at({ justfile: `${justfile}\n_gate-other:\n    bash genesis/orchestrator/gate-doorway.sh\n` }, 'another recipe');
+  assert.ok(read(foreignLine, { recipe: '_gate-other' }).unresolved.includes('_gate-other: unresolved command bash'));
+  // Another project dispatching the bound recipe, or this project under its old in-crate kind.
+  const foreign = read(base, { project: { ...project, name: 'steward-node' } });
+  assert.ok(foreign.unresolved.includes('recipe contract dispatched outside its binding: _gate-doorway'), foreign.unresolved.join('; '));
+  const manifest = JSON.parse(original(DOORWAY_MANIFEST));
+  manifest.gate.projects.doorway.run.kind = 'just';
+  const kind = read(at({ [DOORWAY_MANIFEST]: JSON.stringify(manifest, null, 2) + '\n' }, 'the old run kind'));
+  assert.ok(kind.unresolved.includes('recipe contract dispatched outside its binding: _gate-doorway'), kind.unresolved.join('; '));
+  // An omitted (missing) child.
+  git(root, ['switch', '-q', '--detach', base]);
+  git(root, ['rm', '-q', 'genesis/orchestrator/cargo-lint.mjs']);
+  git(root, ['commit', '-q', '--no-verify', '-m', 'child removed']);
+  const missing = read(git(root, ['rev-parse', 'HEAD']));
+  assert.ok(missing.unresolved.includes('unreadable or non-regular program genesis/orchestrator/cargo-lint.mjs'), missing.unresolved.join('; '));
+  // A committed cargo configuration shadow on the contract's working directory or its parent.
+  for (const dir of ['doorway/doorway-service', 'doorway']) {
+    const shadow = read(at({ [`${dir}/.cargo/config.toml`]: '[build]\nrustc-wrapper = "x"\n' }, `committed shadow in ${dir}`));
+    assert.ok(shadow.unresolved.includes(`committed cargo lookup: ${dir}/.cargo/config.toml`), shadow.unresolved.join('; '));
+  }
+});
+
 test('F3 H3: the contract lint names a script run, a working directory, an operand or an import the contract omits', () => {
   const source = name => readFileSync(join(import.meta.dirname, '../..', name), 'utf8');
   for (const [path, contract] of Object.entries(EPRFS_DECLARED)) {
