@@ -6,6 +6,9 @@ tmp="$(mktemp -d)"
 hc_test_cleanup() { rm -rf "$tmp"; }
 export MESH_DIR="$tmp/mesh" MESH_PEERS=unit
 source "$here/../hc-mesh.sh" >/dev/null
+# Make SECONDS an ordinary fixture clock advanced only by the fake sleep.
+unset SECONDS
+SECONDS=0
 PEERS=(unit); http_port() { echo 18090; }; sleep() { SECONDS=$((SECONDS + 2)); }
 mock_body='{"headActionHash":"uhCkk-ready","record":"eA=="}'; mock_status=200
 curl() {
