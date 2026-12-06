@@ -348,3 +348,9 @@ test('materialised modes come from git, not the umask: the same candidate under 
   assert.equal(statSync(join(dest, 'genesis/orchestrator/run.sh')).mode & 0o777, 0o755);
   assert.equal(statSync(join(dest, 'genesis/orchestrator/a.test.mjs')).mode & 0o777, 0o644);
 });
+
+test('the device-epr observation record reaches the Task child', () => {
+  // Finding 6 (fourth round, 2026-12-06): ark scrubs the env, so the record path is declared.
+  const { env } = taskEnv({ GATE_DEVICE_EPR_READS: '/run/x/reads.jsonl', PATH: '/bin' });
+  assert.equal(env.GATE_DEVICE_EPR_READS, '/run/x/reads.jsonl');
+});

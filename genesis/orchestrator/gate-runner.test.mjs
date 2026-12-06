@@ -2,7 +2,7 @@ import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcH
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -29,7 +29,8 @@ import {
   slotlessBlockReason,
   worktreeTargetDir,
   parseStepTimes,
-  undeclaredDeviceEprRead,
+  eprObservation,
+  eprObservationRed,
 } from './gate-runner.mjs';
 import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
@@ -3407,18 +3408,110 @@ test('grade shadow: a green this run recorded is counted from its re-read record
   assert.match(nothingHeld.gradeLines[0], /own: none; /, 'a run whose record is not there says nothing for this device');
 });
 
-test('a recipe that read the device head epr undeclared is red with the cure; a declared read or none is not', t => {
-  // Finding 6 (third ruling, 2026-12-06).
-  const dir = mkdtempSync(join(tmpdir(), 'undeclared-epr-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const readsPath = join(dir, 'reads.jsonl');
+test('an observation is red when unreadable; a fixture store is ignored; a declared read is not red', t => {
+  // Finding 6 (fourth round, 2026-12-06): fail closed, count only this device's store.
   const project = { name: 'fixture', dir: 'fixture', run: { kind: 'just', recipe: 'gate' } };
-  const ask = (material, spawn = () => ({ status: 1, stdout: '', stderr: '' })) =>
-    undeclaredDeviceEprRead(project, { readsPath, material, root: dir, commit: 'abc', spawn, env: {} });
-  assert.equal(ask(JSON.stringify({})), null, 'no record file: no read');
-  writeFileSync(readsPath, `${JSON.stringify({ argv1: '/v/genesis/agentic/x_test.py', cwd: '/v' })}\n`);
-  assert.match(ask(JSON.stringify({ project: 'fixture' })), /x_test\.py.*without declaring it: add "gate-reads: device-epr-head"/);
-  assert.equal(ask(JSON.stringify({ deviceEpr: { readers: ['recipe:gate'], head: { cid: 'bafy' } } })), null, 'a declared read is not red');
-  assert.match(ask(undefined), /without declaring it/, 'no key material: the commit declares nothing here');
-  assert.match(ask(undefined, () => ({ status: 128, stdout: '', stderr: 'fatal' })), /without declaring it/, 'an unreadable declaration counts as none');
+  const dir = mkdtempSync(join(tmpdir(), 'epr-observe-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const own = join(dir, 'store');
+  mkdirSync(own);
+  const env = { EPR_STORE: own };
+  const ask = (observed, material = JSON.stringify({})) => eprObservationRed(project, observed, {
+    material, root: dir, commit: 'abc', spawn: () => ({ status: 1, stdout: '', stderr: '' }), env });
+  const read = store => ({ argv1: '/v/x_test.py', cwd: '/v', store });
+  assert.equal(ask({ reads: [] }), null, 'no read');
+  assert.match(ask({ unreadable: 'the record holds a malformed line' }), /observation unreadable .*malformed/);
+  assert.equal(ask({ reads: [read(join(dir, 'fixture-store'))] }), null, 'a fixture store a test named is ignored');
+  assert.match(ask({ reads: [read(own)] }), /x_test\.py.*without declaring it: add "gate-reads: device-epr-head"/);
+  assert.match(ask({ reads: [read(null)] }), /without declaring it/, 'a read whose store is unknown counts');
+  assert.equal(ask({ reads: [read(own)] }, JSON.stringify({ deviceEpr: { readers: ['recipe:gate'], head: { cid: 'b' } } })), null);
+  assert.match(ask({ reads: [read(own)] }, undefined), /without declaring it/, 'no material: the commit declares nothing here');
+});
+
+test('an observation record that goes missing, or holds any malformed line, is unreadable; good lines are read', () => {
+  const gone = eprObservation();
+  rmSync(gone.path);
+  assert.match(gone.collect().unreadable, /could not be read/);
+  const bad = eprObservation();
+  writeFileSync(bad.path, `${JSON.stringify({ argv1: 'a', cwd: '/', store: null })}\nnot json\n`);
+  assert.match(bad.collect().unreadable, /malformed/, 'one bad line never drops to no read');
+  const good = eprObservation();
+  writeFileSync(good.path, `${JSON.stringify({ argv1: 'a', cwd: '/', store: '/s' })}\n`);
+  assert.deepEqual(good.collect(), { reads: [{ argv1: 'a', cwd: '/', store: '/s' }] });
+  assert.equal(existsSync(dirname(good.path)), false, 'collected records are removed');
+});
+
+function eprReadingRun(t, { task = false, declared = false } = {}) {
+  const root = mkdtempSync(resolve(tmpdir(), 'gate-epr-observed-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = resolve(root, 'brit');
+  writeFileSync(bin, '', { mode: 0o755 });
+  const ark = resolve(root, 'ark');
+  writeFileSync(ark, '', { mode: 0o755 });
+  mkdirSync(resolve(root, 'genesis/orchestrator'), { recursive: true });
+  writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\n'); // the Task pins it by digest
+  const project = { name: 'fixture', dir: 'fixture', steps: ['build'],
+    manifestPath: 'build-manifest.json', run: { kind: 'just', recipe: 'gate' } };
+  let output = '', puts = 0, recipeRuns = 0, viaArk = 0;
+  const readInto = path => appendFileSync(path, `${JSON.stringify({ argv1: '/v/reads_head_test.py', cwd: root, store: null })}\n`);
+  const findEnv = (value, key) => {
+    if (!value || typeof value !== 'object') return null;
+    if (typeof value[key] === 'string') return value[key];
+    for (const child of Object.values(value)) { const found = findEnv(child, key); if (found) return found; }
+    return null;
+  };
+  const spawn = (command, args, options = {}) => {
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (command === ark && args[1] === 'spec') return ok(JSON.stringify({ spec: { s: 1 }, derivation: { method: 'm', input: 'i' } }));
+    if (command === ark && args[1] === 'run') {
+      // A fake ark: the Task child sees only the declared env, and reads the head in it.
+      const request = JSON.parse(readFileSync(join(dirname(args[args.indexOf('--spec') + 1]), 'request.json'), 'utf8'));
+      const path = findEnv(request, 'GATE_DEVICE_EPR_READS');
+      if (path) readInto(path);
+      recipeRuns++;
+      viaArk++;
+      appendFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'answered', value: { hit: false } })}\n`);
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    if (command === 'bash' && String(args[0]).endsWith('run-local-gate.sh')) {
+      recipeRuns++;
+      if (options.env?.GATE_DEVICE_EPR_READS) readInto(options.env.GATE_DEVICE_EPR_READS);
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'rev-parse') return ok('a'.repeat(40));
+    if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+    if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return declared ? ok('abc:fixture/reads_head_test.py\n') : { status: 1, stdout: '', stderr: '' };
+    if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
+    if (args[3] === 'find') return ok('[]');
+    if (args[2] === 'signer') return ok(JSON.stringify({ agentId: 'ab'.repeat(32) }));
+    if (args[3] === 'put') { puts++; return ok('written'); }
+    return { status: 7, stdout: '', stderr: '' };
+  };
+  const status = runProject(project, false, false, { root, spawn,
+    env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_TASK: task ? 'on' : 'off',
+      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+    write: line => { output += line; }, warn: line => { output += line; } });
+  return { status, output, puts, recipeRuns, viaArk };
+}
+
+test('a recipe that reads the head undeclared exits 1 with the cure and records nothing, run direct or as a Task', t => {
+  for (const task of [false, true]) {
+    const run = eprReadingRun(t, { task });
+    assert.equal(run.recipeRuns, 1, `the recipe ran once (task ${task}): ${run.output}`);
+    if (task) {
+      assert.equal(run.viaArk, 1, `the read happened inside the Task, not a fallback: ${run.output}`);
+      assert.doesNotMatch(run.output, /ran direct|ark unavailable/);
+    }
+    assert.equal(run.status, 1, `${run.output} (task ${task})`);
+    assert.match(run.output, /RED: read this device's head epr \(\/v\/reads_head_test\.py\) without declaring it/);
+    assert.equal(run.puts, 0, 'a device-epr red records no evidence');
+    assert.match(run.output, /evidence: not recorded \(device-epr: /);
+  }
+});
+
+test('a recipe whose gate declares the read is green', t => {
+  const run = eprReadingRun(t, { declared: true });
+  assert.equal(run.status, 0, run.output);
+  assert.doesNotMatch(run.output, /RED: read this device/);
 });

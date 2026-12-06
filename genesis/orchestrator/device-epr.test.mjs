@@ -351,6 +351,11 @@ test('a head read with the gate runner\'s record variable in its env appends one
   resolveDeviceEpr({ env: { ...missing, [DEVICE_EPR_READS_ENV]: record } });
   const lines = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(lines.length, 2, 'an unreadable head is still a read; one line per resolution');
-  assert.deepEqual(Object.keys(lines[0]).sort(), ['argv1', 'cwd']);
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['argv1', 'cwd', 'store']);
   assert.equal(lines[0].cwd, process.cwd());
+  assert.equal(lines[0].store, join(dir, 'no-store', 'epr'), 'the line names the store the read resolves');
+  // Fail closed (fourth round): a read that cannot be recorded throws, through either entry point.
+  const unwritable = { ...missing, [DEVICE_EPR_READS_ENV]: join(dir, 'no-such-dir', 'reads.jsonl') };
+  assert.throws(() => deviceHead({ env: unwritable }), /ENOENT/);
+  assert.throws(() => resolveDeviceEpr({ env: unwritable }), /ENOENT/, 'never a quiet fallback to EPR_BIN');
 });
