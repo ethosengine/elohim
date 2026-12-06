@@ -1,0 +1,2041 @@
+{
+  "source": "Shem .git/landing/settle.log; peer note 6120; consecutive settled dev tips through dd16f2e33e. Row 31 is the earlier historical incident.",
+  "pricing": "gate-cost.mjs costOf(readCycleUnion(root).rows), ThinkPad union of 14 readable ledgers. Nearest-rank p90 of last at most ten successful full/pre-push runs per named project, seconds.",
+  "cost": {
+    "browser-bridge": {
+      "runs": 0,
+      "p90": null
+    },
+    "cargo-bridge": {
+      "runs": 2,
+      "p90": 265
+    },
+    "doorway": {
+      "runs": 0,
+      "p90": null
+    },
+    "elohim-ark": {
+      "runs": 1,
+      "p90": 157
+    },
+    "elohim-placement": {
+      "runs": 0,
+      "p90": null
+    },
+    "elohim-sdk": {
+      "runs": 0,
+      "p90": null
+    },
+    "elohim-storage": {
+      "runs": 1,
+      "p90": 3470
+    },
+    "eprfs": {
+      "runs": 2,
+      "p90": 1357
+    },
+    "eprfs-live-corpus": {
+      "runs": 1,
+      "p90": 35
+    },
+    "jenkins-bridge": {
+      "runs": 1,
+      "p90": 144
+    },
+    "k8s-bridge": {
+      "runs": 0,
+      "p90": null
+    },
+    "orchestrator": {
+      "runs": 5,
+      "p90": 238
+    },
+    "steward-node": {
+      "runs": 1,
+      "p90": 694
+    },
+    "sweettest-check": {
+      "runs": 0,
+      "p90": null
+    },
+    "workspace-bridge": {
+      "runs": 0,
+      "p90": null
+    }
+  },
+  "landings": [
+    {
+      "number": 1,
+      "base": "1351b1194333711ab95b07f2ba64c0a0df9d4e78",
+      "head": "9d0cce5485e08886b4062f6870ea1edd042ee617",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md",
+        "genesis/orchestrator/Jenkinsfile",
+        "genesis/orchestrator/README.md",
+        "genesis/orchestrator/baseline-fetch.test.mjs",
+        "genesis/orchestrator/baseline-hold.test.mjs",
+        "genesis/orchestrator/baseline-recovery-test.groovy",
+        "genesis/orchestrator/justfile",
+        "genesis/orchestrator/suite-list.test.mjs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 876,
+        "off": 871,
+        "shadow": 1330,
+        "add": 1280
+      },
+      "oldShadowMilliseconds": 1512
+    },
+    {
+      "number": 2,
+      "base": "9d0cce5485e08886b4062f6870ea1edd042ee617",
+      "head": "da7af436e6acdafa24afe8532bf044f94a37b101",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/push-gate-pays-once.habit.md",
+        "genesis/orchestrator/gate-recipe-key.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 856,
+        "off": 984,
+        "shadow": 1317,
+        "add": 1420
+      },
+      "oldShadowMilliseconds": 1496
+    },
+    {
+      "number": 3,
+      "base": "da7af436e6acdafa24afe8532bf044f94a37b101",
+      "head": "9cbd70f4f47cca21e0f9e591a2268a652eb8c633",
+      "firstParent": true,
+      "commits": 4,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/src/flow/carry/admit.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs",
+        "elohim/eprfs/epr-cli/src/flow/intend.rs",
+        "elohim/eprfs/epr-cli/tests/covenant.rs",
+        "elohim/eprfs/epr-cli/tests/flow_carry_admit.rs",
+        "genesis/agentic/.epr-meta/devices-share-one-berth.habit.md",
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md",
+        "genesis/docs/superpowers/specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md",
+        "genesis/orchestrator/gate-evidence.mjs",
+        "genesis/orchestrator/gate-evidence.test.mjs",
+        "genesis/orchestrator/gate-fence-scope.mjs",
+        "genesis/orchestrator/gate-grant.mjs",
+        "genesis/orchestrator/gate-grant.test.mjs",
+        "genesis/orchestrator/gate-recipe-key.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "jenkins-bridge",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1155,
+        "off": 1114,
+        "shadow": 1588,
+        "add": 1804
+      },
+      "oldShadowMilliseconds": 1424
+    },
+    {
+      "number": 4,
+      "base": "9cbd70f4f47cca21e0f9e591a2268a652eb8c633",
+      "head": "df51dd201df837b4f9bdf5835e4bd5805f6ffcfc",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 623,
+        "off": 651,
+        "shadow": 1463,
+        "add": 1502
+      },
+      "oldShadowMilliseconds": 1194
+    },
+    {
+      "number": 5,
+      "base": "df51dd201df837b4f9bdf5835e4bd5805f6ffcfc",
+      "head": "985011b0f1b38b653b25d6d17c9fa7b0f9f4e5ab",
+      "firstParent": true,
+      "commits": 3,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-bootstrap-inventory.mjs",
+        "genesis/orchestrator/gate-bootstrap-inventory.test.mjs",
+        "genesis/orchestrator/gate-evidence.mjs",
+        "genesis/orchestrator/gate-evidence.test.mjs",
+        "genesis/orchestrator/gate-fence-scope.mjs",
+        "genesis/orchestrator/gate-governance-paths.mjs",
+        "genesis/orchestrator/gate-machinery-coverage.test.mjs",
+        "genesis/orchestrator/gate-recipe-key.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs",
+        "genesis/orchestrator/suite-reads.json",
+        "justfile"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "dialogue-stasis",
+        "epr-app-package",
+        "seam-guidance-contracts",
+        "memory-ceremony",
+        "agentic-shift",
+        "rust-style-checker",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1745,
+        "off": 1333,
+        "shadow": 1698,
+        "add": 1880
+      },
+      "oldShadowMilliseconds": 1994
+    },
+    {
+      "number": 6,
+      "base": "985011b0f1b38b653b25d6d17c9fa7b0f9f4e5ab",
+      "head": "077e8500a5c126cce817b5ffdd217a3411d3fd4f",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 611,
+        "off": 582,
+        "shadow": 1049,
+        "add": 1054
+      },
+      "oldShadowMilliseconds": 1156
+    },
+    {
+      "number": 7,
+      "base": "077e8500a5c126cce817b5ffdd217a3411d3fd4f",
+      "head": "e2b9b424f97ef2afc6d0e3b10262af4dbbd77283",
+      "firstParent": true,
+      "commits": 71,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".claude/hooks/__tests__/rust_style_shell_test.py",
+        ".claude/hooks/berth-note-inject.py",
+        ".claude/hooks/tests/test_berth_note_inject.py",
+        ".epr-meta/elohim/packages/agentdocs/elohim-root-gospel.json",
+        ".epr-meta/elohim/packages/hooks/berth-note-inject.json",
+        ".epr-meta/elohim/projections/claude/agentdocs/elohim-root-gospel/CLAUDE.md",
+        ".epr-meta/elohim/projections/claude/hooks/berth-note-inject.py",
+        ".epr-meta/elohim/projections/codex/agentdocs/elohim-root-gospel/AGENTS.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "elohim/eprfs/epr-cli/src/flow/carry.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/grant.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/proposal.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/tests.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/watcher.rs",
+        "elohim/eprfs/epr-cli/src/flow/misses.rs",
+        "elohim/eprfs/epr-cli/src/flow/mod.rs",
+        "elohim/eprfs/epr-cli/src/flow/note.rs",
+        "elohim/eprfs/epr-cli/src/peer.rs",
+        "elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json",
+        "elohim/eprfs/epr-cli/tests/flow_carry.rs",
+        "elohim/eprfs/epr-cli/tests/flow_carry_admit.rs",
+        "elohim/eprfs/epr-cli/tests/support/carry_local.rs",
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/berth",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/data/rakia/compute-capacity.json",
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c1-cut.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/task-x2b-report.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-evidence.mjs",
+        "genesis/orchestrator/gate-grant.mjs",
+        "genesis/orchestrator/gate-input-audit.test.mjs",
+        "genesis/orchestrator/gate-recipe-key.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs",
+        "genesis/orchestrator/gate-x2b-lander.test.mjs",
+        "genesis/orchestrator/suite-reads.json"
+      ],
+      "ordinary": [
+        "genesis",
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "constants-sync",
+        "memory-ceremony",
+        "agentic-shift",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1133,
+        "off": 1089,
+        "shadow": 1442,
+        "add": 1453
+      },
+      "oldShadowMilliseconds": 1535
+    },
+    {
+      "number": 8,
+      "base": "e2b9b424f97ef2afc6d0e3b10262af4dbbd77283",
+      "head": "3b264fe147dfd74b95e54035a74aa82254c5ded0",
+      "firstParent": false,
+      "commits": 13,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/src/flow/carry/watcher.rs",
+        "elohim/eprfs/epr-cli/src/flow/mod.rs",
+        "elohim/eprfs/epr-cli/tests/fixtures/carry-watch-argv.json",
+        "elohim/eprfs/epr-cli/tests/flow_carry.rs",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/orchestrator/gate-bootstrap-inventory.json"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "memory-ceremony",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1253,
+        "off": 1138,
+        "shadow": 1599,
+        "add": 1433
+      },
+      "oldShadowMilliseconds": 1614
+    },
+    {
+      "number": 9,
+      "base": "3b264fe147dfd74b95e54035a74aa82254c5ded0",
+      "head": "c85ae6354dac104cd5c03e7de141c5579819545d",
+      "firstParent": true,
+      "commits": 3,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 593,
+        "off": 702,
+        "shadow": 1082,
+        "add": 1044
+      },
+      "oldShadowMilliseconds": 1224
+    },
+    {
+      "number": 10,
+      "base": "c85ae6354dac104cd5c03e7de141c5579819545d",
+      "head": "7cda2f1346536757c5b774c01d8d55f8d8575f94",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "4ba2b74453899935d1dcb1d358a2da1999a11756",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 544,
+        "off": 561,
+        "shadow": 1029,
+        "add": 1142
+      },
+      "oldShadowMilliseconds": 1218
+    },
+    {
+      "number": 11,
+      "base": "7cda2f1346536757c5b774c01d8d55f8d8575f94",
+      "head": "080b7a84deae33d47b3a9b678671a723e457989e",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/brit"
+      ],
+      "ordinary": [
+        "brit"
+      ],
+      "added": [
+        "orchestrator"
+      ],
+      "candidates": [
+        {
+          "project": "orchestrator",
+          "old": true,
+          "added": true,
+          "recipeReads": true,
+          "review": "genesis/orchestrator/justfile gate invokes suite-run.mjs named. The suite inventory includes the Brit gitlink for its registry and build-graph tests.",
+          "traces": [
+            {
+              "path": "elohim/brit",
+              "reader": "pipeline-registry.test.mjs, pipeline-budget.test.mjs, gate-evidence.test.mjs, build-inputs-closure.test.mjs, gate-inputs.test.mjs, commit-tag-parser.test.mjs, orchestrator-integration.test.mjs, run-class.test.mjs, graph-walker.test.mjs, dependents-closure.test.mjs",
+              "reason": "gate / suite-run.mjs named / pipeline-registry.test.mjs, pipeline-budget.test.mjs, gate-evidence.test.mjs, build-inputs-closure.test.mjs, gate-inputs.test.mjs, commit-tag-parser.test.mjs, orchestrator-integration.test.mjs, run-class.test.mjs, graph-walker.test.mjs, dependents-closure.test.mjs"
+            }
+          ]
+        }
+      ],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 238,
+      "oldMissing": [],
+      "addKnownSeconds": 238,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 789,
+        "off": 837,
+        "shadow": 1296,
+        "add": 1664
+      },
+      "oldShadowMilliseconds": 1257
+    },
+    {
+      "number": 12,
+      "base": "080b7a84deae33d47b3a9b678671a723e457989e",
+      "head": "bbedd502b49053a3308f34690a918fc3917f3adf",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/berth",
+        "genesis/orchestrator/gate-bootstrap-inventory.json"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "agentic-shift",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [
+        "eprfs"
+      ],
+      "candidates": [
+        {
+          "project": "cargo-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/cargo/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "eprfs",
+          "old": true,
+          "added": true,
+          "recipeReads": true,
+          "review": "The workspace runs eprfs-peer integration target lease_view. Two #[test] bodies pass genesis/agentic/bin/berth to Python runpy.run_path.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": "_gate-eprfs in elohim/eprfs / eprfs-peer / test lease_view / berth_release_rejects_a_stale_generation_before_deleting_or_recording"
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": "_gate-eprfs in elohim/eprfs / eprfs-peer / test lease_view / forced_release_preserves_the_callers_newer_generation_in_producer_and_replay"
+            }
+          ]
+        },
+        {
+          "project": "eprfs-live-corpus",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "The live-corpus recipe enumerates integration targets and filters live_corpus_. lease_view is absent.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "jenkins-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/jenkins/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        }
+      ],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 1801,
+      "oldMissing": [],
+      "addKnownSeconds": 1357,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1091,
+        "off": 1038,
+        "shadow": 1814,
+        "add": 2015
+      },
+      "oldShadowMilliseconds": 1440
+    },
+    {
+      "number": 13,
+      "base": "bbedd502b49053a3308f34690a918fc3917f3adf",
+      "head": "01275ab8415d32d6b402eb0c390a0b4d954d5d9d",
+      "firstParent": true,
+      "commits": 19,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/tests/flow_carry.rs",
+        "genesis/a2o/scripts/lib/household-attestation.ts",
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/berth",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/prepush-gate-live.test.mjs",
+        "genesis/orchestrator/serving-receipt.test.mjs",
+        "genesis/orchestrator/suite-inventory.mjs",
+        "genesis/orchestrator/suite-inventory.test.mjs"
+      ],
+      "ordinary": [
+        "genesis",
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "genesis-a2o",
+        "agentic-shift",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1597,
+        "off": 1550,
+        "shadow": 2007,
+        "add": 2297
+      },
+      "oldShadowMilliseconds": 1542
+    },
+    {
+      "number": 14,
+      "base": "01275ab8415d32d6b402eb0c390a0b4d954d5d9d",
+      "head": "d79f0b7534976cac17b07aff4a064d540e5d57dd",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "jenkins-bridge",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1774,
+        "off": 2100,
+        "shadow": 2764,
+        "add": 2265
+      },
+      "oldShadowMilliseconds": 1582
+    },
+    {
+      "number": 15,
+      "base": "d79f0b7534976cac17b07aff4a064d540e5d57dd",
+      "head": "b5d0d6f7ceaa7ed68354e4ec81b2fee58b040e2c",
+      "firstParent": true,
+      "commits": 7,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1112,
+        "off": 934,
+        "shadow": 2009,
+        "add": 1378
+      },
+      "oldShadowMilliseconds": 1149
+    },
+    {
+      "number": 16,
+      "base": "b5d0d6f7ceaa7ed68354e4ec81b2fee58b040e2c",
+      "head": "1eb341630206e0643ee9f89c8f9621a49f7b41b5",
+      "firstParent": true,
+      "commits": 3,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-bootstrap-inventory.mjs",
+        "genesis/orchestrator/gate-bootstrap-inventory.test.mjs",
+        "genesis/orchestrator/gate-x2b-lander.test.mjs"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1014,
+        "off": 1038,
+        "shadow": 1601,
+        "add": 1816
+      },
+      "oldShadowMilliseconds": 1446
+    },
+    {
+      "number": 17,
+      "base": "1eb341630206e0643ee9f89c8f9621a49f7b41b5",
+      "head": "b8a74b1ab1d059bb90637e5b828c2b86455f4a9a",
+      "firstParent": true,
+      "commits": 5,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 777,
+        "off": 764,
+        "shadow": 1306,
+        "add": 1286
+      },
+      "oldShadowMilliseconds": 1346
+    },
+    {
+      "number": 18,
+      "base": "b8a74b1ab1d059bb90637e5b828c2b86455f4a9a",
+      "head": "e8d5e3dab040b575aaef18cb119fa006edabc9fe",
+      "firstParent": true,
+      "commits": 4,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".husky/pre-push.bash",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-cycle.mjs",
+        "genesis/orchestrator/gate-failure-lines.mjs",
+        "genesis/orchestrator/gate-failure-lines.test.mjs",
+        "genesis/orchestrator/gate-live-schema.test.mjs",
+        "genesis/orchestrator/gate-live-slot.schema.json",
+        "genesis/orchestrator/gate-live.mjs",
+        "genesis/orchestrator/gate-live.test.mjs",
+        "genesis/orchestrator/gate-runner.mjs",
+        "genesis/orchestrator/gate-runner.test.mjs",
+        "genesis/orchestrator/prepush-gate-live.test.mjs",
+        "genesis/orchestrator/run-local-gate.sh",
+        "genesis/orchestrator/run-local-gate.test.mjs",
+        "genesis/orchestrator/runtime-config-render.test.mjs"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1069,
+        "off": 1247,
+        "shadow": 1573,
+        "add": 1617
+      },
+      "oldShadowMilliseconds": 1452
+    },
+    {
+      "number": 19,
+      "base": "e8d5e3dab040b575aaef18cb119fa006edabc9fe",
+      "head": "3897ee1376bfb0b24def24b9aaef94392a047d73",
+      "firstParent": true,
+      "commits": 18,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".epr-meta/workspace-device-arrival.habit.md",
+        "elohim/eprfs/device-runtime/src/bin_store/feedback_health.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/feedback_health/tests.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/follow_record.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/landing.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/mod.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/source.rs",
+        "elohim/eprfs/device-runtime/src/bin_store/tests.rs",
+        "elohim/eprfs/epr-cli/src/artifact.rs",
+        "elohim/eprfs/epr-cli/src/artifact/describe.rs",
+        "elohim/eprfs/epr-cli/src/bin.rs",
+        "elohim/eprfs/epr-cli/src/device/supervise.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry.rs",
+        "elohim/eprfs/epr-cli/tests/artifact.rs",
+        "elohim/eprfs/epr-cli/tests/device_supervise.rs",
+        "elohim/eprfs/epr-cli/tests/flow_carry.rs",
+        "elohim/sdk/schemas/v1/views/bin-follow.schema.json",
+        "elohim/sdk/storage-client-ts/src/generated/bin-follow.ts",
+        "genesis/a2o/features/devflow/epr-follows-its-head.feature",
+        "genesis/a2o/features/devflow/workspace-device-arrival.feature",
+        "genesis/a2o/steps/devflow/epr-follows-its-head.steps.ts",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/worktree-prep.mjs",
+        "genesis/orchestrator/worktree-prep.test.mjs",
+        "justfile"
+      ],
+      "ordinary": [
+        "genesis",
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "dialogue-stasis",
+        "schema-dna",
+        "storage-client-ts",
+        "schema-validate",
+        "schema-codegen",
+        "genesis-a2o",
+        "gherkin-prepush-lint",
+        "elohim-app",
+        "epr-app-package",
+        "epr-ts",
+        "seam-guidance-contracts",
+        "memory-ceremony",
+        "domain-types",
+        "agentic-shift",
+        "rust-style-checker",
+        "jenkins-bridge",
+        "elohim-ark",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "epr-storage",
+        "steward-node",
+        "eprfs",
+        "elohim-storage"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 2192,
+        "off": 2070,
+        "shadow": 2375,
+        "add": 2226
+      },
+      "oldShadowMilliseconds": 1922
+    },
+    {
+      "number": 20,
+      "base": "3897ee1376bfb0b24def24b9aaef94392a047d73",
+      "head": "ef5d6f4a09bc4dda6323874eb35e0fca42aad6ff",
+      "firstParent": true,
+      "commits": 20,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/agentic/pool-policy.json",
+        "genesis/orchestrator/crate-keys.mjs",
+        "genesis/orchestrator/enrich-sample.test.mjs",
+        "genesis/orchestrator/eprfs-ci-parity.test.mjs",
+        "genesis/orchestrator/eprfs-ingest.sh",
+        "genesis/orchestrator/eprfs-produce.sh",
+        "genesis/orchestrator/eprfs-produce.test.mjs",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-bootstrap-inventory.mjs",
+        "genesis/orchestrator/gate-bootstrap-inventory.test.mjs",
+        "genesis/orchestrator/gate-change-class.mjs",
+        "genesis/orchestrator/gate-change-class.test.mjs",
+        "genesis/orchestrator/gate-eprfs-live-corpus.sh",
+        "genesis/orchestrator/gate-eprfs.sh",
+        "genesis/orchestrator/gate-evidence.mjs",
+        "genesis/orchestrator/gate-evidence.test.mjs",
+        "genesis/orchestrator/gate-governance-paths.mjs",
+        "genesis/orchestrator/gate-grant.mjs",
+        "genesis/orchestrator/gate-grant.test.mjs",
+        "genesis/orchestrator/gate-machinery-coverage.test.mjs",
+        "genesis/orchestrator/gate-memory-ceremony.sh",
+        "genesis/orchestrator/gate-recipe-key.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs",
+        "genesis/orchestrator/gate-runner.mjs",
+        "genesis/orchestrator/gate-runner.test.mjs",
+        "genesis/orchestrator/gate-tap.mjs",
+        "genesis/orchestrator/gate-x2b-lander.test.mjs",
+        "genesis/orchestrator/run-local-gate.sh",
+        "genesis/orchestrator/run-local-gate.test.mjs",
+        "justfile"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "dialogue-stasis",
+        "epr-app-package",
+        "seam-guidance-contracts",
+        "memory-ceremony",
+        "agentic-shift",
+        "rust-style-checker",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [
+        {
+          "project": "cargo-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/cargo/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/pool-policy.json",
+              "reader": "elohim/eprfs/epr-cli/tests/support/toolchain_pin.rs:29",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "eprfs",
+          "old": true,
+          "added": false,
+          "recipeReads": true,
+          "review": "epr-cli/tests/artifact_foreign.rs includes support/toolchain_pin.rs via #[path]. Foreign::try_new (the fixture constructor) calls real_toolchain_or_skip, then real_toolchain and pin, which reads pool-policy.json. Cross-file call chain outside automatic coverage.",
+          "traces": [
+            {
+              "path": "genesis/agentic/pool-policy.json",
+              "reader": "elohim/eprfs/epr-cli/tests/support/toolchain_pin.rs:29",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "jenkins-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/jenkins/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/pool-policy.json",
+              "reader": "elohim/eprfs/epr-cli/tests/support/toolchain_pin.rs:29",
+              "reason": null
+            }
+          ]
+        }
+      ],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 1766,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1561,
+        "off": 1571,
+        "shadow": 2566,
+        "add": 2806
+      },
+      "oldShadowMilliseconds": 1915
+    },
+    {
+      "number": 21,
+      "base": "ef5d6f4a09bc4dda6323874eb35e0fca42aad6ff",
+      "head": "afa23ad7ca91557b7c10a8e599ac55e2e5aaa55c",
+      "firstParent": true,
+      "commits": 7,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-live.mjs",
+        "genesis/orchestrator/gate-stop.test.mjs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1337,
+        "off": 1441,
+        "shadow": 1996,
+        "add": 1796
+      },
+      "oldShadowMilliseconds": 1529
+    },
+    {
+      "number": 22,
+      "base": "afa23ad7ca91557b7c10a8e599ac55e2e5aaa55c",
+      "head": "a599c680e19a28b4812adafde35de63f2425ff4e",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/orchestrator/gate-bootstrap-inventory.json"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1077,
+        "off": 1056,
+        "shadow": 1560,
+        "add": 1533
+      },
+      "oldShadowMilliseconds": 1539
+    },
+    {
+      "number": 23,
+      "base": "a599c680e19a28b4812adafde35de63f2425ff4e",
+      "head": "6885cc5addd74d449520c6085b955a7a5c8e45c4",
+      "firstParent": true,
+      "commits": 16,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs",
+        "genesis/agentic/.epr-meta/devices-share-one-berth.habit.md",
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/berth",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/agentic/shift_lease_test.py",
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-task.test.mjs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "agentic-shift",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1212,
+        "off": 1172,
+        "shadow": 1424,
+        "add": 1404
+      },
+      "oldShadowMilliseconds": 1658
+    },
+    {
+      "number": 24,
+      "base": "6885cc5addd74d449520c6085b955a7a5c8e45c4",
+      "head": "6026299ac604b55f8f2c409621b40bc76b1350c1",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/berth",
+        "genesis/orchestrator/gate-bootstrap-inventory.json"
+      ],
+      "ordinary": [
+        "address-profile-lint",
+        "agentic-shift",
+        "agentic-tools",
+        "orchestrator",
+        "orchestrator-tree"
+      ],
+      "added": [
+        "eprfs"
+      ],
+      "candidates": [
+        {
+          "project": "cargo-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/cargo/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "eprfs",
+          "old": true,
+          "added": true,
+          "recipeReads": true,
+          "review": "The workspace runs eprfs-peer integration target lease_view. Two #[test] bodies pass genesis/agentic/bin/berth to Python runpy.run_path.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": "_gate-eprfs in elohim/eprfs / eprfs-peer / test lease_view / berth_release_rejects_a_stale_generation_before_deleting_or_recording"
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": "_gate-eprfs in elohim/eprfs / eprfs-peer / test lease_view / forced_release_preserves_the_callers_newer_generation_in_producer_and_replay"
+            }
+          ]
+        },
+        {
+          "project": "eprfs-live-corpus",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "The live-corpus recipe enumerates integration targets and filters live_corpus_. lease_view is absent.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "jenkins-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/jenkins/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1200",
+              "reason": null
+            },
+            {
+              "path": "genesis/agentic/bin/berth",
+              "reader": "elohim/eprfs/eprfs-peer/tests/lease_view.rs:1271",
+              "reason": null
+            }
+          ]
+        }
+      ],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 1801,
+      "oldMissing": [],
+      "addKnownSeconds": 1357,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 778,
+        "off": 858,
+        "shadow": 1530,
+        "add": 1521
+      },
+      "oldShadowMilliseconds": 1512
+    },
+    {
+      "number": 25,
+      "base": "6026299ac604b55f8f2c409621b40bc76b1350c1",
+      "head": "900a4baeecc5e135f4ad5e1bc503b423d25e0170",
+      "firstParent": true,
+      "commits": 1,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "elohim/eprfs/epr-cli/src/flow/carry/tests.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/watcher.rs",
+        "elohim/eprfs/epr-cli/tests/device_supervise.rs",
+        "elohim/eprfs/epr-cli/tests/flow_carry.rs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "jenkins-bridge",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 967,
+        "off": 986,
+        "shadow": 1292,
+        "add": 1313
+      },
+      "oldShadowMilliseconds": 1573
+    },
+    {
+      "number": 26,
+      "base": "900a4baeecc5e135f4ad5e1bc503b423d25e0170",
+      "head": "c0d0b51b81072456854a27310415c4583fd4de31",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 534,
+        "off": 558,
+        "shadow": 980,
+        "add": 974
+      },
+      "oldShadowMilliseconds": 1375
+    },
+    {
+      "number": 27,
+      "base": "c0d0b51b81072456854a27310415c4583fd4de31",
+      "head": "518e533250b91ed8ab42e2736570b628c92d378a",
+      "firstParent": true,
+      "commits": 12,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".epr-meta/rust-style/objects/bafkreid2xbfwmybz5xrzvrmoq2kp36hgctrno5jpe2i33qtfeb2vuyudpq.json",
+        ".husky/pre-push.bash",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/push-gate-pays-once.habit.md",
+        "genesis/orchestrator/Jenkinsfile",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-evidence.test.mjs",
+        "genesis/orchestrator/gate-grant.mjs",
+        "genesis/orchestrator/gate-grant.test.mjs",
+        "genesis/orchestrator/gate-input-audit.test.mjs",
+        "genesis/orchestrator/gate-runner.mjs",
+        "genesis/orchestrator/gate-source-state.mjs",
+        "genesis/orchestrator/prepush-read-shadow.test.mjs",
+        "genesis/orchestrator/prepush-self.test.mjs",
+        "genesis/orchestrator/rust-style-build-env.sh",
+        "genesis/orchestrator/rust-style-ci.sh",
+        "genesis/orchestrator/rust-style.sh",
+        "genesis/orchestrator/rust-style/DISTRIBUTION.md",
+        "genesis/orchestrator/rust-style/hook_test.py",
+        "genesis/orchestrator/rust-style/shadow/Cargo.lock",
+        "genesis/orchestrator/rust-style/shadow/Cargo.toml",
+        "genesis/orchestrator/rust-style/shadow/src/main.rs",
+        "genesis/orchestrator/rust-style/tests/reach.rs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "rust-style-checker",
+        "cargo-coverage",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1046,
+        "off": 1103,
+        "shadow": 1376,
+        "add": 1347
+      },
+      "oldShadowMilliseconds": 1603
+    },
+    {
+      "number": 28,
+      "base": "518e533250b91ed8ab42e2736570b628c92d378a",
+      "head": "3e09f999384ed45ccb708560c0d0253e6e63c931",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 566,
+        "off": 542,
+        "shadow": 955,
+        "add": 994
+      },
+      "oldShadowMilliseconds": 1184
+    },
+    {
+      "number": 29,
+      "base": "3e09f999384ed45ccb708560c0d0253e6e63c931",
+      "head": "aba8dd0cda025d28f2770c23b7cd69ac70e5574c",
+      "firstParent": true,
+      "commits": 21,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".husky/pre-push.bash",
+        "app/elohim-app/scripts/__tests__/hc-mesh-initialization-continuation.test.sh",
+        "elohim/eprfs/epr-cli/src/flow/carry/admit.rs",
+        "elohim/eprfs/epr-cli/src/flow/carry/admit/carrier.rs",
+        "elohim/eprfs/epr-cli/src/flow/mod.rs",
+        "elohim/eprfs/epr-cli/src/peer.rs",
+        "elohim/eprfs/epr-cli/tests/device_arrival.rs",
+        "elohim/eprfs/epr-cli/tests/fixtures/carrier-record-before-not-published.json",
+        "elohim/eprfs/epr-cli/tests/flow_carry_admit.rs",
+        "elohim/eprfs/epr-cli/tests/flow_note.rs",
+        "genesis/agentic/berth_test.py",
+        "genesis/agentic/bin/held-tool-watch",
+        "genesis/agentic/held_tool_watch_test.py",
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/docs/superpowers/specs/2026-12-05-jenkins-sponsored-carry.md",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/README.md",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/eprfs.json",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/orchestrator.json",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/settled-eprfs.json",
+        "genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/settled-orchestrator.json",
+        "genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/c3-enrolment-runbook.md",
+        "genesis/orchestrator/brit-attest.test.mjs",
+        "genesis/orchestrator/gate-bootstrap-inventory.json",
+        "genesis/orchestrator/gate-evidence.test.mjs",
+        "genesis/orchestrator/gate-governance-paths.mjs",
+        "genesis/orchestrator/gate-input-audit.test.mjs",
+        "genesis/orchestrator/gate-recipe-key.test.mjs",
+        "genesis/orchestrator/gate-x2b-lander.test.mjs",
+        "genesis/orchestrator/run-local-gate.test.mjs",
+        "genesis/orchestrator/scripts/brit-attest.mjs"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "memory-ceremony",
+        "agentic-shift",
+        "jenkins-bridge",
+        "agentic-tools",
+        "orchestrator",
+        "cargo-bridge",
+        "rust-style",
+        "orchestrator-tree",
+        "eprfs"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 1041,
+        "off": 1041,
+        "shadow": 1360,
+        "add": 1347
+      },
+      "oldShadowMilliseconds": 1703
+    },
+    {
+      "number": 30,
+      "base": "aba8dd0cda025d28f2770c23b7cd69ac70e5574c",
+      "head": "dd16f2e33eb40a2a4a53ec5f22d4fd6116b919b5",
+      "firstParent": true,
+      "commits": 2,
+      "pins": {
+        "elohim/brit": "91861ddc598994bf3b425150f4b73d0ffe157fe2",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        "genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "ordinary": [
+        "eprfs-live-corpus"
+      ],
+      "added": [],
+      "candidates": [],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 0,
+      "oldMissing": [],
+      "addKnownSeconds": 0,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 553,
+        "off": 544,
+        "shadow": 984,
+        "add": 971
+      },
+      "oldShadowMilliseconds": 1190
+    },
+    {
+      "number": 31,
+      "base": "b8f60c283b45bc1d5c243ffc9a39511f560b6843",
+      "head": "cecab9d08a03ad8067ab597bf300f1e1a6d0da07",
+      "firstParent": true,
+      "commits": 10,
+      "pins": {
+        "elohim/brit": "bdb45bfc4a6f408e9e0f3617d45ba1ca4c467a15",
+        "elohim/rakia": "f2c0d3c05597f4701a92b886ceb15acfd82ba597",
+        "sophia": "631f7f4b8d76e5eba2d10db5bbf73006300dea0d"
+      },
+      "paths": [
+        ".claude/epr-meta/policies.yaml",
+        ".claude/hooks/.epr-meta",
+        ".claude/hooks/__tests__/command_shape_test.py",
+        ".claude/hooks/command-shape.py",
+        ".codex/hooks/command-shape.py",
+        ".epr-meta/elohim/packages/hooks/command-shape.json",
+        ".epr-meta/elohim/projections/claude/hooks/command-shape.py",
+        ".epr-meta/elohim/projections/codex/hooks/command-shape.py",
+        "elohim/brit",
+        "genesis/agentic/.epr-meta/manifest.md",
+        "genesis/agentic/bin/README.md",
+        "genesis/agentic/bin/landing-pick",
+        "genesis/agentic/bin/landing-retrailer",
+        "genesis/agentic/bin/landing-tagged-tip",
+        "genesis/agentic/landing_scripts_test.sh",
+        "genesis/data/timeline/backlog/steward-device-arrival-open-items.md",
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+        "genesis/docs/superpowers/sprints/2026-11-23-f4-ask/journal.md",
+        "genesis/manifests/habits.yaml",
+        "genesis/orchestrator/.epr-meta/manifest.md",
+        "genesis/orchestrator/.epr-meta/push-gate-pays-once.habit.md",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md",
+        "genesis/orchestrator/gate-carry-claim.mjs",
+        "genesis/orchestrator/gate-carry-claim.test.mjs"
+      ],
+      "ordinary": [
+        "brit",
+        "eprfs-live-corpus",
+        "address-profile-lint",
+        "orchestrator",
+        "rust-style",
+        "orchestrator-tree"
+      ],
+      "added": [
+        "eprfs"
+      ],
+      "candidates": [
+        {
+          "project": "browser-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/browser/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "cargo-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/cargo/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/src/repository_validators.rs:987",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/canon_lift_parity.rs:42",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "doorway",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "doorway/doorway-service/justfile tests doorway lib, bins and schema target. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "elohim-ark",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "root _gate-elohim-ark tests elohim-ark-core, elohim-ark-supervisor and elohim-ark. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "elohim-placement",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "elohim/placement/justfile tests elohim-placement-core and elohim-compute. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "elohim-sdk",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "scripts/ci/elohim-sdk-feature-matrix.sh tests crates/elohim-sdk with its feature matrix. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "elohim-storage",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "elohim/elohim-storage/justfile tests its storage package. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "eprfs",
+          "old": true,
+          "added": true,
+          "recipeReads": true,
+          "review": "The workspace includes epr-cli and runs the canon_lift_parity integration target. root_or_skip reaches repo_root, which probes the registry. The pin-parity test reads the registry text.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/src/repository_validators.rs:987",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/canon_lift_parity.rs:42",
+              "reason": "_gate-eprfs in elohim/eprfs / elohim-epr-cli / test canon_lift_parity / regenerating_reproduces_the_committed_artifacts_byte_for_byte -> root_or_skip -> repo_root"
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": "_gate-eprfs in elohim/eprfs / elohim-epr-cli / test feedback / feedback_cli_capacity_cutover_policy_pins_measure_and_producer_compatibility -> capacity_fixture"
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": "_gate-eprfs in elohim/eprfs / elohim-epr-cli / test feedback / feedback_cli_capacity_cutover_policy_pins_measure_and_producer_compatibility -> capacity_fixture"
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": "_gate-eprfs in elohim/eprfs / elohim-epr-cli / test feedback / feedback_cli_capacity_cutover_policy_pins_measure_and_producer_compatibility -> capacity_fixture"
+            }
+          ]
+        },
+        {
+          "project": "jenkins-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/jenkins/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/src/repository_validators.rs:987",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/canon_lift_parity.rs:42",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            },
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "elohim/eprfs/epr-cli/tests/feedback.rs:358",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "k8s-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/k8s/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "steward-node",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "steward/node/justfile tests the steward workspace. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "sweettest-check",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "root _gate-sweettest-check runs cargo check --tests on the sweettest manifest. Its test selection excludes the seam-contracts unit tests.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        },
+        {
+          "project": "workspace-bridge",
+          "old": true,
+          "added": false,
+          "recipeReads": false,
+          "review": "bridges/workspace/justfile gate runs cargo test in the bridge workspace. The identified readers belong to dependency test targets outside that workspace.",
+          "traces": [
+            {
+              "path": ".claude/epr-meta/policies.yaml",
+              "reader": "crates/seam-contracts/src/canon.rs:422",
+              "reason": null
+            }
+          ]
+        }
+      ],
+      "unverified": [],
+      "unavailable": [],
+      "oldKnownSeconds": 6087,
+      "oldMissing": [
+        "browser-bridge",
+        "k8s-bridge",
+        "workspace-bridge",
+        "elohim-sdk",
+        "doorway",
+        "sweettest-check",
+        "elohim-placement"
+      ],
+      "addKnownSeconds": 1357,
+      "addMissing": [],
+      "selectorMilliseconds": {
+        "omitted": 899,
+        "off": 881,
+        "shadow": 1554,
+        "add": 1807
+      },
+      "oldShadowMilliseconds": 1593
+    }
+  ]
+}

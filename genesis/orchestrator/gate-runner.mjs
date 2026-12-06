@@ -2592,11 +2592,13 @@ export function orderByCost(projects, { root = ROOT, rows } = {}) {
 // The hook's early returns have an empty general gate selection. Both those returns and
 // ordinary selection compare against the unfiltered changed paths; stdout belongs to the hook.
 function reportDeclaredReadSelection(root, changed, selected, registry, rawFile) {
-  if (process.env.GATE_READ_SELECT !== 'shadow') return;
+  const mode = process.env.GATE_READ_SELECT;
+  if (mode !== 'shadow' && mode !== 'add') return selected;
   try {
     const paths = rawFile === undefined ? changed : readFileSync(rawFile, 'utf8').split('\n').filter(Boolean);
-    const { candidates, unverified, unavailable, unexamined } = declaredReadSelection({
-      root, changed: paths, selected, registry: registry || loadGateRegistry(root), manifests: loadManifests(root),
+    registry ||= loadGateRegistry(root);
+    const { candidates, verified, reviews, unverified, unavailable, unexamined } = declaredReadSelection({
+      root, changed: paths, selected, registry, manifests: loadManifests(root),
     });
     const matches = [...candidates].map(([name, path]) => `${name} (${path})`).join(', ');
     const annotations = unverified.map(({ file, line, path, projects }) =>
@@ -2605,11 +2607,17 @@ function reportDeclaredReadSelection(root, changed, selected, registry, rawFile)
     const empty = annotations.length ? 'no bound match' : 'no named match';
     const missing = unavailable.length ? `; incomplete: ${unavailable[0]} (${unavailable.length} unavailable)` : '';
     const other = unexamined.length ? `; projects outside this scan: ${unexamined.join(', ')}` : '';
-    console.error(`[gate] read-select (shadow): selected ${selected.length}, candidate gates from declared inputs (recipe execution unverified): ${matches || empty}${uncertain}${missing}` +
+    console.error(`[gate] read-select (${mode}): selected ${selected.length}, declared-read candidates before recipe verification: ${matches || empty}${uncertain}${missing}` +
       `${other}; inferred reads, undeclared reads and submodule contents unexamined`);
+    for (const { name, path, reader, reason } of verified.values()) {
+      console.error(`[gate] read-select (${mode}): verified addition ${name}: ${path} -> ${reader} -> ${reason}`);
+    }
+    if (process.env.GATE_READ_SELECT_DETAIL === '1') console.error('[gate] read-select evidence: ' + JSON.stringify({ reviews, unverified, unavailable }));
+    if (mode === 'add') return [...selected, ...Array.from(verified.keys(), name => registry.get(name))];
   } catch (error) {
-    console.error(`[gate] read-select (shadow): incomplete: ${error.message}`);
+    console.error(`[gate] read-select (${mode}): incomplete: ${error.message}`);
   }
+  return selected;
 }
 
 function usage() {
@@ -2618,7 +2626,7 @@ function usage() {
   console.error('  env: GATE_ORACLE=rakia|shadow|path (default rakia; without a brit binary every mode is path-only) · BRIT_BIN · GATE_ROOT (fixture repository root)');
   console.error('  env: GATE_RECIPE_KEY=shadow|off (default shadow): a root-just gate prints whether a justfile edit since the integration base left its recipe closure unchanged; it changes no key, reuse decision or record');
   console.error('  env: GATE_INPUTS=shadow|off (default shadow; no on yet): prints, once per push, the borrowed steps whose own buildProcess alone selects them, and per gate when, since the integration base, its step fingerprints moved under all and are unchanged under sources; it changes no selection, key, reuse decision or record');
-  console.error('  env: GATE_READ_SELECT=shadow|off (default off): compare explicit Rust and named suite reads with actual gate selection; stderr only');
+  console.error('  env: GATE_READ_SELECT=off|shadow|add (default off): report recipe-verified declared reads on stderr; add includes verified projects');
   console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
@@ -2713,7 +2721,7 @@ if (isMain) {
     }));
   }
   if (args.includes('--read-select-only')) {
-    reportDeclaredReadSelection(ROOT, [], [], null, 0);
+    for (const project of orderByCost(reportDeclaredReadSelection(ROOT, [], [], null, 0))) console.log(project.name);
     process.exit(0);
   }
   const printOnly = args.includes('--print');
@@ -2745,7 +2753,7 @@ if (isMain) {
     changedFiles = readFileSync(0, 'utf8').split('\n').map(value => value.trim()).filter(Boolean);
     projects = projectsForChanges(ROOT, changedFiles);
     const rawFile = args.includes('--read-select-unfiltered') ? process.env.GATE_CHANGED_FILES || '' : undefined;
-    reportDeclaredReadSelection(ROOT, changedFiles, projects, registry, rawFile);
+    projects = reportDeclaredReadSelection(ROOT, changedFiles, projects, registry, rawFile);
   } else {
     const index = args.indexOf('--target');
     if (index < 0 || !args[index + 1]) {

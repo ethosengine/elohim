@@ -7,6 +7,7 @@ import { spawnSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { dirname, matchesGlob, posix, relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { recipeBody, recipeReader } from './gate-read-recipe.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
 /**
@@ -153,14 +154,20 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
   const unverified = [];
   const unavailable = [];
   const unexamined = [];
-  const match = (name, declarations) => {
-    if (candidates.has(name)) return;
-    for (const path of declarations) {
-      const file = changed.find(file => readCovers(path, file));
-      if (file) {
-        candidates.set(name, file);
-        return;
-      }
+  const verified = new Map();
+  const reviews = [];
+  const contents = new Map();
+  const readPath = path => {
+    if (!contents.has(path)) contents.set(path, read(resolve(root, path), 'utf8'));
+    return contents.get(path);
+  };
+  const execution = recipeReader(resolve(root), readPath, directModule);
+  const match = (name, declaration, reader, reason) => {
+    for (const path of changed.filter(path => readCovers(declaration, path))) {
+      if (!candidates.has(name)) candidates.set(name, path);
+      const row = { name, path, reader, reason };
+      reviews.push(row);
+      if (reason && !verified.has(name)) verified.set(name, row);
     }
   };
   for (const project of registry.values()) {
@@ -170,12 +177,23 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
       try {
         const reads = suiteReadSet(read(resolve(root, list), 'utf8'), list);
         if (!reads) throw new Error('invalid suite list');
-        match(project.name, reads.paths);
+        if (reads.paths.some(input => changed.some(path => readCovers(input, path)))) {
+          const executes = project.run.kind === 'just' && project.dir === posix.dirname(list) &&
+            recipeBody(project, readPath).trim() === 'node suite-run.mjs named';
+          const entries = JSON.parse(readPath(list)).groups.flatMap(group => group.files || []).filter(e => !e.tree);
+          for (const input of reads.paths) {
+            if (!changed.some(path => readCovers(input, path))) continue;
+            const files = entries.filter(entry => entry.reads.includes(input) ||
+              posix.join(posix.dirname(list), entry.file) === input).map(e => e.file);
+            const reader = files.join(', ') || 'named-suite installation inputs';
+            match(project.name, input, reader, executes ? project.run.recipe + ' / suite-run.mjs named / ' + reader : null);
+          }
+        }
       } catch (e) { unavailable.push(`${list}: ${e.message}`); }
     } else if (project.run.cargo && !UNAUDITED_RECIPE_PROJECTS.includes(project.name)) {
       const manifest = byManifest.get(project.manifestPath);
       const sources = project.steps.flatMap(step => manifest.steps[step].inputs?.sources || []);
-      if (sources.length) projectsWithSources.push({ name: project.name, sources });
+      if (sources.length) projectsWithSources.push({ ...project, sources });
       else unexamined.push(project.name);
     } else {
       unexamined.push(project.name);
@@ -189,11 +207,19 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
         try {
           const text = read(resolve(root, file), 'utf8');
           const parsed = tokens(text);
+          if (!parsed.declarations.some(d => changed.some(p => readCovers(d.path, p)))) continue;
           const bound = [];
           const crate = nearestCrate(resolve(root), file, read);
           auditFile(resolve(root), file, text, crate, null, { onDeclaration: d => bound.push(d) }, parsed);
           for (const project of interested) {
-            match(project.name, bound.filter(d => !d.project || d.project === project.name).map(d => d.path));
+            for (const d of bound) {
+              if ((d.project && d.project !== project.name) || !changed.some(p => readCovers(d.path, p))) continue;
+              let reason = null;
+              try {
+                reason = execution(project, crate, file, (leg, features) => testReading(parsed, d.use, leg, features));
+              } catch (error) { unavailable.push(project.name + ': ' + error.message); }
+              match(project.name, d.path, file + ':' + d.line, reason);
+            }
           }
           // Lexing proves a declaration exists. The audit may still be unable to
           // connect it to a read (e.g. a const used elsewhere), or it may be stale.
@@ -208,7 +234,7 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
       }
     } catch (e) { unavailable.push(e.message); }
   }
-  return { candidates, unverified, unavailable, unexamined };
+  return { candidates, verified, reviews, unverified, unavailable: [...new Set(unavailable)], unexamined };
 }
 
 /** Every `gate-reads(<project>)` scope a Rust source names, in order of appearance. */
@@ -278,6 +304,70 @@ function functionsIn(ts) {
     }
   }
   return functions;
+}
+
+// Unconditional, top-level sibling module in a Cargo target. Configured and relocated
+// modules remain diagnostic until their attributes and calling test can both be followed.
+function directModule(source, name) {
+  const { ts } = tokens(source);
+  if (ts[0]?.text === '#' && ts[1]?.text === '!') return false;
+  for (let i = 0; i < ts.length; i++) {
+    if (ts[i].text === 'mod' && ts[i + 1]?.text === name && ts[i + 2]?.text === ';' &&
+        (i === 0 || [';', '}'].includes(ts[i - 1].text))) return true;
+    i = ts[i].close ?? i;
+  }
+  return false;
+}
+
+function attributes(ts, item) {
+  const attrs = [];
+  while (item > 0 && ts[item - 1].text === ']') {
+    let start = item - 2;
+    while (start > 0 && ts[start].close !== item - 1) start--;
+    if (ts[start - 1]?.text !== '#') break;
+    attrs.push(ts.slice(start + 1, item - 1).map(t => t.text).join(''));
+    item = start - 1;
+  }
+  return attrs;
+}
+
+// A direct local call chain from an enabled #[test] to the observed read. Unsupported
+// cfg expressions, duplicate function names and calls across modules confer no witness.
+function testReading(parsed, use, leg, features) {
+  const { ts } = parsed;
+  if (use == null || ts.some((t, i) => t.text === '#' && ts[i + 1]?.text === '!' &&
+      ts[i + 3]?.text.startsWith('cfg'))) return null;
+  const valid = attr => attr === 'test' || attr === 'cfg(test)' ||
+    (/^cfg\(feature="[^"]+"\)$/.test(attr) && features.has(attr.slice(13, -2)));
+  const fns = functionsIn(ts);
+  const moduleAt = i => ts.findLastIndex((t, j) => j < i && t.text === '{' && t.close > i &&
+    ts[j - 2]?.text === 'mod');
+  const owner = fns.findLast(fn => fn.body < use && use < fn.end);
+  if (!owner) return null;
+  const scope = moduleAt(owner.start);
+  for (let m = scope; m >= 0; m = moduleAt(m - 2)) {
+    if (!attributes(ts, m - 2).every(valid)) return null;
+  }
+  const local = fns.filter(fn => moduleAt(fn.start) === scope);
+  const queue = [{ fn: owner, tail: owner.name }];
+  const seen = new Set();
+  for (let i = 0; i < queue.length; i++) {
+    const { fn, tail } = queue[i];
+    if (seen.has(fn.name) || local.filter(f => f.name === fn.name).length !== 1) continue;
+    seen.add(fn.name);
+    const attrs = attributes(ts, fn.start);
+    if (!attrs.every(valid) || ts.slice(fn.body, fn.end).some((t, n) =>
+      t.text === '#' && ts[fn.body + n + 2]?.text.startsWith('cfg'))) continue;
+    if (attrs.includes('test') && (!leg.skip || !fn.name.includes(leg.skip)) &&
+        (!leg.filter || fn.name.includes(leg.filter))) return tail;
+    for (const caller of local) {
+      if (ts.slice(caller.body + 1, caller.end).some((t, n) => {
+        const j = caller.body + 1 + n;
+        return t.text === fn.name && ts[j + 1]?.text === '(' && !['.', '::', 'fn'].includes(ts[j - 1]?.text);
+      })) queue.push({ fn: caller, tail: caller.name + ' -> ' + tail });
+    }
+  }
+  return null;
 }
 
 function callAt(ts, start) {
@@ -468,6 +558,25 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
   // Only the selection shadow observes resolved reads. Path construction alone (a
   // copy destination, for example) remains part of the existing audit, never a witness.
   const observedReads = variant.onDeclaration ? [] : null;
+  // Observer-only: a literal manifest concat bound to a const, consumed as the entire
+  // source argument. Resolve only an unambiguous name in its declaring lexical block.
+  const literalConsts = new Map();
+  if (observedReads) {
+    for (let i = 0; i < ts.length; i++) {
+      if (ts[i].text !== 'const') continue;
+      const name = ts[i + 1]?.text;
+      let eq = i + 2;
+      while (eq < ts.length && !['=', ';', '{'].includes(ts[eq].text)) eq++;
+      const call = ts[eq]?.text === '=' && callAt(ts, eq + 1);
+      if (call?.name !== 'concat!' || ts[call.end]?.text !== ';') continue;
+      const str = stringValue(ts, eq + 1, call.end, crate, new Map());
+      if (!str?.manifest || str.prefix) continue;
+      if (ts.some((t, j) => j !== i + 1 && t.text === name &&
+          (ts[j + 1]?.text === ':' || ['let', 'mut', 'as', 'static', 'const'].includes(ts[j - 1]?.text)))) continue;
+      const scope = ts.findLastIndex((t, j) => j < i && t.text === '{' && t.close > i);
+      literalConsts.set(name, { path: str.value, origin: i, scope, end: ts[scope]?.close ?? ts.length });
+    }
+  }
   const scopes = [new Map()];
   const mutableSeeds = new Set();
   const add = (start, path, how, kind, origin = start) => {
@@ -518,6 +627,12 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
     if (readCall || (observedReads && call.name === 'std::fs::copy')) {
       const args = argumentsOf(ts, call);
       const value = args.length && pathExpression(ts, args[0][0], crate, constants, bindings, helpers, variant);
+      if (observedReads && args.length && args[0][1] === args[0][0] + 1 && !bindings.has(ts[args[0][0]].text)) {
+        const bound = literalConsts.get(ts[args[0][0]].text);
+        if (bound && i > bound.scope && i < bound.end) {
+          observedReads.push({ path: repoPath(bound.path), origin: bound.origin, use: i });
+        }
+      }
       if (observedReads && value && value.end === args[0][1] && !value.dynamic && !value.prefix && !value.incompleteBinding) {
         const path = repoPath(value.path);
         if (path !== '.' && path !== '..' && !path.startsWith('../')) {
@@ -573,6 +688,8 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
       return !path.startsWith('/') && !path.includes('\\') && !path.includes('*') && rel !== '..' && !rel.startsWith('../');
     });
   };
+  const attached = d => text.slice(d.offset, ts[d.span.from].offset).trimEnd().split('\n')
+    .every(line => DECLARATION.test(line.trim()));
   for (const read of observedReads || []) {
     // A declaration can sit at the consuming call or at the bound construction it reads.
     // Publish the concrete path only: a basename or directory annotation must not turn
@@ -580,8 +697,8 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
     const origins = read.origin === read.use ? [read.use] : [read.origin, read.use];
     for (const origin of origins) {
       for (const d of declarationsAt(origin, ts[origin].line)) {
-        if ((!d.project || !projectName || d.project === projectName) && readCovers(d.path, read.path)) {
-          variant.onDeclaration({ ...d, path: read.path });
+        if ((!d.project || !projectName || d.project === projectName) && attached(d) && readCovers(d.path, read.path)) {
+          variant.onDeclaration({ ...d, path: read.path, use: read.use });
         }
       }
     }
@@ -593,7 +710,21 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
     if (row.how !== 'unresolved') return [row];
     const declared = declarationsAt(origin, row.line);
     const mine = declared.filter(({ project }) => !project || !projectName || project === projectName);
-    for (const declaration of mine) variant.onDeclaration?.(declaration);
+    if (observedReads) {
+      // A declared dynamic walk is still a closure input. Promote only a path the
+      // function actually looks up. Other declarations remain in the diagnostic list.
+      const fn = owner(ts[origin].offset);
+      for (const d of mine.filter(attached)) {
+        const lookup = fn && ts.slice(fn.body + 1, fn.end).some((t, j) => {
+          const i = fn.body + 1 + j;
+          if (t.text !== 'join' || ts[i - 1]?.text !== '.') return false;
+          const call = callAt(ts, i);
+          const args = call && argumentsOf(ts, call);
+          return args?.length === 1 && stringValue(ts, ...args[0], crate, constants)?.value === d.path;
+        });
+        variant.onDeclaration({ ...d, use: lookup ? origin : null });
+      }
+    }
     if (mine.length) return mine.map(({ path }) => ({ ...row, path, how: 'gate-reads' }));
     // Every declaration on this statement names another gate project: that project's recipe runs
     // the read and keys on it; this project's recipe never executes the statement.

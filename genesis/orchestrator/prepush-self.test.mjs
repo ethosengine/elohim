@@ -194,6 +194,34 @@ test("the hook sends the raw all-ignored range only to an opted-in read shadow",
   assert.doesNotMatch(shadow.out, /selection invocation --changed-file-list/);
 });
 
+test("add dispatches an ignored read once and retains the focused check when it is owed", t => {
+  const fx = fixture(t);
+  const policy = ".github/read-select.txt";
+  const focused = "elohim/sdk/domains/elohim-agent/read-select.txt";
+  exe(join(fx.dir, "genesis/orchestrator/ci-ignore.mjs"),
+    'import {readFileSync} from "node:fs"; process.stdout.write(readFileSync(0,"utf8").split("\\n").filter(p => !p.startsWith(".github/")).join("\\n"));');
+  exe(join(fx.dir, "bin/pnpm"), '#!/bin/sh\necho "PNPM $*" >> stub.log\n');
+  exe(join(fx.dir, "genesis/orchestrator/gate-runner.mjs"), `import {appendFileSync, readFileSync} from "node:fs";
+    const args = process.argv.slice(2);
+    if (args.includes("--read-select-only") || args.includes("--changed-file-list")) {
+      const paths = args.includes("--read-select-only") ? readFileSync(0,"utf8") : readFileSync(process.env.GATE_CHANGED_FILES,"utf8");
+      if (paths.split("\\n").includes(".github/read-select.txt")) console.log("alpha");
+    } else appendFileSync("stub.log", "GATE " + args.join(" ") + "\\n");
+  `);
+  for (const extra of [null, focused, "src/visible.txt"]) {
+    const base = fx.git("rev-parse", "HEAD");
+    exe(join(fx.dir, policy), base);
+    if (extra) exe(join(fx.dir, extra), base);
+    fx.git("add", policy, ...(extra ? [extra] : []));
+    fx.git("commit", "-qm", "read source and sibling");
+    const r = push(fx, [line("refs/heads/topic", fx.git("rev-parse", "HEAD"), "refs/heads/topic", base)],
+      { GATE_READ_SELECT: "add" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(gatesRun(r.log), ["alpha"], r.log);
+    assert.equal(r.log.includes("PNPM run elohim-agent:test"), extra === focused, r.log);
+  }
+});
+
 const gatesRun = log => (log.match(/^GATE --target (\S+)/gm) || []).map(l => l.split(" ").at(-1));
 
 function assertHandOver(r) {

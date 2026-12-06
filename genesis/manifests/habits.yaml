@@ -2720,10 +2720,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-05 (CD-rust-style-once, shadow review): Shem matched full and scoped reports under uid 0 on the preceding shadow build. The isolated successor also matched full and storage scope reports on ThinkPad across 8c4c57afe0..fb1c269d87, where storage debt dropped from 106 to 105. The shadow workspace has a 120-second deadline and builds separately from v1. Focused tests preserve v1 freshness and verdicts when the successor is unbuildable or times out. Root parity on the isolated build and a Jenkins trial remain pending.
-    evidence-fingerprint: sha256:4961b432eff5b419
-    evidence-bytes: 53977
-    evidence-entries: 58
+      DELTA 2026-12-05 (CD-read-selects, ThinkPad replay on dd16f2e33e). Over 30 settled dev pushes, off and shadow kept all ordinary selections. Add kept them and selected three recipe-verified additions (3/3, estimated 2,952 extra gate-seconds) versus 4/12 true old candidates. A cross-file eprfs reader remains diagnostic. The separate b8f60c283b..cecab9d08 policies.yaml incident adds eprfs alone and excludes all five bridges. Evidence under genesis/docs/superpowers/sprints/2026-12-05-cd-read-selects. Default off.
+    evidence-fingerprint: sha256:a4bc7c7c811fdc1f
+    evidence-bytes: 54493
+    evidence-entries: 59
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

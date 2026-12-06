@@ -6764,15 +6764,18 @@ process.stdout.write(gateEvidence(project, { env, root, commit, cargoEnv, warn: 
         cannot assert a difference. What holds on every device: under one environment the watcher
         names the key the gate computes under that same environment, or declines before launch."""
         root, head, _ = self._setup()
-        with tempfile.TemporaryDirectory() as home:
-            env = {k: v for k, v in self._base_env().items() if k != "RUSTUP_HOME"}
-            env["HOME"] = home
-            code, gate_key, err = W["run_command"](
-                ["node", "--input-type=module", "-e", self.LANDER, root, head], timeout=300, env=env)
-            try:
-                computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env)
-            except W["GateKeyDiffers"]:
-                return  # no key at all under that env: declined before launch
+        # Vary only the rustup override. HOME also locates the device's epr and Brit
+        # launchers; moving it made this test exercise a device with no installed head.
+        env = self._base_env()
+        env.pop("RUSTUP_HOME", None)
+        code, gate_key, err = W["run_command"](
+            ["node", "--input-type=module", "-e", self.LANDER, root, head], timeout=300, env=env)
+        try:
+            computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env)
+        except W["GateKeyDiffers"]:
+            self.assertEqual(code, 0, err)
+            self.assertEqual(gate_key, "")
+            return
         self.assertEqual(code, 0, err)
         self.assertEqual(computed, gate_key)
 

@@ -47,14 +47,18 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   const run = { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'rust' } };
   const rust = { dir: 'rust', steps: ['check'], run };
   const bridge = { ...rust, dir: 'bridge', run: { kind: 'just', recipe: 'gate', cargo: { workspace: 'bridge' } } };
+  put('justfile', 'gate:\n    cd rust && cargo test --lib\n');
+  put('bridge/Cargo.toml', '[package]\nname="bridge"\nversion="0.1.0"\n');
+  put('bridge/src/lib.rs', '');
   put('bridge/justfile', 'gate:\n    cargo test --locked\n');
   const visible = { dir: 'app', inputs: { sources: ['app/**'] }, run: { kind: 'root-just', recipe: 'gate' } };
   put('build-manifest.json', JSON.stringify({
     pipeline: 'fixture', steps: { check: { depends: [], inputs: { sources: ['rust/**'] } } },
     gate: { projects: { eprfs: rust, 'eprfs-live-corpus': rust, bridge, visible,
-      orchestrator: { ...visible, inputs: { sources: ['orchestrator/**'] } } } },
+      orchestrator: { ...visible, dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate' }, inputs: { sources: ['orchestrator/**'] } } } },
   }));
   const list = 'genesis/orchestrator/suite-reads.json';
+  put('genesis/orchestrator/justfile', 'gate:\n    node suite-run.mjs named\n');
   put(list, JSON.stringify({ groups: [{ files: [{ file: 'named.mjs', reads: ['**/marker', 'shared/folder'] }] }] }));
   put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n');
   // Same walk as the canon parity test at the cecab9d08 landing, with both a
@@ -63,6 +67,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
     // gate-reads: ${policies}
     // gate-reads(eprfs-live-corpus): .claude/walk
     let mut dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    if dir.join("${policies}").is_file() { return; }
     dir = dir.parent().unwrap();
   }
   fn copy_registry(root: &Path) {
@@ -86,6 +91,20 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   // gate-reads(eprfs): .claude/vectors.json
   const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../.claude/vectors.json");
   fn vectors() -> String { std::fs::read_to_string(VECTORS).unwrap() }
+  #[test]
+  fn checks_vectors() { vectors(); }
+  #[test]
+  fn checks_registry() { root(); copy_registry(Path::new(".")); }
+
+  #[cfg(feature = "optional")]
+  #[test]
+  fn optional_registry() {
+    // gate-reads(eprfs): .claude/optional
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/optional")).unwrap();
+  }
+
+  // gate-reads(eprfs): .claude/unused-vectors
+  const UNUSED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../.claude/unused-vectors");
 
   fn unused() {
     // gate-reads: .claude/orphan
@@ -113,21 +132,34 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   const ignored = compare(normal, policies);
   assert.equal(ignored.stdout, '');
   assert.match(ignored.stderr, /selected 0, .*eprfs \(\.claude\/epr-meta\/policies.yaml\)/);
-  assert.match(ignored.stderr, /candidate gates from declared inputs \(recipe execution unverified\): .*bridge \(\.claude\/epr-meta\/policies.yaml\)/);
+  assert.match(ignored.stderr, /declared-read candidates before recipe verification: .*bridge \(\.claude\/epr-meta\/policies.yaml\)/);
   const early = compare(['--read-select-only'], scope);
   assert.equal(early.stdout, '');
-  assert.match(early.stderr, /recipe execution unverified\): eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
+  assert.match(early.stderr, /before recipe verification: eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
   assert.doesNotMatch(early.stderr, /eprfs \(/);
 
   const measures = compare(['--read-select-only'], '.claude/epr-meta/measures.yaml');
-  assert.match(measures.stderr, /recipe execution unverified\): eprfs \(\.claude\/epr-meta\/measures.yaml\)/);
+  assert.match(measures.stderr, /before recipe verification: eprfs \(\.claude\/epr-meta\/measures.yaml\)/);
   assert.doesNotMatch(measures.stderr, /(?:bridge|eprfs-live-corpus) \(/);
   assert.match(compare(normal, '.claude/named').stderr, /eprfs \(\.claude\/named\)/);
-  // The same const indirection as elohim/ark/cli/src/declared_trust.rs. Its declaration
-  // can be located and scoped without claiming to have traced the const to a read.
-  const vectors = compare(normal, '.claude/vectors.json');
-  assert.match(vectors.stderr, /no bound match; unverified annotations: rust\/src\/lib.rs:\d+ \(\.claude\/vectors.json; eprfs\)/);
-  for (const path of ['.claude/wrong', '.claude/output', '.claude/orphan']) {
+  const add = (path, args = normal, env) => {
+    const r = invoke('add', args, path, env);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim().split('\n').filter(Boolean);
+  };
+  assert.deepEqual(add('.claude/vectors.json'), ['eprfs']);
+  assert.match(compare(normal, '.claude/vectors.json').stderr, /verified addition eprfs: .*checks_vectors -> vectors/);
+  assert.deepEqual(add('.claude/epr-meta/measures.yaml', ['--read-select-only']), ['eprfs']);
+  assert.deepEqual(add('.claude/optional'), []);
+  put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n[features]\noptional=[]\n');
+  put('justfile', 'gate:\n    cd rust && cargo test --lib --features optional\n');
+  assert.deepEqual(add('.claude/optional'), ['eprfs']);
+  put('justfile', 'gate:\n    cd rust && cargo test --test other\n');
+  assert.deepEqual(add('.claude/vectors.json'), []);
+  put('justfile', 'gate:\n    cd rust && cargo test --lib\n');
+  assert.deepEqual(add('.claude/marker'), ['orchestrator']);
+  for (const path of ['.claude/wrong', '.claude/output', '.claude/orphan', '.claude/unused-vectors']) {
+    assert.deepEqual(add(path), []);
     const result = compare(normal, path);
     assert.match(result.stderr, /no bound match; unverified annotations: rust\/src\/lib.rs:\d+/);
     assert.ok(result.stderr.includes(path));
@@ -144,11 +176,13 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   const mixed = compare([...normal, '--read-select-unfiltered'], 'app/visible.js', { GATE_CHANGED_FILES: unfiltered });
   assert.equal(mixed.stdout.trim(), 'visible');
   assert.match(mixed.stderr, /selected 1, .*eprfs \(/);
+  assert.deepEqual(add('app/visible.js', [...normal, '--read-select-unfiltered'], { GATE_CHANGED_FILES: unfiltered }),
+    ['visible', 'eprfs', 'eprfs-live-corpus']);
   const absent = compare([...normal, '--read-select-unfiltered'], 'app/visible.js', { GATE_CHANGED_FILES: resolve(root, 'absent') });
   assert.match(absent.stderr, /read-select \(shadow\): incomplete: .*ENOENT/);
 
   for (const path of ['.claude/marker', 'shared/folder/child']) {
-    assert.match(compare(normal, path).stderr, /recipe execution unverified\): orchestrator \(/);
+    assert.match(compare(normal, path).stderr, /before recipe verification: orchestrator \(/);
   }
   put(list, 'invalid');
   const incomplete = compare(normal, policies);
@@ -157,7 +191,20 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
 
   for (const path of ['.claude/walk-adjacent', 'rust/src/lib.rs']) {
     const result = compare(normal, path);
-    assert.match(result.stderr, /recipe execution unverified\): no named match/);
+    assert.match(result.stderr, /before recipe verification: no named match/);
+  }
+});
+
+test('the policy registry selects the canon parity workspace and none of its five bridge consumers', () => {
+  const r = spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), '--read-select-only'], {
+    cwd: ROOT, input: '.claude/epr-meta/policies.yaml', encoding: 'utf8',
+    env: { ...process.env, GATE_ROOT: ROOT, GATE_READ_SELECT: 'add' },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.split('\n').includes('eprfs'));
+  assert.match(r.stderr, /verified addition eprfs: .*canon_lift_parity/);
+  for (const bridge of ['browser', 'cargo', 'jenkins', 'k8s', 'workspace']) {
+    assert.ok(!r.stdout.split('\n').includes(bridge + '-bridge'));
   }
 });
 

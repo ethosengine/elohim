@@ -2262,11 +2262,11 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
 fi
 
 # The general gate selection is empty at the two early returns below. The optional
-# read shadow still gets the original path union and prints only to stderr.
+# read selector gets the original path union. Only add can return project names.
+READ_PROJECTS=""
 read_select_empty() {
-  if [ "${GATE_READ_SELECT:-off}" = shadow ]; then
-    printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only ||
-      echo '[gate] read-select (shadow): incomplete: could not read the empty selection' >&2
+  if [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]]; then
+    READ_PROJECTS=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || return $?
   fi
 }
 
@@ -2292,9 +2292,11 @@ if command -v node >/dev/null 2>&1 && [ -f genesis/orchestrator/ci-ignore.mjs ];
     CHANGED="$FILTERED"
   fi
   if [ -z "$CHANGED" ]; then
-    read_select_empty
-    echo "[pre-push] All changes are .ci-ignore'd (docs/agents/CI-only) — skipping gates."
-    pass_or_refuse
+    read_select_empty || exit $?
+    if [ -z "$READ_PROJECTS" ]; then
+      echo "[pre-push] All changes are .ci-ignore'd (docs/agents/CI-only) — skipping gates."
+      pass_or_refuse
+    fi
   fi
 fi
 
@@ -2316,7 +2318,7 @@ AGENT_MANIFEST_SCOPE_REMAINDER=$(
 )
 if [ -z "$AGENT_MANIFEST_SCOPE_REMAINDER" ] &&
    printf '%s\n' "$CHANGED" | grep -qE '^elohim/sdk/domains/elohim-agent/|^elohim/sdk/schemas/scripts/test-elohim-agent-manifest\.mjs$'; then
-  read_select_empty
+  read_select_empty || exit $?
   echo "[pre-push] elohim-agent manifest/schema-only changes — running focused gate."
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
@@ -2327,7 +2329,7 @@ if [ -z "$AGENT_MANIFEST_SCOPE_REMAINDER" ] &&
     "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
   READING_STATUS=$?
   [ "$READING_STATUS" -eq 0 ] || leg_red elohim-agent-test "pnpm run elohim-agent:test failed"
-  pass_or_refuse
+  [ -n "$READ_PROJECTS" ] || pass_or_refuse
 fi
 
 # ── Project Detection (manifest-driven) ──────────────────────────
@@ -2336,9 +2338,9 @@ fi
 # changed files against source globs. Falls back to grep patterns if
 # node is unavailable or no manifests exist.
 
-PROJECTS=""
+PROJECTS="$READ_PROJECTS"
 
-if command -v node >/dev/null 2>&1; then
+if [ -z "$READ_PROJECTS" ] && command -v node >/dev/null 2>&1; then
   # One manifest registry owns both detection and execution. New gate-only
   # checks declare `gate.projects[*].inputs`; there is no second grep map.
   # stderr is NOT suppressed: selection is now fail-CLOSED (a malformed manifest
@@ -2355,7 +2357,7 @@ if command -v node >/dev/null 2>&1; then
     "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
   READING_STATUS=$?
   [ "$READING_STATUS" -eq 0 ] || { echo "[pre-push] manifest gate selection failed (see error above)"; exit 1; }
-else
+elif [ -z "$READ_PROJECTS" ]; then
   echo "[pre-push] node unavailable — manifest gate selection skipped (CI backstop)."
 fi
 
