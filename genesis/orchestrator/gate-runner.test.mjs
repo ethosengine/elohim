@@ -210,6 +210,92 @@ test('the policy registry selects the canon parity workspace and none of its fiv
   }
 });
 
+// The review of a62eb76c7d asked for these together before GATE_READ_SELECT's default may move:
+// a failure inside read-selection gives back the unmodified selection (never fewer gates, never a
+// red), an attested gate the ordinary selection chose is kept, and `--order cost` orders the
+// additions with the rest without changing which gates are selected.
+test('read-select falls back whole, keeps attested gates, and --order cost changes no membership', t => {
+  const root = mkdtempSync(resolve(tmpdir(), 'read-select-retain-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => {
+    mkdirSync(dirname(resolve(root, path)), { recursive: true });
+    writeFileSync(resolve(root, path), text);
+  };
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  const manifest = {
+    pipeline: 'fixture',
+    steps: {
+      check: { depends: [], inputs: { sources: ['rust/**'] } },
+      pin: { depends: [], inputs: { sources: ['component'] } },
+    },
+    gate: { projects: {
+      pin: { dir: 'component', steps: ['pin'],
+        run: { kind: 'attested', attestation: { provider: 'github-checks', repo: 'example/component', check: 'Tests pass' } } },
+      visible: { dir: 'app', inputs: { sources: ['app/**'] }, run: { kind: 'root-just', recipe: 'gate' } },
+      eprfs: { dir: 'rust', steps: ['check'], run: { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'rust' } } },
+    } },
+  };
+  put('build-manifest.json', JSON.stringify(manifest));
+  put('justfile', 'gate:\n    cd rust && cargo test --lib\n');
+  put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n');
+  put('rust/src/lib.rs', `// gate-reads(eprfs): .claude/vectors.json
+  const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../.claude/vectors.json");
+  fn vectors() -> String { std::fs::read_to_string(VECTORS).unwrap() }
+  #[test]
+  fn checks_vectors() { vectors(); }
+`);
+  // This fixture's own cost ledger: eprfs is cheap (5 s) and visible dear (300 s), so cost order
+  // must move the addition ahead of a gate the ordinary selection chose.
+  const cycle = (project, value, n) => JSON.stringify({ cid: `${project}-${n}`, record: {
+    classifiedAs: ['run:observation', project, 'measure:gate-cycle-seconds@1', `value:${value}`,
+      'env:run-kind=full-gate', 'env:exit=ok', `env:project=${project}`],
+    occurredAt: '2026-12-01T00:00:00Z' } });
+  put('.eprfs/status/flows.jsonl', [cycle('eprfs', 5, 1), cycle('visible', 300, 2)].join('\n') + '\n');
+
+  const changed = 'component\napp/visible.js\n.claude/vectors.json\n';
+  const names = (mode, args, input = changed, env = {}) => {
+    const r = spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), ...args], {
+      encoding: 'utf8', input,
+      env: { ...process.env, GATE_ROOT: root, GATE_READ_SELECT: mode, GATE_ORACLE: 'path', GATE_INPUTS: 'off', ...env },
+    });
+    assert.equal(r.status, 0, `${mode} ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.split('\n').filter(Boolean);
+  };
+  const plain = ['--changed-file-list', '--names'];
+  const cost = [...plain, '--order', 'cost'];
+  const sorted = list => [...list].sort();
+
+  const off = names('off', plain);
+  assert.deepEqual(sorted(off), ['pin', 'visible'], 'the ordinary selection: the attested pin and the visible gate');
+  assert.deepEqual(names('off', cost), ['pin', 'visible'], 'attested sorts first at 0 s');
+  for (const args of [plain, cost]) assert.deepEqual(names('shadow', args), names('off', args), `shadow ${args.join(' ')}`);
+
+  const add = names('add', plain);
+  const addByCost = names('add', cost);
+  assert.deepEqual(add, [...off, 'eprfs'], 'add appends the verified reader and keeps every selected gate, attested included');
+  assert.deepEqual(addByCost, ['pin', 'eprfs', 'visible'], 'cost order places the 5 s addition before the 300 s gate');
+  assert.deepEqual(sorted(addByCost), sorted(add), '--order cost selects the same gates');
+  assert.equal(new Set(addByCost).size, addByCost.length, 'no gate twice');
+  assert.deepEqual(names('add', ['--read-select-only'], '.claude/vectors.json\n'), ['eprfs']);
+
+  // A failure inside read-selection: the raw path list is unreadable. Every mode prints off's selection.
+  const absent = { GATE_CHANGED_FILES: resolve(root, 'absent') };
+  for (const args of [plain, cost]) {
+    const unfiltered = [...args, '--read-select-unfiltered'];
+    for (const mode of ['shadow', 'add']) {
+      assert.deepEqual(names(mode, unfiltered, changed, absent), names('off', unfiltered, changed, absent),
+        `${mode} ${unfiltered.join(' ')} falls back to off's selection`);
+    }
+  }
+  // A failure before any selection: a registry that cannot load (a duplicate project name in a
+  // second manifest). The early-return selector adds nothing and exits 0, as off does.
+  put('extra/build-manifest.json', JSON.stringify({ pipeline: 'extra', steps: {}, gate: { projects: {
+    visible: { dir: 'extra', inputs: { sources: ['extra/**'] }, run: { kind: 'root-just', recipe: 'gate' } } } } }));
+  for (const mode of ['off', 'shadow', 'add']) {
+    assert.deepEqual(names(mode, ['--read-select-only'], '.claude/vectors.json\n'), [], `${mode}: no additions`);
+  }
+});
+
 function readShadowKeyFixture(t, changed) {
   const root = mkdtempSync(resolve(tmpdir(), 'read-shadow-key-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
