@@ -54,7 +54,7 @@ __all__ = ["resolve", "resolve_bin", "resolved_cid", "available", "emit", "emit_
 _scripts = Path(__file__).resolve().parents[1] / "scripts"
 if str(_scripts) not in sys.path:
     sys.path.insert(0, str(_scripts))
-from _lib import epr_client  # noqa: E402
+from _lib import deadline, epr_client  # noqa: E402
 
 _PROBE_TIMEOUT = 4  # seconds; a slow/hung binary must degrade to the JSON fallback
 _EMIT_TIMEOUT = 5
@@ -116,7 +116,7 @@ def _write_disk_cache(key: str, value: bool) -> None:
 
 def _run(argv: list[str], timeout: int) -> str:
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=deadline.cap(timeout, "observation probe"))
         return (r.stdout or "") + (r.stderr or "")
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -145,6 +145,8 @@ def available() -> bool:
     cached = _read_disk_cache(key)
     if cached is None:
         cached = _probe(binary)
+        if not cached and deadline.active():
+            return False  # a time-limited probe cannot establish a missing capability
         _write_disk_cache(key, cached)
     _probe_memo = {"bin": binary, "key": key, "available": cached}
     return cached
@@ -180,7 +182,7 @@ def emit(measure: str, subject: str, value, *, reason: str,
         return False
     for attempt in range(len(_EMIT_TIMEOUT_BACKOFFS) + 1):
         try:
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=_EMIT_TIMEOUT)
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=deadline.cap(_EMIT_TIMEOUT, "observation append"))
             if r.returncode == 0:
                 return True
             if retry_if is None or not retry_if(r.stderr or ""):
@@ -190,7 +192,11 @@ def emit(measure: str, subject: str, value, *, reason: str,
         except (OSError, subprocess.SubprocessError):
             return False
         if attempt < len(_EMIT_TIMEOUT_BACKOFFS):
-            time.sleep(_EMIT_TIMEOUT_BACKOFFS[attempt])
+            backoff = _EMIT_TIMEOUT_BACKOFFS[attempt]
+            remaining = deadline.remaining()
+            if remaining is not None and remaining <= backoff:
+                return False
+            time.sleep(backoff)
     return False
 
 
