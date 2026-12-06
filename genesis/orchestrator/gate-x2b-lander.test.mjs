@@ -1036,8 +1036,8 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   assert.match(lander.detail, /origin\/dev/);
 
   // Note (a), uniqueness in the settlement window: a second same-signer verdict for this closure
-  // and commit, observed in the same second. One that states no carry claim still pairs with this
-  // claim's record (carry is optional in carrier.rs judge; closing that needs Rust) ...
+  // and commit, observed in the same second. One that states no carry claim is refused beside this
+  // claim's record (the unnamed-verdict binding; ruled 2026-12-06, kept refused) ...
   const observedAt = new Date(out.builtAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const twin = carry => d.run(['flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
     '--value', '1', '--reason', 'verdict', '--dated-by', F3_HEAD, '--env', 'project=eprfs', '--env', `closure=${closure}`,
@@ -1046,9 +1046,11 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   const admitAgain = () => JSON.parse(f3Spawn(epr.path, ['flow', 'carry', 'admit-verdict', '--project', 'eprfs', '--closure', closure,
     '--commit', F3_HEAD, '--own', '--json', '--root', d.e], { cwd: d.e, env: d.env, encoding: 'utf8' }).stdout);
   twin(null);
-  assert.equal(admitAgain().reason, 'exec-root-unverified');
-  // ... while one that names another carry claim does not: every matching verdict must stand, so
-  // the closure is refused. The carried verdict published here names its own claim.
+  const unclaimed = admitAgain();
+  assert.equal(unclaimed.reason, 'carrier-record-mismatch', JSON.stringify(unclaimed));
+  assert.ok(unclaimed.checks.some(check => /carry claim/.test(check)), JSON.stringify(unclaimed));
+  // ... and so is one that names another carry claim: every matching verdict must stand, so the
+  // closure is refused. The carried verdict published here names its own claim.
   twin(d.grant);
   const refused = admitAgain();
   assert.equal(refused.reason, 'carrier-record-mismatch', JSON.stringify(refused));
