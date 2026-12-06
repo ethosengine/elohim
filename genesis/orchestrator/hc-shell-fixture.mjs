@@ -40,7 +40,7 @@ export function runHcFixture(file, { cwd, env, probes, spawn = spawnSync, report
         '  case "$1" in */initialization-continuation|*/initialization-continuation/resume-existing) exit 1;; esac',
         'fi',
       ] : [];
-      // Only these two Python validators use status one for a negative verdict.
+      // These two fixtures exercise Python validators that return one for a negative verdict.
       // Interpreter and utility failures on the remaining calls must surface.
       const pythonPredicate = [];
       if (tool === 'python3' && file.endsWith('/hc-mesh-lamad-readiness.test.sh')) {
@@ -49,7 +49,9 @@ export function runHcFixture(file, { cwd, env, probes, spawn = spawnSync, report
       }
       if (tool === 'python3' && file.endsWith('/hc-mesh-initialization-continuation.test.sh')) {
         pythonPredicate.push('if [ "$rc" -eq 1 ] && [ "$1" = - ]; then',
-          '  case "$3" in proof|verify|inventory|prelaunch) exit 1;; esac', 'fi');
+          '  case "$3" in proof|verify|inventory|prelaunch) exit 1;; esac', 'fi',
+          // initialization_app_identities passes these only to the installed-app JSON validator.
+          'if [ "$rc" -eq 1 ] && [ "$1" = -c ] && [ -n "$MESH_IDENTITY_PEER" ] && [ -n "$STEWARD_APP_ID" ]; then exit 1; fi');
       }
       const script = [
         '#!/bin/sh', quote(executable) + ' "$@"', 'rc=$?', ...claimCheck, ...pythonPredicate,
