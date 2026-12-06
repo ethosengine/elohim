@@ -811,6 +811,11 @@ _gate-eprfs:
 _gate-eprfs-live-corpus:
     bash genesis/orchestrator/gate-eprfs-live-corpus.sh
 
+# The steward-node gate: fmt, lint and test of steward/node, in that directory; see the script (F3b:
+# one audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
+_gate-steward-node:
+    bash genesis/orchestrator/gate-steward-node.sh
+
 # Native seam guidance's non-Rust contracts: the declaration and method schemas hold every
 # declaration the opt-in binding names, and the hook adapter stays private and fails visibly.
 _gate-seam-guidance-contracts:

@@ -74,8 +74,8 @@
       "steward-node": {
         "dir": "steward/node",
         "run": {
-          "kind": "just",
-          "recipe": "gate",
+          "kind": "root-just",
+          "recipe": "_gate-steward-node",
           "cargo": { "workspace": "steward/node", "profile": "dev", "rustflags": "" }
         }
       }

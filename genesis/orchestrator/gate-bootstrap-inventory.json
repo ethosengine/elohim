@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "09b0ad8ebf8a4d49b3d50b066af6b50f1b6c7c1533407adaa0b77fa14d82c71e",
+      "sha256": "dc1a8087fe5ee0e067217544b1259a831e16d43899f8fbbeb0d7e14896874e3b",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -671,6 +671,39 @@
         "--precheck reads .cargo/config.toml (a pinned row) for the registry index, which must equal the index the script pins",
         "the registry is read over HTTPS with no redirects (network: a trusted-device assumption)",
         "git ls-files from PATH in the checkout root; the crate trees it compares are candidate data"
+      ]
+    },
+    "genesis/orchestrator/gate-steward-node.sh": {
+      "mode": "100644",
+      "sha256": "7dc664826247e3f455ae49de05bad609e7154dff890b03c3d433da12f509d1fc",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-steward-node",
+        "line": "bash genesis/orchestrator/gate-steward-node.sh",
+        "project": "steward-node",
+        "manifest": "steward/device/build-manifest.json",
+        "kind": "root-just",
+        "dir": "steward/node",
+        "workspace": "steward/node"
+      },
+      "interpreter": "bash from PATH (trusted device; BASH_ENV, ENV, SHELLOPTS and exported functions are refused), set -u and no -e, as just's sh -cu",
+      "cwd": "the checkout root (root-just --working-directory); repo=$(pwd -P) once, and every child is a literal path under it",
+      "cwds": [
+        "steward/node"
+      ],
+      "cargoCwds": [
+        "steward/node"
+      ],
+      "executes": [
+        "genesis/orchestrator/gate-steps.sh",
+        "genesis/orchestrator/cargo-lint.mjs"
+      ],
+      "envRefused": [],
+      "resolutions": [
+        "(cd steward/node && bash gate-steps.sh …): gate-steps.sh (pinned) runs each literal argv in steward/node",
+        "fmt, test: cargo from PATH (the rustup proxy) under the declared RUSTUP_TOOLCHAIN; configuration discovered from its cwd's ancestry (lookup.cargo cwdPolicy) and CARGO_HOME (external); no --config, -Z or +toolchain operand; the workspace's build scripts and proc macros are candidate source and run as the candidate's tests do",
+        "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy in its inherited cwd",
+        "RUSTFLAGS is the manifest's declared empty value, exported by run-local-gate.sh; the script reads no environment variable of its own"
       ]
     }
   }

@@ -25,6 +25,7 @@ export const RECIPE_PROGRAMS = Object.freeze({
   '_gate-eprfs': Object.freeze([...EPRFS_PROGRAMS]),
   '_gate-eprfs-live-corpus': Object.freeze(['genesis/orchestrator/gate-eprfs-live-corpus.sh']),
   '_gate-memory-ceremony': Object.freeze(['genesis/orchestrator/gate-memory-ceremony.sh']),
+  '_gate-steward-node': Object.freeze(['genesis/orchestrator/gate-steward-node.sh']),
 });
 
 // D5: "the space never rides what it upgrades". A sibling verdict cannot judge candidate
