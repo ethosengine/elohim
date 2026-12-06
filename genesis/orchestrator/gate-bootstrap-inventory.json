@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
       "mode": "100644",
-      "sha256": "64142818f92910b4f92c41cf86f96631c34ba81f3ce21d9a813a4d413ec10cf1",
+      "sha256": "23e060d654eec0afad8ba2977f83b923ba87600d2c4eb242dc23d8e898246460",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "31533b87f622944e630fb0e3cfe892bf45d60909f44174bbcb957a00fd1343c0",
+      "sha256": "f0fad5dee76fed0768f0174da6eb0eb13c188b37aca6718703dbdd1b13e3d102",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -549,7 +549,7 @@
   "recipes": {
     "genesis/orchestrator/gate-eprfs.sh": {
       "mode": "100644",
-      "sha256": "316537473bdfd7805939075eef6d4791d81c1812a80185e4aaebdebdc95c6fae",
+      "sha256": "9fb6aa213d0d00ccf0bd81d91187dac17dc90d17720d152c210faa299c2b1680",
       "binding": {
         "file": "justfile",
         "recipe": "_gate-eprfs",
@@ -594,7 +594,7 @@
     },
     "genesis/orchestrator/eprfs-ingest.sh": {
       "mode": "100644",
-      "sha256": "e76a990f5012715590ad7b83ae871f458aa21da96ebf43c075e801125f00ddf7",
+      "sha256": "4844745b0001462333ce1acb17926d80ee20cad31a6e7ac87ecd31a184ed5cfe",
       "interpreter": "bash from PATH, set -u and no -e",
       "cwd": "inherited: the checkout root",
       "cwds": [

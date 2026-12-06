@@ -3480,7 +3480,11 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
       const declaredStore = findEnv(request, 'EPR_STORE');
       const elsewhere = resolve(root, 'elsewhere-store');
       if (arkReadsElsewhere) mkdirSync(elsewhere, { recursive: true });
-      if (path) readInto(path, arkReadsElsewhere ? { EPR_STORE: elsewhere } : declaredStore ? { EPR_STORE: declaredStore } : {});
+      // A Task child not handed the store override resolves the launcher's store, a different real path.
+      const launcherStore = resolve(root, 'launcher-store');
+      mkdirSync(launcherStore, { recursive: true });
+      const childStore = arkReadsElsewhere ? elsewhere : declaredStore || (storeOverride ? launcherStore : null);
+      if (path) readInto(path, childStore ? { EPR_STORE: childStore } : {});
       recipeRuns++;
       viaArk++;
       appendFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'answered', value: { hit: false } })}\n`);
@@ -3556,4 +3560,17 @@ test('an observation record path ark cannot carry never starts a Task: the gate 
   assert.equal(run.viaArk, 0, 'no Task started');
   assert.equal(run.recipeRuns, 1);
   assert.equal(run.status, 1, 'the direct run was observed: its read is red');
+});
+
+test('a braced store override never starts a Task: the gate runs direct, compared with that store', t => {
+  // Round six (1): EPR_STORE and BIN_STORE are as necessary to the Task as the record path.
+  const root = mkdtempSync(join(tmpdir(), 'store-{braced}-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = root;
+  t.after(() => { if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous; });
+  const run = eprReadingRun(t, { task: true, storeOverride: true });
+  assert.match(run.output, /gate-task: .*EPR_STORE.*would not reach the Task child .* ran direct/);
+  assert.equal(run.viaArk, 0, 'no Task started');
+  assert.equal(run.status, 1, 'the direct run read the overridden store and was observed');
 });

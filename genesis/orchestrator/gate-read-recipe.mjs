@@ -10,7 +10,7 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 // The current script also enables blob-store. Drift in either program leaves only a candidate.
 const inlineWorkspace = '57ca366faa31659da57ddc2a9acface548fc59ce347d1ac3c0ed69c6bee3be62';
 const inlineBlobWorkspace = '52fa9d3ba1dd6611b4011b5a484099453bd7c03c9da4f8b8bc106b936a1762a9';
-const workspaceScript = '316537473bdfd7805939075eef6d4791d81c1812a80185e4aaebdebdc95c6fae';
+const workspaceScript = '9fb6aa213d0d00ccf0bd81d91187dac17dc90d17720d152c210faa299c2b1680';
 const liveScript = '8f10507708987b47fa0a2b64808c9f5f14f7889f96e67a09a99d8a382aef72e9';
 
 export function recipeBody(project, read) {

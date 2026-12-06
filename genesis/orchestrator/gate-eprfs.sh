@@ -28,7 +28,11 @@ repo="$(pwd -P)"
 source_reader() {
   local found=""
   [ "${GATE_RUN_KIND:-}" = carried ] && return 0
-  found="$(node "$repo/genesis/orchestrator/device-epr.mjs" 2>/dev/null)" || found=""
+  # A device act, not a read the gate's evidence rests on (finding 6, sixth ruling 2026-12-06): the gate
+  # machinery asks which release to read epr's source state with, to decide whether to ingest the built
+  # release. A carried run skips it and its verdict still stands, and devices hold different head CIDs
+  # for one commit, so keying it would end sibling reuse. It runs outside the runner's observation.
+  found="$(env -u GATE_DEVICE_EPR_READS node "$repo/genesis/orchestrator/device-epr.mjs" 2>/dev/null)" || found=""
   [ -n "$found" ] || found="$(command -v "${EPR_BIN:-epr}" 2>/dev/null)" || found=""
   [ -n "$found" ] || return 0
   local real

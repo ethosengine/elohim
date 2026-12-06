@@ -2456,9 +2456,10 @@ export function runProject(project, printOnly, namesOnly, {
       // A Task whose child would not receive the result path or the expectation could never be read.
       write(`gate-task: ${task.dropped.filter(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
       task = null;
-    } else if (task.dropped.includes(DEVICE_EPR_READS_ENV)) {
-      // Finding 6: a Task whose child would not receive the observation record would go unobserved.
-      write(`gate-task: ${DEVICE_EPR_READS_ENV} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
+    } else if (task.dropped.some(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key))) {
+      // Finding 6: a Task whose child would not receive the observation record, or the store the
+      // runner compares its reads against, would go unobserved or be compared with the wrong store.
+      write(`gate-task: ${task.dropped.filter(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key)).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
       task = null;
     } else if (task.dropped.length > 0) {
       write(`gate-task: not passed to the Task child (braces are ark template syntax): ${task.dropped.join(' ')}\n`);
