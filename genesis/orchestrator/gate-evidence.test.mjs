@@ -3325,7 +3325,9 @@ test('E11: orchestrator keys on its suite list, orchestrator-tree on the whole t
   writeFileSync(join(dir, 'justfile'), 'gate:\n  true\ngate-tree:\n  true\n');
   writeFileSync(join(dir, 'run-local-gate.sh'), '#!/bin/sh\n');
   writeFileSync(join(dir, '.epr-meta', 'h.habit.md'), '---\nid: h\n---\n');
-  const list = reads => JSON.stringify({ modules: { '.': ['p'] }, groups: [{ runner: 'node', files: [
+  // orchestrator-tree's declared envelope (suite-env.mjs): no tools, the epr the fixture names.
+  const treeEnv = { tools: [], toolDirs: {}, fixed: { LANG: 'C.UTF-8' }, pass: { HOME: 'presence' }, runner: ['GATE_*'], launcher: [] };
+  const list = reads => JSON.stringify({ treeEnv, modules: { '.': ['p'] }, groups: [{ runner: 'node', files: [
     { file: 'a.test.mjs', reads }, { file: '../agentic/b.test.mjs', reads: [] }, { file: 'c.test.mjs', tree: 'reads the tree' }] }] });
   writeFileSync(join(dir, 'suite-reads.json'), list(['shared/data.json']));
   // An install the list's `modules` names: ignored by git, hashed into the named key.
@@ -3360,7 +3362,7 @@ test('E11: orchestrator keys on its suite list, orchestrator-tree on the whole t
   chmodSync(buildRef, 0o755);
   const env = {
     ...cleanEnv, BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, PATH: cleanEnv.PATH || '',
-    RUSTUP_TOOLCHAIN: '1.100.0',
+    RUSTUP_TOOLCHAIN: '1.100.0', EPR_BIN: brit,
   };
   const isoSpawn = (cmd, args, opts) => cmd === 'rustc'
     ? { status: 0, stdout: `rustc ${opts?.env?.RUSTUP_TOOLCHAIN || 'unpinned'}\n`, stderr: '' }
