@@ -2685,7 +2685,15 @@ def _run_owner_gone(owner, identity=None):
         with open(f"/proc/{pid}/stat") as f:
             stat = f.read()
     except FileNotFoundError:
-        return True
+        # /proc mounted with hidepid hides a live process too: ask the kernel (review P3). Success
+        # or EPERM is a live process; only ESRCH is gone; any other answer keeps the hold.
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+        return False
     except OSError:
         return False
     fields = stat[stat.rfind(")") + 2:].split()
