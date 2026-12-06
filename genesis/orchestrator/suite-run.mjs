@@ -318,8 +318,9 @@ export const TREE_NOT_RUN_EXIT = 73;
 
 function runTree(suite, { spawn = spawnSync } = {}) {
   const { env, refused } = treeEnvelope(process.env, suite.treeEnv, { stage: 'tests' });
-  if (refused) {
-    process.stdout.write(`[suite] tree: NOT RUN: ${refused}\n`);
+  const missing = refused ? [] : missingTools(suite.treeTools, env);
+  if (refused || missing.length) {
+    process.stdout.write(`[suite] tree: NOT RUN: ${refused || missing.join('; ')}\n`);
     return TREE_NOT_RUN_EXIT;
   }
   const started = process.hrtime.bigint();

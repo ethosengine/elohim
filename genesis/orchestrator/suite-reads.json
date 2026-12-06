@@ -10,11 +10,23 @@
     "A submodule that .gitmodules declares `update = none` contributes its pin to the key and nothing to the view: its directory is empty there, as in a fresh clone, on every device.",
     "modules names the packages the view's node_modules holds: their closure is checked against pnpm-lock.yaml, copied, and hashed into the key.",
     "tools names a probe (argv) for each program the named files run; each runs with the view's environment and must exit 0, or the run is refused before any test starts.",
+    "treeTools names prerequisite probes for the Linux process and shell fixtures. They run in the tree environment before its first scenario.",
     "allowedSkips names each skipped test the named half may report ({file, test, reason}); any other skip turns it red.",
     "A file with tree is keyed on the whole commit tree: it runs in the orchestrator-tree gate project, with its reason.",
     "notInSuite names the test files under genesis/orchestrator that no orchestrator recipe runs, with the reason."
   ],
   "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
+  "treeTools": [
+    ["/bin/bash", "-c", "test -r /proc/self/stat && test -r /proc/self/cmdline"],
+    ["/bin/bash", "-c", "MONGOD_BIN=/bin/false; test -x \"$MONGOD_BIN\" && ! \"$MONGOD_BIN\""],
+    ["awk", "BEGIN { exit 0 }"], ["python3", "-c", "import os, pathlib, signal, subprocess, tempfile, time"],
+    ["pgrep", "--version"], ["setsid", "--version"], ["nohup", "--version"],
+    ["bash", "-c", ""], ["env", "--version"], ["sleep", "0"], ["readlink", "--version"],
+    ["cp", "--version"], ["dirname", "--version"], ["grep", "--version"], ["mkdir", "--version"],
+    ["mktemp", "--version"], ["rm", "--version"], ["sed", "--version"], ["sort", "--version"],
+    ["tr", "--version"], ["wc", "--version"], ["touch", "--version"], ["chmod", "--version"],
+    ["sha256sum", "--version"], ["cut", "--version"], ["cat", "--version"]
+  ],
   "allowedSkips": [],
   "modules": { ".": ["ajv", "ajv-formats", "js-yaml", "picomatch", "yaml"], "genesis/orchestrator": ["yaml"] },
   "treeEnv": {
@@ -174,6 +186,8 @@
       {"file": "../../app/elohim-app/scripts/__tests__/hc-start-persistent-join-alpha.test.sh", "tree": "checks launch arguments and identity classification against hc-start.sh"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-orphan-guard.test.sh", "tree": "classifies an owned process through /proc after removal of its sandbox"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-lamad-readiness.test.sh", "tree": "drives the sourced mesh readiness loop against fixture responses"},
+      {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-conductor-restart.test.sh", "tree": "exercises process selection using copied executables, owned and foreign configs and /proc"},
+      {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-storage-lifetime.test.sh", "tree": "launches a storage fixture in a separate session and verifies its PID survives caller teardown"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-storage-port.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-closure-staleness.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"},
       {"file": "../../app/elohim-app/scripts/__tests__/hc-mesh-initialization-continuation.test.sh", "tree": "a shell suite: its reads and children are unseen by the fence"}

@@ -326,6 +326,17 @@ test('a tool the list names that is not on the view PATH is refused with its cur
   assert.ok(suite.tools.some(argv => argv.join(' ') === 'python3 -c '), 'prepush-self needs a python3 that runs: the run refuses without it rather than skipping');
 });
 
+test('the tree runner reports missing fixture tools before starting scenarios', () => {
+  const run = spawnSync(process.execPath, [join(HERE, 'suite-run.mjs'), 'tree'], {
+    cwd: HERE, env: { ...process.env, PATH: '' }, encoding: 'utf8',
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /\[suite\] tree: REFUSED:/);
+  for (const tool of ['awk', 'python3', 'pgrep', 'setsid']) assert.ok(run.stdout.includes('`' + tool + ' '), run.stdout);
+  assert.ok(suite.treeTools.some(argv => argv.some(arg => arg.includes('MONGOD_BIN=/bin/false'))));
+  assert.doesNotMatch(run.stdout, /tree: (red|green)/);
+});
+
 test('package.json, the justfile and the manifest run the suite through the list', () => {
   const pkg = JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts.test, 'node suite-run.mjs all');
