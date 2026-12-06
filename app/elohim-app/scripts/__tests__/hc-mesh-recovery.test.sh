@@ -4,8 +4,9 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
 
 # recovery_snapshot / recovery_predicate against a stub storage peer served by
 # python's http.server on a free port (no mesh needed).
@@ -77,7 +78,7 @@ t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
   rout="$(receipt_max jessica "$since_epoch")"; rrc=$?
   t "receipt_max prints null (not 0.0), rc 0, when neither log exists (rc=$rrc, got $rout)" '[ "$rrc" -eq 0 ] && [ "$rout" = "null" ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "snapshot and predicate on storage fixtures"
 
 # A full import pushes the original blob-bearing base fixtures beyond the first
 # 500 rows. The snapshot must scan to the stats-bounded second page rather than
@@ -132,7 +133,7 @@ PY
     '[ "$(python3 -c "import json;d=json.load(open(\"$tmp/snap.json\"));print(d[\"rows\"][0][\"id\"])")" = late-blob ]'
   t "snapshot requested the second content page" '[ "$(tail -n 1 "$tmp/offsets")" = 500 ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "snapshot pagination beyond 500 rows"
 
 # Pre-kill capture (Critical-2): recovery_capture_peer mirrors restart_storage's
 # live branch in hc-mesh.sh — captures /proc/<pid>/environ + /proc/<pid>/exe
@@ -155,7 +156,7 @@ PY
   t "refusal path leaves the rest of MESH_DIR untouched (sentinel intact)" \
     '[ "$(cat "$MESH_DIR/sentinel")" = MARKER ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "pre-kill peer capture"
 
 # Record writer tolerates null receipt values (Important-1) instead of raising
 # inside float(...) and silently dropping the whole JSONL line, and yields
@@ -171,7 +172,7 @@ PY
   t "recovery_write_record: a missing zome verdict yields zome_path=unknown" \
     '[ "$(python3 -c "import json;print(json.load(open(\"$out\"))[\"zome_path\"])")" = "unknown" ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "null recovery receipt"
 
 # Matrix: library parsing and role alternation are deterministic.
 (
@@ -183,7 +184,7 @@ PY
   t "run 1 recovers peer[1], run 2 recovers peer[0]" \
     '[ "$(matrix_recovering_index 1)" = 1 ] && [ "$(matrix_recovering_index 2)" = 0 ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "matrix role alternation"
 
 # Scenario selection is exact and preserves library order.
 (
@@ -193,7 +194,7 @@ PY
   t "scenario filter is exact and library ordered" \
     '[ "$(matrix_scenarios | cut -f1 | paste -sd, -)" = "homo-dual,fanout-2" ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "matrix scenario filter"
 
 (
   set +e
@@ -201,7 +202,7 @@ PY
     source "$here/../hc-mesh-recovery-matrix.sh"
   t "unknown scenario selection yields no rows" '[ "$(matrix_scenarios | wc -l)" -eq 0 ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "unknown matrix scenario"
 
 # matrix_live_shape: an explicit override bypasses probing entirely (tests use it).
 (
@@ -213,7 +214,7 @@ PY
   t "matrix_live_shape honors MESH_RECOVERY_LIVE_SHAPE override (rc=$rc): '$out'" \
     '[ "$rc" -eq 0 ] && [ "$out" = "matthew,jessica/1" ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "matrix shape override"
 
 # matrix_live_shape: real probing path against guaranteed-closed ports (no
 # override) reports no live mesh — this is the "first scenario reshapes"
@@ -230,7 +231,7 @@ PY
   t "matrix_live_shape probes closed ports and reports no live mesh (rc=$rc): '$out'" \
     '[ "$rc" -eq 0 ] && [ -z "$out" ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "closed ports yield empty shape"
 
 # reshape_verify: a reshape is judged by whether the mesh SERVES, never by the
 # prologue seeder's exit code (its post-flight probe is a known false red).
@@ -245,7 +246,7 @@ PY
   t "reshape_verify STUB=fail fails (rc=$rc): $out" \
     '[ "$rc" -ne 0 ] && [[ "$out" == *"NOT serving"* ]]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "reshape verification"
 
 # reshape_verify: unstubbed against guaranteed-closed ports must be bounded by
 # MESH_RECOVERY_RESHAPE_VERIFY_SECS, not hang or loop forever.
@@ -259,7 +260,7 @@ PY
   t "reshape_verify bounded wait fails within ~6s on closed ports (rc=$rc, elapsed=${elapsed}s): $out" \
     '[ "$rc" -ne 0 ] && [ "$elapsed" -le 15 ] && [[ "$out" == *"NOT serving"* ]]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "bounded reshape timeout"
 
 # matrix_survivor_healthy (Fix wave 3): a per-run gate against a corpus
 # reference, so the matrix never alternates roles onto an un-recovered loser.
@@ -279,6 +280,6 @@ PY
   t "matrix_survivor_healthy unstubbed against a closed port is bounded and fails (rc=$rc, elapsed=${elapsed}s)" \
     '[ "$rc" -ne 0 ] && [ "$elapsed" -le 15 ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "survivor health probe"
 
 exit "$fail"
