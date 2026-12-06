@@ -30,5 +30,6 @@ test('the shadow archives exact bytes and preserves a reading when the other pro
   assert.equal(report.runner, 'runner-one');
   assert.equal(report.agent, 'pod-one');
   assert.match(report.projects.eprfs.unavailable, /missing compiler/);
+  assert.equal(readFileSync(join(cwd, 'out/eprfs-error.txt'), 'utf8').trim(), report.projects.eprfs.unavailable);
   assert.equal(readFileSync(join(cwd, 'out', report.projects.orchestrator.file), 'utf8'), material);
 });

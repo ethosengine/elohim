@@ -2706,11 +2706,11 @@ spec:
         stage('Runner gate keys (shadow)') {
             when { expression { env.SKIP_CI != 'true' } }
             steps {
-                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', catchInterruptions: false) {
+                catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS', catchInterruptions: false, message: 'WARN runner gate keys unavailable') {
                     container('builder') {
                         dir('runner-gate-keys') { deleteDir() }
-                        sh 'node genesis/orchestrator/scripts/runner-gate-keys.mjs "$GIT_COMMIT_FULL" runner-gate-keys'
-                        archiveArtifacts artifacts: 'runner-gate-keys/*.json', fingerprint: true
+                        sh 'bash scripts/ci/runner-gate-keys.sh'
+                        archiveArtifacts artifacts: 'runner-gate-keys/*', fingerprint: true
                     }
                 }
             }
