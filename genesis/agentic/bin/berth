@@ -541,7 +541,11 @@ _spawn_scope = threading.local()
 def _run(argv, **kw):
     """subprocess.run, or inside `status --json` its bounded and reaped equivalent."""
     spawns = getattr(_spawn_scope, "spawns", None)
-    return spawns.run(argv, **kw) if spawns is not None else subprocess.run(argv, **kw)
+    if spawns is not None:
+        return spawns.run(argv, **kw)
+    if lib_deadline.active():
+        kw["timeout"] = lib_deadline.cap(kw.get("timeout") or PEER_TIMEOUT_S, "berth peer read")
+    return subprocess.run(argv, **kw)
 # A settle read is never given less than this, even past its deadline: the lease view parses the whole
 # flow store (~0.5 s on 2026-11-10, and growing), so the final read after polling `pending` to the deadline
 # used to get the ~0.4 s left, time out, and refuse the claim even under --offline-ok. A settle loop may
@@ -557,6 +561,7 @@ MOORING_KINDS = ("moor", "unmoor")
 # The measure emitter lives beside the hooks; bin/berth → genesis/agentic → genesis → repo root.
 HOOKS_DIR = os.path.join(REPO_ROOT, ".claude", "hooks")
 sys.path.insert(0, os.path.join(REPO_ROOT, ".claude", "scripts"))
+from _lib import deadline as lib_deadline
 from _lib.session import resolve as resolve_session_identity
 
 def _predates_envelopes(result):
@@ -4260,11 +4265,6 @@ class _StatusRead(threading.Thread):
 def _library_deadline(until):
     """Cap the shared `_lib` clients (`epr_client`'s `epr bin status` fallback of `epr_bin`) at
     `until`; returns the restore function. A library that cannot load needs no cap."""
-    try:
-        sys.path.insert(0, os.path.join(REPO_ROOT, ".claude", "scripts"))
-        from _lib import deadline as lib_deadline
-    except Exception:  # noqa: BLE001
-        return lambda: None
     saved = lib_deadline._end
     lib_deadline._end = until if saved is None else min(saved, until)
 
@@ -4651,7 +4651,21 @@ def _store_unavailable(exc, store):
                for n in names)
 
 
+NOTE_RETRY_BUDGET_S = 18  # leave time for process teardown before the 20-second caller timeout
+
+
 def main(argv):
+    if argv[1:2] != ["say"]:
+        return _dispatch(argv)
+    started = _STARTED if __name__ == "__main__" else time.monotonic()
+    restore = _library_deadline(started + NOTE_RETRY_BUDGET_S)
+    try:
+        return _dispatch(argv)
+    finally:
+        restore()
+
+
+def _dispatch(argv):
     """Exit 4 when this invocation cannot open its store — e.g. the stage runner's guest (UID 65534,
     BERTH_DIR stripped) meeting the host's root-owned berth.lock: the lane proceeds unleased and says
     so, rather than dying with a traceback the wrapper would propagate."""

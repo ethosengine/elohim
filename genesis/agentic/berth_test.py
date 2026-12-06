@@ -3530,6 +3530,48 @@ class WorktreeIntentTest(unittest.TestCase):
         self.assertEqual(self.berth.ledger(10), [])
         self.assertEqual(self.obs.events, [])
 
+    def test_say_checks_the_utf8_field_bound_on_both_sides_of_64_kib(self):
+        self.answer(not_a_device())
+        main = _NS["main"]
+        for size, expected in [(65535, 0), (65537, 2)]:
+            text = "é" * ((size - 1) // 2)  # one more byte for sender "s"
+            with self.subTest(size=size), mock.patch.dict(
+                main.__globals__, {"Berth": lambda *a, **k: self.berth}
+            ), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["berth", "say", "--session", "s", text]), expected)
+        self.assertEqual([len(e["env"]["text"].encode()) for e in self.obs.events], [65534])
+
+    def test_say_discovery_and_append_share_one_retry_budget(self):
+        main = _NS["main"]
+        out = view()
+        out["store"] = str(self.main)
+        self.berth._obs = None
+        obs = self.berth.observation()
+        elapsed = 0.0
+        calls = []
+        def spend(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+        def run(argv, **kw):
+            calls.append(argv[1:3])
+            if len(calls) == 2:
+                spend(2)
+                return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
+            spend(kw["timeout"])
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        self.peer_run.side_effect = run
+        self.berth.sleep = spend
+        with mock.patch.dict(main.__globals__, {"Berth": lambda *a, **k: self.berth}), \
+             mock.patch.object(obs, "available", return_value=True), \
+             mock.patch.object(obs, "resolve_bin", return_value=str(self.epr)), \
+             mock.patch.object(time, "monotonic", side_effect=lambda: elapsed), \
+             mock.patch.object(time, "sleep", side_effect=spend), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["berth", "say", "--session", "s", "once"]), 1)
+        self.assertEqual(calls[:2], [["peer", "leases"]] * 2)
+        self.assertIn(["flow", "note"], calls)
+        self.assertLess(elapsed, 20)
+        self.assertEqual(len(self.berth.ledger(10)), 1)
+
     def test_note_retries_busy_channel_discovery_before_writing(self):
         out = view()
         out["store"] = str(self.main)
