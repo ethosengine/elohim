@@ -323,8 +323,14 @@ else if (at('signer') >= 0) fs.writeFileSync(1, JSON.stringify({ agentId: 'ab'.r
   const epr = resolve(scratchDir, 'epr');
   writeFileSync(epr, '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$OUTSIDE_EPR_CALLS"\n', { mode: 0o755 });
   chmodSync(epr, 0o755);
+  // A test in the named suite gives device acts a fixture store (finding 6): no device read happens.
+  const store = resolve(scratchDir, 'fixture-bin-store');
+  mkdirSync(resolve(store, 'epr', 'bafyreifixturehead'), { recursive: true });
+  writeFileSync(resolve(store, 'epr', 'bafyreifixturehead', 'epr'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(resolve(store, 'epr', 'current.json'), JSON.stringify({ cid: 'bafyreifixturehead' }));
   const env = {
     ...nodeCliEnv(),
+    BIN_STORE: store,
     GATE_ROOT: root,
     GATE_PREFLIGHT: 'off',
     GATE_TASK: 'off',

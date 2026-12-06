@@ -60,6 +60,19 @@ import {
   deviceEprRow,
 } from './gate-evidence.mjs';
 import { DEVICE_EPR_MARKER } from './gate-input-audit.mjs';
+
+/**
+ * A bin store with a fake epr head under `root`, for tests that run device acts (finding 6, 2026-12-06):
+ * a test in the named suite gives device acts a fixture store, so no read of this device's head happens.
+ */
+function fixtureBinStore(root) {
+  const store = join(root, 'fixture-bin-store');
+  const cid = 'bafyreifixturehead';
+  mkdirSync(join(store, 'epr', cid), { recursive: true });
+  writeFileSync(join(store, 'epr', cid, 'epr'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(store, 'epr', 'current.json'), JSON.stringify({ cid }));
+  return store;
+}
 import { clearAdmitShadowBudget } from './gate-grant.mjs';
 
 const project = {
@@ -3473,7 +3486,8 @@ test('a named run is decided from its written result, through runProject', async
     const status = runProject({ name: 'orchestrator', dir: 'genesis/orchestrator', manifestPath: 'genesis/orchestrator/build-manifest.json',
       steps: ['s'], run: { kind: 'just', recipe: 'gate' } }, false, false, {
       root, spawn, write: line => lines.push(line), warn: () => {},
-      env: { ...cleanEnv, BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, EPR_BIN: join(root, 'no-epr'), GATE_RUN_KIND: 'full-gate', JUST_NO_DEPS: 'true',
+      // A test in the named suite gives device acts a fixture store (finding 6): no device read happens.
+      env: { ...cleanEnv, BIN_STORE: fixtureBinStore(root), BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, EPR_BIN: join(root, 'no-epr'), GATE_RUN_KIND: 'full-gate', JUST_NO_DEPS: 'true',
         ...(task ? { GATE_TASK: 'on', ARK_BIN: ark } : { GATE_TASK: 'off' }) },
     });
     assert.ok(resultDir && !existsSync(resultDir), 'the attempt\'s result directory is removed');
