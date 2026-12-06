@@ -2266,17 +2266,16 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
   fi
 fi
 
-# The general gate selection is empty at the two early returns below. The optional
-# read selector gets the original path union. Shadow decides nothing: its stdout is discarded.
-# Add takes its names only whole: the selector exits 0, its last line is `read-select-end N` for
-# the N names above it, and every name is in `gate-runner.mjs --list`. Anything else (a non-zero
-# exit, a signal, a missing or wrong count, one unknown or malformed name, a failed listing) adds
-# nothing, prints one line, and leaves off's selection: the push's exit is never the selector's.
-# A hand-over runs no project gate, so it takes none. Additions taken here run only their gates
-# (READ_ADDITIONS_ONLY): none of the non-project checks off would have skipped by returning here.
-READ_PROJECTS=""
-READ_ADDITIONS_ONLY=""
-read_select_empty() {
+# GATE_READ_SELECT, once per push, before any early return. The read selector gets the original
+# path union. Shadow decides nothing: its stdout is discarded. Add takes its names only whole: the
+# selector exits 0, its last line is `read-select-end N` for the N names above it, and every name is
+# in `gate-runner.mjs --list`. Anything else (a non-zero exit, a signal, a missing or wrong count,
+# one unknown or malformed name, a failed listing) adds nothing and prints one line: exactly off.
+# Valid names seed PROJECTS here (the merge below de-duplicates), and from this point the hook treats them as it
+# treats any selected name (union): no early return while PROJECTS is non-empty, and the ordinary
+# selection joins them below. There is no other read-select branch.
+PROJECTS=""
+read_select() {
   [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]] || return 0
   local read_out read_status=0 read_why="" read_last read_listed read_name
   local -a read_lines=() read_names=()
@@ -2305,16 +2304,12 @@ read_select_empty() {
   fi
   if [ -n "$read_why" ]; then
     echo "[pre-push] read-select: selector $read_why; no additions" >&2
-  elif [ "$GATE_READ_SELECT" = add ] && [ "${#read_names[@]}" -gt 0 ]; then
-    if [ -n "$PUSH_IS_HANDOVER" ]; then
-      echo "[pre-push] read-select: a hand-over runs no project gate; not added: ${read_names[*]}" >&2
-    else
-      READ_PROJECTS=$(printf '%s\n' "${read_names[@]}")
-      READ_ADDITIONS_ONLY=1
-    fi
+  elif [ "$GATE_READ_SELECT" = add ]; then
+    PROJECTS="${read_names[*]}"
   fi
   return 0
 }
+read_select
 
 # ── .ci-ignore filter ─────────────────────────────────────────────
 #
@@ -2337,12 +2332,9 @@ if command -v node >/dev/null 2>&1 && [ -f genesis/orchestrator/ci-ignore.mjs ];
   if [ "$CI_IGNORE_STATUS" -eq 0 ]; then
     CHANGED="$FILTERED"
   fi
-  if [ -z "$CHANGED" ]; then
-    read_select_empty || exit $?
-    if [ -z "$READ_PROJECTS" ]; then
-      echo "[pre-push] All changes are .ci-ignore'd (docs/agents/CI-only) — skipping gates."
-      pass_or_refuse
-    fi
+  if [ -z "$CHANGED" ] && [ -z "$PROJECTS" ]; then
+    echo "[pre-push] All changes are .ci-ignore'd (docs/agents/CI-only) — skipping gates."
+    pass_or_refuse
   fi
 fi
 
@@ -2364,7 +2356,7 @@ AGENT_MANIFEST_SCOPE_REMAINDER=$(
 )
 if [ -z "$AGENT_MANIFEST_SCOPE_REMAINDER" ] &&
    printf '%s\n' "$CHANGED" | grep -qE '^elohim/sdk/domains/elohim-agent/|^elohim/sdk/schemas/scripts/test-elohim-agent-manifest\.mjs$'; then
-  read_select_empty || exit $?
+  FOCUSED_ONLY=1
   echo "[pre-push] elohim-agent manifest/schema-only changes — running focused gate."
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
@@ -2375,7 +2367,7 @@ if [ -z "$AGENT_MANIFEST_SCOPE_REMAINDER" ] &&
     "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
   READING_STATUS=$?
   [ "$READING_STATUS" -eq 0 ] || leg_red elohim-agent-test "pnpm run elohim-agent:test failed"
-  [ -n "$READ_PROJECTS" ] || pass_or_refuse
+  [ -n "$PROJECTS" ] || pass_or_refuse
 fi
 
 # ── Project Detection (manifest-driven) ──────────────────────────
@@ -2384,9 +2376,12 @@ fi
 # changed files against source globs. Falls back to grep patterns if
 # node is unavailable or no manifests exist.
 
-PROJECTS="$READ_PROJECTS"
-
-if [ -z "$READ_PROJECTS" ] && command -v node >/dev/null 2>&1; then
+# The focused check above is a focused-only push's whole ordinary selection; an all-ignored push has
+# none. Names already in PROJECTS (above) join the ordinary selection after it, each once.
+ORDINARY=""
+if [ -n "${FOCUSED_ONLY-}" ] || [ -z "$CHANGED" ]; then
+  :
+elif command -v node >/dev/null 2>&1; then
   # One manifest registry owns both detection and execution. New gate-only
   # checks declare `gate.projects[*].inputs`; there is no second grep map.
   # stderr is NOT suppressed: selection is now fail-CLOSED (a malformed manifest
@@ -2396,26 +2391,28 @@ if [ -z "$READ_PROJECTS" ] && command -v node >/dev/null 2>&1; then
   # Cheapest first (recorded p90): a red that takes seconds to find never waits behind an hour.
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-  PROJECTS=$(echo "$CHANGED" | node genesis/orchestrator/gate-runner.mjs --changed-file-list --names --order cost --read-select-unfiltered | tr '\n' ' ')
+  # GATE_READ_SELECT=off: additions were taken once, above; the runner must not take a second set.
+  ORDINARY=$(echo "$CHANGED" | GATE_READ_SELECT=off node genesis/orchestrator/gate-runner.mjs --changed-file-list --names --order cost | tr '\n' ' ')
   READING_STATUS=$?
   READING_ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   gate_step_reading "$READING_STATUS" project-selection ran \
     "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
   READING_STATUS=$?
   [ "$READING_STATUS" -eq 0 ] || { echo "[pre-push] manifest gate selection failed (see error above)"; exit 1; }
-elif [ -z "$READ_PROJECTS" ]; then
+else
   echo "[pre-push] node unavailable — manifest gate selection skipped (CI backstop)."
 fi
 
 # No grep fallback: build manifests are the sole positive gate detector.
+# Appended in the selector's own `name ` form, so the union reads byte for byte as off's would.
+for PROJECT in $PROJECTS; do
+  case " $ORDINARY " in *" $PROJECT "*) ;; *) ORDINARY="$ORDINARY$PROJECT " ;; esac
+done
 # Trim leading space
-PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
+PROJECTS=$(echo "$ORDINARY" | sed 's/^ //')
 attested_decide
 attested_pins_gated
 
-# Read-select additions at an early return run their gates and nothing else: off returned before
-# every check from here to the hand-over lane, so they stay skipped (unindented to keep the hunk small).
-if [ -z "$READ_ADDITIONS_ONLY" ]; then
 unset GATE_RUST_STYLE_SHADOW_REPORT
 if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v node >/dev/null 2>&1; then
   STYLE_SHADOW_REPORT=$(mktemp) || STYLE_SHADOW_REPORT=-
@@ -2729,8 +2726,6 @@ gate_step_reading "$T2_STATUS" t2-receipt ran \
   "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
 T2_STATUS=$?
 [ "$T2_STATUS" -eq 0 ] || leg_red t2-receipt "household serving receipt refused (exit $T2_STATUS, above)"
-
-fi # READ_ADDITIONS_ONLY
 
 # ── Hand-over lane: every seconds check above has run ────────────
 # What follows is long: PVC reclamation, the project gate recipes, the household epr landing (dev
