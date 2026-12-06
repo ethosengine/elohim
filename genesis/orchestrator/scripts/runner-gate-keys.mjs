@@ -38,6 +38,7 @@ for (const project of ['eprfs', 'orchestrator']) {
     result.error?.message || diagnostic.split('\n').find(line => line.startsWith('Error:')) ||
     'reader produced no verified material (exit ' + result.status + ')';
   report.projects[project] = { unavailable: reason };
-  console.error('[runner-gate-keys]', project, reason);
+  writeFileSync(join(directory, project + '-error.txt'), reason + '\n');
+  console.error('[runner-gate-keys] WARN', project, reason);
 }
 writeFileSync(join(directory, 'reading.json'), JSON.stringify(report, null, 2) + '\n');
