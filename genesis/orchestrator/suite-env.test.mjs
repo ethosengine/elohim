@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
-  fileSha256, namedEnv, resolveTool, treeEnvelope,
+  ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, RUN_TEMP_BASE, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
+  fileSha256, namedEnv, repositoryMarkerAbove, resolveTool, treeEnvelope,
 } from './suite-env.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 
@@ -225,4 +225,40 @@ test('the named environment is still the one constructor\'s: nothing ambient rea
   const env = namedEnv('/s', { execPath: '/opt/node/bin/node' });
   assert.deepEqual(Object.keys(env).sort(), ['GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'TZ']);
   assert.equal(env.PATH, '/opt/node/bin:/usr/local/bin:/usr/bin:/bin');
+});
+
+test('the run\'s TMPDIR is its own, outside /tmp: a repository marker at /tmp cannot be seen from it', t => {
+  const f = fixture(t);
+  const { env, refused } = treeEnvelope(f.base, f.decl);
+  assert.equal(refused, null);
+  const temp = env.TMPDIR;
+  assert.equal(dirname(temp), realpathSync(RUN_TEMP_BASE));
+  assert.ok(temp.length < 40, 'short enough for unix socket paths beneath it');
+  // No directory from the run temp up to / is /tmp (or this process's temp), so a .git placed there
+  // by any tool is not above it; and none above it holds a .git now.
+  const above = [];
+  for (let at = temp; ; at = dirname(at)) { above.push(at); if (at === dirname(at)) break; }
+  for (const tmp of ['/tmp', realpathSync(tmpdir())]) assert.equal(above.includes(tmp), false, `${tmp} is not above ${temp}`);
+  assert.equal(repositoryMarkerAbove(temp), null);
+  // The child sees it as its temp directory, and it is not inside a repository there either.
+  const child = spawnSync(process.execPath, ['-e', 'process.stdout.write(require("os").tmpdir())'], { env, encoding: 'utf8' });
+  assert.equal(child.stdout, temp);
+  // Not keyed: it is not in the key row.
+  assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID })), new RegExp(temp));
+  // The tests stage keeps the gate's, and a by-hand tests run gets one of its own, never the caller's.
+  assert.equal(treeEnvelope(env, f.decl, { stage: 'tests' }).env.TMPDIR, temp);
+  assert.equal(treeEnvelope({ ...f.base, TMPDIR: '/tmp' }, f.decl, { stage: 'tests' }).env.TMPDIR, temp);
+});
+
+test('a temp base with a repository marker above it is refused, never used', t => {
+  // A stand-in for /tmp made a repository: <scratch>/tmp/.git, with the base beneath it.
+  const scratch = realpathSync(mkdtempSync(join(RUN_TEMP_BASE, 'suite-env-marker-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  mkdirSync(join(scratch, 'tmp', '.git'), { recursive: true });
+  mkdirSync(join(scratch, 'tmp', 'base'));
+  const f = fixture(t);
+  const built = treeEnvelope(f.base, f.decl, { tempBase: join(scratch, 'tmp', 'base') });
+  assert.equal(built.toolDir, null);
+  assert.match(built.refused, new RegExp(`^${REFUSAL_PREFIX}: no private temporary directory under .*/tmp/base \\(.*/tmp/\\.git makes .* part of a repository\\) \\(make .* a writable directory outside every repository, then rerun: just gate orchestrator-tree\\)$`));
+  assert.deepEqual(readdirSync(join(scratch, 'tmp', 'base')), [], 'nothing was created there');
 });
