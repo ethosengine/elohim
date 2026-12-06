@@ -150,7 +150,7 @@
       {"file": "jenkinsfile-cps-scope.test.mjs", "reads": ["**/Jenkinsfile"]},
       {"file": "eprfs-ci-parity.test.mjs", "reads": ["justfile", "elohim/eprfs/Jenkinsfile"]},
       {"file": "baseline-hold.test.mjs", "reads": []},
-      {"file": "storage-build-inputs.test.mjs", "reads": ["**/Cargo.toml", "**/package.json", ".ci-ignore", "elohim/elohim-agent/elohim-agent-sdk/Dockerfile", "elohim/elohim-agent/elohim-agent-sdk/src", "elohim/elohim-agent/elohim-agent-sdk/tsconfig.json", "elohim/elohim-storage/Dockerfile", "elohim/holochain/Jenkinsfile", "elohim/holochain/build-manifest.json", "pnpm-workspace.yaml", "scripts/ci"]},
+      {"file": "storage-build-inputs.test.mjs", "reads": ["**/Cargo.toml", "**/package.json", ".ci-ignore", "app/elohim-elements/custom-elements-manifest.config.mjs", "elohim/elohim-agent/elohim-agent-sdk/Dockerfile", "elohim/elohim-agent/elohim-agent-sdk/src", "elohim/elohim-agent/elohim-agent-sdk/tsconfig.json", "doorway/doorway-app/Dockerfile", "doorway/doorway-service/Dockerfile", "elohim/elohim-storage/Dockerfile", "elohim/holochain/Jenkinsfile", "elohim/holochain/build-manifest.json", "pnpm-workspace.yaml", "scripts/ci"]},
       {"file": "validate-only-pipeline.test.mjs", "reads": ["elohim/holochain/Jenkinsfile", "elohim/holochain/build-manifest.json", "scripts/ci/run-dataplane-validation.sh"]},
       {"file": "run-class.test.mjs", "reads": ["**/build-manifest.json", "**/build-manifest.schema.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/holochain/Jenkinsfile", "elohim/rakia", "sophia"]},
       {"file": "graph-walker.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
