@@ -93,7 +93,7 @@
       {"file": "../../.husky/commit-msg.test.mjs", "tree": "copies the husky shim from .husky/_, ignored install state no commit key covers (E11 skeptic)"},
       {"file": "brit-helper.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: sh /projects/elohim/.worktrees/nt-e11/genesis/orchestrator/scripts/brit-helper.sh plan; not yet retried in the view"},
       {"file": "brit-attest.test.mjs", "tree": "runs brit-helper.test.mjs, a tree file, as a nested suite"},
-      {"file": "runner-gate-keys.test.mjs", "reads": []},
+      {"file": "runner-gate-keys.test.mjs", "tree": "executes the Jenkins shadow method with Groovy from the installed Jenkins linter and the repository CI shell script"},
       {"file": "manifest-utils.test.mjs", "reads": []},
       {"file": "pipeline-registry.test.mjs", "reads": ["**/build-manifest.json", "**/justfile", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "pipeline-budget.test.mjs", "reads": ["**/Jenkinsfile", "**/Jenkinsfile-elohim-edgenode", "**/build-manifest.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},

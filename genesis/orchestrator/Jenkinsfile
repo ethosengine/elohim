@@ -2391,6 +2391,55 @@ def runBuildGraph(List changedFiles) {
 // PIPELINE
 // =============================================================================
 
+// TimeoutStep marks its own expiry as a non-actual interruption when the exception
+// leaves that timeout block. Operator stops and enclosing build interruptions propagate.
+def runnerShadowInterruption(Exception e) {
+    if (e.class.name.endsWith('FlowInterruptedException')) {
+        if (e.isActualInterruption() || !e.causes.any { it.class.simpleName == 'ExceededTimeout' }) throw e
+    }
+}
+
+def archiveRunnerGateKeys() {
+    try {
+        timeout(time: 5, unit: 'MINUTES') {
+            container('builder') {
+                def reason = null
+                try {
+                    timeout(time: 4, unit: 'MINUTES') {
+                        dir('runner-gate-keys') { deleteDir() }
+                        int rc = sh(returnStatus: true, script: 'bash scripts/ci/runner-gate-keys.sh')
+                        if (rc != 0) {
+                            reason = fileExists('runner-gate-keys/collector-error.txt') ?
+                                readFile('runner-gate-keys/collector-error.txt').trim() : "collector exited ${rc}"
+                        }
+                    }
+                } catch (Exception e) {
+                    runnerShadowInterruption(e)
+                    reason = "collection interrupted (${e.class.simpleName})"
+                }
+                def files = 'runner-gate-keys/*.json,runner-gate-keys/*-error.txt'
+                if (reason) {
+                    def projects = [:]
+                    dir('runner-gate-keys') {
+                        for (String project in ['eprfs', 'orchestrator']) {
+                            projects[project] = [unavailable: reason]
+                            writeFile(file: "${project}-error.txt", text: "${reason}\n")
+                        }
+                        writeJSON(file: 'reading.json', json: [commit: env.GIT_COMMIT_FULL,
+                            agent: env.NODE_NAME, runner: fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: projects])
+                    }
+                    files = 'runner-gate-keys/reading.json,runner-gate-keys/eprfs-error.txt,runner-gate-keys/orchestrator-error.txt'
+                    echo "[runner-gate-keys] WARN ${reason}"
+                }
+                archiveArtifacts artifacts: files, fingerprint: true
+            }
+        }
+    } catch (Exception e) {
+        runnerShadowInterruption(e)
+        echo "[runner-gate-keys] WARN archive unavailable (${e.class.simpleName})"
+    }
+}
+
 pipeline {
     agent {
         kubernetes {
@@ -2698,19 +2747,6 @@ spec:
 
                         // Milestone 2: Abort older builds that reach this point after checkout
                         milestone(ordinal: 2, label: 'Checkout Complete')
-                    }
-                }
-            }
-        }
-
-        stage('Runner gate keys (shadow)') {
-            when { expression { env.SKIP_CI != 'true' } }
-            steps {
-                catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS', catchInterruptions: false, message: 'WARN runner gate keys unavailable') {
-                    container('builder') {
-                        dir('runner-gate-keys') { deleteDir() }
-                        sh 'bash scripts/ci/runner-gate-keys.sh'
-                        archiveArtifacts artifacts: 'runner-gate-keys/*', fingerprint: true
                     }
                 }
             }
@@ -3096,6 +3132,13 @@ spec:
                     }
                     }
                 }
+            }
+        }
+
+        stage('Runner gate keys (shadow)') {
+            when { expression { env.SKIP_CI != 'true' } }
+            steps {
+                script { archiveRunnerGateKeys() }
             }
         }
 
