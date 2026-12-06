@@ -119,6 +119,8 @@ test('a run records the process that owns it, so a killed run can be told from a
   const owner = live.selfOwner();
   assert.equal(owner.pid, process.pid);
   assert.match(owner.start, /^\d+$/);
+  assert.match(owner.pidNamespace, /^pid:\[\d+\]$/, 'the namespace the pid is read in');
+  assert.match(owner.bootId, /^[0-9a-f-]{36}$/, 'the boot the pid is read in');
   const { path } = open(root, { owner });
   const [opened] = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(opened.owner, owner);

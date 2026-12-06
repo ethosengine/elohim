@@ -11,6 +11,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   rmSync,
   statSync,
@@ -146,13 +147,18 @@ export function resolveSession({ env = process.env, spawn = spawnSync } = {}) {
     : null;
 }
 
-/** This process as a run's owner: its pid and its start time in clock ticks since boot (field 22
- * of /proc/self/stat), which a reused pid does not share. Null where /proc cannot be read. */
+/** This process as a run's owner: its pid, its start time in clock ticks since boot (field 22 of
+ * /proc/self/stat, which a reused pid does not share), and the pid namespace and boot the pid is
+ * read in (the session record's ownerPidNamespace and ownerBootId), so a reader in another
+ * namespace or boot can tell it cannot judge the pid. Null where any of them cannot be read. */
 export function selfOwner() {
   try {
     const stat = readFileSync('/proc/self/stat', 'utf8');
     const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-    return /^\d+$/.test(start) ? { pid: process.pid, start } : null;
+    const pidNamespace = readlinkSync('/proc/self/ns/pid');
+    const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    return /^\d+$/.test(start) && pidNamespace && bootId
+      ? { pid: process.pid, start, pidNamespace, bootId } : null;
   } catch {
     return null;
   }
