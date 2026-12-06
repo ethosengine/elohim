@@ -13,6 +13,7 @@
     "treeTools names prerequisite probes for the Linux process and shell fixtures. They run in the tree environment before its first scenario.",
     "allowedSkips names each skipped test the named half may report ({file, test, reason}); any other skip turns it red.",
     "A file with tree is keyed on the whole commit tree: it runs in the orchestrator-tree gate project, with its reason.",
+    "hcNotGated lists standalone hc shell scenarios outside the gate, relative to app/elohim-app/scripts, and why.",
     "notInSuite names the test files under genesis/orchestrator that no orchestrator recipe runs, with the reason."
   ],
   "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
@@ -100,6 +101,7 @@
       {"file": "record-pipeline-verdicts.test.mjs", "reads": []},
       {"file": "reconcile-build-graph.test.mjs", "reads": []},
       {"file": "gate-runner.test.mjs", "tree": "the hand-over trace saw repository object store read: <git-dir>/worktrees/nt-e11/HEAD; not yet retried in the view"},
+      {"file": "hc-suite-coverage.test.mjs", "tree": "enumerates hc shell tests in the checkout and checks them against the actual suite commands and explicit exclusions"},
       {"file": "suite-inventory.test.mjs", "reads": []},
       {"file": "enrich-sample.test.mjs", "reads": ["justfile"]},
       {"file": "gate-evidence.test.mjs", "reads": ["**/build-manifest.json", ".claude/hooks/held-tool-ensure.py", ".codex/hooks/held-tool-ensure.py", ".epr-meta/elohim/packages/hooks/held-tool-ensure.json", ".epr-meta/rust-style-policy.json", ".cargo/config.toml", ".ci-ignore", ".husky/pre-push.bash", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "genesis/agentic/bin/pool-lib.sh", "genesis/agentic/pool-policy.json", "justfile", "sophia"]},
@@ -224,6 +226,22 @@
       {"file": "device-notes-publish.test.mjs", "tree": "brit --version reads its untracked feedback state under .eprfs/status, which no commit key covers"}
     ] }
   ],
+  "hcNotGated": {
+    "__tests__/hc-mesh-bundle-identity.test.sh": "Manual hApp modifier and readiness-record fixture, outside the reviewed process and startup scenarios.",
+    "__tests__/hc-mesh-compatibility.test.sh": "Manual compatibility suite for the public epr/ark contracts, outside the startup and lifetime checks.",
+    "__tests__/hc-mesh-join-peer.test.sh": "Manual late-join lifecycle suite with stubbed storage registration, separate from the gated join-alpha enrollment fixture.",
+    "__tests__/hc-mesh-peer-transport.test.sh": "Manual peer transport and footprint matrix, outside the process ownership checks.",
+    "__tests__/hc-mesh-pillar-manifest-dir.test.sh": "Manual storage environment fixture for the pillar manifest path, outside the lifetime gate.",
+    "__tests__/hc-mesh-recovery-draw.test.sh": "Manual recovery-matrix draw fixture for chooser, order and provenance, outside the startup suite.",
+    "__tests__/hc-mesh-recovery-record.test.sh": "Manual recovery record fixture for source and binary identity, outside the startup suite.",
+    "__tests__/hc-mesh-recovery.test.sh": "Manual recovery helper and snapshot suite, outside the startup suite.",
+    "__tests__/hc-mesh-resume.test.sh": "Manual mesh resume argument fixture, separate from the gated join-alpha identity classification.",
+    "__tests__/hc-mesh-state-path.test.sh": "Manual persistent-root migration and reset fixture, outside the process guards.",
+    "__tests__/hc-mesh-stop.test.sh": "Manual shutdown fixture for PID and port ownership, outside the reviewed restart scenarios.",
+    "__tests__/hc-mesh-storage-bin-slot.test.sh": "Manual preflight fixture for binary slot selection, separate from the gated storage process lifetime.",
+    "__tests__/hc-mesh-storage-slot.test.sh": "Manual release adoption fixture with a staged HTTP server, outside the storage lifetime check.",
+    "hc-mesh-happ-freshness.test.sh": "Standalone packing self-test using controlled WASM, DNA and hApp mtimes in a scratch repository."
+  },
   "notInSuite": {
     "advisory-stage-guard.test.mjs": "run by no gate (found by E11, green at 90ac778f9)",
     "baseline-fetch.test.mjs": "run by no gate (found by E11, green at 90ac778f9)",
