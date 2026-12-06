@@ -25,7 +25,7 @@ pub const DOC_SYNC_PROTOCOL: &str = "/elohim/doc-sync/1.0.0";
 /// Protocol identifier for hub-internal cluster operations between blades.
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
 )]
 pub const CLUSTER_PROTOCOL: &str = "/elohim/cluster/1.0.0";
 

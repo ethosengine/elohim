@@ -11,9 +11,12 @@
 // cluster ops" (section "Two libp2p swarms": blade-to-blade within a household; pod consensus;
 // failover). Outbound doc-sync is not wired: `run` has no `SwarmCommand` receiver, so
 // `send_sync_request` / `send_sync_response` have no caller and main.rs drops the receiver.
-// Shard and storage-sync requests and Bitswap notifications are forwarded to the coordinator,
-// which drops them unanswered: answering them needs a handler on this swarm that delegates to
-// elohim-storage's shard and storage-sync services (or the protocols leave this swarm).
+//
+// TODO(steward-node-registered-protocols-never-answered): shard and storage-sync requests and
+// Bitswap notifications are forwarded to the coordinator, which drops them unanswered. The
+// four `SwarmEvent` storage variants exist only to keep that forwarding as it was; answering
+// needs a handler on this swarm that delegates to elohim-storage's shard and storage-sync
+// services, or the protocols leave this swarm.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -105,7 +108,7 @@ pub enum SwarmEvent {
     /// Incoming shard request from a peer.
     #[expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+        reason = "kept: preserves the forwarding of requests no handler answers; genesis/data/timeline/backlog/steward-node-registered-protocols-never-answered.md"
     )]
     ShardRequest {
         peer_id: PeerId,
@@ -115,7 +118,7 @@ pub enum SwarmEvent {
     /// Incoming storage-sync request from a peer.
     #[expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+        reason = "kept: preserves the forwarding of requests no handler answers; genesis/data/timeline/backlog/steward-node-registered-protocols-never-answered.md"
     )]
     StorageSyncRequest {
         peer_id: PeerId,
@@ -127,7 +130,7 @@ pub enum SwarmEvent {
     /// Bitswap progress on a sync query.
     #[expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+        reason = "kept: preserves the forwarding of requests no handler answers; genesis/data/timeline/backlog/steward-node-registered-protocols-never-answered.md"
     )]
     BitswapProgress {
         query_id: elohim_bitswap::QueryId,
@@ -136,7 +139,7 @@ pub enum SwarmEvent {
     /// Bitswap query completed.
     #[expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+        reason = "kept: preserves the forwarding of requests no handler answers; genesis/data/timeline/backlog/steward-node-registered-protocols-never-answered.md"
     )]
     BitswapComplete {
         query_id: elohim_bitswap::QueryId,
@@ -161,7 +164,7 @@ impl ElohimSwarm {
 /// Not yet driven: `ElohimSwarm::run` takes no command receiver.
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
 )]
 impl ElohimSwarm {
     /// Send a doc-sync request to a peer.
