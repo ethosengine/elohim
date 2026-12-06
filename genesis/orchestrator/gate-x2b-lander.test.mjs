@@ -1036,23 +1036,18 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
   assert.match(lander.detail, /origin\/dev/);
 
   // Note (a), uniqueness in the settlement window: a second same-signer verdict for this closure
-  // and commit, observed in the same second. One that states no carry claim is refused beside this
-  // claim's record (the unnamed-verdict binding; ruled 2026-12-06, kept refused) ...
+  // and commit, observed in the same second, that states no carry claim. It is refused beside
+  // this claim's record (the unnamed-verdict binding; ruled 2026-12-06, kept refused). A verdict
+  // naming another claim is refused too; that case is pinned alone in flow_carry_admit.rs
+  // (a_verdict_naming_another_carry_claim_is_refused_by_the_claim_check_alone), since here this
+  // refusal would mask it (Codex on B).
   const observedAt = new Date(out.builtAt).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const twin = carry => d.run(['flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
+  d.run(['flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
     '--value', '1', '--reason', 'verdict', '--dated-by', F3_HEAD, '--env', 'project=eprfs', '--env', `closure=${closure}`,
     '--env', `commit=${F3_HEAD}`, '--env', 'success=true', '--env', 'seconds=1', '--env', `observedAt=${observedAt}`,
-    ...(carry ? ['--env', `carry=${carry}`] : []), '--root', d.e, '--json']);
-  const admitAgain = () => JSON.parse(f3Spawn(epr.path, ['flow', 'carry', 'admit-verdict', '--project', 'eprfs', '--closure', closure,
+    '--root', d.e, '--json']);
+  const unclaimed = JSON.parse(f3Spawn(epr.path, ['flow', 'carry', 'admit-verdict', '--project', 'eprfs', '--closure', closure,
     '--commit', F3_HEAD, '--own', '--json', '--root', d.e], { cwd: d.e, env: d.env, encoding: 'utf8' }).stdout);
-  twin(null);
-  const unclaimed = admitAgain();
   assert.equal(unclaimed.reason, 'carrier-record-mismatch', JSON.stringify(unclaimed));
   assert.ok(unclaimed.checks.some(check => /carry claim/.test(check)), JSON.stringify(unclaimed));
-  // ... and so is one that names another carry claim: every matching verdict must stand, so the
-  // closure is refused. The carried verdict published here names its own claim.
-  twin(d.grant);
-  const refused = admitAgain();
-  assert.equal(refused.reason, 'carrier-record-mismatch', JSON.stringify(refused));
-  assert.ok(refused.checks.some(check => /carry claim/.test(check)), JSON.stringify(refused));
 });
