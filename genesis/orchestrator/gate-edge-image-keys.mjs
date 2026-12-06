@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { git, gitEnv } from './suite-inventory.mjs';
 
 const program = 'scripts/ci/closure-input-digest.sh';
-export const reviewedDigestSha256 = '2d7a789a138d059b1566fc697f9e21d26e0953a74d41c274230cd3bfc66636de';
+export const reviewedDigestSha256 = 'a70ab05e8db620f6e95a7dab52a1b5bd862ec971fd1d86d5fd36839c05a2bb84';
 const images = ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk'];
 const here = fileURLToPath(import.meta.url);
 const warning = why => ({ check: 'edge-image-key', level: 'WARN', why, cure: '' });
@@ -45,9 +45,12 @@ function materialPaths(image, script, options) {
   const [salt, ...entries] = result.stdout.trimEnd().split('\n');
   if (!salt.startsWith('salt ') || !entries.length) throw new Error('unsupported material');
   return entries.map(line => {
-    const parts = /^(.+) ([a-f\d]{40}|[a-f\d]{64})$/.exec(line);
-    if (!parts) throw new Error('unsupported material');
-    return parts[1];
+    const [path, value, ...rest] = line.split(' ');
+    const format = path === 'elohim/holochain/build-manifest.json'
+      ? /^image-projection-sha256:[a-f\d]{64}$/
+      : /^(?:[a-f\d]{40}|[a-f\d]{64})$/;
+    if (!path || rest.length || !format.test(value)) throw new Error('unsupported material');
+    return path;
   });
 }
 
@@ -58,18 +61,12 @@ function compare({ root, base, head, target, changed }) {
     return skipped(target, 'the pushed checkout has working tree or index changes');
   }
   const helper = join(root, program);
-  const bytes = readFileSync(helper);
-  if (createHash('sha256').update(bytes).digest('hex') !== reviewedDigestSha256) return skipped(target, 'unrecognized digest reader');
-  // This reviewed version has no source-list CLI. Invoke its own closure_sources
-  // with its normal argument setup, before the per-input OID and dirt checks.
-  const script = bytes.toString('utf8');
-  const end = script.indexOf('\n# Object id of <path> in HEAD');
-  if (end < 0) return skipped(target, 'unrecognized digest reader');
-  const listSources = script.slice(0, end) + '\nclosure_sources\n';
+  const script = readFileSync(helper);
+  if (createHash('sha256').update(script).digest('hex') !== reviewedDigestSha256) return skipped(target, 'unrecognized digest reader');
   let before, after;
   const rows = [];
   for (const image of images) {
-    const sources = spawnSync('bash', ['-s', '--', image], { ...options, encoding: 'utf8', input: listSources });
+    const sources = spawnSync('bash', ['-s', '--', image, '--sources'], { ...options, encoding: 'utf8', input: script });
     if (sources.status !== 0 || !sources.stdout.trim()) throw new Error('source list unavailable');
     const matches = sources.stdout.trimEnd().split('\n').some(source => changed.some(path =>
       path === source || path.startsWith(source + '/') || source.startsWith(path + '/')));
