@@ -455,7 +455,10 @@ test("orchestrator gate supplies its declared native epr instead of a PATH launc
       pnpm: `printf "%s\\n" "$EPR_BIN" > '${record.selected}'`,
       epr: 'echo "PATH launcher must not run" >&2; exit 99',
     })) {
-      writeFileSync(join(scratch, name), `#!/bin/sh\n${body}\n`);
+      // The gate stage asks each declared tool its version once (suite-env.mjs toolIdentity); a stand-in
+      // answers as the real tool would, in the form its pattern in suite-reads.json treeEnv.versions reads.
+      const version = { cargo: "cargo 1.0.0", pnpm: "1.0.0", epr: '{"version":"0.0.1"}' }[name];
+      writeFileSync(join(scratch, name), `#!/bin/sh\n[ "$1" = --version ] && { echo '${version}'; exit 0; }\n${body}\n`);
       chmodSync(join(scratch, name), 0o755);
     }
     const env = { ...process.env, PATH: `${scratch}:${process.env.PATH}`, EPR_BIN: "",
