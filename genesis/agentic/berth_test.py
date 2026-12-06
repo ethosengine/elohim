@@ -5,6 +5,7 @@ Run: python3 -m unittest genesis.agentic.berth_test
 """
 import contextlib
 import io
+import errno
 import json
 import os
 import runpy
@@ -1030,6 +1031,72 @@ class EnrolledPolicyTest(unittest.TestCase):
         with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
             berth = Berth(str(self.main / "state"), read_only=True)
         self.assertIn(error, berth.claim_preflight("cargo"))
+
+    def test_a_reachable_store_is_refused_on_the_policy_exactly_as_before(self):
+        # The store probe only reorders for an unreachable store: a reachable one keeps the
+        # policy refusal's text and the claim's exit 3.
+        self.enroll()
+        (self.code / self.policy).write_text('{}\n')
+        path, error, _ = self.resolve(str(self.main))
+        state = self.main / "state"
+        state.mkdir()
+        with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
+            berth = Berth(str(state), read_only=True)
+        self.assertEqual(berth.claim_preflight("cargo"),
+                         f"pool-policy {error} — no claim is taken while the policy cannot say which "
+                         f"resources are shared")
+
+    def test_a_guest_who_cannot_read_a_0600_pack_reaches_the_store_and_is_told_so(self):
+        # Any device: the fixture's objects sit in one pack at mode 0600, as a brit fetch writes
+        # them, and the store's lock is root-owned 0644. The guest's policy read fails as
+        # unreadable (never as a mismatch), its claim meets the store first, and nothing is written.
+        reason = guest_uid_unavailable_reason()
+        if reason:
+            self.skipTest(reason)
+        self.enroll()
+        self.git(self.main, "repack", "-adq")
+        self.git(self.main, "prune-packed")
+        packs = list((self.main / ".git/objects/pack").glob("*.pack"))
+        self.assertTrue(packs)
+        for pack in (self.main / ".git/objects/pack").iterdir():
+            os.chmod(pack, 0o600)
+        store = self.main.parent / "store"
+        (store / "moorings").mkdir(parents=True)
+        (store / "berth.lock").touch()
+        os.chmod(store / "berth.lock", 0o644)
+        for directory, _, _ in os.walk(self.main.parent):
+            os.chmod(directory, 0o755)
+        os.chmod(store / "berth.lock", 0o644)
+        before = sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in store.rglob("*"))
+        probe = (
+            "import json, runpy, sys\n"
+            "ns = runpy.run_path(sys.argv[1], run_name='berth_probe')\n"
+            "path, error, enrolled = ns['resolve_policy'](sys.argv[2], sys.argv[2])\n"
+            "with __import__('unittest.mock').mock.patch.dict(ns['Berth'].__init__.__globals__,"
+            " {'POLICY_FILE': path, 'POLICY_ERROR': error}):\n"
+            "    b = ns['Berth'](sys.argv[3])\n"
+            "try:\n"
+            "    out = {'refusal': b.claim_preflight('mesh')}\n"
+            "except OSError as e:\n"
+            "    out = {'oserror': e.errno, 'filename': e.filename}\n"
+            "out['error'] = error\n"
+            "print(json.dumps(out))\n")
+
+        def as_guest():
+            os.setgroups([])
+            os.setgid(65534)
+            os.setuid(65534)
+        r = subprocess.run([sys.executable, "-c", probe, str(REPO / "genesis/agentic/bin/berth"),
+                            str(self.main), str(store)], capture_output=True, text=True, timeout=60,
+                           preexec_fn=as_guest, cwd="/", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertIn("cannot be resolved", out["error"])
+        self.assertNotIn("differs", out["error"])
+        self.assertEqual(out.get("oserror"), errno.EACCES, out)
+        self.assertEqual(out["filename"], str(store / "berth.lock"))
+        after = sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in store.rglob("*"))
+        self.assertEqual(before, after, "the exit-4 path writes nothing")
 
     def test_missing_git_metadata_cannot_select_a_callers_policy(self):
         self.enroll()

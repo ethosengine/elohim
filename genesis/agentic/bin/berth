@@ -2261,10 +2261,30 @@ class Berth:
         grant = {"commitment": commitment, "pid": pid}
         return self._release(resource, f"grant:{commitment}", grant=grant)
 
+    def store_reachable(self):
+        """Raise the OSError a claim would meet at the store, without creating or writing anything:
+        an existing lock is opened read-write and closed, else the directory must admit a create."""
+        try:
+            fd = os.open(self.lock_path, os.O_RDWR | os.O_CLOEXEC)
+        except FileNotFoundError:
+            # A claim creates what is missing: the nearest existing directory must admit it.
+            nearest = self.dir
+            while not os.path.isdir(nearest) and os.path.dirname(nearest) != nearest:
+                nearest = os.path.dirname(nearest)
+            if not os.access(nearest, os.W_OK | os.X_OK):
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), nearest) from None
+            return
+        os.close(fd)
+
     def claim_preflight(self, resource, ttl_s=None, klass=None, override=False):
         """Pure refusals precede session resolution and all lifecycle locking."""
         klass = klass or DEFAULT_CLASS
         if self.policy_error:
+            # A caller who cannot reach the store makes no claim whatever the policy says, so the
+            # policy's integrity check has nothing to guard: say the store is unavailable (main's
+            # exit 4), not that the policy is. Only the order changes, and only for an unreachable
+            # store; a reachable one is refused below exactly as before. The probe writes nothing.
+            self.store_reachable()
             return (f"pool-policy {self.policy_error} — no claim is taken while the policy cannot "
                                  f"say which resources are shared")
         explicit_ttl = ttl_s is not None
