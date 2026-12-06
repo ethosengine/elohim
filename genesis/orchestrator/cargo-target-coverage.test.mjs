@@ -172,6 +172,8 @@ describe('findUncoveredTargets', () => {
   function trackManifest(root, path) {
     execFileSync('git', ['init', '-q'], { cwd: root });
     execFileSync('git', ['add', '--', path], { cwd: root });
+    execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@localhost',
+      '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], { cwd: root });
   }
 
   function setup({ cargoToml, sources }) {

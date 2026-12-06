@@ -11,7 +11,12 @@ function fixture(t, cargo = '') {
   const root = mkdtempSync(join(tmpdir(), 'cargo-owner-'));
   execFileSync('git', ['init', '-q'], { cwd: root });
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const track = (...paths) => execFileSync('git', ['add', '-f', '--', ...paths], { cwd: root });
+  const commit = () => execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=test@localhost',
+    '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture', '--allow-empty'], { cwd: root });
+  const track = (...paths) => {
+    execFileSync('git', ['add', '-f', '--', ...paths], { cwd: root });
+    commit();
+  };
   const write = (path, contents = '', tracked = true) => {
     const file = join(root, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -28,7 +33,7 @@ function fixture(t, cargo = '') {
   const manifest = { path: './build-manifest.json', content: {
     pipeline: 'fixture', steps: { build: { inputs: { sources: ['crate/**'] }, depends: [] } }, gate: { projects },
   } };
-  return { root, write, track, sources, manifest, audit: (exception, options) => findUnselectedTests(root, [manifest], exception, options) };
+  return { root, write, track, commit, sources, manifest, audit: (exception, options) => findUnselectedTests(root, [manifest], exception, options) };
 }
 
 test('adding just a Cargo test fails coverage even when another gate and a build select it', t => {
@@ -77,12 +82,15 @@ test('only a missing owner/path pair can consume its pending roll exception', t 
 });
 
 test('removing the last uncovered file makes its exception stale', t => {
-  const { root, write, audit } = fixture(t);
+  const { root, write, commit, audit } = fixture(t);
   const path = 'crate/tests/removed.rs';
   const exception = [{ ref: 'self/example-roll@reviewed', owner: 'owner', input: path }];
   write(path);
   assert.deepEqual(audit(exception).stale, []);
   rmSync(join(root, path));
+  assert.ok(audit(exception).diagnostics.some(line => line.includes(`cannot examine ${path}: committed file is missing`)));
+  execFileSync('git', ['rm', '--cached', '--', path], { cwd: root });
+  commit();
   assert.deepEqual(audit(exception), { checked: 0, gaps: [], pending: [],
     stale: exception, diagnostics: [], manifestCount: 1 });
 });
@@ -134,7 +142,7 @@ test('a roll input covers new helpers, then fails the gate when its declaration 
 });
 
 test('tracked crates and helpers are audited even below target; build output and submodules are excluded', t => {
-  const { root, write, manifest, audit } = fixture(t);
+  const { root, write, commit, manifest, audit } = fixture(t);
   const extra = 'target/brand-new';
   write('.gitignore', 'ignored/\n/target/\ncrate/tests/ignored_case.rs\n');
   write(`${extra}/Cargo.toml`, '[package]\nname="new-test-crate"\nversion="1.0.0"\n');
@@ -150,6 +158,11 @@ test('tracked crates and helpers are audited even below target; build output and
   write('nested-repo/Cargo.toml', '[broken', false);
   execFileSync('git', ['update-index', '--add', '--cacheinfo',
     '160000,1111111111111111111111111111111111111111,nested-repo'], { cwd: root });
+  commit();
+  write('staged/Cargo.toml', '[broken', false);
+  write('crate/tests/staged.rs', '', false);
+  execFileSync('git', ['add', '--', 'staged/Cargo.toml', 'crate/tests/staged.rs'], { cwd: root });
+  execFileSync('git', ['rm', '--cached', '--', `${extra}/tests/support/helper.rs`], { cwd: root });
   assert.deepEqual(audit(), baseline);
   assert.equal(baseline.manifestCount, 2);
   assert.equal(baseline.diagnostics.length, 1);
@@ -176,19 +189,21 @@ test('a stuck file listing is bounded', t => {
   const git = join(root, 'slow-git');
   chmodSync(git, 0o755);
   const { diagnostics } = audit([], { git, listingTimeoutMs: 100 });
-  assert.match(diagnostics[0], /cannot examine checkout: git ls-files timed out after 100 ms/);
+  assert.match(diagnostics[0], /cannot examine checkout: git ls-tree timed out after \d+ ms/);
 });
 
 test('unresponsive metadata calls share one deadline', t => {
   const { root, write, audit } = fixture(t);
   for (let n = 0; n < 8; n++) write(`slow-${n}/Cargo.toml`, '[broken');
-  write('slow-cargo', '#!/bin/sh\necho called >> calls\nexec /bin/sleep 10\n', false);
+  write('slow-cargo', '#!/bin/sh\necho "$8" >> calls\nexec /bin/sleep 10\n', false);
   const cargo = join(root, 'slow-cargo');
   chmodSync(cargo, 0o755);
   const { diagnostics } = audit([], { cargo, timeoutMs: 250, budgetMs: 600 });
-  const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').length;
-  assert.ok(calls > 0 && calls <= 3, `started ${calls} metadata calls`);
-  assert.ok(diagnostics.some(line => line.includes('overall Cargo audit deadline reached')));
+  const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
+  assert.ok(calls.length > 0 && calls.length <= 3, `started ${calls.length} metadata calls`);
+  const report = diagnostics.find(line => line.includes('unexamined manifests:'));
+  assert.ok(report, 'deadline reports which manifests could not be examined');
+  for (let n = 0; n < 8; n++) assert.ok(report.includes(`slow-${n}/Cargo.toml`));
 });
 
 test('named targets own all nested helpers and keep unrelated top-level siblings scoped', t => {
@@ -214,9 +229,40 @@ test('symlinks under tests, including a link at tests itself, are explicitly une
   symlinkSync(join(root, 'missing'), join(root, 'crate/tests/broken.data'));
   assert.deepEqual(audit().diagnostics, []);
   track('crate/tests/folder', 'crate/tests/broken.data');
-  assert.equal(audit().diagnostics.filter(line => line.includes('symlink under crate/tests')).length, 2);
+  assert.equal(audit().diagnostics.filter(line => line.includes('symlink in the committed tree')).length, 2);
   rmSync(join(root, 'crate/tests'), { recursive: true });
   symlinkSync(join(root, 'outside'), join(root, 'crate/tests'));
   track('crate/tests');
   assert.match(audit().diagnostics[0], /cannot examine crate\/tests: symlink/);
+});
+
+test('a missing or replaced committed manifest, target or helper fails by path', t => {
+  const { root, write, audit } = fixture(t, '[[test]]\nname="custom"\npath="outside.rs"\n');
+  write('crate/outside.rs');
+  write('crate/tests/source.rs');
+  write('crate/tests/support/helper.rs');
+  write('another/Cargo.toml', '[package]\nname="second"\nversion="1.0.0"\n');
+  write('another/src/lib.rs');
+  const paths = ['crate/outside.rs', 'crate/tests/source.rs', 'crate/tests/support/helper.rs', 'another/Cargo.toml'];
+  for (const path of paths) rmSync(join(root, path));
+  const missing = audit().diagnostics;
+  for (const path of paths) assert.ok(missing.some(line => line.startsWith(`cannot examine ${path}: committed file is missing`)), missing.join('\n'));
+  for (const path of paths) mkdirSync(join(root, path));
+  const changed = audit().diagnostics;
+  for (const path of paths) assert.ok(changed.some(line => line.startsWith(`cannot examine ${path}: committed regular file has a different type`)), changed.join('\n'));
+});
+
+test('symlink Cargo manifests and test paths are refused even when the checkout contains ordinary files', t => {
+  const { root, write, track, audit } = fixture(t);
+  write('other/ordinary', '[package]\nname="linked"\nversion="1.0.0"\n');
+  const paths = ['other/Cargo.toml', 'crate/tests/linked.rs'];
+  mkdirSync(join(root, 'crate/tests'));
+  for (const path of paths) symlinkSync(join(root, 'other/ordinary'), join(root, path));
+  track(...paths);
+  for (const path of paths) {
+    rmSync(join(root, path));
+    write(path, '', false);
+  }
+  const { diagnostics } = audit();
+  for (const path of paths) assert.ok(diagnostics.some(line => line.startsWith(`cannot examine ${path}: symlink in the committed tree`)));
 });
