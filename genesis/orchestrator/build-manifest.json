@@ -277,7 +277,7 @@
       "cargo-coverage": {
         "dir": ".",
         "inputs": {
-          "sources": ["**/Cargo.toml", "**/build-manifest.json", "**/tests", "**/tests/**", ".gitmodules", "**/.gitignore"],
+          "sources": ["**/Cargo.toml", "**/build-manifest.json", "**/tests", "**/tests/**", ".gitmodules"],
           "buildProcess": [
             "genesis/orchestrator/cargo-target-coverage.mjs",
             "genesis/orchestrator/cargo-test-coverage.mjs",

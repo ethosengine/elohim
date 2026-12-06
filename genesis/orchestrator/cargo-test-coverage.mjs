@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { matchInputs } from './gate-inputs.mjs';
-import { cargoTestInventory } from './cargo-test-inventory.mjs';
+import { auditDeadline, cargoTestInventory } from './cargo-test-inventory.mjs';
 import { walkGraph } from './graph-walker.mjs';
 
 // The ordinary case is the gate's own crate. These recipes compile a different
@@ -76,16 +76,17 @@ function testPaths(root, owner, dir, inventory, diagnostics) {
 
 export function findUnselectedTests(root, manifests, exceptions = [], options = {}) {
   const diagnostics = [];
+  const deadline = options.deadline ?? auditDeadline(options);
   let inventory;
   try {
-    inventory = cargoTestInventory(root, diagnostics, options);
+    inventory = cargoTestInventory(root, diagnostics, { ...options, deadline });
   } catch (error) {
     return { checked: 0, gaps: [], pending: [], stale: [], diagnostics: [error.message], manifestCount: 0 };
   }
   const gaps = [];
   const pendingCounts = new Map();
   let checked = 0;
-  for (const manifest of manifests) {
+  selection: for (const manifest of manifests) {
     // A gate borrows steps only from its own manifest. Use the ordinary graph
     // walk there for each path, so upstream propagation cannot stand in for ownership.
     const selected = new Map();
@@ -100,6 +101,7 @@ export function findUnselectedTests(root, manifests, exceptions = [], options = 
         continue;
       }
       for (const path of paths) {
+        if (performance.now() >= deadline) break selection;
         checked++;
         if (!selected.has(path)) selected.set(path, walkGraph([manifest], [path]).projects.map(p => p.name));
         if (selected.get(path).includes(owner)) continue;
@@ -113,6 +115,10 @@ export function findUnselectedTests(root, manifests, exceptions = [], options = 
     }
   }
   const pending = [...pendingCounts].map(([declaration, count]) => ({ ...declaration, count }));
+  if (performance.now() >= deadline) {
+    diagnostics.push('cannot finish Cargo coverage: overall Cargo audit deadline reached (rerun cargo-coverage)');
+    return { checked, gaps, pending, stale: [], diagnostics, manifestCount: inventory.manifests.size };
+  }
   const stale = exceptions.filter(declaration => !pendingCounts.has(declaration));
   const allowed = new Map((options.unowned || []).map(entry => [entry.package, entry]));
   for (const pkg of inventory.packages.values()) {
@@ -127,5 +133,6 @@ export function findUnselectedTests(root, manifests, exceptions = [], options = 
     diagnostics.push(`unowned Cargo test sources in ${pkg.path}: ${missing.join(', ')} (declare a gate owner or document the unowned package and its current test count)`);
   }
   for (const path of allowed.keys()) diagnostics.push(`unexamined or stale unowned declaration for ${path}`);
+  if (performance.now() >= deadline) diagnostics.push('cannot finish Cargo coverage: overall Cargo audit deadline reached (rerun cargo-coverage)');
   return { checked, gaps, pending, stale, diagnostics, manifestCount: inventory.manifests.size };
 }
