@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
@@ -1456,6 +1456,124 @@ test('F3b: every departure from the doorway contract withholds coverage', { skip
     const shadow = read(at({ [`${dir}/.cargo/config.toml`]: '[build]\nrustc-wrapper = "x"\n' }, `committed shadow in ${dir}`));
     assert.ok(shadow.unresolved.includes(`committed cargo lookup: ${dir}/.cargo/config.toml`), shadow.unresolved.join('; '));
   }
+});
+
+// ---------------------------------------------------------------- F3b: elohim-storage under its recipe contract
+
+const STORAGE_SCRIPT = 'genesis/orchestrator/gate-elohim-storage.sh';
+const STORAGE_INCLUDES = 'scripts/ci/check-image-include-targets.py';
+
+function storageProject(root, commit) {
+  const manifest = JSON.parse(git(root, ['show', `${commit}:${DOORWAY_MANIFEST}`]));
+  return { name: 'elohim-storage', manifestPath: DOORWAY_MANIFEST, ...manifest.gate.projects['elohim-storage'] };
+}
+
+// The fixture holds no crate source; the contract's working directory must be a committed directory.
+function storageFixture(t) {
+  const { root, base: fixture } = execRootFixture(t);
+  git(root, ['switch', '-qc', 'storage', fixture]);
+  const base = commitFiles(root, { 'elohim/elohim-storage/Cargo.toml': '[package]\nname = "elohim-storage"\nversion = "0.1.0"\n' },
+    'elohim-storage crate manifest');
+  return { root, base };
+}
+
+test('F3b: elohim-storage is covered by its recipe contract, with its cargo working directory', { skip }, t => {
+  const { root, base } = storageFixture(t);
+  const project = storageProject(root, base);
+  assert.equal(project.run.kind, 'root-just');
+  assert.equal(project.run.recipe, '_gate-elohim-storage');
+  assert.equal(project.run.cargo.env.CARGO_BUILD_JOBS, '1');
+  const inventory = gateMachineryInventoryAt(root, base, '_gate-elohim-storage', { env, project });
+  assert.match(inventory.digest || '', /^[0-9a-f]{64}$/, inventory.unresolved.join('; '));
+  assert.deepEqual(inventory.cargoCwds, ['elohim/elohim-storage']);
+  for (const path of [STORAGE_SCRIPT, STORAGE_INCLUDES, 'genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs']) {
+    assert.ok(inventory.programs.inputs.some(([row]) => row === path), path);
+  }
+  // The real expectation for a candidate that changes only source: E's rows and the cargo cwds.
+  git(root, ['switch', '-qc', 'candidate']);
+  const candidate = commitFiles(root, { 'elohim/elohim-storage/src/lib.rs': '// candidate source\n' }, 'candidate source only');
+  const answer = execRootExpectation({ root, execRoot: base, commit: candidate, project: 'elohim-storage', env });
+  assert.equal(answer.ok, true, answer.why);
+  assert.deepEqual(answer.trusted.lookups.cargo.cwds, ['elohim/elohim-storage']);
+  assert.deepEqual(answer.candidate.lookups.cargo.audited, ['.cargo/config.toml']);
+});
+
+test('F3b: every departure from the elohim-storage contract withholds coverage', { skip }, t => {
+  const { root, base } = storageFixture(t);
+  const project = storageProject(root, base);
+  const read = (commit, options = {}) => gateMachineryInventoryAt(root, commit, options.recipe || '_gate-elohim-storage',
+    { env, project, ...options });
+  const at = (files, message) => {
+    git(root, ['switch', '-q', '--detach', base]);
+    return commitFiles(root, files, message);
+  };
+  const original = name => git(root, ['show', `${base}:${name}`]) + '\n';
+  // A one-byte edit to the script, or to a program it runs (the Python checker is its own contract).
+  for (const path of [STORAGE_SCRIPT, STORAGE_INCLUDES, 'genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs']) {
+    const edited = read(at({ [path]: original(path) + '#' }, `edit ${path}`));
+    assert.equal(edited.digest, null, path);
+    assert.ok(edited.unresolved.includes('unreviewed program lookups: ' + path), `${path}: ${edited.unresolved}`);
+  }
+  // An extra argument on the bound line: the line no longer binds, and bash is an unresolved command.
+  const justfile = original('justfile');
+  const extra = read(at({ justfile: justfile.replace('bash genesis/orchestrator/gate-elohim-storage.sh\n', 'bash genesis/orchestrator/gate-elohim-storage.sh --x\n') }, 'extra argv'));
+  assert.ok(extra.unresolved.includes('_gate-elohim-storage: unresolved command bash'), extra.unresolved.join('; '));
+  // The same line in a recipe the contract does not name does not bind there.
+  const foreignLine = at({ justfile: `${justfile}\n_gate-other:\n    bash genesis/orchestrator/gate-elohim-storage.sh\n` }, 'another recipe');
+  assert.ok(read(foreignLine, { recipe: '_gate-other' }).unresolved.includes('_gate-other: unresolved command bash'));
+  // Another project dispatching the bound recipe, or this project under its old in-crate kind.
+  const foreign = read(base, { project: { ...project, name: 'doorway' } });
+  assert.ok(foreign.unresolved.includes('recipe contract dispatched outside its binding: _gate-elohim-storage'), foreign.unresolved.join('; '));
+  const manifest = JSON.parse(original(DOORWAY_MANIFEST));
+  manifest.gate.projects['elohim-storage'].run.kind = 'just';
+  const kind = read(at({ [DOORWAY_MANIFEST]: JSON.stringify(manifest, null, 2) + '\n' }, 'the old run kind'));
+  assert.ok(kind.unresolved.includes('recipe contract dispatched outside its binding: _gate-elohim-storage'), kind.unresolved.join('; '));
+  // An omitted (missing) child, the shell's or the Python checker.
+  for (const child of ['genesis/orchestrator/cargo-lint.mjs', STORAGE_INCLUDES]) {
+    git(root, ['switch', '-q', '--detach', base]);
+    git(root, ['rm', '-q', child]);
+    git(root, ['commit', '-q', '--no-verify', '-m', `${child} removed`]);
+    const missing = read(git(root, ['rev-parse', 'HEAD']));
+    assert.ok(missing.unresolved.includes(`unreadable or non-regular program ${child}`), missing.unresolved.join('; '));
+  }
+  // A committed cargo configuration shadow on the contract's working directory or its parent: the
+  // crate's own .cargo/config.toml, which this change deletes, would be refused here.
+  for (const dir of ['elohim/elohim-storage', 'elohim']) {
+    const shadow = read(at({ [`${dir}/.cargo/config.toml`]: '[profile.dev]\ndebug = "line-tables-only"\n' }, `committed shadow in ${dir}`));
+    assert.ok(shadow.unresolved.includes(`committed cargo lookup: ${dir}/.cargo/config.toml`), shadow.unresolved.join('; '));
+  }
+});
+
+test('F3b: the elohim-storage gate refuses before any step unless CARGO_BUILD_JOBS is a positive integer', t => {
+  const root = mkdtempSync(join(tmpdir(), 'storage-jobs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
+  mkdirSync(join(root, 'elohim/elohim-storage'), { recursive: true });
+  writeFileSync(join(root, STORAGE_SCRIPT), readFileSync(join(import.meta.dirname, '../..', STORAGE_SCRIPT)));
+  // gate-steps.sh stands in for every step: it records its working directory and first step, runs nothing.
+  const calls = join(root, 'calls');
+  writeFileSync(join(root, 'genesis/orchestrator/gate-steps.sh'),
+    `printf '%s|%s\\n' "$(pwd -P)" "$*" >> ${JSON.stringify(calls)}\nexit 0\n`);
+  const run = jobs => {
+    const childEnv = { PATH: process.env.PATH };
+    if (jobs !== undefined) childEnv.CARGO_BUILD_JOBS = jobs;
+    return spawnSync('bash', [STORAGE_SCRIPT], { cwd: root, env: childEnv, encoding: 'utf8' });
+  };
+  const field = 'elohim/holochain/build-manifest.json gate.projects.elohim-storage.run.cargo.env.CARGO_BUILD_JOBS';
+  for (const jobs of [undefined, '', '0', 'abc', '01', '-1', '1 ']) {
+    const r = run(jobs);
+    assert.equal(r.status, 2, `${JSON.stringify(jobs)}: ${r.stderr}`);
+    assert.equal(r.stderr.trim().split('\n').length, 1, `${JSON.stringify(jobs)}: one line`);
+    assert.ok(r.stderr.includes(field), `${JSON.stringify(jobs)}: ${r.stderr}`);
+    assert.equal(readdirSync(root).includes('calls'), false, `${JSON.stringify(jobs)} reached a step`);
+  }
+  const ok = run('1');
+  assert.equal(ok.status, 0, ok.stderr);
+  const recorded = readFileSync(calls, 'utf8');
+  const dir = recorded.slice(0, recorded.indexOf('|')), argv = recorded.slice(recorded.indexOf('|') + 1);
+  assert.equal(dir, join(realpathSync(root), 'elohim/elohim-storage'));
+  assert.ok(argv.startsWith('fmt -- cargo fmt --check ::: migration-hygiene -- bash -c '), argv);
+  for (const step of ['image-includes', 'lint', 'clippy-iroh', 'test']) assert.ok(argv.includes(`::: ${step} -- `), step);
 });
 
 test('F3 H3: the contract lint names a script run, a working directory, an operand or an import the contract omits', () => {
