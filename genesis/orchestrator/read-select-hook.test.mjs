@@ -1,11 +1,11 @@
-// GATE_READ_SELECT at the hook's two early returns (.husky/pre-push.bash read_select_empty), driven
-// through the WHOLE real hook in a throwaway repository whose gate runner, preflight, compose check and
-// berth are stubs. Shadow decides nothing. Add takes the selector's names only whole: exit 0, a last
-// line `read-select-end N` counting them, every name in `gate-runner.mjs --list`. Any failure (a
-// non-zero exit, a signal, punctuated or name-shaped garbage, a truncated or miscounted list, one
-// unknown name among valid ones, a failed or garbled listing) adds nothing, prints one stderr line,
-// and keeps off's exit and gates. Additions taken at an early return run their gates and nothing else:
-// the preflight and the compose check off skipped stay skipped, so only an added gate's red can red.
+// GATE_READ_SELECT in the pre-push hook (.husky/pre-push.bash read_select), driven through the WHOLE
+// real hook in a throwaway repository whose gate runner, preflight, compose check and hand-over record
+// are stubs shared by every arm. The rule is union (orchestrator, 2026-12-06): under add a push behaves
+// exactly as an off push whose ordinary selection had included the added names. So each case compares
+// an add push whose read selector names X with an off push arranged so the ORDINARY selector names X:
+// same exit, same gates in the same order, same checks invoked. Shadow decides nothing. Add takes the
+// selector's names only whole (exit 0, a last line `read-select-end N` counting them, every name in
+// `gate-runner.mjs --list`); any failure adds nothing, prints one stderr line, and is exactly off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,12 +56,16 @@ function fixture(t) {
   writeFileSync(join(dir, "genesis/orchestrator/push-changed-files.sh"),
     readFileSync(join(ROOT, "genesis/orchestrator/push-changed-files.sh"), "utf8"));
   const log = `echo "$*" >> "$(git rev-parse --show-toplevel)/stub.log"`;
-  // .github/ is ignored; everything else is visible.
+  // .github/ is ignored (unless STUB_CI_IGNORE=none); everything else is visible.
   exe(join(dir, "genesis/orchestrator/ci-ignore.mjs"),
-    'import {readFileSync} from "node:fs"; process.stdout.write(readFileSync(0,"utf8").split("\\n").filter(p => !p.startsWith(".github/")).join("\\n"));');
+    'import {readFileSync} from "node:fs"; const keep = process.env.STUB_CI_IGNORE === "none"; process.stdout.write(readFileSync(0,"utf8").split("\\n").filter(p => keep || !p.startsWith(".github/")).join("\\n"));');
   exe(join(dir, "genesis/orchestrator/attested-list.mjs"), 'process.stdout.write("a.txt\\n");\n');
-  // The selector does what STUB_SELECT says, the listing what STUB_LIST says; any other
-  // invocation is a gate run, logged, exiting STUB_GATE_RC.
+  // Selection lines (SELECT, LIST, ORDINARY) are the machinery under test; every other line is an act
+  // the push performed, compared between arms. The read selector does what STUB_SELECT says, the listing
+  // what STUB_LIST says, the ordinary selector prints STUB_ORDINARY (and, as the real runner would under
+  // add, its own addition "gamma": the hook must take additions once, so it must ask with add off).
+  // A gate run is logged and exits STUB_GATE_RC, after the runner's own preflight, which it runs unless
+  // the hook already did (GATE_PREFLIGHT_DONE=1), as gate-runner.mjs does.
   exe(join(dir, "genesis/orchestrator/gate-runner.mjs"), `import {appendFileSync, readFileSync} from "node:fs";
 const a = process.argv.slice(2);
 const out = lines => { for (const line of lines) console.log(line); process.exit(0); };
@@ -77,6 +81,7 @@ if (a.includes("--read-select-only")) {
   if (how === "truncated") { process.stdout.write("alph"); process.exit(0); }
   if (how === "unterminated") out(["alpha"]);
   if (how === "miscounted") out(["alpha", "read-select-end 2"]);
+  if (how === "duplicates") out(["alpha", "alpha", "read-select-end 2"]);
   out(["alpha", "read-select-end 1"]);
 }
 if (a.includes("--list")) {
@@ -84,19 +89,29 @@ if (a.includes("--list")) {
   const how = process.env.STUB_LIST || "ok";
   if (how === "exit") process.exit(2);
   if (how === "garbage") out(["registry unavailable"]);
-  out(["alpha\\t.\\tjust:gate", "beta\\t.\\tjust:gate"]);
+  out(["alpha\\t.\\tjust:gate", "beta\\t.\\tjust:gate", "gamma\\t.\\tjust:gate"]);
 }
-if (a.includes("--changed-file-list") || a.includes("--on-red")) process.exit(0);
+if (a.includes("--changed-file-list")) {
+  appendFileSync("stub.log", "ORDINARY " + process.env.GATE_READ_SELECT + "\\n");
+  readFileSync(0, "utf8");
+  const names = (process.env.STUB_ORDINARY || "").split(" ").filter(Boolean);
+  if (process.env.GATE_READ_SELECT === "add") names.push("gamma");
+  out(names);
+}
+if (a.includes("--on-red")) process.exit(0);
+if (process.env.GATE_PREFLIGHT_DONE !== "1") {
+  appendFileSync("stub.log", "RUNNER-PREFLIGHT " + a.join(" ") + "\\n");
+  if (process.env.STUB_PREFLIGHT_RC && process.env.STUB_PREFLIGHT_RC !== "0") process.exit(1);
+}
 appendFileSync("stub.log", "GATE " + a.join(" ") + "\\n");
 process.exit(Number(process.env.STUB_GATE_RC || 0));
 `);
   exe(join(dir, "genesis/orchestrator/gate-preflight.mjs"), `import {appendFileSync} from "node:fs";
 const a = process.argv.slice(2);
 if (a.includes("--on-red")) { console.log("continue"); process.exit(0); }
-// The seconds checks every push runs (fleet roll, doc cut, ...) pass; the selection's preflight is logged.
-if (a[0] !== "--projects") process.exit(0);
 appendFileSync("stub.log", "PREFLIGHT " + a.join(" ") + "\\n");
-process.exit(Number(process.env.STUB_PREFLIGHT_RC || 0));
+// The seconds checks every push runs (fleet roll, doc cut, ...) pass; the selection's preflight obeys STUB_PREFLIGHT_RC.
+process.exit(a[0] === "--projects" ? Number(process.env.STUB_PREFLIGHT_RC || 0) : 0);
 `);
   exe(join(dir, "genesis/orchestrator/gate-live.mjs"), "process.exit(1);\n");
   exe(join(dir, "genesis/orchestrator/landing-intent.mjs"), "process.exit(0);\n");
@@ -106,7 +121,8 @@ process.exit(Number(process.env.STUB_PREFLIGHT_RC || 0));
   exe(join(dir, ".claude/scripts/dependabot-paydown.py"), "");
   exe(join(dir, ".claude/scripts/epr-meta-git-gate.py"),
     'import os, sys\nopen("stub.log", "a").write("COMPOSE\\n")\nsys.exit(int(os.environ.get("STUB_COMPOSE_RC", "0")))\n');
-  exe(join(dir, "genesis/orchestrator/handover-record.mjs"), "process.exit(0);\n");
+  exe(join(dir, "genesis/orchestrator/handover-record.mjs"),
+    'import {appendFileSync} from "node:fs"; appendFileSync("stub.log", "HANDOVER " + process.argv.slice(2).join(" ") + "\\n");\n');
   // The hook prepends PNPM_HOME to PATH; the push sets it here so no device pnpm shadows this stub.
   exe(join(dir, "bin/pnpm"), `#!/usr/bin/env bash\n${log.replace('"$*"', '"PNPM $*"')}\n`);
   exe(join(dir, "bin/cargo"), "#!/usr/bin/env bash\nexit 0\n");
@@ -137,7 +153,9 @@ function push(fx, from, env, dest = "refs/heads/topic") {
   const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
   rmSync(logPath, { force: true });
   const gates = (log.match(/^GATE --target (\S+)/gm) || []).map(l => l.split(" ").at(-1));
-  return { status: r.status, signal: r.signal, out: r.stdout + r.stderr, stderr: r.stderr, log, gates };
+  // What the push did, without the selection machinery itself.
+  const acts = log.split("\n").filter(l => l && !/^(SELECT|LIST|ORDINARY) /.test(l) && l !== "LIST");
+  return { status: r.status, signal: r.signal, out: r.stdout + r.stderr, stderr: r.stderr, log, gates, acts };
 }
 
 const LINE = /\[pre-push\] read-select: selector exited (\d+)[^\n]*; no additions/g;
@@ -156,38 +174,103 @@ const FAILURES = [
   ["ok", { STUB_LIST: "exit" }, "0"], ["ok", { STUB_LIST: "garbage" }, "0"],
 ];
 
-for (const [scenario, paths, focused] of [
-  ["every change is .ci-ignore'd", [IGNORED], false],
-  ["only the elohim-agent focused check is owed", [IGNORED, FOCUSED], true],
+// Each arm's verdict, compared: exit, the gates in order, and every check the push invoked.
+function same(a, b, what) {
+  assert.equal(a.status, b.status, `${what}: exit\n--- add\n${a.out}\n--- off\n${b.out}`);
+  assert.deepEqual(a.gates, b.gates, `${what}: gates\n${a.log}\n---\n${b.log}`);
+  assert.deepEqual(a.acts, b.acts, `${what}: checks invoked\n${a.log}\n---\n${b.log}`);
+}
+
+const VERDICTS = [
+  ["green", {}],
+  ["the gate red", { STUB_GATE_RC: "1" }],
+  ["preflight refusing", { STUB_PREFLIGHT_RC: "1" }],
+  ["compose refusing", { STUB_COMPOSE_RC: "1" }],
+];
+
+for (const [scenario, paths, dest, ordinary] of [
+  ["an all-ignored range", [IGNORED], "refs/heads/topic", ""],
+  ["a range with an ordinary selection", ["src/visible.txt"], "refs/heads/topic", "beta"],
+  ["a hand-over", [IGNORED], "refs/heads/self/topic", ""],
 ]) {
-  test(`${scenario}: a failed or untrusted selector adds nothing and keeps off's exit`, t => {
+  test(`union: ${scenario} under add equals off with the addition ordinarily selected`, t => {
     const fx = fixture(t);
     const from = commit(fx, paths);
+    // Off, arranged so the ORDINARY selector names alpha (a visible path where the range is all-ignored).
+    const asOrdinary = { GATE_READ_SELECT: "off", STUB_CI_IGNORE: "none", STUB_ORDINARY: `${ordinary} alpha`.trim() };
+    for (const [verdict, env] of VERDICTS) {
+      const add = push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: ordinary, ...env }, dest);
+      const off = push(fx, from, { ...asOrdinary, ...env }, dest);
+      same(add, off, `${scenario}, ${verdict}`);
+      assert.match(add.log, /^SELECT add$/m, add.log);
+      assert.doesNotMatch(add.log, /^ORDINARY add$/m, `the ordinary selector is asked with add off\n${add.log}`);
+      assert.equal([...add.stderr.matchAll(LINE)].length, 0, add.stderr);
+      if (dest.includes("/self/")) {
+        assert.deepEqual(add.gates, [], add.log);
+        // A refused hand-over writes no record; an unrefused one posts the addition as a miss.
+        const refused = env.STUB_PREFLIGHT_RC || env.STUB_COMPOSE_RC;
+        if (refused) assert.notEqual(add.status, 0, add.out);
+        else assert.match(add.log, /^HANDOVER .*--projects alpha ?$/m, `a hand-over posts the addition as a miss\n${add.log}`);
+      } else if (verdict === "green") {
+        assert.deepEqual(add.gates, ordinary ? [ordinary, "alpha"] : ["alpha"], add.log);
+        assert.equal(add.status, 0, add.out);
+      }
+      // Off with nothing ordinarily selected is what add would be without the addition.
+      if (verdict === "green" && !ordinary && !dest.includes("/self/")) {
+        const bare = push(fx, from, { GATE_READ_SELECT: "off", ...env }, dest);
+        assert.deepEqual(bare.gates, [], bare.log);
+        assert.equal(bare.status, 0, bare.out);
+      }
+    }
+  });
+}
 
-    const off = push(fx, from, { GATE_READ_SELECT: "off" });
+test("union: duplicates collapse, and an addition already selected changes nothing", t => {
+  const fx = fixture(t);
+  const from = commit(fx, ["src/visible.txt"]);
+  const dup = push(fx, from, { GATE_READ_SELECT: "add", STUB_SELECT: "duplicates" });
+  same(dup, push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha" }), "duplicates");
+  assert.deepEqual(dup.gates, ["alpha"], dup.log);
+  const already = push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: "alpha beta" });
+  same(already, push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha beta" }), "already selected");
+  assert.deepEqual(already.gates, ["alpha", "beta"], already.log);
+});
+
+for (const [scenario, paths, focused] of [
+  ["an all-ignored range", [IGNORED], false],
+  ["a focused-only range", [IGNORED, FOCUSED], true],
+  ["a range with an ordinary selection", ["src/visible.txt"], false],
+]) {
+  test(`${scenario}: shadow, and a failed or untrusted selector, are exactly off`, t => {
+    const fx = fixture(t);
+    const from = commit(fx, paths);
+    // beta is the ordinary selection wherever off consults it; a focused-only push never does.
+    const base = { STUB_ORDINARY: "beta" };
+    const off = push(fx, from, { GATE_READ_SELECT: "off", ...base });
     assert.equal(off.status, 0, off.out);
-    assert.doesNotMatch(off.log, /^(SELECT|LIST|PREFLIGHT|COMPOSE)/m, off.log);
-    assert.deepEqual(off.gates, [], off.log);
+    assert.doesNotMatch(off.log, /^(SELECT|LIST) /m, off.log);
     assert.equal(off.log.includes("PNPM run elohim-agent:test"), focused, off.log);
+    assert.deepEqual(off.gates, paths.includes("src/visible.txt") ? ["beta"] : [], off.log);
 
-    // The healthy selector names alpha in both modes: shadow discards it, add runs it.
-    const shadow = push(fx, from, { GATE_READ_SELECT: "shadow" });
-    assert.equal(shadow.status, 0, shadow.out);
-    assert.deepEqual(shadow.gates, [], shadow.log);
+    const shadow = push(fx, from, { GATE_READ_SELECT: "shadow", ...base });
+    same(shadow, off, "shadow");
+    assert.match(shadow.log, /^SELECT shadow$/m, shadow.log);
     assert.equal([...shadow.stderr.matchAll(LINE)].length, 0, shadow.stderr);
-    const healthy = push(fx, from, { GATE_READ_SELECT: "add" });
-    assert.equal(healthy.status, 0, healthy.out);
-    assert.deepEqual(healthy.gates, ["alpha"], healthy.log);
+
+    if (focused) {
+      // A focused-only push's ordinary selection is the focused check; the addition joins it.
+      const add = push(fx, from, { GATE_READ_SELECT: "add", ...base });
+      assert.equal(add.status, 0, add.out);
+      assert.deepEqual(add.gates, ["alpha"], add.log);
+      assert.ok(add.log.includes("PNPM run elohim-agent:test"), add.log);
+    }
 
     for (const mode of ["shadow", "add"]) {
       for (const [how, env, code] of FAILURES) {
-        const r = push(fx, from, { GATE_READ_SELECT: mode, STUB_SELECT: how, ...env });
+        const r = push(fx, from, { GATE_READ_SELECT: mode, STUB_SELECT: how, ...base, ...env });
         const what = `${mode}/${how}${env.STUB_LIST ? `/list-${env.STUB_LIST}` : ""}`;
         assert.match(r.log, new RegExp(`^SELECT ${mode}$`, "m"), `${what}: the selector was asked\n${r.log}`);
-        assert.equal(r.status, off.status, `${what}: exit\n${r.out}`);
-        assert.deepEqual(r.gates, off.gates, `${what}: gates\n${r.log}`);
-        assert.equal(r.log.includes("PNPM run elohim-agent:test"), focused, `${what}: focused check\n${r.log}`);
-        assert.doesNotMatch(r.log, /^(PREFLIGHT|COMPOSE)/m, `${what}: off's skipped checks stay skipped\n${r.log}`);
+        same(r, off, what);
         const lines = [...r.stderr.matchAll(LINE)];
         assert.equal(lines.length, 1, `${what}: one line on stderr\n${r.stderr}`);
         assert.equal(lines[0][1], code, `${what}: the line names the exit\n${r.stderr}`);
@@ -195,45 +278,3 @@ for (const [scenario, paths, focused] of [
     }
   });
 }
-
-test("additions at an early return run their gates and none of the checks off skipped", t => {
-  const fx = fixture(t);
-  const from = commit(fx, [IGNORED]);
-  // Preflight and the compose check would both refuse, had they run.
-  const refusing = { STUB_PREFLIGHT_RC: "1", STUB_COMPOSE_RC: "1" };
-  const off = push(fx, from, { GATE_READ_SELECT: "off", ...refusing });
-  assert.equal(off.status, 0, off.out);
-  const green = push(fx, from, { GATE_READ_SELECT: "add", ...refusing });
-  assert.equal(green.status, 0, green.out);
-  assert.deepEqual(green.gates, ["alpha"], green.log);
-  assert.doesNotMatch(green.log, /^(PREFLIGHT|COMPOSE)/m, green.log);
-  const red = push(fx, from, { GATE_READ_SELECT: "add", ...refusing, STUB_GATE_RC: "1" });
-  assert.notEqual(red.status, 0, "only the added gate's red reds the push");
-  assert.deepEqual(red.gates, ["alpha"], red.log);
-  assert.doesNotMatch(red.log, /^(PREFLIGHT|COMPOSE)/m, red.log);
-  assert.match(red.out, /Failed: alpha/, red.out);
-
-  // Where off does not return early, nothing about the non-project checks changes.
-  const visible = commit(fx, ["src/visible.txt"]);
-  for (const mode of ["off", "add"]) {
-    const r = push(fx, visible, { GATE_READ_SELECT: mode, STUB_COMPOSE_RC: "1" });
-    assert.notEqual(r.status, 0, `${mode}: the compose check refuses an ordinary push\n${r.out}`);
-    assert.match(r.log, /^COMPOSE$/m, r.log);
-    assert.doesNotMatch(r.log, /^SELECT/m, `${mode}: no early return, no early selector\n${r.log}`);
-  }
-});
-
-test("a hand-over takes no additions: it runs no project gate", t => {
-  const fx = fixture(t);
-  const from = commit(fx, [IGNORED]);
-  const dest = "refs/heads/self/topic";
-  const off = push(fx, from, { GATE_READ_SELECT: "off" }, dest);
-  assert.equal(off.status, 0, off.out);
-  for (const env of [{ STUB_PREFLIGHT_RC: "0" }, { STUB_PREFLIGHT_RC: "1", STUB_COMPOSE_RC: "1" }]) {
-    const r = push(fx, from, { GATE_READ_SELECT: "add", ...env }, dest);
-    assert.equal(r.status, off.status, r.out);
-    assert.deepEqual(r.gates, [], r.log);
-    assert.doesNotMatch(r.log, /^(PREFLIGHT|COMPOSE)/m, r.log);
-    assert.match(r.stderr, /read-select: a hand-over runs no project gate; not added: alpha/, r.stderr);
-  }
-});
