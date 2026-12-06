@@ -235,3 +235,27 @@ impl Default for Config {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitswap_config_is_opt_in_with_ten_second_timeout_when_fields_are_omitted() {
+        let empty: BitswapConfig = toml::from_str("").expect("empty table parses");
+        assert!(!empty.enabled, "bitswap must stay off unless opted in");
+        assert_eq!(empty.request_timeout_secs, 10);
+        assert_eq!(
+            empty.request_timeout_secs,
+            BitswapConfig::default().request_timeout_secs
+        );
+
+        let overridden: BitswapConfig =
+            toml::from_str("request_timeout_secs = 3").expect("partial table parses");
+        assert!(
+            !overridden.enabled,
+            "setting a timeout must not enable bitswap"
+        );
+        assert_eq!(overridden.request_timeout_secs, 3);
+    }
+}
