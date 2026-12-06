@@ -87,15 +87,27 @@ for FILE in "${FILES[@]}"; do
     fi
 
     REL="${FILE#$REPO_ROOT/}"
+    # The status rides on its own last line. A 5xx is the proxy or Jenkins being unavailable, not
+    # a verdict on the file: on 2026-12-06 a one-minute 503 from the proxy in front of Jenkins
+    # failed all ten files in a dev landing (the login probe above had answered just before).
     BODY=$(curl -sS --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
-        -X POST -F "jenkinsfile=<$FILE" "$VALIDATE_URL" 2>&1)
+        -w '\n%{http_code}' -X POST -F "jenkinsfile=<$FILE" "$VALIDATE_URL" 2>&1)
     RC=$?
+    STATUS="${BODY##*$'\n'}"
+    BODY="${BODY%$'\n'*}"
 
     if [ "$RC" -ne 0 ]; then
         echo "[jenkinsfile-lint] WARN $REL (curl rc=$RC) — skipping, CI will validate"
         SKIP=$((SKIP + 1))
         continue
     fi
+    case "$STATUS" in
+        5??)
+            echo "[jenkinsfile-lint] WARN $REL (validator answered HTTP $STATUS) — skipping, CI will validate"
+            SKIP=$((SKIP + 1))
+            continue
+            ;;
+    esac
 
     case "$BODY" in
         "Jenkinsfile successfully validated."*)
