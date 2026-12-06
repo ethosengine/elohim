@@ -37,7 +37,7 @@ while True: time.sleep(1)
     runner = root / 'caller.sh'
     runner.write_text('''#!/usr/bin/env bash
 set -eu
-export MESH_DIR="$1/mesh" MESH_PEERS=unit
+export MESH_DIR="$1/mesh" MESH_PEERS=unit MONGOD_BIN=/bin/false
 source "$2" >/dev/null
 STORAGE_BIN="$1/owned-storage"
 LOCAL_DEV_DIR="$1/local-dev"
