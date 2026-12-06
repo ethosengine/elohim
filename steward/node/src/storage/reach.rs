@@ -15,10 +15,10 @@
 //! `steward/node/CLAUDE.md` ("Stubs and not-built"), this is a recorded
 //! **dormant definition site**: `replication_policy` and its
 //! `ReplicationAction` variants have zero production callers (only the unit
-//! tests below), and `can_serve`/`should_replicate` carry in-progress `expect(dead_code)`.
-//! `sync/coordinator.rs:99` constructs a live `Reach::Local` value as a
-//! `trust_level` default, so this enum is not fully inert — but nothing here
-//! should be read as canon. When the locality/placement engine is actually
+//! tests below), and `can_serve`/`should_replicate` carry a "planned, not
+//! started" `expect(dead_code)`. No code outside this module constructs a
+//! `Reach` value, and nothing here should be read as canon. When the
+//! locality/placement engine is actually
 //! built, align this enum's variants to the SDK's `LocalityLevel`
 //! (`elohim/sdk/storage-client-ts/src/protocol-core.model.ts`, the
 //! source-of-record for the locality vocabulary) rather than re-deriving a
@@ -56,7 +56,7 @@ impl Reach {
     /// Can this content be served to a requester?
     #[expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+        reason = "planned, not started: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
     )]
     pub fn can_serve(&self, requester_reach: Reach) -> bool {
         // More permissive reach can serve less permissive
@@ -66,7 +66,7 @@ impl Reach {
     /// Should this content replicate to a peer?
     #[expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+        reason = "planned, not started: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
     )]
     pub fn should_replicate(&self, peer_trust_level: Reach) -> bool {
         match self {
@@ -83,7 +83,7 @@ impl Reach {
 /// Replication action determined by content reach and peer trust level.
 #[expect(
     dead_code,
-    reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+    reason = "planned, not started: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicationAction {
@@ -102,7 +102,7 @@ pub enum ReplicationAction {
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+        reason = "planned, not started: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
     )
 )]
 pub fn replication_policy(content_reach: Reach, peer_trust: Reach) -> ReplicationAction {
