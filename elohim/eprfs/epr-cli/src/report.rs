@@ -117,3 +117,33 @@ impl Report {
             .any(|finding| finding.blocks_reach || finding.status == FindingStatus::Fail);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_is_ready_until_a_blocking_or_failing_finding_and_again_once_it_is_removed() {
+        let mut report = Report::new("check", Path::new("a\\b"));
+        assert!(report.ready, "an empty report is ready");
+        assert_eq!(report.repository, "a/b");
+
+        report.push(Finding::new("w", FindingStatus::Warn, "advisory"));
+        assert!(
+            report.ready,
+            "a warn that does not block leaves the report ready"
+        );
+
+        report.push(Finding::new("b", FindingStatus::Info, "gate").blocking());
+        assert!(
+            !report.ready,
+            "a blocking finding makes the report not ready"
+        );
+        report.remove_code("b");
+        assert!(report.ready, "removing the blocker restores readiness");
+
+        report.push(Finding::new("f", FindingStatus::Fail, "broken"));
+        assert!(!report.ready, "a fail blocks even without blocks_reach");
+        assert!(!report.findings[1].blocks_reach);
+    }
+}
