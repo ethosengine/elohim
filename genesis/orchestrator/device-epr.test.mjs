@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ import {
 } from './device-epr.mjs';
 import { emitGateVerdict, siblingVerdicts } from './gate-evidence.mjs';
 import { postMisses } from './handover-record.mjs';
-import { appendGateReadings } from './gate-runner.mjs';
+import { appendGateReadings, eprObservation, eprObservationRed } from './gate-runner.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHA = 'a'.repeat(40);
@@ -358,4 +358,80 @@ test('a head read with the gate runner\'s record variable in its env appends one
   const unwritable = { ...missing, [DEVICE_EPR_READS_ENV]: join(dir, 'no-such-dir', 'reads.jsonl') };
   assert.throws(() => deviceHead({ env: unwritable }), /ENOENT/);
   assert.throws(() => resolveDeviceEpr({ env: unwritable }), /ENOENT/, 'never a quiet fallback to EPR_BIN');
+});
+
+// Four gaps the sixth review left (P3).
+
+test('BIN_STORE alone locates the store: no EPR_STORE, no launcher on PATH or at ~/.local/bin', t => {
+  const fx = fixture(t, { launcher: false });
+  const env = { PATH: join(fx.root, 'empty'), HOME: join(fx.root, 'no-home'), BIN_STORE: fx.store };
+  assert.equal(deviceHead({ env }).path, fx.head);
+  assert.deepEqual(resolveDeviceEpr({ env }), { command: fx.head, source: 'head', why: null });
+  // EPR_STORE outranks it; with BIN_STORE gone the missing launcher is the reason the head is unreadable.
+  const other = launcherStore(t);
+  assert.equal(deviceHead({ env: { ...env, EPR_STORE: join(other.binStore, 'epr') } }).path, other.head);
+  const { BIN_STORE: _gone, ...bare } = env;
+  assert.throws(() => deviceHead({ env: bare }), /no epr launcher/);
+});
+
+test('an alias inside the store that is retargeted is followed on the next resolution, and the record names the real store', t => {
+  resetDeviceEprCache();
+  const fx = fixture(t);
+  const alias = join(fx.store, 'epr', 'bafyalias', 'epr');
+  mkdirSync(dirname(alias), { recursive: true });
+  symlinkSync(fx.head, alias);
+  promote(fx, 'bafyalias');
+  assert.equal(resolveDeviceEpr({ env: fx.env }).command, fx.head);
+  rmSync(alias);
+  symlinkSync(fx.newer, alias);
+  assert.equal(resolveDeviceEpr({ env: fx.env }).command, fx.newer, 'no resolution is cached');
+  assert.equal(deviceHead({ env: fx.env }).cid, NEWER, 'the cid is the real release, not the alias');
+  // Retargeted out of the store, the same alias is refused.
+  const outside = join(fx.root, 'outside', 'epr');
+  script(outside, 'exit 0');
+  rmSync(alias);
+  symlinkSync(outside, alias);
+  assert.match(resolveDeviceEpr({ env: fx.env }).why, /resolves outside the bin store/);
+});
+
+test('an observed read of a readable head appends its typed line, through the module and the CLI', t => {
+  const fx = fixture(t);
+  const record = join(fx.root, 'reads.jsonl');
+  const env = { ...fx.env, [DEVICE_EPR_READS_ENV]: record };
+  assert.equal(deviceHead({ env }).path, fx.head);
+  const cli = spawnSync(process.execPath, [join(HERE, 'device-epr.mjs')], { env, cwd: fx.root, encoding: 'utf8' });
+  assert.deepEqual([cli.status, cli.stdout.trim()], [0, fx.head]);
+  const lines = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const real = realpathSync(join(fx.store, 'epr'));
+  assert.deepEqual(lines, [
+    { argv1: process.argv[1] || null, cwd: process.cwd(), store: real },
+    { argv1: join(HERE, 'device-epr.mjs'), cwd: realpathSync(fx.root), store: real },
+  ]);
+  // The runner reads exactly these lines back and counts them as reads of its own store.
+  const observed = eprObservation({ env: fx.env });
+  writeFileSync(observed.path, readFileSync(record));
+  assert.deepEqual(observed.collect(), { reads: lines, own: real });
+});
+
+test('integration: the eprfs scripts\' source readers are unobserved; without their `env -u` exemption the gate is red', t => {
+  const fx = fixture(t);
+  const repo = dirname(dirname(HERE));
+  for (const name of ['gate-eprfs.sh', 'eprfs-ingest.sh']) {
+    const text = readFileSync(join(HERE, name), 'utf8');
+    const body = text.slice(text.indexOf('source_reader() {'));
+    const fn = body.slice(0, body.indexOf('\n}\n') + 3);
+    const exempt = 'env -u GATE_DEVICE_EPR_READS node ';
+    assert.equal(fn.split(exempt).length, 2, `${name}: one exempted device-epr call`);
+    const run = source => {
+      const observed = eprObservation({ env: fx.env });
+      const sh = join(fx.root, `${name}.reader.sh`);
+      writeFileSync(sh, `set -u\nrepo=${JSON.stringify(repo)}\n${source}\nsource_reader\n`);
+      const ran = spawnSync('bash', [sh], { env: { ...fx.env, PATH: `${dirname(process.execPath)}:${fx.env.PATH}`, [DEVICE_EPR_READS_ENV]: observed.path }, encoding: 'utf8' });
+      assert.equal(ran.status, 0, ran.stderr);
+      assert.equal(ran.stdout.trim(), fx.head, `${name}: the reader is the device head`);
+      return eprObservationRed({ name: 'eprfs' }, observed.collect(), { material: JSON.stringify({}) });
+    };
+    assert.equal(run(fn), null, `${name}: as shipped, the read is a device act and not observed`);
+    assert.match(run(fn.replace(exempt, 'node ')), /read this device's head epr .*without declaring it/, `${name}: exemption removed`);
+  }
 });
