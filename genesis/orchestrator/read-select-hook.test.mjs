@@ -21,7 +21,7 @@ const FOCUSED = "elohim/sdk/domains/elohim-agent/read-select.txt";
 
 const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) =>
-    (!k.startsWith("GIT_") || k.startsWith("GIT_CONFIG_")) &&
+    !k.startsWith("GIT_") && k !== "FOCUSED_ONLY" && !k.startsWith("GATE_READ_SELECT") &&
     !["HUSKY", "GATE_LANDING_INTENT", "GATE_ON_RED", "GATE_LIVE_RUN", "GATE_READ_SELECT", "LANDING_INTENT",
       "PUSH_IS_HANDOVER", "RUST_STYLE_SHADOW_V2", "RUN_SWEETTEST", "SKIP_SWEETTEST", "PNPM_HOME"].includes(k)),
 );
@@ -82,6 +82,13 @@ if (a.includes("--read-select-only")) {
   if (how === "unterminated") out(["alpha"]);
   if (how === "miscounted") out(["alpha", "read-select-end 2"]);
   if (how === "duplicates") out(["alpha", "alpha", "read-select-end 2"]);
+  // A hang never returns: a timer keeps the process alive past any deadline the hook sets.
+  if (how === "hang") await new Promise(() => setTimeout(() => {}, 600000));
+  if (how === "flood") out([...Array(9999).fill("longname-padding-x"), "read-select-end 9999"]);
+  if (how === "count-30") out(["alpha", "read-select-end " + "9".repeat(30)]);
+  if (how === "count-negative") out(["alpha", "read-select-end -1"]);
+  if (how === "count-octal") out([...Array(8).fill("alpha"), "read-select-end 08"]);
+  if (how === "count-empty") out(["alpha", "read-select-end "]);
   out(["alpha", "read-select-end 1"]);
 }
 if (a.includes("--list")) {
@@ -89,7 +96,8 @@ if (a.includes("--list")) {
   const how = process.env.STUB_LIST || "ok";
   if (how === "exit") process.exit(2);
   if (how === "garbage") out(["registry unavailable"]);
-  out(["alpha\\t.\\tjust:gate", "beta\\t.\\tjust:gate", "gamma\\t.\\tjust:gate"]);
+  if (how === "hang") await new Promise(() => setTimeout(() => {}, 600000));
+  out(["longname-padding-x\\t.\\tjust:gate", "alpha\\t.\\tjust:gate", "beta\\t.\\tjust:gate", "gamma\\t.\\tjust:gate"]);
 }
 if (a.includes("--changed-file-list")) {
   appendFileSync("stub.log", "ORDINARY " + process.env.GATE_READ_SELECT + "\\n");
@@ -172,6 +180,11 @@ const FAILURES = [
   ["exit", {}, "3"], ["signal", {}, "137"], ["garbage", {}, "0"], ["unknown", {}, "0"],
   ["one-unknown", {}, "0"], ["truncated", {}, "0"], ["unterminated", {}, "0"], ["miscounted", {}, "0"],
   ["ok", { STUB_LIST: "exit" }, "0"], ["ok", { STUB_LIST: "garbage" }, "0"],
+  // Bounded: a selector past the deadline, one past the 64 KiB cap, a listing past the deadline.
+  ["hang", { GATE_READ_SELECT_DEADLINE_S: "2" }, "124"], ["flood", {}, null],
+  ["ok", { STUB_LIST: "hang", GATE_READ_SELECT_DEADLINE_S: "2" }, "0"],
+  // The count fails closed: an overflowing, negative, octal-looking or empty count adds nothing.
+  ["count-30", {}, "0"], ["count-negative", {}, "0"], ["count-octal", {}, "0"], ["count-empty", {}, "0"],
 ];
 
 // Each arm's verdict, compared: exit, the gates in order, and every check the push invoked.
@@ -251,6 +264,8 @@ for (const [scenario, paths, focused] of [
     assert.doesNotMatch(off.log, /^(SELECT|LIST) /m, off.log);
     assert.equal(off.log.includes("PNPM run elohim-agent:test"), focused, off.log);
     assert.deepEqual(off.gates, paths.includes("src/visible.txt") ? ["beta"] : [], off.log);
+    // A caller's exported FOCUSED_ONLY is not the hook's: off selects as before.
+    same(push(fx, from, { GATE_READ_SELECT: "off", FOCUSED_ONLY: "1", ...base }), off, "off with FOCUSED_ONLY exported");
 
     const shadow = push(fx, from, { GATE_READ_SELECT: "shadow", ...base });
     same(shadow, off, "shadow");
@@ -273,7 +288,7 @@ for (const [scenario, paths, focused] of [
         same(r, off, what);
         const lines = [...r.stderr.matchAll(LINE)];
         assert.equal(lines.length, 1, `${what}: one line on stderr\n${r.stderr}`);
-        assert.equal(lines[0][1], code, `${what}: the line names the exit\n${r.stderr}`);
+        if (code !== null) assert.equal(lines[0][1], code, `${what}: the line names the exit\n${r.stderr}`);
       }
     }
   });

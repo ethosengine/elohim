@@ -2274,36 +2274,55 @@ fi
 # Valid names seed PROJECTS here (the merge below de-duplicates), and from this point the hook treats them as it
 # treats any selected name (union): no early return while PROJECTS is non-empty, and the ordinary
 # selection joins them below. There is no other read-select branch.
+# Bounded: one wall-clock deadline for the selector and the listing together (default 60 s; the
+# selector measured 4-8 s and the listing 1.6 s on shem, 2026-12-06), a kill 5 s after it, and at most
+# 64 KiB from each (the listing measured 3.5 KB). A hang or a flood is a validation failure. Every
+# check is written so that an error in the test itself fails closed: names are taken only on read_ok.
 PROJECTS=""
+FOCUSED_ONLY=""
 read_select() {
   [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]] || return 0
-  local read_out read_status=0 read_why="" read_last read_listed read_name
+  local LC_ALL=C read_out read_status=0 read_why="" read_ok="" read_last read_count read_listed read_name
+  local read_budget=60 read_cap=65536 read_deadline read_left
   local -a read_lines=() read_names=()
-  read_out=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || read_status=$?
+  [[ "${GATE_READ_SELECT_DEADLINE_S-}" =~ ^[1-9][0-9]{0,3}$ ]] && read_budget=$GATE_READ_SELECT_DEADLINE_S
+  read_deadline=$((SECONDS + read_budget))
+  read_out=$(printf '%s\n' "$UNFILTERED_CHANGED" |
+    timeout -k 5 "$read_budget" node genesis/orchestrator/gate-runner.mjs --read-select-only |
+    head -c $((read_cap + 1)); exit "${PIPESTATUS[1]}") || read_status=$?
   mapfile -t read_lines <<<"$read_out"
   read_last=${read_lines[${#read_lines[@]}-1]}
   read_names=("${read_lines[@]:0:${#read_lines[@]}-1}")
-  if [ "$read_status" -ne 0 ]; then
+  if ! [ "$read_status" -eq 0 ]; then
     read_why="exited $read_status"
-  elif ! [[ "$read_last" =~ ^read-select-end\ ([0-9]+)$ ]] || [ "${BASH_REMATCH[1]}" -ne "${#read_names[@]}" ]; then
+  elif ! [ "${#read_out}" -le "$read_cap" ]; then
+    read_why="exited 0 with more than $read_cap bytes"
+  elif ! [[ "$read_last" =~ ^read-select-end\ (0|[1-9][0-9]{0,3})$ ]]; then
     read_why="exited 0 with incomplete output"
-  elif [ "${#read_names[@]}" -gt 0 ]; then
-    if ! read_listed=$(node genesis/orchestrator/gate-runner.mjs --list); then
-      read_why="exited 0, but the gate registry could not be listed"
-    else
-      # Here-strings, never a pipe into grep -q: under pipefail its early exit fails the writer.
-      read_listed=$(cut -f1 <<<"$read_listed")
-      for read_name in "${read_names[@]}"; do
-        if ! [[ "$read_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
-           ! grep -Fxq -- "$read_name" <<<"$read_listed"; then
-          read_why="exited 0 with a name that is not a gate project"
-          break
-        fi
-      done
-    fi
+  elif read_count=${BASH_REMATCH[1]}; ! [ "$read_count" -eq "${#read_names[@]}" ]; then
+    read_why="exited 0 with incomplete output"
+  elif [ "${#read_names[@]}" -eq 0 ]; then
+    read_ok=1
+  elif read_left=$((read_deadline - SECONDS)); ! [ "$read_left" -ge 1 ]; then
+    read_why="exited 0, but no time was left to list the gate registry"
+  elif ! read_listed=$(timeout -k 5 "$read_left" node genesis/orchestrator/gate-runner.mjs --list |
+      head -c $((read_cap + 1)); exit "${PIPESTATUS[0]}") || ! [ "${#read_listed}" -le "$read_cap" ]; then
+    read_why="exited 0, but the gate registry could not be listed"
+  else
+    # Here-strings, never a pipe into grep -q: under pipefail its early exit fails the writer.
+    read_listed=$(cut -f1 <<<"$read_listed")
+    read_ok=1
+    for read_name in "${read_names[@]}"; do
+      if ! [[ "$read_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+         ! grep -Fxq -- "$read_name" <<<"$read_listed"; then
+        read_ok=""
+        read_why="exited 0 with a name that is not a gate project"
+        break
+      fi
+    done
   fi
-  if [ -n "$read_why" ]; then
-    echo "[pre-push] read-select: selector $read_why; no additions" >&2
+  if [ -z "$read_ok" ]; then
+    echo "[pre-push] read-select: selector ${read_why:-exited 0 with output that could not be validated}; no additions" >&2
   elif [ "$GATE_READ_SELECT" = add ]; then
     PROJECTS="${read_names[*]}"
   fi
@@ -2408,8 +2427,9 @@ fi
 for PROJECT in $PROJECTS; do
   case " $ORDINARY " in *" $PROJECT "*) ;; *) ORDINARY="$ORDINARY$PROJECT " ;; esac
 done
+PROJECTS=$ORDINARY
 # Trim leading space
-PROJECTS=$(echo "$ORDINARY" | sed 's/^ //')
+PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
 attested_decide
 attested_pins_gated
 
