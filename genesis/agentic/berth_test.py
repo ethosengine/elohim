@@ -2359,6 +2359,16 @@ here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1:3] == ["session", "prepare-berth"]:
     # Match preparation's filesystem contract; ownership is covered by native fixtures.
     os.makedirs(os.path.join(os.path.dirname(os.environ["ELOHIM_DEVICE_KEY_FILE"]), "sessions"), exist_ok=True)
+if sys.argv[1:3] == ["peer", "status"] and os.path.exists(os.path.join(here, "status.jsonl")):
+    # `peer status --json`: the next line of status.jsonl per call (the last one repeats).
+    with open(os.path.join(here, "status-calls.log"), "a") as f:
+        f.write("status\n")
+    with open(os.path.join(here, "status-calls.log")) as f:
+        n = sum(1 for _ in f)
+    with open(os.path.join(here, "status.jsonl")) as f:
+        rows = [line for line in f.read().splitlines() if line.strip()]
+    print(rows[min(n, len(rows)) - 1])
+    sys.exit(0)
 if sys.argv[1:3] != ["peer", "leases"]:
     sys.exit(0)
 with open(os.path.join(here, "calls.log"), "a") as f:
@@ -2429,6 +2439,18 @@ def lease_wait(needs_seq=3, acked_seq=2, head_seq=9, processed_at=NOW_MS - 5_000
 
 def effective(session="codex-1"):
     return {"verdict": "effective", "session": session}
+
+
+def view_with_a(**resources):
+    """A view naming DEVICE_A as this device's one admitted sibling (`others`)."""
+    out = view(**resources)
+    out["others"] = {DEVICE_A: {"seq": 9, "last_seen": NOW_MS - 5_000, "moorings": {}}}
+    return out
+
+
+def peer_status(own=50, acked=50, age=5, seq=9):
+    """`epr peer status --json`: this device's own head seq and DEVICE_A's acknowledgement of it."""
+    return {"ownSeq": own, "devices": [{"device": DEVICE_A, "seq": seq, "acked": acked, "foldedAgeS": age}]}
 
 
 class BerthInboxTest(unittest.TestCase):
@@ -4317,6 +4339,100 @@ class StewardClaimTest(unittest.TestCase):
         self.assertIsNone(lease)
         self.assertNotIn("override on the record", reason)
         self.assertIsNone(self.berth.override_wait)
+
+    # ---- `claim --ready`: the read-only lane probe a dev landing runs before its gates (row 224) ----
+
+    def status(self, *rows):
+        # The module stubs the status reader out; these tests read the stand-in epr's status.jsonl.
+        self.berth._read_peer_status = _read_peer_status.__get__(self.berth, Berth)
+        (self.bin / "status.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        try:
+            (self.bin / "status-calls.log").unlink()
+        except FileNotFoundError:
+            pass
+
+    def ready(self, **kw):
+        state, lines = self.berth.claim_ready("dev-integration", ttl_s=600, **kw)
+        written = [r for r in self.rows() if r["kind"] not in ("moor",)]
+        self.assertEqual(written, [], "the lane probe writes no berth record")
+        self.assertIsNone(self.berth.who("dev-integration"), "the lane probe takes no lease")
+        return state, lines
+
+    def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
+        self.views(view_with_a())
+        self.status(peer_status())
+        self.assertEqual(self.ready(), ("ready", []))
+        self.assertEqual(self.slept, [], "nothing to wait for")
+
+    def test_lane_probe_waits_within_the_confirm_window_for_an_acknowledgement(self):
+        self.views(view_with_a())
+        self.status(peer_status(acked=48, age=40), peer_status(acked=48, age=42),
+                    peer_status(acked=50, age=1))
+        self.assertEqual(self.ready(), ("ready", []))
+        self.assertLessEqual(sum(self.slept), 12)
+
+    def test_lane_probe_refuses_a_sibling_that_exchanges_but_does_not_acknowledge(self):
+        # Join 8 (2026-12-06): the ThinkPad's head folded 25 s before the claim, acknowledging an older
+        # seq; it folded only every ~180 s, so the claim never confirmed and the override kept moving.
+        self.views(view_with_a())
+        self.status(peer_status(own=129284, acked=129277, age=25))
+        state, lines = self.ready()
+        self.assertEqual(state, "cannot", lines)
+        self.assertIn(f"would not be confirmed now — {DEVICE_A} is exchanging (its last head was folded "
+                      "25s ago) but has not acknowledged this device's seq 129284 (it acknowledges "
+                      "129277) within the 12s probe; observed cadence: slower than one head per 37s.",
+                      lines[0])
+        self.assertIn("each sighting of it moves an offline override 660s out", lines[0])
+        self.assertEqual(lines[1], f"  cure: restart the peer daemon on {DEVICE_A} (`epr peer serve` there), "
+                                   "or wait until it acknowledges again")
+        self.assertLessEqual(sum(self.slept), 12, "bounded by confirm_wait_s + 2 s")
+
+    def test_lane_probe_names_a_silent_sibling_and_continues(self):
+        self.views(view_with_a())
+        self.status(peer_status(acked=44, age=200))
+        state, lines = self.ready()
+        self.assertEqual(state, "continue")
+        self.assertEqual(lines, [f"dev-integration: {DEVICE_A} is silent (its last head was folded 200s ago, "
+                                 "past freshness_s 90s); a claim's offline override is effective 660s after "
+                                 "it was last seen, in 460s, unless it is seen again first"])
+
+    def test_lane_probe_reads_a_lane_held_by_another_landing_as_a_line(self):
+        self.views(view_with_a(dev_integration=held_by_a()))
+        self.status(peer_status())
+        state, lines = self.ready()
+        self.assertEqual(state, "continue")
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(f"held by {DEVICE_A}/claude-1 since 2026-10-23T15:28:09Z — another landing", lines[0])
+
+    def test_lane_probe_does_not_judge_a_view_it_cannot_read(self):
+        self.views("EXIT 1 the channel store is gone")
+        state, lines = self.ready()
+        self.assertEqual(state, "unreadable")
+        self.assertIn("lane not judged", lines[0])
+        self.views(view_with_a())
+        self.status({"devices": []})
+        state, lines = self.ready()
+        self.assertEqual(state, "continue")
+        self.assertIn("acknowledgements not judged", lines[0])
+
+    def test_lane_probe_is_bounded(self):
+        self.views(view_with_a())
+        self.status(peer_status(acked=1, age=5))
+        state, _ = self.ready(bound_s=3)
+        self.assertEqual(state, "cannot")
+        self.assertLessEqual(sum(self.slept), 3)
+
+    def test_claim_ready_cli_exits_3_with_the_reason_and_needs_no_session(self):
+        self.views(view_with_a())
+        self.status(peer_status(acked=1, age=5))
+        out, err = io.StringIO(), io.StringIO()
+        main = _NS["main"]
+        with mock.patch.dict(main.__globals__, {"Berth": lambda **_: self.berth}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["berth", "claim", "dev-integration", "--ready", "--ttl", "600"])
+        self.assertEqual(code, 3, err.getvalue())
+        self.assertIn("would not be confirmed now", out.getvalue())
+        self.assertEqual(self.berth.who("dev-integration"), None)
 
     def test_unconfirmed_age_reads_seconds_minutes_then_hours(self):
         fmt = _NS["steward_reason"]

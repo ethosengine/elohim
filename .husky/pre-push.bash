@@ -513,6 +513,50 @@ fi
 BERTH_BIN="$HOOK_WORK_TREE/genesis/agentic/bin/berth"
 BERTH_TTL_S="${BERTH_PREPUSH_TTL_S:-600}"
 
+# The lane probe (backlog row 224): before any check or gate, a push to dev or main asks berth,
+# read-only, whether a claim on dev-integration would be confirmed now (`berth claim dev-integration
+# --ready`: it reads the lease view and peer status, writes no lease or record, and ends within 15 s;
+# the hook kills it at 20 s). It refuses early only when an admitted sibling is exchanging (a head
+# folded here within freshness_s) but does not acknowledge this device's head within confirm_wait_s
+# + 2 s: that claim stays unconfirmed, and each sighting of the sibling moves the offline override out,
+# so the landing would be refused after every gate had run (join 8, 2026-12-06: twice, ~19 min of
+# gates each). A lane held by another landing, a silent sibling the override covers, or a view it
+# cannot read prints a line and the push continues; Phase L still decides at the landing.
+# BERTH_PREPUSH_LANE_PROBE: refuse (default) | warn (print the refusal, continue) | off (no probe).
+# A hand-over push (every destination under refs/heads/self/) has no dev/main target and never runs it.
+berth_lane_probe() {
+  local mode="${BERTH_PREPUSH_LANE_PROBE:-refuse}" out rc started
+  case "$mode" in
+    off) return 0 ;;
+    refuse | warn) ;;
+    *)
+      echo "[pre-push] lane probe: BERTH_PREPUSH_LANE_PROBE=$mode is not refuse|warn|off; reading it as refuse"
+      mode=refuse
+      ;;
+  esac
+  started=$(date +%s)
+  # GNU timeout where both are installed (see phase_l_agent): its KILL reaches the whole group.
+  out=$("$(command -v gnutimeout || command -v gtimeout || command -v timeout)" -k 2 18 \
+    "$BERTH_BIN" claim dev-integration --ready --ttl "$BERTH_TTL_S" 2>&1)
+  rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/[pre-push] lane probe: /'
+  case "$rc" in
+    0) return 0 ;;
+    3)
+      if [ "$mode" = warn ]; then
+        echo "[pre-push] lane probe: BERTH_PREPUSH_LANE_PROBE=warn — continuing; the landing is likely to be refused after the gates"
+        return 0
+      fi
+      echo "[pre-push] REFUSED before any gate ($(($(date +%s) - started))s): dev-integration would not be confirmed now (above). Nothing was run. Restart that device's peer daemon, or wait and push again; BERTH_PREPUSH_LANE_PROBE=warn pushes anyway."
+      exit 1
+      ;;
+    *)
+      echo "[pre-push] lane probe: not judged (berth exit $rc); the push continues and the landing decides"
+      return 0
+      ;;
+  esac
+}
+
 BERTH_TARGETS=""
 BERTH_MESSAGES=""
 for PUSH_LINE in "${PUSH_LINES[@]}"; do
@@ -543,6 +587,7 @@ if [ -n "$BERTH_TARGETS" ]; then
     echo "[pre-push] REFUSED: epr is required before any gate — run: epr device arrive, or set EPR_BIN=<path>"
     exit 1
   fi
+  [ -n "$PUSH_IS_HANDOVER" ] || berth_lane_probe
   # The orchestrator's own tag grammar (genesis/orchestrator/commit-tag-parser.mjs): [build:a,b-c].
   if grep -qiE '\[build:([a-z,-]*,)?(edge|all)(,[a-z,-]*)?\]' <<<"$BERTH_MESSAGES"; then
     BERTH_WATCHED="$BERTH_WATCHED alpha-fleet"

@@ -48,6 +48,12 @@ Commands:
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
+  berth claim   RESOURCE --ready [--ttl SECONDS]                    read-only, no session, at most 15 s: would a
+                                                                   claim be confirmed now? exit 3 when a sibling
+                                                                   exchanges (a head within freshness_s) but does
+                                                                   not acknowledge this device's head within
+                                                                   confirm_wait_s + 2 s; 0 otherwise (a held lane,
+                                                                   a silent sibling print a line); 1 unreadable
   berth release RESOURCE --session S [--expected-claimed-at T] [--force]
                                                                    --force gives back whoever holds it
   berth release cargo --grant CID --pid N                           give back exactly that grant holder
@@ -397,6 +403,9 @@ DEFAULT_FENCE_MARGIN_S = 30
 DEFAULT_MAX_SKEW_S = 30
 POLL_S = 1.0  # how often a steward claim re-reads the lease view (each read parses the whole flow store)
 PEER_TIMEOUT_S = 10
+# `claim --ready`: the whole read-only lane probe ends within this, re-reading peer status this often.
+LANE_READY_BOUND_S = 15
+LANE_READY_POLL_S = 2.0
 # Every read one `status --json` spawns, together: its reader (`epr`'s BERTH_TIMEOUT) waits 5 s for
 # the whole answer, so the reads start at once and what has not answered by this is abandoned.
 # Residuals, accepted (carry-1203 re-check): local file reads (moorings, notes, journals, the channel
@@ -2834,6 +2843,124 @@ class Berth:
             return False, f"held by {holder} on this device"
         return None, steward_reason(verdict, self._view_now(view))
 
+    def claim_ready(self, resource, ttl_s=None, bound_s=LANE_READY_BOUND_S):
+        """Read only: would a claim on steward-scoped `resource` be confirmed if it were made now?
+
+        Returns (state, lines). `cannot` only when an admitted sibling is exchanging (a head folded here
+        within freshness_s) yet does not acknowledge this device's own head within the probe (at most
+        confirm_wait_s + 2 s, and `bound_s` in all): a claim then stays unconfirmed, and each sighting of
+        that device moves an offline override ttl + max_skew_s + fence_margin_s out, so the landing cannot
+        take the lane. `continue` (a line to print) for a lane held by another landing, a sibling silent
+        past freshness_s (the override covers one), this device's daemon down, or anything not judged;
+        `ready` when every sibling acknowledges; `unreadable` when the view cannot be read. Writes
+        nothing: no lease, mooring, liveness or crossing record (backlog row 224)."""
+        started = self.now()
+        deadline = started + max(1.0, float(bound_s))
+
+        def left():
+            return max(0.1, min(5.0, deadline - self.now()))
+
+        name = resource
+        if self.policy_error:
+            return "unreadable", [f"{name}: lane not judged — pool-policy {self.policy_error}"]
+        if not self.steward_scoped(resource):
+            raise BerthUsage("--ready is only for a steward-scoped resource")
+        view, err = self.peer_leases(timeout=left())
+        if err:
+            return "unreadable", [f"{name}: lane not judged — {err}"]
+        standing = view.get("standing")
+        if standing == "not_a_device":
+            return "ready", []
+        if standing != "device":
+            why = view.get("why") or f"standing `{standing}`"
+            return "continue", [f"{name}: lane not judged — {why}"]
+        lines = []
+        verdict = view.get(resource)
+        if isinstance(verdict, dict) and verdict.get("verdict") in ("held_by", "refused_by"):
+            lines.append(f"{name}: {steward_reason(verdict, self._view_now(view))} — another landing holds "
+                         "the lane now; it is claimed after the gates, and refused there if still held")
+        if view.get("serving") is False:
+            lines.append(f"{name}: this device's peer daemon is down — run: epr peer serve (no sibling can "
+                         "acknowledge a claim this device never announces)")
+        others = view.get("others") if isinstance(view.get("others"), dict) else {}
+        if not others:
+            return ("continue" if lines else "ready"), lines
+        status = self._read_peer_status(timeout=left())
+        own = status.get("ownSeq") if isinstance(status, dict) else None
+        if type(own) is not int:
+            lines.append(f"{name}: acknowledgements not judged — `epr peer status` gave no own head seq")
+            return "continue", lines
+        delay_s = None  # ttl + max_skew_s + fence_margin_s: when an offline override takes effect
+        if ttl_s is None:
+            ttl_s = (self.class_spec(resource, DEFAULT_CLASS) or {}).get("default_ttl_s")
+        if isinstance(ttl_s, int):
+            delay_s = ttl_s + self.max_skew_s + self.fence_margin_s
+
+        def rows(st):
+            out = {}
+            for row in (st or {}).get("devices") or []:
+                if isinstance(row, dict) and row.get("device") in others:
+                    out[row["device"]] = row
+            return out
+
+        acked = {did: (rows(status).get(did) or {}).get("acked") for did in others}
+        ages = {did: (rows(status).get(did) or {}).get("foldedAgeS") for did in others}
+        heads = {did: (rows(status).get(did) or {}).get("seq") for did in others}
+
+        def pending():
+            return [did for did in sorted(others)
+                    if not (type(acked[did]) is int and acked[did] >= own)]
+
+        window_end = min(deadline, started + self.confirm_wait_s + 2)
+        while pending() and self.now() + POLL_S <= window_end:
+            self.sleep(min(LANE_READY_POLL_S, max(0.0, window_end - self.now())))
+            again = rows(self._read_peer_status(timeout=left()))
+            for did in pending():
+                row = again.get(did) or {}
+                if type(row.get("acked")) is int:
+                    acked[did] = row["acked"]
+                if type(row.get("foldedAgeS")) is int:
+                    ages[did] = row["foldedAgeS"]
+                    heads[did] = row.get("seq")
+        probed_s = max(0, round(self.now() - started))
+        slow, silent = [], []
+        for did in pending():
+            age = ages.get(did)
+            if type(age) is not int:
+                info = others.get(did) if isinstance(others.get(did), dict) else {}
+                seen = info.get("last_seen")
+                if isinstance(seen, (int, float)):
+                    age = max(0, (self._view_now(view) - int(seen)) // 1000)
+            if type(age) is int and age <= self.freshness_s:
+                slow.append((did, age))
+            else:
+                silent.append((did, age))
+        for did, age in silent:
+            when = "no head of it has been folded here" if age is None else f"its last head was folded {age}s ago"
+            effective = ""
+            if delay_s is not None and age is not None:
+                effective = (f"; a claim's offline override is effective {delay_s}s after it was last seen, "
+                             f"in {max(0, delay_s - age)}s, unless it is seen again first")
+            lines.append(f"{name}: {did} is silent ({when}, past freshness_s {self.freshness_s}s){effective}")
+        if len(silent) > 1:
+            lines.append(f"{name}: {len(silent)} siblings are silent; an override covers one, so the landing "
+                         "is refused unless all but one return")
+        for did, age in slow:
+            got = acked[did]
+            ack = f"it acknowledges {got}" if type(got) is int else "it has acknowledged none"
+            bound = f"; observed cadence: slower than one head per {age + probed_s}s" if probed_s else ""
+            override = (f", and each sighting of it moves an offline override {delay_s}s out"
+                        if delay_s is not None else "")
+            lines.append(f"{name}: would not be confirmed now — {did} is exchanging (its last head was folded "
+                         f"{age}s ago) but has not acknowledged this device's seq {own} ({ack}) within the "
+                         f"{probed_s}s probe{bound}. A claim needs every sibling's acknowledgement within "
+                         f"confirm_wait_s {self.confirm_wait_s}s{override}.")
+            lines.append(f"  cure: restart the peer daemon on {did} (`epr peer serve` there), or wait until "
+                         "it acknowledges again")
+        if slow:
+            return "cannot", lines
+        return ("continue" if lines else "ready"), lines
+
     def _mark_effective(self, resource, session, effective=True, override_row=None,
                         supersede_override=False):
         with self._locked():
@@ -4761,6 +4888,21 @@ def _main(argv):
         started = _STARTED if __name__ == "__main__" else None
         print(json.dumps(status_json(Berth(read_only=True), no_peer="--no-peer" in argv, started=started)))
         return 0
+    if cmd == "claim" and "--ready" in argv:
+        # Read-only and session-free: would a claim be confirmed now? (claim_ready; backlog row 224)
+        rest = [a for a in argv if a != "--ready"]
+        ttl = _opt(rest, "--ttl")
+        if len(rest) != 1 or (ttl is not None and not ttl.isdigit()):
+            print("usage: berth claim RESOURCE --ready [--ttl SECONDS]", file=sys.stderr)
+            return 2
+        try:
+            state, lines = Berth(read_only=True).claim_ready(rest[0], ttl_s=int(ttl) if ttl else None)
+        except BerthUsage as e:
+            print(f"berth: {e}", file=sys.stderr)
+            return 2
+        for line in lines:
+            print(line)
+        return {"ready": 0, "continue": 0, "cannot": 3}.get(state, 1)
     claim_check = cmd == "claim" and "--check" in argv
     b = Berth(read_only=True) if cmd in ("verify-released", "holds", "impact", "acked") or claim_check else Berth()
     session = _opt(argv, "--session")

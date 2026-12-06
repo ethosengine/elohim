@@ -59,6 +59,15 @@ case "$1" in
  owner-check) m=$(mode "owner:$2"); [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
  release) m=$(mode "release:$2"); [ "$m" = 0 ] || { echo "$2: release failed" >&2; exit 1; }; echo "$2: released"; exit 0;;
  claim)
+  if [[ " $* " == *" --ready "* ]]; then
+   case "$(mode ready)" in
+    3) echo "$2: would not be confirmed now — did:key:z6MkSlow is exchanging (its last head was folded 25s ago) but has not acknowledged this device's seq 50 (it acknowledges 44) within the 12s probe"; echo "  cure: restart the peer daemon on did:key:z6MkSlow (\\\`epr peer serve\\\` there), or wait until it acknowledges again"; exit 3;;
+    S) echo "$2: did:key:z6MkGone is silent (its last head was folded 200s ago, past freshness_s 90s)"; exit 0;;
+    X) echo "$2: lane not judged — the steward lease view did not answer" ; exit 1;;
+    T) trap '' TERM; sleep 300;;
+   esac
+   exit 0
+  fi
   [ ! -f "$here/hang" ] || { trap '' TERM; sleep 300; }
   [ ! -f "$here/refuse" ] || { echo "$2: REFUSED — held by did:key:z6MkOther/claude-2" >&2; exit 3; }
   check=0; [[ " $* " != *" --check "* ]] || check=1
@@ -141,12 +150,15 @@ function envFor(fx, e = {}) {
     ...e,
   };
 }
-function calls(fx) {
+// The landing's calls. The read-only lane probe before the gates (`claim … --ready`) is left out
+// unless `probe` asks for it: the landing tests below count the claims Phase L writes.
+function calls(fx, probe = false) {
   return existsSync(join(fx.bin, "calls.log"))
     ? readFileSync(join(fx.bin, "calls.log"), "utf8")
         .trim()
         .split("\n")
         .filter(Boolean)
+        .filter((l) => probe || !l.split("|")[1].includes(" --ready"))
     : [];
 }
 const argv = (l) => l.split("|")[1];
@@ -166,7 +178,7 @@ function runBlock(fx, o = {}) {
     encoding: "utf8",
     env: envFor(fx, o.env),
   });
-  return { ...r, out: `${r.stdout}${r.stderr}`, calls: calls(fx) };
+  return { ...r, out: `${r.stdout}${r.stderr}`, calls: calls(fx), all: calls(fx, true) };
 }
 function runAsync(fx, o = {}) {
   const child = spawn("bash", ["-c", scriptFor(fx, o)], {
@@ -233,7 +245,67 @@ test("prepush_gate_failure_makes_no_berth_call", (t) => {
   const fx = fixture(t),
     r = runBlock(fx, { after: "echo GATE-FAILED; exit 1" });
   assert.equal(r.status, 1, r.out);
-  assert.deepEqual(r.calls, []);
+  // Only the read-only lane probe, before the gates: no claim, moor or release.
+  assert.deepEqual(r.all.map(argv), ["claim dev-integration --ready --ttl 600"]);
+});
+// The lane probe (backlog row 224): `berth claim dev-integration --ready`, read-only, before any gate.
+const laneRefusal =
+  /\[pre-push\] REFUSED before any gate \(\d+s\): dev-integration would not be confirmed now \(above\)\. Nothing was run\./;
+test("lane_probe_refuses_before_any_gate_when_a_sibling_exchanges_but_does_not_acknowledge", (t) => {
+  const r = runBlock(fixture(t), { env: { BERTH_MODES: '{"ready":"3"}' } });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, laneRefusal);
+  assert.match(r.out, /\[pre-push\] lane probe: dev-integration: would not be confirmed now — did:key:z6MkSlow is exchanging \(its last head was folded 25s ago\)/);
+  assert.match(r.out, /\[pre-push\] lane probe:   cure: restart the peer daemon on did:key:z6MkSlow/);
+  assert.doesNotMatch(r.out, /GATES-RAN/);
+  assert.deepEqual(r.all.map(argv), ["claim dev-integration --ready --ttl 600"], "no lease written");
+});
+test("lane_probe_warn_prints_the_refusal_and_runs_the_gates", (t) => {
+  const r = runBlock(fixture(t), {
+    env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "warn" },
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /would not be confirmed now/);
+  assert.match(r.out, /BERTH_PREPUSH_LANE_PROBE=warn — continuing/);
+  assert.doesNotMatch(r.out, laneRefusal);
+  assert.ok(r.out.indexOf("continuing") < r.out.indexOf("GATES-RAN"), r.out);
+});
+test("lane_probe_off_asks_nothing", (t) => {
+  const r = runBlock(fixture(t), {
+    env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "off" },
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.all.some((l) => argv(l).includes("--ready")), false, r.all.join("\n"));
+});
+test("lane_probe_lines_for_a_silent_sibling_or_an_unreadable_view_continue", (t) => {
+  for (const [mode, line] of [
+    ["S", /\[pre-push\] lane probe: dev-integration: did:key:z6MkGone is silent/],
+    ["X", /\[pre-push\] lane probe: not judged \(berth exit 1\); the push continues/],
+  ]) {
+    const r = runBlock(fixture(t), { env: { BERTH_MODES: `{"ready":"${mode}"}` } });
+    assert.equal(r.status, 0, `${mode}: ${r.out}`);
+    assert.match(r.out, line);
+    assert.match(r.out, /GATES-RAN/);
+  }
+});
+test("lane_probe_is_cut_at_twenty_seconds", { timeout: 40000 }, (t) => {
+  const started = Date.now(),
+    r = runBlock(fixture(t), {
+      env: { BERTH_MODES: '{"ready":"T"}' },
+      timeout: 35000,
+    });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(Date.now() - started < 23000, `${Date.now() - started} ms`);
+  assert.match(r.out, /lane probe: not judged \(berth exit 1(24|37)\)/);
+  assert.match(r.out, /GATES-RAN/);
+});
+test("a_hand_over_push_never_runs_the_lane_probe", (t) => {
+  const r = runBlock(fixture(t), {
+    ref: "refs/heads/self/roll",
+    env: { BERTH_MODES: '{"ready":"3"}' },
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.all, []);
 });
 test("prepush_passing_push_releases_only_after_the_push_exits", async (t) => {
   const fx = fixture(t),
