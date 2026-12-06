@@ -35,7 +35,7 @@
  * unreadable head it prints nothing on stdout, so the caller runs its own resolution unchanged;
  * the line that says why is on stderr. `--json` prints `{command, source, why}`.
  */
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,7 +60,24 @@ function launcherPath(env) {
  * `{ path, cid, store }`. Throws when it cannot be read or is not a regular executable file
  * inside the store. Mirrors bin_store head(): current.json wins over the symlink.
  */
+/**
+ * The variable a gate runner hands each recipe (finding 6, third ruling 2026-12-06): a file in its run
+ * directory. A read of the head with that variable in the env it was given appends one line, so the
+ * runner observes every reader whatever its import form or helper. A fixture env a test built itself
+ * carries no such variable and records nothing.
+ */
+export const DEVICE_EPR_READS_ENV = 'GATE_DEVICE_EPR_READS';
+
+function recordRead(env) {
+  const path = env?.[DEVICE_EPR_READS_ENV];
+  if (!path) return;
+  try {
+    appendFileSync(path, `${JSON.stringify({ argv1: process.argv[1] || null, cwd: process.cwd() })}\n`);
+  } catch { /* an unwritable record changes no resolution */ }
+}
+
 export function deviceHead({ env = process.env } = {}) {
+  recordRead(env);
   let store = env.EPR_STORE || (env.BIN_STORE && join(env.BIN_STORE, 'epr'));
   if (!store) {
     store = join(dirname(dirname(launcherPath(env))), 'epr');

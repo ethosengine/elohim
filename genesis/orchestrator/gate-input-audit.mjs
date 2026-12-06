@@ -33,26 +33,11 @@ export const UNAUDITED_RECIPE_PROJECTS = Object.freeze(['orchestrator-tree']);
 /**
  * A reader of this device's head epr declares it (finding 6, ruled 2026-12-06), as a gate-reads
  * declaration does: a test file whose assertions read the real head, or a recipe that hands the head
- * to its tests, carries this marker, and a gate running it keys the head epr's CID. A file that
- * imports the resolver against a fixture store declares DEVICE_EPR_EXEMPT with its reason instead;
- * the rail test (gate-input-audit.test.mjs) refuses a resolver import that declares neither.
+ * to its tests, carries this marker, and a gate running it keys the head epr's CID. The declaration
+ * is checked by observation, not by a scan: the gate runner records each read of the head during the
+ * recipe (device-epr.mjs DEVICE_EPR_READS_ENV) and turns a gate red that read it undeclared.
  */
 export const DEVICE_EPR_MARKER = 'gate-reads: device-epr-head';
-export const DEVICE_EPR_EXEMPT = 'gate-reads-exempt: device-epr-head';
-
-/** The resolver imports and recipe invocations that read a device head, for the rail. */
-const DEVICE_EPR_IMPORT = /^\s*import\s*\{[^}]*\b(?:deviceHead|deviceEpr|resolveDeviceEpr|deviceEprResolution)\b[^}]*\}\s*from\s*['"]\.\/device-epr\.mjs['"]/m;
-const DEVICE_EPR_RECIPE = /\bnode\s+\S*device-epr\.mjs\b/;
-
-/** Whether a test file's text resolves a device epr (imports the resolver), declared or not. */
-export function resolvesDeviceEpr(text) {
-  return DEVICE_EPR_IMPORT.test(String(text ?? ''));
-}
-
-/** Whether a recipe body hands a device epr to what it runs. */
-export function recipeResolvesDeviceEpr(body) {
-  return DEVICE_EPR_RECIPE.test(String(body ?? ''));
-}
 
 /** Whether text declares itself a reader of the device head epr. */
 export function declaresDeviceEpr(text) {

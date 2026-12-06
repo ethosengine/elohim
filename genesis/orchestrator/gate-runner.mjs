@@ -21,6 +21,7 @@ import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleU
 import {
   ageOf, attestedOutputParses, buildRefBinOf, deviceRoot, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
+  deviceEprRow,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
 import { landerWait } from './gate-carry-claim.mjs';
@@ -38,7 +39,8 @@ import {
 import { readBuildNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
-import { declaredReadSelection, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
+import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
+import { DEVICE_EPR_READS_ENV } from './device-epr.mjs';
 import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
@@ -1499,6 +1501,28 @@ function keyReading(evidence) {
   return { key: evidence.key, keyChanged: 'unknown' };
 }
 
+/**
+ * The cure line when a recipe read the device head epr while its gate declares no such read
+ * (DEVICE_EPR_MARKER), else null. A gate declares by its key's device-epr row; with no key material
+ * the declaration is read from the commit; a declaration that cannot be read counts as none.
+ */
+export function undeclaredDeviceEprRead(project, { readsPath, material, root, commit, spawn, env }) {
+  let reads = [];
+  try {
+    reads = readFileSync(readsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+  } catch { return null; }
+  if (reads.length === 0) return null;
+  let declared = null;
+  try { declared = Boolean(JSON.parse(material).deviceEpr); } catch { /* read from the commit below */ }
+  if (declared === null) {
+    try { declared = deviceEprRow(project, { root, commit, spawn, env }) !== null; } catch { declared = false; }
+  }
+  if (declared) return null;
+  const readers = [...new Set(reads.map(read => read.argv1 || `(cwd ${read.cwd})`))];
+  return `read this device's head epr (${readers.slice(0, 3).join(', ')}${readers.length > 3 ? ', …' : ''}) `
+    + `without declaring it: add "${DEVICE_EPR_MARKER}" to the reading test file or to the recipe, so the gate keys the head`;
+}
+
 export function runProject(project, printOnly, namesOnly, {
   root = ROOT, env = process.env, spawn = spawnSync,
   detachedSpawn = spawnProcess, enrichSampleMarkers = invocationEnrichSamples,
@@ -2373,6 +2397,9 @@ export function runProject(project, printOnly, namesOnly, {
       write(`gate-task: not passed to the Task child (braces are ark template syntax): ${task.dropped.join(' ')}\n`);
     }
   }
+  // Finding 6 (third ruling, 2026-12-06): the recipe's reads of the device head epr are observed.
+  const eprReads = mkdtempSync(join(tmpdir(), 'gate-epr-reads-'));
+  childEnv[DEVICE_EPR_READS_ENV] = join(eprReads, 'reads.jsonl');
   const direct = () => gateSpawn(project, 'bash', [resolve(root, 'genesis/orchestrator/run-local-gate.sh'), ...slotAttempt.argv], {
     cwd: root,
     stdio: 'inherit',
@@ -2422,6 +2449,11 @@ export function runProject(project, printOnly, namesOnly, {
   if (stepTimesDir) {
     try { rmSync(stepTimesDir, { recursive: true, force: true }); } catch { /* telemetry */ }
   }
+  delete childEnv[DEVICE_EPR_READS_ENV];
+  const undeclaredRead = undeclaredDeviceEprRead(project, {
+    readsPath: join(eprReads, 'reads.jsonl'), material: evidence.material, root, commit: gateCommit, spawn, env,
+  });
+  rmSync(eprReads, { recursive: true, force: true });
   const { result, tapped } = ran;
   if (tapped?.stopped) return stoppedGate(tapped.stopped);
   if (result.status === GATE_SLOT_BUSY_EXIT) {
@@ -2472,7 +2504,11 @@ export function runProject(project, printOnly, namesOnly, {
     ? suiteDecision({ exit: result.status ?? 1, signal: result.signal ?? null, result: suiteResult, expected: evidence.suite,
       gateSha: gateCommit, headAfter: revParse('HEAD'), dirtyAfter: dirtyAfterRun(root, gateCommit) })
     : { status: result.status ?? 1, record: true };
-  const status = outcome.status;
+  let status = outcome.status;
+  if (undeclaredRead && status === 0) {
+    write(`[gate] ${project.name} RED: ${undeclaredRead}\n`);
+    status = 1;
+  }
   const seconds = Number(clock() - started) / 1e9;
   const executionSeconds = Math.max(0, seconds
     - finiteSeconds(reading.leaseWaitedSeconds)

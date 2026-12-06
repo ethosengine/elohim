@@ -529,7 +529,9 @@ export function deviceEprRow(project, { root, commit, spawn, env, listText = nul
   if (declaresDeviceEpr(body)) readers = [`recipe:${project.run.recipe}`, ...readers];
   if (readers.length === 0) return null;
   let head;
-  try { head = { cid: deviceHead({ env }).cid }; } catch { head = { unreadable: true }; }
+  // The key's own read is not the recipe's: it never lands in the runner's record.
+  const { GATE_DEVICE_EPR_READS: _observed, ...keyEnv } = env || {};
+  try { head = { cid: deviceHead({ env: keyEnv }).cid }; } catch { head = { unreadable: true }; }
   return { readers, head };
 }
 

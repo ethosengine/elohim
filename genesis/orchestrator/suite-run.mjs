@@ -117,7 +117,7 @@ export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.m
  *   GIT_CONFIG_NOSYSTEM      1, so /etc/gitconfig is not read
  * Nothing else passes: no COMPUTE_*, GATE_*, EPR_BIN, NODE_OPTIONS or CI variable reaches a test.
  */
-export function namedEnv(scratch, { execPath = process.execPath } = {}) {
+export function namedEnv(scratch, { execPath = process.execPath, eprReads = null } = {}) {
   const path = [...new Set([dirname(execPath), '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
   return {
     PATH: path,
@@ -127,6 +127,8 @@ export function namedEnv(scratch, { execPath = process.execPath } = {}) {
     TZ: 'UTC',
     GIT_CEILING_DIRECTORIES: scratch,
     GIT_CONFIG_NOSYSTEM: '1',
+    // The gate runner observes reads of the device head epr (finding 6): the caller hands its record path.
+    ...(eprReads ? { GATE_DEVICE_EPR_READS: eprReads } : {}),
   };
 }
 
@@ -271,7 +273,7 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
   try {
     chmodSync(scratch, 0o755);
     const view = join(scratch, 'checkout');
-    const testEnv = namedEnv(scratch);
+    const testEnv = namedEnv(scratch, { eprReads: process.env.GATE_DEVICE_EPR_READS || null });
     mkdirSync(testEnv.HOME, { mode: 0o755 });
     mkdirSync(testEnv.TMPDIR);
     chmodSync(testEnv.TMPDIR, 0o1777);
