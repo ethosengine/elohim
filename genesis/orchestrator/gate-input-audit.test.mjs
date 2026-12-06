@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, matchesGlob, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import picomatch from 'picomatch';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, deviceEprReaders, readsDeviceEpr, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, DEVICE_EPR_EXEMPT, DEVICE_EPR_MARKER, declaresDeviceEpr, deviceEprReaders, recipeResolvesDeviceEpr, resolvesDeviceEpr, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
 import { GATE_EXHAUST } from './gate-evidence.mjs';
 import { broadGovernancePattern, isGovernancePath, oracleFilesFor } from './gate-inputs.mjs';
 import { NAMED_READ_SET_PROJECTS } from './gate-preflight.mjs';
@@ -1139,16 +1139,19 @@ test('REAL row 169: nothing outside epr-rea that a build or gate reads names a p
     'a reader of epr-rea/tests outside the crate makes those files an input of its own step: name them in that step\'s sources; a file that only names the path goes in EPR_REA_TESTS_MENTIONS');
 });
 
-test('a test file reads the device epr only by importing its resolver', () => {
-  // Finding 6 (ruled 2026-12-06): the audit, not a hand list, finds what keys the device head epr.
-  assert.equal(readsDeviceEpr("import { deviceHead as f3DeviceHead } from './device-epr.mjs';"), true);
-  assert.equal(readsDeviceEpr("import {\n  deviceEpr, deviceEprResolution,\n} from './device-epr.mjs';"), true);
-  assert.equal(readsDeviceEpr("import { deviceRoot } from './gate-evidence.mjs';"), false);
-  assert.equal(readsDeviceEpr("import { resolveDeviceEpr } from './device-epr.mjs';"), false);
-  assert.equal(readsDeviceEpr("  write(\"import { deviceEpr } from './device-epr.mjs';\")"), false, 'a fixture string is no import');
+test('a file resolves the device epr by importing its resolver; a recipe by running it', () => {
+  assert.equal(resolvesDeviceEpr("import { deviceHead as f3DeviceHead } from './device-epr.mjs';"), true);
+  assert.equal(resolvesDeviceEpr("import {\n  deviceEpr, deviceEprResolution,\n} from './device-epr.mjs';"), true);
+  assert.equal(resolvesDeviceEpr("import { resolveDeviceEpr } from './device-epr.mjs';"), true);
+  assert.equal(resolvesDeviceEpr("import { deviceRoot } from './gate-evidence.mjs';"), false);
+  assert.equal(resolvesDeviceEpr("  write(\"import { deviceEpr } from './device-epr.mjs';\")"), false, 'a fixture string is no import');
+  assert.equal(recipeResolvesDeviceEpr('    epr_bin="$(node genesis/orchestrator/device-epr.mjs)"'), true);
+  assert.equal(recipeResolvesDeviceEpr('    node genesis/orchestrator/gate-runner.mjs'), false);
+  assert.equal(declaresDeviceEpr(`// ${DEVICE_EPR_MARKER} (why)`), true);
+  assert.equal(declaresDeviceEpr(`// ${DEVICE_EPR_EXEMPT} (why)`), false, 'an exemption is no declaration');
 });
 
-test('the device epr readers are the dir test files importing it, narrowed to a suite list', t => {
+test('the device epr readers are the files under a dir that declare it, narrowed to a suite list', t => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = process.getBuiltinModule('node:fs');
   const { tmpdir } = process.getBuiltinModule('node:os');
   const root = mkdtempSync(resolve(tmpdir(), 'device-epr-readers-'));
@@ -1157,13 +1160,40 @@ test('the device epr readers are the dir test files importing it, narrowed to a 
   git('init', '-q');
   mkdirSync(resolve(root, 'gate'), { recursive: true });
   mkdirSync(resolve(root, 'other'), { recursive: true });
-  writeFileSync(resolve(root, 'gate/a.test.mjs'), "import { deviceHead } from './device-epr.mjs';\n");
-  writeFileSync(resolve(root, 'gate/b.test.mjs'), "// mentions device-epr.mjs in a comment only\n");
-  writeFileSync(resolve(root, 'gate/c.test.mjs'), "import { deviceEpr } from './device-epr.mjs';\n");
-  writeFileSync(resolve(root, 'other/d.test.mjs'), "import { deviceHead } from './device-epr.mjs';\n");
+  writeFileSync(resolve(root, 'gate/a.test.mjs'), `// ${DEVICE_EPR_MARKER}\nimport { deviceHead } from './device-epr.mjs';\n`);
+  writeFileSync(resolve(root, 'gate/b.test.mjs'), `// ${DEVICE_EPR_EXEMPT} (fixture store)\nimport { deviceHead } from './device-epr.mjs';\n`);
+  writeFileSync(resolve(root, 'gate/c_test.py'), `# ${DEVICE_EPR_MARKER}\n`);
+  writeFileSync(resolve(root, 'other/d.test.mjs'), `// ${DEVICE_EPR_MARKER}\n`);
   git('add', '.');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
-  assert.deepEqual(deviceEprReaders({ root, commit: 'HEAD', dir: 'gate' }), ['gate/a.test.mjs', 'gate/c.test.mjs']);
-  assert.deepEqual(deviceEprReaders({ root, commit: 'HEAD', dir: 'gate', named: new Set(['gate/c.test.mjs']) }), ['gate/c.test.mjs']);
+  assert.deepEqual(deviceEprReaders({ root, commit: 'HEAD', dir: 'gate' }), ['gate/a.test.mjs', 'gate/c_test.py']);
+  assert.deepEqual(deviceEprReaders({ root, commit: 'HEAD', dir: 'gate', named: new Set(['gate/c_test.py']) }), ['gate/c_test.py']);
   assert.deepEqual(deviceEprReaders({ root, commit: 'HEAD', dir: 'nothing' }), []);
+  assert.throws(() => deviceEprReaders({ root, commit: 'no-such-rev', dir: 'gate' }), /device-epr reader scan failed/);
+});
+
+test('rail: every file or recipe that resolves the real device epr declares it, or is exempt with a reason', () => {
+  // Finding 6 (ruled 2026-12-06): a reader declares the read, as gate-reads does; this rail keeps the
+  // declarations whole. A fixture store needs no marker, only the exemption saying why.
+  const repo = resolve(import.meta.dirname, '../..');
+  const tracked = spawnSync('git', ['ls-files', '-z', '--', '*.mjs', '*.ts', 'justfile', '*.just'], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 26 });
+  assert.equal(tracked.status, 0, tracked.stderr);
+  const { readFileSync } = process.getBuiltinModule('node:fs');
+  const silent = [];
+  for (const path of tracked.stdout.split('\0').filter(Boolean)) {
+    if (path.endsWith('/device-epr.mjs')) continue;
+    let text;
+    try { text = readFileSync(resolve(repo, path), 'utf8'); } catch { continue; }
+    if (path === 'justfile' || path.endsWith('.just')) {
+      // A recipe is its header line and the indented lines under it.
+      for (const recipe of text.split(/\n(?=[^\s#])/)) {
+        if (recipeResolvesDeviceEpr(recipe) && !declaresDeviceEpr(recipe) && !recipe.includes(DEVICE_EPR_EXEMPT)) {
+          silent.push(`${path}: recipe ${recipe.split(/[:\s]/)[0]}`);
+        }
+      }
+    } else if (/\.test\.(mjs|ts)$/.test(path) && resolvesDeviceEpr(text) && !declaresDeviceEpr(text) && !text.includes(DEVICE_EPR_EXEMPT)) {
+      silent.push(path);
+    }
+  }
+  assert.deepEqual(silent, [], `resolves the device epr without ${DEVICE_EPR_MARKER} or ${DEVICE_EPR_EXEMPT} (reason)`);
 });
