@@ -32,15 +32,16 @@ import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync } from 'fs';
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'path';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
+import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
   readBuildNote, signedFor, unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
-import { deviceEpr } from './device-epr.mjs';
+import { deviceEpr, deviceHead } from './device-epr.mjs';
+import { recipeBody } from './gate-read-recipe.mjs';
 import { gateMachineryInventoryAt, recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
 import { gateTriggerSteps } from './pipeline-registry.mjs';
 import { resolveStep } from './manifest-utils.mjs';
@@ -473,7 +474,7 @@ function programInputs(project) {
  * verdict is a function of. A gate run as an ark Task names these exact bytes as its input
  * (`ark task spec --material`), where they become an eprfs tree; CID math stays in Rust.
  */
-export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null }) {
+export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null, deviceEpr = null }) {
   return JSON.stringify(sortedObject({
     v: 3,
     ...(nativeKey ? { native: nativeKey } : {}),
@@ -493,7 +494,38 @@ export function closureMaterial({ project, fingerprints, manifestBlob: blob, car
     reads,
     // Only a suite project carries this, so no other gate's key changes.
     ...(suite ? { suite } : {}),
+    // Only a gate whose tests read this device's epr carries this (finding 6), so no other key moves.
+    ...(deviceEpr ? { deviceEpr } : {}),
   }));
+}
+
+/**
+ * The device-epr row of a gate's key: the test files it runs that read this device's epr and the
+ * head epr's CID, or null when none reads it. An unreadable head keys `unreadable`, never nothing.
+ */
+export function deviceEprRow(project, { root, commit, spawn, env, listText = null }) {
+  let named = null;
+  let list = null;
+  // An unreadable list is not judged here: the named listing's own check refuses it after.
+  try { list = listText === null ? null : JSON.parse(listText); } catch { list = null; }
+  if (list !== null) {
+    named = new Set((list.groups || []).flatMap(group => (group.files || [])
+      .filter(entry => !entry.tree && typeof entry.file === 'string')
+      .map(entry => posix.normalize(posix.join(project.dir, entry.file)))));
+  }
+  let readers = deviceEprReaders({ root, commit, dir: project.dir, named, spawn });
+  if (project.dir === '.' && readers.length) {
+    // A gate rooted at the repository runs what its recipe names, not every test file under it: a
+    // reader counts when the recipe body names its path or a glob covering it. A reader such a gate
+    // reaches only through a sub-recipe is not found here; name it in the gate's own recipe.
+    const body = recipeBody(project, path => gitRead(root, ['show', `${commit}:${path}`], spawn) || '');
+    const words = body.split(/[\s'"]+/).filter(word => word.includes('/'));
+    readers = readers.filter(path => words.some(word => word === path || (word.includes('*') && globCovers(word, path))));
+  }
+  if (readers.length === 0) return null;
+  let head = 'unreadable';
+  try { head = deviceHead({ env }).cid; } catch { /* keyed as unreadable */ }
+  return { readers, head };
 }
 
 /**
@@ -1238,6 +1270,17 @@ export function gateKeyMaterials(project, {
     const sources = stepSources(project, root, commit, spawn);
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
     if (!tree) return { error: `unavailable (read tree absent at ${String(commit).slice(0, 9)})` };
+    // Finding 6: a gate whose tests read this device's epr keys its head; a scan that cannot be
+    // read leaves the closure unavailable, so nothing is reused or recorded on a guess.
+    let deviceEpr;
+    try {
+      deviceEpr = deviceEprRow(project, {
+        root, commit, spawn, env: execution?.env ?? env,
+        listText: SUITE_READ_LISTS[project.name] ? gitRead(root, ['show', `${commit}:${SUITE_READ_LISTS[project.name]}`], spawn) : null,
+      });
+    } catch (error) {
+      return { error: `unavailable (${String(error?.message || error).split('\n')[0]})` };
+    }
     shared.rustc ||= new Map();
     const rustcCacheParts = [resolve(root), project.dir, cargoEnv || {}, env.RUSTUP_TOOLCHAIN || null];
     const rustcCacheKey = JSON.stringify(execution
@@ -1250,6 +1293,7 @@ export function gateKeyMaterials(project, {
       nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, tree,
       cargoConfig: manifestBlob(root, commit, '.cargo/config.toml', spawn),
       rustc: shared.rustc.get(rustcCacheKey),
+      deviceEpr,
       gitlinks: gitlinksAt(root, commit, sources, spawn),
       packages: (env.GATE_CARGO_PACKAGES || '').trim().split(/\s+/).filter(Boolean).sort(),
     };
@@ -1337,6 +1381,7 @@ export function gateKeyMaterials(project, {
       recipeFile: common.recipe.blob, compilerTools: common.compilerTools,
       runner: common.runner, dirTree: common.dirTree, cargoConfig: common.cargoConfig,
       rustc: common.rustc, gitlinks: common.gitlinks, packages: common.packages, reads,
+      deviceEpr: common.deviceEpr,
       suite: suite && { inventory: suite.inventory, packages: suite.packages, node: suite.node },
     });
     const key = createHash('sha256').update(material).digest('hex');
