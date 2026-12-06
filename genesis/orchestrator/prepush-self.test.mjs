@@ -203,9 +203,11 @@ test("add dispatches an ignored read once and retains the focused check when it 
   exe(join(fx.dir, "bin/pnpm"), '#!/bin/sh\necho "PNPM $*" >> stub.log\n');
   exe(join(fx.dir, "genesis/orchestrator/gate-runner.mjs"), `import {appendFileSync, readFileSync} from "node:fs";
     const args = process.argv.slice(2);
+    if (args.includes("--list")) { console.log("alpha\\t.\\tjust:gate"); process.exit(0); }
     if (args.includes("--read-select-only") || args.includes("--changed-file-list")) {
       const paths = args.includes("--read-select-only") ? readFileSync(0,"utf8") : readFileSync(process.env.GATE_CHANGED_FILES,"utf8");
       if (paths.split("\\n").includes(".github/read-select.txt")) console.log("alpha");
+      if (args.includes("--read-select-only")) console.log("read-select-end " + (paths.split("\\n").includes(".github/read-select.txt") ? 1 : 0));
     } else appendFileSync("stub.log", "GATE " + args.join(" ") + "\\n");
   `);
   for (const extra of [null, focused, "src/visible.txt"]) {

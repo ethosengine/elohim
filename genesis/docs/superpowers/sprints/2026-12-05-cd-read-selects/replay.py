@@ -45,7 +45,9 @@ def main(number, checkout, baseline, revised):
             if mode != "omitted":
                 env["GATE_READ_SELECT"] = mode
             start = time.monotonic()
-            names = output("node", selector, *args, input=raw if early else filtered, env=env).splitlines()
+            # --read-select-only ends with `read-select-end N` since the follow-up; it is not a name.
+            names = [n for n in output("node", selector, *args, input=raw if early else filtered, env=env).splitlines()
+                     if not n.startswith("read-select-end ")]
             expected = landing["ordinary"] + (landing["added"] if mode == "add" else [])
             # Ordering uses the executing device's recorded costs.
             assert sorted(names) == sorted(expected), (mode, names, expected)

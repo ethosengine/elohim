@@ -2822,7 +2822,10 @@ if (isMain) {
     }));
   }
   if (args.includes('--read-select-only')) {
-    for (const project of orderByCost(reportDeclaredReadSelection(ROOT, [], [], null, 0))) console.log(project.name);
+    // The last line says the list is complete: the hook takes no addition without it.
+    const added = orderByCost(reportDeclaredReadSelection(ROOT, [], [], null, 0));
+    for (const project of added) console.log(project.name);
+    console.log(`read-select-end ${added.length}`);
     process.exit(0);
   }
   const printOnly = args.includes('--print');
