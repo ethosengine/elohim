@@ -2817,9 +2817,9 @@ habits:
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
       DELTA 2026-12-06d (RED preserved, inactive; joins 6 and 7, finding 6 closed, F3b at two gates). Shem landed join 6 as `e8478021d7`: the steward-node inventory and the Jenkinsfile lint's test and probe fix. Its first push was red on `orchestrator-tree` at 09:21:09Z, a bash `SECONDS` tick race in `hc-mesh-initialization-continuation.test.sh`, found by reading and not reproduced. The re-push was ALL CLEAR 1,369 s with three gates reused from Shem's own runs, settle 09:54:00Z. The test fix `2a0af0565c` landed alone (ALL CLEAR 33 s, settle 10:38:04Z). Finding 6 took three more Codex holds and the orchestrator's fourth to sixth rulings: a declared `gate-reads: device-epr-head` keys the head, reads are observed during the recipe and fail closed, and `eprfs`'s own head read is a device act run outside observation, so sibling reuse of `eprfs` stands. The carrier's run of every selected gate found one more reader (`agentic-shift`). Codex approved `c1e4594a12` with four P3 test gaps, and Shem landed it as join 7 (twelve own runs, ALL CLEAR 2,286 s, settle 12:19:24Z). F3b: `steward-node` is covered on dev. `doorway` is built and held for the roll word, because the Edge manifest's blob is in all four image closure keys, a move the fleet-roll preflight does not see (finding 7). `elohim-storage` waits on a ruling. Nothing was carried in the window: no landing selected `eprfs`, and grant G expired at 11:00Z unrenewed. Shem's own `epr` follow after join 6 built locally in 11 min 5 s. No status flip: F1 is open, the lander's `epr` still moved by hand, and no carry ran after the grant expired.
-    evidence-fingerprint: sha256:b88cd790f060839a
-    evidence-bytes: 81763
-    evidence-entries: 75
+    evidence-fingerprint: sha256:e5cf59caf6e6443d
+    evidence-bytes: 81458
+    evidence-entries: 74
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
