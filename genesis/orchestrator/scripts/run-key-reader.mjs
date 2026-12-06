@@ -8,33 +8,46 @@ function killGroup(id) {
   catch (error) { if (error.code !== 'ESRCH') throw error; }
 }
 
-function killReaderSession(sid) {
-  if (!sid) return; // spawn failed
-  killGroup(sid);
-  if (process.platform !== 'linux') return;
+function procStat(pid, proc) {
+  let stat;
+  try { stat = readFileSync(proc + '/' + pid + '/stat', 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
+    if (error.code === 'EACCES' || error.code === 'EPERM') return {}; // present, identity unknown
+    throw error;
+  }
+  // comm can contain spaces and parentheses. pgrp, session and starttime are
+  // fields 5, 6 and 22, with field 3 immediately after the final ') '.
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return { group: Number(fields[2]), sid: Number(fields[3]), start: fields[19] };
+}
 
-  // A process group cannot span sessions. Signal each discovered group as a
-  // unit, then rescan for groups created during the first traversal.
-  const signalled = new Set([sid]);
-  let previousSize;
-  do {
-    previousSize = signalled.size;
-    for (const pid of readdirSync('/proc')) {
+export function killReaderSession(sid, start, { proc = '/proc', signal = killGroup, now = () => performance.now() } = {}) {
+  if (!sid || !start) return;
+  const deadline = now() + 2000;
+  const signalled = new Set();
+  const stillOurs = () => {
+    const leader = procStat(sid, proc);
+    return leader === null || (leader.sid === sid && leader.start === start);
+  };
+  for (let pass = 0; pass < 20 && now() < deadline; pass++) {
+    if (!stillOurs()) return;
+    const previousSize = signalled.size;
+    for (const pid of readdirSync(proc)) {
+      if (now() >= deadline) return;
       if (!/^\d+$/.test(pid)) continue;
-      let stat;
-      try { stat = readFileSync('/proc/' + pid + '/stat', 'utf8'); }
-      catch (error) {
-        if (['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(error.code)) continue;
-        throw error;
-      }
-      // comm can contain spaces and parentheses. Fields 5 and 6 are pgrp and session.
-      const [, , group, session] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      if (Number(session) === sid && !signalled.has(Number(group))) {
-        killGroup(Number(group));
-        signalled.add(Number(group));
-      }
+      const member = procStat(pid, proc);
+      if (member?.sid !== sid || !member.start || signalled.has(member.group)) continue;
+      // A live member pins its session and group even after the leader exits.
+      // Recheck identity directly before signalling the observed group.
+      if (!stillOurs()) return;
+      const current = procStat(pid, proc);
+      if (current?.start !== member.start || current.sid !== sid || current.group !== member.group) continue;
+      signal(member.group);
+      signalled.add(member.group);
     }
-  } while (signalled.size !== previousSize);
+    if (signalled.size === previousSize) return;
+  }
 }
 
 export function runKeyReader(reader, project, commit, deadline) {
@@ -45,7 +58,13 @@ export function runReaderCommand(command, args, deadline) {
   const child = spawn(command, args, {
     detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const cleanup = () => killReaderSession(child.pid);
+  // The synchronous snapshot precedes delivery of the child's exit event.
+  const linux = process.platform === 'linux';
+  const start = linux && child.pid ? procStat(child.pid, '/proc')?.start : null;
+  const cleanup = () => {
+    if (linux) killReaderSession(child.pid, start);
+    else if (child.pid && child.exitCode === null && child.signalCode === null) killGroup(child.pid);
+  };
   const terminate = () => process.exit(143); // exit handlers clean up every active reader
   process.once('SIGTERM', terminate);
   process.once('exit', cleanup);

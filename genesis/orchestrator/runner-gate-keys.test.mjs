@@ -75,6 +75,20 @@ test('the stage reports collection and archive outcomes with at most one warning
   assert.equal(failed.stderr, '');
   assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collector-error.txt'), 'utf8').trim(), 'NODE_UNAVAILABLE (CommandNotFound)');
   const mock = `
+    // Count actual Pipeline step calls, including those in unexercised branches.
+    // The coreutils timeout inside the shell command is a string literal.
+    def ast = new org.codehaus.groovy.ast.builder.AstBuilder().buildFromString(
+      org.codehaus.groovy.control.CompilePhase.CONVERSION, false, new File('methods.groovy').text)
+    def method = ast.find { it instanceof org.codehaus.groovy.ast.ClassNode }
+                    .getMethods('archiveRunnerGateKeys').first()
+    def calls = []
+    method.code.visit(new org.codehaus.groovy.ast.CodeVisitorSupport() {
+      void visitMethodCallExpression(org.codehaus.groovy.ast.expr.MethodCallExpression call) {
+        if (call.methodAsString == 'timeout') calls << call.lineNumber
+        super.visitMethodCallExpression(call)
+      }
+    })
+    assert calls.size() == 1 : "shadow must have just its outer Jenkins timeout (lines \${calls})"
     def env = [NODE_NAME:'agent', EDGE_RUNNER_NODE:'edge', GIT_COMMIT_FULL:'built']
     def reason = new File('runner-gate-keys/collector-error.txt').text
     def expectedEnv = new LinkedHashMap(env)
