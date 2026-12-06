@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "f0fad5dee76fed0768f0174da6eb0eb13c188b37aca6718703dbdd1b13e3d102",
+      "sha256": "48dc241cf3a2b85d053666a644ce565d4df73da3683b918b9464c059563f9d79",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
