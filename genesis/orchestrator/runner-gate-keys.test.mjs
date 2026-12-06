@@ -2,7 +2,7 @@
 // cannot observe Jenkins build-result changes or validate the declarative pipeline.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -57,20 +57,27 @@ test('the stage reports collection and archive outcomes with at most one warning
   assert.ok(source.indexOf("stage('Runner gate keys") > source.indexOf("stage('Execute Builds"));
   const stage = source.slice(source.indexOf("stage('Runner gate keys"), source.indexOf("stage('Post Actual Build Graph"));
   assert.match(stage, /!env\.CHANGE_ID && env\.BRANCH_NAME == 'dev' && env\.SKIP_CI != 'true'/);
-  const methods = source.slice(source.indexOf('def runnerShadowInterruption('), source.indexOf('\npipeline {'));
+  const methods = source.slice(source.indexOf('def runnerShadowOwnTimeout('), source.indexOf('\npipeline {'));
   const bash = execFileSync('which', ['bash'], { encoding: 'utf8' }).trim();
   const mkdir = execFileSync('which', ['mkdir'], { encoding: 'utf8' }).trim();
   const bin = join(cwd, 'bin');
   mkdirSync(bin);
   symlinkSync(mkdir, join(bin, 'mkdir'));
   const env = { ...process.env, PATH: bin, GIT_COMMIT_FULL: 'b'.repeat(40) };
-  const failed = spawnSync(bash, [join(repo, 'scripts/ci/runner-gate-keys.sh')], { cwd, env, encoding: 'utf8' });
+  symlinkSync(execFileSync('which', ['rm'], { encoding: 'utf8' }).trim(), join(bin, 'rm'));
+  mkdirSync(join(cwd, 'runner-gate-keys'));
+  writeFileSync(join(cwd, 'runner-gate-keys/stale.json'), 'previous build');
+  const timeout = execFileSync('which', ['timeout'], { encoding: 'utf8' }).trim();
+  const failed = spawnSync(timeout, ['-k', '5', '70', bash, join(repo, 'scripts/ci/runner-gate-keys.sh'), '123'], { cwd, env, encoding: 'utf8' });
   assert.equal(failed.status, 1);
+  assert.equal(existsSync(join(cwd, 'runner-gate-keys/stale.json')), false);
+  assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collection-id'), 'utf8'), '123\n');
   assert.equal(failed.stderr, '');
   assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collector-error.txt'), 'utf8').trim(), 'NODE_UNAVAILABLE (CommandNotFound)');
   const mock = `
     def env = [NODE_NAME:'agent', EDGE_RUNNER_NODE:'edge', GIT_COMMIT_FULL:'built']
     def reason = new File('runner-gate-keys/collector-error.txt').text
+    def expectedEnv = new LinkedHashMap(env)
     def bounded = false
     for (collection in ['ok', 'project errors', 'interrupted', 'failed']) {
       for (archiveFails in [false, true]) {
@@ -78,16 +85,26 @@ test('the stage reports collection and archive outcomes with at most one warning
         def report = [commit:'built', runner:'edge', projects:[:]]
         if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
         if (collection == 'ok') report.projects.orchestrator = [file:'orchestrator.json', key:'example']
+        def stamp
         def binding = new Binding([env:env, timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
-          container:{name, body -> body()}, dir:{name, body -> body()}, deleteDir:{},
+          container:{name, body -> body()}, dir:{name, body -> body()},
           sh:{opts ->
             assert opts.returnStatus
-            assert opts.script == 'timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh'
+            def prefix = 'timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh '
+            assert opts.script.startsWith(prefix)
+            stamp = opts.script.substring(prefix.size())
+            assert stamp.isLong()
             if (collection == 'interrupted') throw new IOException('collector stopped')
             return collection == 'failed' ? 1 : 0
           },
-          fileExists:{path -> path != 'reading.json' || collection != 'failed'}, readJSON:{opts -> report},
-          readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
+          fileExists:{path ->
+            if (path.endsWith('collector-error.txt')) return collection == 'failed'
+            return path != 'reading.json' || collection != 'failed'
+          }, readJSON:{opts -> report},
+          readFile:{path ->
+            if (path.endsWith('collection-id')) return stamp
+            return path.endsWith('runner-node.txt') ? 'edge' : reason
+          },
           writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
           echo:{line -> assert bounded; warnings << line}, archiveArtifacts:{opts ->
             assert !opts.fingerprint
@@ -95,6 +112,7 @@ test('the stage reports collection and archive outcomes with at most one warning
             if (archiveFails) throw new IOException('private exception detail')
           }])
         new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
+        assert env == expectedEnv
         assert deadlines == [90]
         assert written['reading.json'].stageSeconds >= 0
         if (collection == 'interrupted') {
@@ -117,8 +135,33 @@ test('the stage reports collection and archive outcomes with at most one warning
       }
     }
   `;
+  const interruptions = `
+    class ExceededTimeout {}
+    class UserInterruption {}
+    class FlowInterruptedException extends Exception {
+      boolean actual = true
+      def causes
+      boolean isActualInterruption() { actual }
+    }
+    for (event in ['self', 'foreign', 'user', 'mixed']) {
+      def failure = new FlowInterruptedException(causes: event == 'user' ? [new UserInterruption()] : [new ExceededTimeout()])
+      if (event == 'mixed') failure.causes << new UserInterruption()
+      boolean crossed = false, propagated = false
+      def bindings = new Binding([timeout:{ opts, body ->
+        try { body() } catch (FlowInterruptedException e) {
+          crossed = true
+          if (event in ['self', 'mixed']) e.actual = false
+          throw e
+        }
+      }, container:{ name, body -> body() }, sh:{ opts -> throw failure }])
+      try { new GroovyShell(bindings).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()') }
+      catch (FlowInterruptedException e) { assert e.is(failure); propagated = true }
+      assert crossed
+      assert propagated == (event != 'self')
+    }
+  `;
   writeFileSync(join(cwd, 'methods.groovy'), methods);
-  writeFileSync(join(cwd, 'exercise.groovy'), mock);
+  writeFileSync(join(cwd, 'exercise.groovy'), mock + interruptions);
   const classpath = join(repo, 'genesis/orchestrator/node_modules/npm-groovy-lint/lib/java/groovy/lib/*');
   execFileSync('java', ['-cp', classpath, 'groovy.ui.GroovyMain', 'exercise.groovy'], { cwd });
 });
