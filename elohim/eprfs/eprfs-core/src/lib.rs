@@ -26,6 +26,7 @@ pub mod level_walk;
 pub mod meta;
 pub mod projection;
 pub mod reach;
+pub mod source;
 pub mod storage;
 pub mod tier;
 pub mod tree;
