@@ -605,19 +605,20 @@ test('real manifests: a brit or rakia pin alone is a WARN about CI\'s checkout',
   }
 });
 
-test('review the digest reader executable dependencies when its implementation changes', () => {
+test('review the digest source enumerator when its implementation changes', async () => {
+  const { reviewedDigestSha256 } = await import('./gate-edge-image-keys.mjs');
   const entry = readFileSync(join(ROOT, 'scripts/ci/closure-input-digest.sh'));
-  const digest = createHash('sha256').update(entry).digest('hex');
-  assert.equal(digest, '2d7a789a138d059b1566fc697f9e21d26e0953a74d41c274230cd3bfc66636de',
-    'review readerPrograms in gate-edge-image-keys.mjs, including any helper the new entry executes');
+  assert.equal(createHash('sha256').update(entry).digest('hex'), reviewedDigestSha256,
+    'review the closure_sources entry and all executable helpers; run sha256sum scripts/ci/closure-input-digest.sh and set reviewedDigestSha256 in genesis/orchestrator/gate-edge-image-keys.mjs to that hash');
 });
 
 test('Edge image-key CLI exits zero for moved, unchanged and unexamined images', t => {
-  const { dir, commit, write } = repo(t);
+  const { dir, git, commit, write } = repo(t);
   const manifest = 'elohim/holochain/build-manifest.json';
   const script = 'scripts/ci/closure-input-digest.sh';
-  const definition = { pipeline: 'elohim-edge', jenkinsPath: 'edge/Jenkinsfile',
-    steps: { 'build-storage': { inputs: { sources: ['src/**'] } } } };
+  const steps = ['cargo-build-storage', 'cargo-build-doorway', 'build-doorway-app', 'build-agent-sdk'];
+  const definition = { pipeline: 'elohim-edge', jenkinsPath: 'edge/Jenkinsfile', steps: Object.fromEntries(
+    steps.map(step => [step, { inputs: { sources: ['src/**', 'dep/path'] } }])) };
   const source = join(ROOT, 'genesis/orchestrator');
   const cliDir = join(dir, 'genesis/orchestrator');
   mkdirSync(cliDir, { recursive: true });
@@ -637,30 +638,26 @@ test('Edge image-key CLI exits zero for moved, unchanged and unexamined images',
       cwd: dir, env, encoding: 'utf8', timeout: 45_000, killSignal: 'SIGKILL',
     });
     assert.equal(result.status, 0, result.error?.message || result.stderr || result.stdout);
-    assert.deepEqual(readdirSync(scratch), [], 'temporary base view was removed');
+    assert.deepEqual(readdirSync(scratch), [], 'advisory reader left a temporary file');
     return result.stdout.trim().split('\n').filter(Boolean);
   }
-  const pidFile = join(dir, '.git', 'image-reader-child');
-  const recipe = `set -eu
-test "$2" = --material
-echo "salt v2 step $1"
-echo "${manifest} $(git rev-parse HEAD:${manifest})"
-echo "${script} $(git rev-parse HEAD:${script})"
-if test -f .dockerignore; then echo ".dockerignore $(git rev-parse HEAD:.dockerignore)"; fi
-if test -f refuse; then echo SECRET-DIAGNOSTIC >&2; exit 2; fi
-if test -f hang; then
-  case "$1" in
-    build-storage) sleep 11 ;;
-    build-doorway)
-      trap '' TERM
-      sleep 120 &
-      echo "$!" > .git/image-reader-child
-      wait ;;
-  esac
-fi
-if git rev-parse --verify HEAD:dep >/dev/null 2>&1; then echo "dep/path $(git rev-parse HEAD:dep)"; fi
-`;
-  const base = commit({ [manifest]: json(definition), [script]: recipe, '.dockerignore': '*.log' }, 'base');
+  const recipe = readFileSync(join(ROOT, script), 'utf8');
+  const helpers = ['runQualityGates', 'runStorageStageBody', 'runDoorwayStageBody', 'runDoorwayAppStageBody', 'runAgentSdkStageBody'];
+  const dockerfile = 'elohim/elohim-storage/Dockerfile';
+  const files = {
+    [manifest]: json(definition), [script]: recipe, '.dockerignore': '*.log',
+    'elohim/holochain/Jenkinsfile': helpers.map(h => 'def ' + h + '() {\n    return true\n}\n').join(''),
+    'elohim/holochain-conductor/pin': 'pin',
+    [dockerfile]: 'COPY src/ /app/\n', 'doorway/doorway-service/Dockerfile': 'COPY src/ /app/\n',
+    'doorway/doorway-app/Dockerfile': 'COPY app/ /app/\n', 'doorway/doorway-app/app/file': 'app',
+    'elohim/elohim-agent/elohim-agent-sdk/Dockerfile': 'COPY app/ /app/\n',
+    'elohim/elohim-agent/elohim-agent-sdk/app/file': 'sdk', 'src/lib': 'lib',
+  };
+  for (const file of ['build-storage-image', 'build-doorway-app-image', 'build-agent-sdk-image', 'harbor-oracle', 'storage-input-digest']) {
+    files['scripts/ci/' + file + '.sh'] = 'true\n';
+  }
+  const base = commit(files, 'base', { gitlinks: { dep: '1'.repeat(40) } });
+  mkdirSync(join(dir, 'dep'));
   const tip = commit({ [manifest]: json({ ...definition, gate: { projects: {} } }) }, 'gate entry');
   const rows = judge(tip, base);
   assert.equal(rows.length, 4, JSON.stringify(rows));
@@ -674,32 +671,38 @@ if git rev-parse --verify HEAD:dep >/dev/null 2>&1; then echo "dep/path $(git re
   assert.match(only(judge(tip, base)), /not examined.*HEAD differs/);
   const selected = commit({ 'src/go.rs': 'fn main() {}', [manifest]: json(definition) }, 'build [edge:roll]');
   assert.ok(judge(selected, docs).every(line => !line.includes('edge-image-key')));
-  const removed = commit({ '.dockerignore': null }, 'remove optional docker input');
-  const removedRows = judge(removed, selected);
-  assert.equal(removedRows.length, 4);
-  assert.ok(removedRows.every(line => line.endsWith('.dockerignore')));
-  const withLink = commit({}, 'add a gitlink reader', { gitlinks: { dep: '1'.repeat(40) } });
+  const removed = commit({ '.dockerignore': null }, 'remove optional input (outside head-only coverage)');
+  assert.deepEqual(judge(removed, selected), []);
   const movedLink = commit({}, 'move dependency', { gitlinks: { dep: '2'.repeat(40) } });
-  mkdirSync(join(dir, 'dep'));
-  const linkRows = judge(movedLink, withLink);
+  const linkRows = judge(movedLink, removed);
   assert.equal(linkRows.length, 4, JSON.stringify(linkRows));
   assert.ok(linkRows.every(line => line.endsWith('dep/path')));
-  const refused = commit({refuse: '1'}, 'reader refuses');
+  const refused = commit({ [dockerfile]: 'COPY SECRET-DIAGNOSTIC /app/\n' }, 'missing source refuses');
   assert.match(only(judge(refused, movedLink)), /WARN edge-image-key: .*not examined.*material or object read failed$/);
-  const baseline = commit({refuse: null}, 'restore reader');
-  const stuck = commit({hang: '1'}, 'slow first image and unresponsive second image');
-  const started = Date.now();
-  assert.match(only(judge(stuck, baseline)), /not examined.*whole-check deadline exceeded$/);
-  assert.ok(Date.now() - started < 40_000, 'every image and object read shares one 30s deadline');
-  const child = Number(readFileSync(pidFile, 'utf8'));
-  assert.ok(child > 0);
+
+  const pidFile = join(dir, '.git/image-reader-child');
+  const monitor = join(dir, '.git/stuck-monitor');
+  writeFileSync(monitor, '#!/bin/sh\ntrap "" TERM\nsleep 120 &\necho "$!" > "' + pidFile + '"\nwait\n', { mode: 0o700 });
+  git('config', 'core.fsmonitor', monitor);
   try {
-    assert.match(readFileSync('/proc/' + child + '/stat', 'utf8'), /^\d+ \(sleep\) Z /, 'reader descendant still executing');
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    const started = Date.now();
+    assert.match(only(judge(refused, movedLink)), /not examined.*whole-check deadline exceeded$/);
+    assert.ok(Date.now() - started < 40_000, 'whole advisory check exceeded its budget');
+    const child = Number(readFileSync(pidFile, 'utf8'));
+    assert.ok(child > 0);
+    try {
+      assert.match(readFileSync('/proc/' + child + '/stat', 'utf8'), /^\d+ \(sleep\) Z /, 'reader descendant still executing');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  } finally {
+    git('config', '--unset', 'core.fsmonitor');
   }
-  const newRecipe = commit({ [script]: recipe + '\n', hang: null }, 'change reader');
-  assert.match(only(judge(newRecipe, stuck)), /not examined.*base material reader/);
+  const newRecipe = commit({ [script]: recipe + '\n' }, 'unreviewed reader');
+  assert.match(only(judge(newRecipe, refused)), /not examined.*unrecognized digest reader/);
+  const restored = commit({ [script]: recipe, [dockerfile]: files[dockerfile] }, 'restore reader');
   const unrelated = commit({ 'scripts/ci/unrelated.sh': 'exit 1' }, 'change unrelated CI script');
-  assert.deepEqual(judge(unrelated, newRecipe), []);
+  assert.deepEqual(judge(unrelated, restored), []);
+  rmSync(join(cliDir, 'gate-edge-image-keys.mjs'));
+  assert.match(only(judge(unrelated, restored)), /WARN edge-image-key: .*not examined.*advisory reader unavailable$/);
 });
