@@ -66,10 +66,12 @@ if [ -z "$JENKINS_URL" ]; then
     exit 0
 fi
 
-# Reachability probe — one curl, fast-fail to skip if Jenkins is down.
+# Reachability probe — one curl, fast-fail to skip if Jenkins is down. A failed curl has already
+# printed its own 000 through -w, so the fallback assigns and does not append: the old `|| echo 000`
+# made the value 000000, this branch never ran, and each file then waited out its own timeout.
 PROBE=$(curl -sS -o /dev/null -w '%{http_code}' \
     --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
-    "$JENKINS_URL/login" 2>/dev/null || echo "000")
+    "$JENKINS_URL/login" 2>/dev/null) || PROBE="000"
 if [ "$PROBE" = "000" ]; then
     echo "[jenkinsfile-lint] WARNING: Jenkins unreachable at $JENKINS_URL — skipping (CI will validate)"
     exit 0

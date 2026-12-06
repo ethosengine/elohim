@@ -76,8 +76,8 @@ test('an unreachable Jenkins warns and exits 0', async t => {
   await new Promise(done => probe.close(done));
   const r = await lint(t, `http://127.0.0.1:${port}`);
   assert.equal(r.status, 0, r.out);
-  // The login probe's 000 prints "000000" on a refused connection, so the
-  // script's own "unreachable" branch is not what answers; the per-file curl failure (rc=7) does.
-  assert.match(r.out, /(WARNING: Jenkins unreachable at .*|WARN .* \(curl rc=\d+\)) — skipping,? \(?CI will validate/);
+  // One probe answers for every file: the per-file curl is not reached.
+  assert.match(r.out, /WARNING: Jenkins unreachable at .* — skipping \(CI will validate\)/);
+  assert.doesNotMatch(r.out, /curl rc=/);
   assert.doesNotMatch(r.out, /FAIL/);
 });
