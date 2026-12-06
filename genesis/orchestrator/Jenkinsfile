@@ -2400,6 +2400,7 @@ def runnerShadowInterruption(Exception e) {
 }
 
 def archiveRunnerGateKeys() {
+    def warning = null
     try {
         timeout(time: 5, unit: 'MINUTES') {
             container('builder') {
@@ -2410,12 +2411,14 @@ def archiveRunnerGateKeys() {
                         int rc = sh(returnStatus: true, script: 'bash scripts/ci/runner-gate-keys.sh')
                         if (rc != 0) {
                             reason = fileExists('runner-gate-keys/collector-error.txt') ?
-                                readFile('runner-gate-keys/collector-error.txt').trim() : "collector exited ${rc}"
+                                readFile('runner-gate-keys/collector-error.txt').trim() : 'COLLECTOR_EXIT (Error)'
+                        } else if (fileExists('runner-gate-keys/eprfs-error.txt') || fileExists('runner-gate-keys/orchestrator-error.txt')) {
+                            warning = 'Project key unavailable (see archived error files)'
                         }
                     }
                 } catch (Exception e) {
                     runnerShadowInterruption(e)
-                    reason = "collection interrupted (${e.class.simpleName})"
+                    reason = "COLLECTION_INTERRUPTED (${e.class.simpleName})"
                 }
                 def files = 'runner-gate-keys/*.json,runner-gate-keys/*-error.txt'
                 if (reason) {
@@ -2429,15 +2432,16 @@ def archiveRunnerGateKeys() {
                             agent: env.NODE_NAME, runner: fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: projects])
                     }
                     files = 'runner-gate-keys/reading.json,runner-gate-keys/eprfs-error.txt,runner-gate-keys/orchestrator-error.txt'
-                    echo "[runner-gate-keys] WARN ${reason}"
+                    warning = reason
                 }
-                archiveArtifacts artifacts: files, fingerprint: true
+                archiveArtifacts artifacts: files
             }
         }
     } catch (Exception e) {
         runnerShadowInterruption(e)
-        echo "[runner-gate-keys] WARN archive unavailable (${e.class.simpleName})"
+        warning = "Archive unavailable (${e.class.simpleName})"
     }
+    if (warning) echo "[runner-gate-keys] WARN ${warning}"
 }
 
 pipeline {

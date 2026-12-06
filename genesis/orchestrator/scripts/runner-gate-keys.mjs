@@ -34,11 +34,12 @@ for (const project of ['eprfs', 'orchestrator']) {
       continue;
     }
   }
-  const reason = !result ? 'checkout does not match built commit' :
-    result.error?.message || diagnostic.split('\n').find(line => line.startsWith('Error:')) ||
-    'reader produced no verified material (exit ' + result.status + ')';
+  let reason = 'MATERIAL_UNVERIFIED (Error)';
+  if (!result) reason = 'CHECKOUT_MISMATCH (Error)';
+  else if (result.error?.code === 'ETIMEDOUT') reason = 'READER_TIMEOUT (Error)';
+  else if (result.error) reason = 'READER_SPAWN_FAILED (Error)';
+  else if (result.status !== 0) reason = 'READER_EXIT (Error)';
   report.projects[project] = { unavailable: reason };
   writeFileSync(join(directory, project + '-error.txt'), reason + '\n');
-  console.error('[runner-gate-keys] WARN', project, reason);
 }
 writeFileSync(join(directory, 'reading.json'), JSON.stringify(report, null, 2) + '\n');

@@ -1,3 +1,5 @@
+// The GroovyShell fixture exercises method control flow. Its mocked pipeline steps
+// cannot observe Jenkins build-result changes or validate the declarative pipeline.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -23,18 +25,30 @@ test('the shadow archives exact bytes and preserves a reading when the other pro
     console.error(project, createHash('sha256').update(bytes).digest('hex'));
     process.stdout.write(bytes);
   `);
-  execFileSync(process.execPath, [script, commit, 'out'], { cwd, stdio: 'pipe',
-    env: { ...process.env, PATH: cwd, EDGE_RUNNER_NODE: 'runner-one', NODE_NAME: 'pod-one' } });
+  const env = { ...process.env, PATH: cwd, EDGE_RUNNER_NODE: 'runner-one', NODE_NAME: 'pod-one' };
+  const run = directory => spawnSync(process.execPath, [script, commit, directory], { cwd, env, encoding: 'utf8' });
+  const partial = run('out');
+  assert.equal(partial.status, 0, partial.stderr);
+  assert.equal(partial.stderr, '');
   const report = JSON.parse(readFileSync(join(cwd, 'out/reading.json')));
   assert.equal(report.commit, commit);
   assert.equal(report.runner, 'runner-one');
   assert.equal(report.agent, 'pod-one');
-  assert.match(report.projects.eprfs.unavailable, /missing compiler/);
+  assert.equal(report.projects.eprfs.unavailable, 'READER_EXIT (Error)');
   assert.equal(readFileSync(join(cwd, 'out/eprfs-error.txt'), 'utf8').trim(), report.projects.eprfs.unavailable);
   assert.equal(readFileSync(join(cwd, 'out', report.projects.orchestrator.file), 'utf8'), material);
+  writeFileSync(reader, "throw Error('private reader detail')");
+  const bothFailed = run('both');
+  assert.equal(bothFailed.status, 0, bothFailed.stderr);
+  assert.equal(bothFailed.stderr, '');
+  const failed = JSON.parse(readFileSync(join(cwd, 'both/reading.json')));
+  for (const project of ['eprfs', 'orchestrator']) {
+    assert.equal(failed.projects[project].unavailable, 'READER_EXIT (Error)');
+    assert.equal(readFileSync(join(cwd, 'both', project + '-error.txt'), 'utf8'), 'READER_EXIT (Error)\n');
+  }
 });
 
-test('a missing builder Node produces structured errors, one warning and an archive', t => {
+test('the stage reports collection and archive outcomes with at most one warning', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-keys-jenkins-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -50,26 +64,38 @@ test('a missing builder Node produces structured errors, one warning and an arch
   const failed = spawnSync(bash, [join(repo, 'scripts/ci/runner-gate-keys.sh')], { cwd, env, encoding: 'utf8' });
   assert.equal(failed.status, 1);
   assert.equal(failed.stderr, '');
-  assert.match(readFileSync(join(cwd, 'runner-gate-keys/collector-error.txt'), 'utf8'), /node is unavailable/);
+  assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collector-error.txt'), 'utf8').trim(), 'NODE_UNAVAILABLE (CommandNotFound)');
   const mock = `
     def env = [NODE_NAME:'agent', EDGE_RUNNER_NODE:'edge', GIT_COMMIT_FULL:'built']
-    def deadlines = [], warnings = [], archived = [], written = [:]
     def reason = new File('runner-gate-keys/collector-error.txt').text
-    def binding = new Binding([env:env, timeout:{opts, body -> deadlines << opts.time; body()},
-      container:{name, body -> body()}, dir:{name, body -> body()}, deleteDir:{},
-      sh:{opts -> assert opts.returnStatus; return 1}, fileExists:{path -> true}, readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
-      writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
-      echo:{line -> warnings << line}, archiveArtifacts:{opts -> archived << opts.artifacts}])
-    new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
-    assert deadlines == [5, 4]
-    assert warnings.size() == 1
-    assert archived.size() == 1
-    assert written['reading.json'].commit == 'built'
-    assert written['reading.json'].runner == 'edge'
-    for (p in ['eprfs', 'orchestrator']) {
-      assert archived[0].contains(p + '-error.txt')
-      assert written[p+'-error.txt'] == reason
-      assert written['reading.json'].projects[p].unavailable == reason.trim()
+    for (collection in ['ok', 'project errors', 'failed']) {
+      for (archiveFails in [false, true]) {
+        def deadlines = [], warnings = [], archived = [], written = [:]
+        def binding = new Binding([env:env, timeout:{opts, body -> deadlines << opts.time; body()},
+          container:{name, body -> body()}, dir:{name, body -> body()}, deleteDir:{},
+          sh:{opts -> assert opts.returnStatus; collection == 'failed' ? 1 : 0},
+          fileExists:{path -> collection != 'ok'}, readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
+          writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
+          echo:{line -> warnings << line}, archiveArtifacts:{opts ->
+            assert !opts.fingerprint
+            archived << opts.artifacts
+            if (archiveFails) throw new IOException('private exception detail')
+          }])
+        new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
+        assert deadlines == [5, 4]
+        assert warnings.size() == ((archiveFails || collection != 'ok') ? 1 : 0)
+        if (archiveFails) assert warnings[0].endsWith('Archive unavailable (IOException)')
+        assert archived.size() == 1
+        if (collection == 'failed') {
+          assert written['reading.json'].commit == 'built'
+          assert written['reading.json'].runner == 'edge'
+          for (p in ['eprfs', 'orchestrator']) {
+            assert archived[0].contains(p + '-error.txt')
+            assert written[p+'-error.txt'] == reason
+            assert written['reading.json'].projects[p].unavailable == reason.trim()
+          }
+        }
+      }
     }
   `;
   writeFileSync(join(cwd, 'methods.groovy'), methods);
