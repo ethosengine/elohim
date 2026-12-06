@@ -1508,6 +1508,30 @@ fn a_verdict_naming_no_carry_claim_at_another_second_is_not_admitted() {
 }
 
 #[test]
+// Codex on B: the wrong-claim case on its own. A verdict at the record's very second that names
+// a different carry claim is refused by the claim check alone, with no unclaimed verdict beside
+// it to make the refusal pass for another reason.
+fn a_verdict_naming_another_carry_claim_is_refused_by_the_claim_check_alone() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let claim = append_carry_claim_for_miss(f.root(), "clean landing intent", miss_cid);
+    let other = atom_cid(&"another carry claim".to_string()).unwrap();
+    let at = rfc3339(Utc::now());
+    write_carrier_record(&f, &claim, &grant, Some(&at), 0, None, &at);
+    append(
+        f.root(),
+        [naming(verdict(Some(&grant), Some(&at), None), &other)],
+    );
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        ["carrier record is on the verdict's carry claim"]
+    );
+}
+
+#[test]
 // Codex residual: an ordinary rerun on this device (no grant, no claim) of the same project,
 // closure and commit as a carried run meets that run's carrier record. Pinned: what it gets.
 fn an_ordinary_rerun_beside_a_carried_run_of_the_same_closure_is_answered() {
