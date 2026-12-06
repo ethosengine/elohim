@@ -277,10 +277,12 @@
       "cargo-coverage": {
         "dir": ".",
         "inputs": {
-          "sources": ["**/Cargo.toml", "**/build-manifest.json", "**/tests/**/*.rs"],
+          "sources": ["**/Cargo.toml", "**/build-manifest.json", "**/tests", "**/tests/**", ".gitmodules", "**/.gitignore"],
           "buildProcess": [
             "genesis/orchestrator/cargo-target-coverage.mjs",
             "genesis/orchestrator/cargo-test-coverage.mjs",
+            "genesis/orchestrator/cargo-test-inventory.mjs",
+            "genesis/orchestrator/cargo-test-unowned.json",
             "genesis/orchestrator/cargo-test-pending-roll.json",
             "genesis/orchestrator/gate-memory-ceremony.sh",
             "genesis/orchestrator/gate-eprfs-live-corpus.sh",
