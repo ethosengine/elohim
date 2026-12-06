@@ -11,6 +11,8 @@
 //   - EPR_BIN is the caller's, when it names an executable file, and the key names that file's identity
 //     once (envelopeRow). Unset, it stays unset: the recipe builds this tree's epr, which the tree
 //     key already covers.
+//   - TMPDIR is the run's own directory under /var/tmp (runTempDir), never /tmp and never inside a
+//     repository; the tests get the gate's. It is a per-run path and is not keyed.
 //   - Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING among them). A
 //     fixture that needs one sets it itself.
 // A declared tool that does not resolve, or an epr that cannot be named, is a refusal: one line
@@ -25,7 +27,7 @@
 // network or resource sandbox. HOME passes through, so dotfiles under it stay reachable.
 import { createHash } from 'node:crypto';
 import {
-  accessSync, closeSync, constants, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync,
+  accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync,
   readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -141,6 +143,52 @@ function sweepToolDirs(base) {
   } catch { /* unreadable temp: nothing to sweep */ }
 }
 
+/**
+ * The run's own temporary directory: TMPDIR for the tree run, one per process, under `base` (/var/tmp:
+ * outside /tmp, which another tool may turn into a repository, and short, because a unix socket path is
+ * limited to about 108 bytes). Mode 1777 as the named half's (a test may drop its uid), removed when
+ * the process exits; one left by a killed run is swept after a day. Unkeyed: it is a per-run path.
+ * Refused when any directory from it up to / holds a `.git`, so no run temp sits inside a repository.
+ */
+export const RUN_TEMP_BASE = '/var/tmp';
+const RUN_TEMP_PREFIX = 'gt-';
+const runTemps = new Map();
+const sweptRunTemps = new Set();
+
+/** The first directory from `dir` up to / that holds a `.git` entry, or null. */
+export function repositoryMarkerAbove(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    try { lstatSync(join(at, '.git')); return at; } catch { /* none here */ }
+    if (at === dirname(at)) return null;
+  }
+}
+
+/** Whether `dir` is a run temp this module made (or a sibling run's) under `base`. */
+function isRunTemp(dir, base) {
+  return typeof dir === 'string' && dirname(dir) === base && dir.slice(base.length + 1).startsWith(RUN_TEMP_PREFIX);
+}
+
+export function runTempDir(base = RUN_TEMP_BASE) {
+  const real = realpathSync(base);
+  const known = runTemps.get(real);
+  if (known) return known;
+  const marker = repositoryMarkerAbove(real);
+  if (marker) throw new Error(`${marker}/.git makes ${real} part of a repository`);
+  if (!sweptRunTemps.has(real)) {
+    sweptRunTemps.add(real);
+    const now = Date.now();
+    for (const name of readdirSync(real)) {
+      if (!name.startsWith(RUN_TEMP_PREFIX)) continue;
+      try { if (now - lstatSync(join(real, name)).mtimeMs > DAY_MS) rmSync(join(real, name), { recursive: true, force: true }); } catch { /* another run's */ }
+    }
+  }
+  const dir = mkdtempSync(join(real, RUN_TEMP_PREFIX));
+  chmodSync(dir, 0o1777);
+  removeOnExit(dir);
+  runTemps.set(real, dir);
+  return dir;
+}
+
 /** Whether `dir` holds exactly one link per tool, each to the file it resolved to. */
 function toolDirMatches(dir, links) {
   try {
@@ -191,7 +239,7 @@ function headEnv(env) {
  * what suite-run hands the tests: the declared variables and the `launcher` names the gate's launcher
  * set. Returns `{ env, refused, toolDir }`; `refused` is the one line, or null.
  */
-export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath } = {}) {
+export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath, tempBase = RUN_TEMP_BASE } = {}) {
   const refuse = (items, env = {}) => ({ env, refused: `${REFUSAL_PREFIX}: ${items.join('; ')}`, toolDir: null });
   const problems = declarationProblems(decl);
   if (problems.length) return refuse([`the treeEnv declaration in suite-reads.json is malformed (${problems.join(', ')}) (correct it and rerun: just gate orchestrator-tree)`]);
@@ -231,6 +279,18 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
     carry[TREE_ENV_MARKER] = toolDir;
   } else {
     copyNamed(base, decl.launcher, carry);
+  }
+  // TMPDIR: the gate's run temp, handed on to the tests; one of its own for a run started any other way.
+  let realTempBase = null;
+  try { realTempBase = realpathSync(tempBase); } catch { /* refused below */ }
+  if (stage !== 'gate' && isRunTemp(base.TMPDIR, realTempBase)) {
+    carry.TMPDIR = base.TMPDIR;
+  } else {
+    try {
+      carry.TMPDIR = runTempDir(tempBase);
+    } catch (error) {
+      return refuse([`no private temporary directory under ${tempBase} (${String(error?.message || error).split('\n')[0]}) (make ${tempBase} a writable directory outside every repository, then rerun: just gate orchestrator-tree)`]);
+    }
   }
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];

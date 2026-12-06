@@ -27,6 +27,7 @@
       "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No path value enters the key.",
       "fixed: set to this value on every device. runner: the gate machinery's own names, handed to the launcher (run-local-gate.sh, just) and its non-node recipes, never to a node test.",
       "launcher: what run-local-gate.sh and the recipe set from the manifest, handed on to the tests.",
+      "TMPDIR is the run's own directory under /var/tmp (suite-env.mjs runTempDir): outside /tmp and every repository, short for socket paths, created before the run, removed after, not keyed.",
       "Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING, PNPM_HOME, JENKINS_URL, XDG_*, proxies): a fixture that needs one sets it itself.",
       "Residual: HOME passes through, so dotfiles under it (version-control settings, tool state) are reachable. This constructs the initial environment only: the run is the same user, with no filesystem, network or resource sandbox."
     ],
