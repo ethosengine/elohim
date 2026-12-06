@@ -22,11 +22,53 @@ die() { echo "closure-input-digest: $*" >&2; exit 1; }
 # Follow the gate/build helper calls and their shell recipes transitively.
 # The whole Jenkinsfile blob is also a material, so rewiring changes the key.
 # Unsupported source syntax refuses rather than silently dropping an input.
+# The Edge manifest is read from its HEAD object and enters the key as a
+# projection (below), not as its blob id.
 closure_sources() {
-    node - "$STEP" "$DOCKERFILE" <<'JS'
+    node - "$STEP" "$DOCKERFILE" "$MANIFEST" "$TMP_MANIFEST" "$TMP_PROJECTION" <<'JS'
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const step = process.argv[2], dockerfile = process.argv[3];
-const manifest = 'elohim/holochain/build-manifest.json';
+const manifest = process.argv[4], manifestBytes = process.argv[5], projectionOut = process.argv[6];
+// The manifest's part of an image key is the canonical JSON (keys sorted, no
+// whitespace) of its HEAD object with exactly two leaves removed from every
+// gate project: the kind and the recipe of its run entry. They say how a device
+// dispatches its local gate, and no image build reads them (the guard below
+// refuses a closure script that does). Everything else stays, gate cargo env
+// included, so a new field is keyed until a ruling lets it out.
+const DISPATCH_LEAVES = ['kind', 'recipe'];
+const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (plain(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+let parsed, projected;
+try {
+  const text = fs.readFileSync(manifestBytes, 'utf8');
+  parsed = JSON.parse(text);
+  projected = JSON.parse(text);
+} catch (error) { throw Error(`unparseable ${manifest} at HEAD: ${error.message}`); }
+if (!plain(projected)) throw Error(`${manifest} is not a JSON object`);
+if (plain(projected.gate) && projected.gate.projects !== undefined) {
+  if (!plain(projected.gate.projects)) throw Error(`${manifest}: gate.projects is not an object`);
+  for (const [name, project] of Object.entries(projected.gate.projects)) {
+    if (!plain(project)) throw Error(`${manifest}: gate project ${name} is not an object`);
+    if (project.run === undefined) continue;
+    if (!plain(project.run)) throw Error(`${manifest}: gate project ${name} has a run entry that is not an object`);
+    for (const leaf of DISPATCH_LEAVES) delete project.run[leaf];
+  }
+}
+fs.writeFileSync(projectionOut, createHash('sha256').update(canonical(projected)).digest('hex'));
+// Lexical: a closure script or Jenkinsfile helper that reads a gate project's
+// run kind or recipe would make the projection drop an input it uses. Comment
+// lines are skipped; a destructuring or computed read is not seen.
+const DISPATCH_READ = /\brun['"]?\s*\]?\s*(?:\?\.|\.)\s*(?:kind|recipe)\b|\brun['"]?\s*\]?\s*(?:\?\.)?\[\s*['"](?:kind|recipe)['"]/;
+const uncommented = text => text.replace(/^\s*(?:#|\/\/).*$/gm, '');
+function guard(path, text) {
+  if (DISPATCH_READ.test(uncommented(text)))
+    throw Error(`${path} reads a gate project's dispatch leaf (run kind or recipe), which image keys leave out`);
+}
 const jenkins = 'elohim/holochain/Jenkinsfile';
 const doorwayApp = step === 'build-doorway-app';
 const agentSdk = step === 'build-agent-sdk';
@@ -45,7 +87,7 @@ function add(source) {
   sources.add(source);
 }
 const manifestStep = standaloneImage ? step : `cargo-${step}`;
-const inputs = JSON.parse(fs.readFileSync(manifest)).steps[manifestStep].inputs;
+const inputs = parsed.steps[manifestStep].inputs;
 for (const source of [...inputs.sources, ...(inputs.buildProcess || [])]) add(source);
 const docker = fs.readFileSync(dockerfile, 'utf8').replace(/\\\r?\n/g, ' ');
 let copies = 0;
@@ -80,6 +122,7 @@ while (helpers.length) {
   seenHelpers.add(name);
   const body = defs.get(name);
   if (!body) throw Error(`missing recipe helper ${name}`);
+  guard(`${jenkins} ${name}`, body);
   recipeTexts.push(body);
   for (const call of body.matchAll(/\b(\w+)\(/g)) if (defs.has(call[1])) helpers.push(call[1]);
 }
@@ -96,8 +139,13 @@ while (pending.length) {
   const path = pending.pop();
   if (seen.has(path)) continue;
   seen.add(path);
-  references(fs.readFileSync(path, 'utf8'));
+  const text = fs.readFileSync(path, 'utf8');
+  guard(path, text);
+  references(text);
 }
+for (const path of sources)
+  if (/\.(?:[cm]?js|py|groovy)$/.test(path) && fs.statSync(path, { throwIfNoEntry: false })?.isFile())
+    guard(path, fs.readFileSync(path, 'utf8'));
 console.log([...sources].sort().join('\n'));
 JS
 }
@@ -124,12 +172,16 @@ resolve_oid() {
     return 0
 }
 
-TMP_OID="$(mktemp)"
-trap 'rm -f "${TMP_OID}"' EXIT
+MANIFEST=elohim/holochain/build-manifest.json
+TMP_OID="$(mktemp)" TMP_MANIFEST="$(mktemp)" TMP_PROJECTION="$(mktemp)"
+trap 'rm -f "${TMP_OID}" "${TMP_MANIFEST}" "${TMP_PROJECTION}"' EXIT
+git cat-file blob "HEAD:${MANIFEST}" > "${TMP_MANIFEST}" 2>/dev/null || die "cannot read ${MANIFEST} in HEAD"
 
 SOURCES="$(closure_sources)" || die "cannot enumerate closure"
+PROJECTION="$(cat "${TMP_PROJECTION}")"
+[[ "${PROJECTION}" =~ ^[0-9a-f]{64}$ ]] || die "no projection of ${MANIFEST}"
 
-LINES="salt v2 step ${STEP}"$'\n'
+LINES="salt v3 step ${STEP}"$'\n'
 STATUS_PATHS=()
 for src in ${SOURCES}; do
     GITLINK_OF_LAST=""
@@ -137,7 +189,11 @@ for src in ${SOURCES}; do
     resolve_oid "${src}" > "${TMP_OID}"
     oid="$(cat "${TMP_OID}")"
     [ -n "${oid}" ] || die "cannot resolve '${src}' in HEAD — refusing to guess"
-    LINES+="${src} ${oid}"$'\n'
+    if [ "${src}" = "${MANIFEST}" ]; then
+        LINES+="${src} image-projection-sha256:${PROJECTION}"$'\n'
+    else
+        LINES+="${src} ${oid}"$'\n'
+    fi
     if [ -z "${GITLINK_OF_LAST}" ] && git ls-tree HEAD -- "${src}" 2>/dev/null | awk '{print $2}' | grep -qx commit; then
         GITLINK_OF_LAST="${src}"
     fi
