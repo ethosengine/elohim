@@ -3112,6 +3112,28 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]])
         self.assertTrue(any("declined capacity: slot-held" in line for line in lines), lines)
 
+    def test_an_unsatisfied_envelope_stages_a_not_run_the_carrier_declines_with_its_reason(self):
+        # gate-runner.mjs envelopeRefusedGate: a declared envelope that cannot be built on the carrier
+        # exits 73 before anything runs and stages exactly this, with no closure. It is a decline that
+        # names the reason, never a veto and never a record.
+        real_gate = self.gate
+        reason = ("environment: envelope cannot be satisfied on this device: just does not resolve on PATH "
+                  "(install just, then rerun: just gate orchestrator-tree)")
+
+        def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+            self.gate_code = 73
+            self.gate_verdict = False
+            result = real_gate(trusted, worktree, commit, project, env, *args, **kwargs)
+            stage_carried(env[W["CARRY_STAGE_ENV"]], project, commit, None, False,
+                          outcome="not-run", reason=reason)
+            return result
+        self.gate = gate
+        code, lines = self.run_watch()
+        self.assertEqual(self.records(), [], "an unsatisfied envelope is no veto")
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]])
+        self.assertTrue(any("declined capacity: environment: envelope cannot be satisfied on this device: just"
+                            in line for line in lines), lines)
+
     def test_f3_a_failed_publication_releases_the_claim_and_settles_nothing(self):
         self.publish_result = (1, "", "[gate] eprfs evidence (carried, published after the end check): not recorded (put refused)")
         code, lines = self.run_watch()

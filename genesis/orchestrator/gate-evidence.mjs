@@ -1325,7 +1325,7 @@ export function gateKeyMaterials(project, {
     try {
       envelope = timed('fingerprintingMs', () => envelopeRow(declaredEnvelope.decl, env, { deviceEprHead: common.deviceEpr?.head?.cid ?? null }));
     } catch (error) {
-      return unavailable(`unavailable (the epr the envelope runs cannot be identified: ${String(error?.message || error).split('\n')[0]}; nothing is reused or recorded)`);
+      return unavailable(`unavailable (a tool or the epr the envelope runs cannot be identified: ${String(error?.message || error).split('\n')[0]}; nothing is reused or recorded)`);
     }
   }
 
