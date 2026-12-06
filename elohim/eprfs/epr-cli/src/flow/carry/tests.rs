@@ -975,6 +975,58 @@ fn an_admitted_sibling_decline_is_listed_for_the_requester_and_no_other() {
     assert!(live_carries(&records, &admits, Some(A), 1_000).is_empty());
 }
 
+/// Pins N4 as ruled on 2026-12-06: the sibling-decline reading is information for the requester
+/// only, so adding an admitted sibling's decline to the fold moves no carry decision, live carry
+/// or carried-by answer, while the reading itself lists it.
+#[test]
+fn a_sibling_decline_changes_no_carry_decision() {
+    let miss = misses().0.to_string();
+    let before = vec![misses()];
+    let after = vec![misses(), declined(Some(B), 1_000, true)];
+    let now = 1_010;
+
+    for me in [A, B] {
+        assert_eq!(carrier(&before, me, now), carrier(&after, me, now));
+    }
+    assert_eq!(carrier(&after, A, now), CarryDecision::Run);
+    assert_eq!(
+        lander(&before, now, Some(1_005), None, 600),
+        lander(&after, now, Some(1_005), None, 600)
+    );
+    assert_eq!(
+        live_carries(&before, &admits, Some(A), now),
+        live_carries(&after, &admits, Some(A), now)
+    );
+    assert!(live_carries(&after, &admits, Some(A), now).is_empty());
+    for carrier_device in [Some(B), None] {
+        assert_eq!(
+            carried_by(
+                &before,
+                &admits,
+                Some(A),
+                carrier_device,
+                PROJECT,
+                CLOSURE,
+                COMMIT
+            ),
+            carried_by(
+                &after,
+                &admits,
+                Some(A),
+                carrier_device,
+                PROJECT,
+                CLOSURE,
+                COMMIT
+            ),
+        );
+    }
+
+    assert!(sibling_declines(&before, &admits, Some(A), &miss, PROJECT, CLOSURE).is_empty());
+    let listed = sibling_declines(&after, &admits, Some(A), &miss, PROJECT, CLOSURE);
+    assert_eq!(listed.len(), 1, "the reading lists the decline: {listed:?}");
+    assert_eq!(listed[0].device, B);
+}
+
 // C3 review findings 1 and 2: how `carry watch` passes signals on to its watcher, tested on the
 // record itself, with a recording stand-in for kill(2).
 #[cfg(target_os = "linux")]
