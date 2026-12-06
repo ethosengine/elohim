@@ -44,8 +44,7 @@ fi
 echo "ok   doorway bundle defaults and explicit override are isolated from conductor hApp selection"
 
 hc_test_scenario="storage launch arguments"
-# Exercise the exact argument array consumed by both maintained storage launch
-# branches; a candidate containing spaces must remain one argument.
+# Every storage launch must pass the candidate (including spaces) as one argument.
 awk '
   /^hc_start_storage_happ_args\(\)/ { capture=1 }
   capture { print }
@@ -61,13 +60,15 @@ if out="$(hc_start_storage_happ_args "$tmp/missing.happ" 2>&1)"; then
   echo "FAIL missing storage bundle accepted" >&2; exit 1
 fi
 [[ "$out" == *STORAGE_HAPP_PATH* ]]
-[[ "$(grep -Fc '"$STORAGE_BIN" --http-port "$STORAGE_PORT" "${STORAGE_HAPP_ARGS[@]}" &' "$script")" == 2 ]]
+storage_launches="$(grep -Fc '"$STORAGE_BIN" --http-port "$STORAGE_PORT"' "$script")"
+launches_with_candidate="$(grep -Fc '"$STORAGE_BIN" --http-port "$STORAGE_PORT" "${STORAGE_HAPP_ARGS[@]}" &' "$script")"
+[[ "$storage_launches" -gt 0 && "$launches_with_candidate" -eq "$storage_launches" ]]
 validation_line="$(grep -n '^hc_start_storage_happ_args "${STORAGE_HAPP_PATH:-}"' "$script" | cut -d: -f1)"
 stop_line="$(grep -n '^if \[ "${1:-}" = "--stop"' "$script" | cut -d: -f1)"
 [[ "$validation_line" -gt "$stop_line" ]]
 pool_line="$(grep -n '^source "$REPO_ROOT/genesis/agentic/bin/pool-lib.sh"' "$script" | cut -d: -f1)"
 [[ "$validation_line" -lt "$pool_line" ]]
-echo "ok   storage candidate validated before launch (stop remains usable) and passed intact on both launch branches"
+echo "ok   storage candidate validated before launch (stop remains usable) and passed intact at every storage launch"
 
 hc_test_scenario="admin port selection"
 awk '
