@@ -295,8 +295,23 @@ def policy_git_metadata(root):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else root, common
 
 
-def resolve_policy(project, checkout=None):
-    """Return (policy path, error, enrolled) from the executable's repository enrollment."""
+def resolve_policy(project, checkout=None, denied=None):
+    """Return (policy path, error, enrolled) from the executable's repository enrollment.
+
+    `denied`, a list, gets True appended when the policy cannot be RESOLVED only because this
+    caller lacks read permission: the record store refused an open with EACCES/EPERM, or Git failed
+    while a file of the repository's object store is unreadable to this uid (packs written 0600 by
+    another uid). A mismatching, malformed or absent policy is never denied.
+    """
+    git_dir = None
+
+    def note_denied(error):
+        if denied is None:
+            return
+        if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM):
+            denied.append(True)
+        elif isinstance(error, subprocess.CalledProcessError) and git_dir and _objects_unreadable(git_dir):
+            denied.append(True)
     base_policy = os.path.join(project, POLICY_REL) if project else ""
     root = checkout or project
     if not root:
@@ -373,12 +388,23 @@ def resolve_policy(project, checkout=None):
             return "", error, True
         return path, None, True
     except subprocess.CalledProcessError as error:
+        note_denied(error)
         detail = os.fsdecode(error.stderr).strip() or f"git exited {error.returncode}"
         return "", f"from {config} cannot be resolved: {detail}", True
     except subprocess.TimeoutExpired:
         return "", f"enrollment lookup from {config} timed out after {LAYOUT_TIMEOUT_S}s", True
     except (OSError, ValueError, KeyError) as error:
+        note_denied(error)
         return "", f"from {config} cannot be resolved: {error}", True
+
+
+def _objects_unreadable(git_dir):
+    """True when some file of the object store under `git_dir` cannot be read by this uid."""
+    for top, _dirs, files in os.walk(os.path.join(git_dir, "objects")):
+        for name in files:
+            if not os.access(os.path.join(top, name), os.R_OK):
+                return True
+    return False
 
 
 # Resolved once per process: the store stays on the device while policy can follow its code root.
@@ -930,8 +956,6 @@ class Berth:
     def __init__(self, d=None, now=None, obs=None, policy_path=None, read_only=False):
         self.dir = d or store_dir()
         self.moor_dir = os.path.join(self.dir, "moorings")
-        if not read_only:
-            os.makedirs(self.moor_dir, exist_ok=True)
         self.leases_path = os.path.join(self.dir, "leases.json")
         self.ledger_path = os.path.join(self.dir, "ledger.jsonl")
         self.lock_path = os.path.join(self.dir, "berth.lock")
@@ -944,6 +968,20 @@ class Berth:
          self.max_skew_s, self.policy_error) = load_steward(self.policy_path)
         if policy_path is None and POLICY_ERROR:
             self.policy_error = POLICY_ERROR
+        # Only an unreadable-by-permission policy (resolve_policy's `denied`) may yield to an
+        # unreachable store; every other policy error refuses as it always has.
+        self.policy_denied = bool(policy_path is None and POLICY_ERROR and POLICY_DENIED)
+        if not read_only:
+            # Nothing is created for a caller who could neither read the policy nor reach the store:
+            # its claim ends at exit 4 having written nothing (claim_preflight).
+            blocked = False
+            if self.policy_denied:
+                try:
+                    self.store_reachable()
+                except OSError:
+                    blocked = True
+            if not blocked:
+                os.makedirs(self.moor_dir, exist_ok=True)
         self.epr = None  # injectable: the `epr` a steward claim asks; else resolved like the fold emitter
         self._device_epr_at = None  # when the device head epr was last asked of the resolver
         self._device_epr_path = None
@@ -2276,15 +2314,18 @@ class Berth:
             return
         os.close(fd)
 
-    def claim_preflight(self, resource, ttl_s=None, klass=None, override=False):
+    def claim_preflight(self, resource, ttl_s=None, klass=None, override=False, probe_store=True):
         """Pure refusals precede session resolution and all lifecycle locking."""
         klass = klass or DEFAULT_CLASS
         if self.policy_error:
-            # A caller who cannot reach the store makes no claim whatever the policy says, so the
-            # policy's integrity check has nothing to guard: say the store is unavailable (main's
-            # exit 4), not that the policy is. Only the order changes, and only for an unreachable
-            # store; a reachable one is refused below exactly as before. The probe writes nothing.
-            self.store_reachable()
+            # Exit 4 precedes the policy refusal only when BOTH hold (steward ruling, third form,
+            # 2026-12-06): the policy could not be resolved because this caller may not read the
+            # object store, and the store lock is unreachable by permission. That is what a stage
+            # guest got before packs were written 0600. A mismatching, malformed or missing policy
+            # refuses (exit 3) whatever the store state, and `claim --check` (probe_store=False)
+            # answers as before. The probe writes nothing.
+            if self.policy_denied and probe_store:
+                self.store_reachable()
             return (f"pool-policy {self.policy_error} — no claim is taken while the policy cannot "
                                  f"say which resources are shared")
         explicit_ttl = ttl_s is not None
@@ -4897,7 +4938,7 @@ def _main(argv):
         res = argv[0]
         override = os.environ.get("MEASURE_ON_DEV_BERTH") == "1"
         try:
-            reason = b.claim_preflight(res, ttl_s, klass, override)
+            reason = b.claim_preflight(res, ttl_s, klass, override, probe_store=not claim_check)
         except BerthUsage as e:
             print(f"berth: {e}", file=sys.stderr)
             return 2
@@ -5237,7 +5278,9 @@ def _main(argv):
     return 2
 
 
-POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT)
+_POLICY_DENIED = []
+POLICY_FILE, POLICY_ERROR, POLICY_ENROLLED = resolve_policy(PROJECT_DIR, REPO_ROOT, denied=_POLICY_DENIED)
+POLICY_DENIED = bool(_POLICY_DENIED)
 
 
 if __name__ == "__main__":

@@ -1032,19 +1032,86 @@ class EnrolledPolicyTest(unittest.TestCase):
             berth = Berth(str(self.main / "state"), read_only=True)
         self.assertIn(error, berth.claim_preflight("cargo"))
 
-    def test_a_reachable_store_is_refused_on_the_policy_exactly_as_before(self):
-        # The store probe only reorders for an unreachable store: a reachable one keeps the
-        # policy refusal's text and the claim's exit 3.
+    def cli(self, policy, store_reachable, argv, berth=None):
+        """Run berth's main() in a child for one policy case and one store case; return
+        (exit, stdout, stderr, store tree before, store tree after). Portable: no guest uid.
+
+        policy: 'mismatch' (an enrolled policy that differs from its code root: not denied) or
+        'denied' (the policy read itself raises EACCES, as a 0600 pack does to a guest).
+        An unreachable store is a lock whose open raises EACCES, as a root-owned 0644 lock does.
+        """
         self.enroll()
-        (self.code / self.policy).write_text('{}\n')
-        path, error, _ = self.resolve(str(self.main))
-        state = self.main / "state"
-        state.mkdir()
-        with mock.patch.dict(Berth.__init__.__globals__, {"POLICY_FILE": path, "POLICY_ERROR": error}):
-            berth = Berth(str(state), read_only=True)
-        self.assertEqual(berth.claim_preflight("cargo"),
-                         f"pool-policy {error} — no claim is taken while the policy cannot say which "
-                         f"resources are shared")
+        if policy == "mismatch":
+            (self.code / self.policy).write_text('{}\n')
+        store = self.main.parent / f"store-{policy}-{store_reachable}-{len(argv)}"
+        store.mkdir()
+        (store / "berth.lock").touch()
+        tree = lambda: sorted((str(p.relative_to(store)), p.stat().st_mtime_ns, p.stat().st_size)
+                              for p in store.rglob("*"))
+        before = tree()
+        probe = (
+            "import errno, io, json, os, runpy, sys, contextlib\n"
+            "berth, main_dir, store, policy, reachable = sys.argv[1:6]\n"
+            "argv = json.loads(sys.argv[6])\n"
+            "ns = runpy.run_path(berth, run_name='berth_probe')\n"
+            "g = ns['Berth'].__init__.__globals__\n"
+            "if policy == 'denied':\n"
+            "    def refuse(_root):\n"
+            "        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), main_dir + '/.git/objects')\n"
+            "    g['policy_git_metadata'] = refuse\n"
+            "denied = []\n"
+            "path, error, _ = g['resolve_policy'](main_dir, main_dir, denied=denied)\n"
+            "assert error, 'the policy must fail to resolve'\n"
+            "g.update(POLICY_FILE=path, POLICY_ERROR=error, POLICY_DENIED=bool(denied), LOCATION_ERROR=None)\n"
+            "if reachable == 'no':\n"
+            "    real_open = os.open\n"
+            "    def locked(path, *a, **k):\n"
+            "        if os.path.realpath(path) == os.path.realpath(os.path.join(store, 'berth.lock')):\n"
+            "            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)\n"
+            "        return real_open(path, *a, **k)\n"
+            "    os.open = locked\n"
+            "os.environ['BERTH_DIR'] = store\n"
+            "out, err = io.StringIO(), io.StringIO()\n"
+            "with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):\n"
+            "    code = g['main'](['berth', *argv])\n"
+            "sys.__stdout__.write(json.dumps({'exit': code, 'stdout': out.getvalue(), 'stderr': err.getvalue(), 'error': error, 'denied': bool(denied)}))\n")
+        r = subprocess.run([sys.executable, "-c", probe, str(berth or REPO / "genesis/agentic/bin/berth"),
+                            str(self.main), str(store), policy, "yes" if store_reachable else "no",
+                            json.dumps(argv)], capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        return out, store, before, tree()
+
+    def test_exit_4_precedes_the_policy_refusal_only_for_a_denied_policy_and_an_unreachable_store(self):
+        # Steward ruling, third form (2026-12-06), at the CLI: literal stdout, stderr and exit.
+        claim = ["claim", "cargo", "--session", "s-precedence"]
+        for policy, reachable, code in (("mismatch", True, 3), ("denied", True, 3),
+                                        ("mismatch", False, 3), ("denied", False, 4)):
+            with self.subTest(policy=policy, reachable=reachable):
+                out, store, before, after = self.cli(policy, reachable, claim)
+                self.assertEqual(out["denied"], policy == "denied")
+                if policy == "mismatch":
+                    self.assertIn("differs from enrolled code root commit", out["error"])
+                if code == 3:
+                    expected = (f"cargo: REFUSED — pool-policy {out['error']} — no claim is taken while "
+                                f"the policy cannot say which resources are shared\n")
+                else:
+                    expected = (f"berth: store unavailable (EACCES {store / 'berth.lock'}) — lane "
+                                f"proceeds unleased\n")
+                    self.assertEqual(before, after, "the exit-4 path writes nothing, moorings included")
+                    self.assertFalse((store / "moorings").exists())
+                self.assertEqual((out["exit"], out["stdout"], out["stderr"]), (code, "", expected))
+
+    def test_claim_check_is_not_reordered(self):
+        # A read-only verb keeps its answer: --check never probes the store.
+        check = ["claim", "cargo", "--session", "s-precedence", "--check"]
+        answers = []
+        for reachable in (True, False):
+            out, store, before, after = self.cli("denied", reachable, check)
+            self.assertNotEqual(out["exit"], 4, out)
+            self.assertEqual(before, after)
+            answers.append((out["exit"], out["stdout"], out["stderr"]))
+        self.assertEqual(answers[0], answers[1], "the store state does not change --check's answer")
 
     def test_a_guest_who_cannot_read_a_0600_pack_reaches_the_store_and_is_told_so(self):
         # Any device: the fixture's objects sit in one pack at mode 0600, as a brit fetch writes
@@ -1071,15 +1138,17 @@ class EnrolledPolicyTest(unittest.TestCase):
         probe = (
             "import json, runpy, sys\n"
             "ns = runpy.run_path(sys.argv[1], run_name='berth_probe')\n"
-            "path, error, enrolled = ns['resolve_policy'](sys.argv[2], sys.argv[2])\n"
+            "denied = []\n"
+            "path, error, enrolled = ns['resolve_policy'](sys.argv[2], sys.argv[2], denied=denied)\n"
             "with __import__('unittest.mock').mock.patch.dict(ns['Berth'].__init__.__globals__,"
-            " {'POLICY_FILE': path, 'POLICY_ERROR': error}):\n"
+            " {'POLICY_FILE': path, 'POLICY_ERROR': error, 'POLICY_DENIED': bool(denied)}):\n"
             "    b = ns['Berth'](sys.argv[3])\n"
             "try:\n"
             "    out = {'refusal': b.claim_preflight('mesh')}\n"
             "except OSError as e:\n"
             "    out = {'oserror': e.errno, 'filename': e.filename}\n"
             "out['error'] = error\n"
+            "out['denied'] = bool(denied)\n"
             "print(json.dumps(out))\n")
 
         def as_guest():
@@ -1093,6 +1162,7 @@ class EnrolledPolicyTest(unittest.TestCase):
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertIn("cannot be resolved", out["error"])
         self.assertNotIn("differs", out["error"])
+        self.assertTrue(out["denied"], "a 0600 pack is a permission denial, not a mismatch")
         self.assertEqual(out.get("oserror"), errno.EACCES, out)
         self.assertEqual(out["filename"], str(store / "berth.lock"))
         after = sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in store.rglob("*"))
