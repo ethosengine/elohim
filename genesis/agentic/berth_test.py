@@ -1391,7 +1391,7 @@ class FakeObservation:
     def available(self):
         return self._available
 
-    def emit(self, measure, subject, value, *, reason, env=None, root=None):
+    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None):
         row = {"measure": measure, "subject": subject, "value": value, "reason": reason, "env": env,
                "root": root}
         (self.events if measure == "dev-berth-events@1" else self.emits).append(row)
@@ -2269,7 +2269,7 @@ class _FileObservation:
     def available(self):
         return True
 
-    def emit(self, measure, subject, value, *, reason, env=None, root=None):
+    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None):
         if measure == "dev-berth-events@1":  # the per-record fold is not the once-per-lease pain emit
             return True
         time.sleep(0.2)
@@ -3506,6 +3506,63 @@ class WorktreeIntentTest(unittest.TestCase):
         self.assertIn("berth say: said here, but the note record did not reach this device's channel store", err)
         self.assertIn("no other device will read it", err)
         self.assertEqual([r["text"] for r in self.berth.ledger(10) if r["kind"] == "note"], ["hello", "unheard"])
+
+    def test_say_warns_only_when_the_normalized_inbox_preview_is_cut(self):
+        self.answer(not_a_device())
+        main = _NS["main"]
+        for text, warns in [("é" * 600, False), ("é" * 601, True),
+                            ("a" + " " * 600 + "b", False)]:
+            with self.subTest(warns=warns), mock.patch.dict(
+                main.__globals__, {"Berth": lambda *a, **k: self.berth}
+            ), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(["berth", "say", "--session", "sender", text]), 0)
+                self.assertEqual("preview limit is 600 characters" in err.getvalue(), warns)
+                self.assertEqual(self.obs.events[-1]["env"]["text"], text)
+
+    def test_say_refuses_notes_whose_fields_alone_exhaust_the_peer_event(self):
+        main = _NS["main"]
+        for text in ["é" * 32768, "a" + " " * 65535 + "b"]:
+            with self.subTest(size=len(text)), mock.patch.dict(
+                main.__globals__, {"Berth": lambda *a, **k: self.berth}
+            ), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(["berth", "say", "--session", "sender", text]), 2)
+                self.assertIn("complete peer event must fit in 65536 bytes", err.getvalue())
+        self.assertEqual(self.berth.ledger(10), [])
+        self.assertEqual(self.obs.events, [])
+
+    def test_note_retries_busy_channel_discovery_before_writing(self):
+        out = view()
+        out["store"] = str(self.main)
+        self.peer_run.side_effect = [subprocess.CompletedProcess([], 1, "", "store is busy"),
+                                    subprocess.CompletedProcess([], 0, json.dumps(out), "")]
+        self.berth.sleep = mock.Mock()
+        self.berth.say("sender", "once")
+        self.assertEqual(self.peer_run.call_count, 2)
+        self.assertEqual([e["root"] for e in self.obs.events], [str(self.main)])
+        self.assertEqual(self.berth.take_fold_failures(None), [])
+
+    def test_note_fold_retries_only_contention_with_the_same_note_number(self):
+        out = view()
+        out["store"] = str(self.main)
+        self.answer(out)
+        self.berth.peer_leases()
+        self.berth._obs = None
+        obs = self.berth.observation()
+        busy = subprocess.CompletedProcess([], 1, "", "channel store is busy")
+        denied = subprocess.CompletedProcess([], 1, "", "permission denied")
+        success = subprocess.CompletedProcess([], 0, "", "")
+        for replies, landed in [([busy, success], True), ([busy] * 3, False), ([denied], False)]:
+            with self.subTest(replies=replies), mock.patch.object(obs, "available", return_value=True), \
+                 mock.patch.object(obs, "resolve_bin", return_value=str(self.epr)), \
+                 mock.patch.object(obs.subprocess, "run", side_effect=replies) as run, \
+                 mock.patch.object(obs.time, "sleep") as sleep:
+                row = self.berth.say("sender", "fold once")
+                self.assertEqual(run.call_count, len(replies))
+                self.assertEqual(sleep.call_count, len(replies) - 1)
+                argv = run.call_args.args[0]
+                self.assertIn("dseq=" + str(row["dseq"]), argv)
+                self.assertTrue(all(call.args[0] == argv for call in run.call_args_list))
+                self.assertEqual(not self.berth.take_fold_failures(None), landed)
 
     def test_say_exits_nonzero_when_the_observation_writer_times_out(self):
         out = view()

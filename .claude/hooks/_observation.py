@@ -168,10 +168,10 @@ _BULK_CLEAR_ON_ZERO = {
 
 
 def emit(measure: str, subject: str, value, *, reason: str,
-         env: dict | None = None, root: str | None = None) -> bool:
+         env: dict | None = None, root: str | None = None, retry_if=None) -> bool:
     """Append one structured observation. Returns True only when it landed.
 
-    A timeout is an uncertain write, so retry it twice with bounded backoff. A missing binary,
+    Timeouts and explicit transient stderr diagnostics selected by the caller share two retries. A missing binary,
     absent verb, non-zero exit, exhausted timeout retry, or operating-system error returns False;
     the caller decides whether its record is best-effort or must make the command fail. Never prints.
     """
@@ -181,13 +181,16 @@ def emit(measure: str, subject: str, value, *, reason: str,
     for attempt in range(len(_EMIT_TIMEOUT_BACKOFFS) + 1):
         try:
             r = subprocess.run(argv, capture_output=True, text=True, timeout=_EMIT_TIMEOUT)
-            return r.returncode == 0
-        except subprocess.TimeoutExpired:
-            if attempt == len(_EMIT_TIMEOUT_BACKOFFS):
+            if r.returncode == 0:
+                return True
+            if retry_if is None or not retry_if(r.stderr or ""):
                 return False
-            time.sleep(_EMIT_TIMEOUT_BACKOFFS[attempt])
+        except subprocess.TimeoutExpired:
+            pass
         except (OSError, subprocess.SubprocessError):
             return False
+        if attempt < len(_EMIT_TIMEOUT_BACKOFFS):
+            time.sleep(_EMIT_TIMEOUT_BACKOFFS[attempt])
     return False
 
 
