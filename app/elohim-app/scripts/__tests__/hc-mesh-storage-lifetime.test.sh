@@ -30,7 +30,9 @@ with tempfile.TemporaryDirectory(prefix='mesh-storage-lifetime-') as directory:
     fake = root / 'owned-storage'
     fake.write_text('''#!/usr/bin/env python3
 import os, pathlib, time
-pathlib.Path(os.environ['STORAGE_DIR']).joinpath('fixture.pid').write_text(str(os.getpid()))
+marker = pathlib.Path(os.environ['STORAGE_DIR']) / 'fixture.pid'
+marker.with_suffix('.tmp').write_text(str(os.getpid()))
+marker.with_suffix('.tmp').replace(marker)
 while True: time.sleep(1)
 ''')
     fake.chmod(0o755)
@@ -56,12 +58,13 @@ while :; do sleep 1; done
     caller_start, _ = identity(caller.pid)
     try:
         deadline = time.monotonic() + 10
-        while not (root / 'mesh/launcher-ready').exists():
+        pid_file = root / 'mesh/unit/fixture.pid'
+        while not ((root / 'mesh/launcher-ready').exists() and pid_file.exists()):
             if caller.poll() is not None:
                 raise AssertionError(caller.stderr.read().decode())
             assert time.monotonic() < deadline, 'owned storage launch timed out'
             time.sleep(0.05)
-        child = int((root / 'mesh/unit/fixture.pid').read_text())
+        child = int(pid_file.read_text())
         child_start, _ = identity(child)
         args = pathlib.Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')
         assert str(fake).encode() in args, 'storage PID does not name our executable'
