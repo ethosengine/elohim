@@ -2817,9 +2817,9 @@ habits:
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
       DELTA 2026-12-06e (RED preserved, inactive; join 8 on dev, landed on the fourth attempt). Shem landed join 8 as `cbad1bf0ea` (33 commits on `67ad9b340b`: the `steward/node` lint cleanup, a docs round, the on-demand source plan's docs and the berth note-limit fix with its re-pin) at 21:30:59Z, settle `landed dev=cbad1bf0ea0a tool=brit held=10s released=ok`, after four attempts from 18:40:44Z (`genesis/local-dev/carry-1203/logs/land-join8{,b,c,d}.log`). Attempt 1 was red in 3,017 s on `orchestrator-tree` and `agentic-tools`: the fix edited two inventoried bootstrap programs without moving their pins. Attempts 2 and 3 were ALL CLEAR (1,880 s and 1,118 s) and refused at Phase L after 698 s and 693 s: a claim needs every admitted device to acknowledge within 10 s or to be last seen 660 s ago, and the ThinkPad was alive but folding only about every 180 s, its gossip reachable but mute. After its peer daemon restarted at the steward's request, attempt 4 was ALL CLEAR in 1,134 s and claimed the lane in 9 s. Within the attempts each closure was gated once on Shem (four gates reused from its own greens), but five gates not enabled for reuse ran in every attempt, and the lane is claimed only after the gates. No carry: the `steward-node` proposal passed 22 of 22 checks and was declined as unanswered past the 120 s ack window, and Shem ran it in 1,390 s. Backlog rows 224 to 226 of `steward-device-arrival-open-items`. No status flip.
-    evidence-fingerprint: sha256:d0f89383961e4c03
-    evidence-bytes: 82903
-    evidence-entries: 75
+    evidence-fingerprint: sha256:4ffd0973498bce6a
+    evidence-bytes: 83203
+    evidence-entries: 76
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
