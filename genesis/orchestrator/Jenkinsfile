@@ -2391,12 +2391,11 @@ def runBuildGraph(List changedFiles) {
 // PIPELINE
 // =============================================================================
 
-// TimeoutStep marks its own expiry as a non-actual interruption when the exception
-// leaves that timeout block. Operator stops and enclosing build interruptions propagate.
-def runnerShadowInterruption(Exception e) {
-    if (e.class.name.endsWith('FlowInterruptedException')) {
-        if (e.isActualInterruption() || !e.causes.any { it.class.simpleName == 'ExceededTimeout' }) throw e
-    }
+// Jenkins marks an ExceededTimeout non-actual when the exception crosses its
+// matching timeout node. Leave interruptions untouched until that boundary.
+def runnerShadowOwnTimeout(Exception e) {
+    return e.class.simpleName == 'FlowInterruptedException' && !e.isActualInterruption() &&
+        e.causes && e.causes.every { it.class.simpleName == 'ExceededTimeout' }
 }
 
 def archiveRunnerGateKeys() {
@@ -2406,19 +2405,19 @@ def archiveRunnerGateKeys() {
         timeout(time: 90, unit: 'SECONDS') {
             try {
                 container('builder') {
-                    boolean cleared = false
                     def reason = null
                     try {
-                        dir('runner-gate-keys') { deleteDir() }
-                        cleared = true
-                        int rc = sh(returnStatus: true, script: 'timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh')
-                        if (rc != 0) {
-                            reason = fileExists('runner-gate-keys/collector-error.txt') ?
-                                readFile('runner-gate-keys/collector-error.txt').trim() : 'COLLECTOR_EXIT (Error)'
-                        }
+                        int rc = sh(returnStatus: true, script: "timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh ${started}")
+                        if (rc != 0) reason = 'COLLECTOR_EXIT (Error)'
                     } catch (Exception e) {
-                        runnerShadowInterruption(e)
+                        if (e.class.simpleName == 'FlowInterruptedException') throw e
                         reason = "COLLECTION_INTERRUPTED (${e.class.simpleName})"
+                    }
+                    // Consume only checkpoints from this invocation, including after OS timeout.
+                    def marker = 'runner-gate-keys/collection-id'
+                    boolean cleared = fileExists(marker) && readFile(marker).trim() == started.toString()
+                    if (cleared && reason && fileExists('runner-gate-keys/collector-error.txt')) {
+                        reason = readFile('runner-gate-keys/collector-error.txt').trim()
                     }
                     def files = ['runner-gate-keys/reading.json']
                     dir('runner-gate-keys') {
@@ -2444,14 +2443,14 @@ def archiveRunnerGateKeys() {
                     archiveArtifacts artifacts: files.join(',')
                 }
             } catch (Exception e) {
-                runnerShadowInterruption(e)
+                if (e.class.simpleName == 'FlowInterruptedException') throw e
                 warning = "Archive unavailable (${e.class.simpleName})"
             }
             if (warning) echo "[runner-gate-keys] WARN ${warning}"
         }
     } catch (Exception e) {
-        // The enclosing timeout owns this expiry. Keep operator stops and build aborts.
-        runnerShadowInterruption(e)
+        if (!runnerShadowOwnTimeout(e)) throw e
+        // Jenkins logs its own timeout. Returning here leaves the build result intact.
     }
 }
 

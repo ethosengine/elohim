@@ -1,26 +1,28 @@
 // Read the same canonical material as the device. Preserve its bytes in a separate artifact.
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runKeyReader } from './run-key-reader.mjs';
+import { runKeyReader, runReaderCommand } from './run-key-reader.mjs';
 
 const [commit, directory] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/.test(commit) || !directory) throw Error('expected a full checkout SHA and output directory');
 const reader = 'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs';
-// Reserve time inside Jenkins' 60-second collection window to publish both results.
+// Leave eight seconds to publish results inside the collector's own 60-second bound.
 const deadline = performance.now() + 52_000;
-const version = (cmd, args) => {
-  const result = spawnSync(cmd, args, { timeout: 2000, killSignal: 'SIGKILL' });
-  return result.status === 0 ? result.stdout.toString().trim() : null;
-};
+const watchdog = setTimeout(() => process.exit(124), 60_000);
+async function version(command, args) {
+  const result = await runReaderCommand(command, args, performance.now() + 2000);
+  return result.reason ? null : result.stdout.toString().trim();
+}
+const [rustc, brit, head] = await Promise.all([
+  version('rustc', ['-vV']), version('brit', ['--version']), version('git', ['rev-parse', 'HEAD']),
+]);
 const report = {
   commit, runner: process.env.EDGE_RUNNER_NODE || null, agent: process.env.NODE_NAME || null,
   imageDigest: process.env.BUILDER_IMAGE_DIGEST || null,
-  tools: { node: process.version, rustc: version('rustc', ['-vV']), brit: version('brit', ['--version']) },
+  tools: { node: process.version, rustc, brit },
   projects: {},
 };
-const head = version('git', ['rev-parse', 'HEAD']);
 mkdirSync(directory, { recursive: true });
 function saveReport() {
   const path = join(directory, 'reading.json');
@@ -47,3 +49,4 @@ async function collect(project) {
 }
 saveReport();
 await Promise.all(['eprfs', 'orchestrator'].map(collect));
+clearTimeout(watchdog);
