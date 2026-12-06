@@ -1,17 +1,16 @@
 // Read the same canonical material as the device. Preserve its bytes in a separate artifact.
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [commit, directory] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/.test(commit) || !directory) throw Error('expected a full checkout SHA and output directory');
 const reader = 'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs';
-const run = (cmd, args, timeout = 5000) => spawnSync(cmd, args, {
-  timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
-});
+// Reserve time inside Jenkins' 60-second collection window to publish both results.
+const deadline = performance.now() + 52_000;
 const version = (cmd, args) => {
-  const result = run(cmd, args);
+  const result = spawnSync(cmd, args, { timeout: 2000, killSignal: 'SIGKILL' });
   return result.status === 0 ? result.stdout.toString().trim() : null;
 };
 const report = {
@@ -22,24 +21,36 @@ const report = {
 };
 const head = version('git', ['rev-parse', 'HEAD']);
 mkdirSync(directory, { recursive: true });
-for (const project of ['eprfs', 'orchestrator']) {
-  const result = head === commit ? run(process.execPath, [reader, project, commit], 90000) : null;
-  const diagnostic = result?.stderr?.toString() || '';
-  if (result?.status === 0 && result.stdout.length) {
-    const key = createHash('sha256').update(result.stdout).digest('hex');
-    if (diagnostic.trimEnd().endsWith(project + ' ' + key)) {
+function saveReport() {
+  const path = join(directory, 'reading.json');
+  writeFileSync(path + '.tmp', JSON.stringify(report, null, 2) + '\n');
+  renameSync(path + '.tmp', path);
+}
+async function collect(project) {
+  let reason = 'CHECKOUT_MISMATCH (Error)';
+  if (head === commit) {
+    const options = { timeout: Math.max(1, Math.floor(deadline - performance.now())),
+      killSignal: 'SIGKILL', encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 };
+    const { error, stdout, stderr } = await new Promise(resolve => {
+      execFile(process.execPath, [reader, project, commit], options,
+        (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+    });
+    const key = createHash('sha256').update(stdout).digest('hex');
+    if (!error && stdout.length && stderr.toString().trimEnd().endsWith(project + ' ' + key)) {
       const file = project + '.json';
-      writeFileSync(join(directory, file), result.stdout);
+      writeFileSync(join(directory, file), stdout);
       report.projects[project] = { key, file };
-      continue;
+      saveReport();
+      return;
     }
+    reason = 'MATERIAL_UNVERIFIED (Error)';
+    if (error?.killed) reason = 'READER_INTERRUPTED (Error)';
+    else if (error?.code === 'ENOENT') reason = 'READER_SPAWN_FAILED (Error)';
+    else if (error) reason = 'READER_EXIT (Error)';
   }
-  let reason = 'MATERIAL_UNVERIFIED (Error)';
-  if (!result) reason = 'CHECKOUT_MISMATCH (Error)';
-  else if (result.error?.code === 'ETIMEDOUT') reason = 'READER_TIMEOUT (Error)';
-  else if (result.error) reason = 'READER_SPAWN_FAILED (Error)';
-  else if (result.status !== 0) reason = 'READER_EXIT (Error)';
   report.projects[project] = { unavailable: reason };
   writeFileSync(join(directory, project + '-error.txt'), reason + '\n');
+  saveReport();
 }
-writeFileSync(join(directory, 'reading.json'), JSON.stringify(report, null, 2) + '\n');
+saveReport();
+await Promise.all(['eprfs', 'orchestrator'].map(collect));

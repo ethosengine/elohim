@@ -2400,41 +2400,49 @@ def runnerShadowInterruption(Exception e) {
 }
 
 def archiveRunnerGateKeys() {
+    long started = System.currentTimeMillis()
     def warning = null
     try {
-        timeout(time: 5, unit: 'MINUTES') {
+        timeout(time: 90, unit: 'SECONDS') {
             container('builder') {
+                boolean cleared = false
                 def reason = null
                 try {
-                    timeout(time: 4, unit: 'MINUTES') {
+                    timeout(time: 60, unit: 'SECONDS') {
                         dir('runner-gate-keys') { deleteDir() }
+                        cleared = true
                         int rc = sh(returnStatus: true, script: 'bash scripts/ci/runner-gate-keys.sh')
                         if (rc != 0) {
                             reason = fileExists('runner-gate-keys/collector-error.txt') ?
                                 readFile('runner-gate-keys/collector-error.txt').trim() : 'COLLECTOR_EXIT (Error)'
-                        } else if (fileExists('runner-gate-keys/eprfs-error.txt') || fileExists('runner-gate-keys/orchestrator-error.txt')) {
-                            warning = 'Project key unavailable (see archived error files)'
                         }
                     }
                 } catch (Exception e) {
                     runnerShadowInterruption(e)
                     reason = "COLLECTION_INTERRUPTED (${e.class.simpleName})"
                 }
-                def files = 'runner-gate-keys/*.json,runner-gate-keys/*-error.txt'
-                if (reason) {
-                    def projects = [:]
-                    dir('runner-gate-keys') {
-                        for (String project in ['eprfs', 'orchestrator']) {
-                            projects[project] = [unavailable: reason]
-                            writeFile(file: "${project}-error.txt", text: "${reason}\n")
+                def files = ['runner-gate-keys/reading.json']
+                dir('runner-gate-keys') {
+                    def reading = cleared && fileExists('reading.json') ? readJSON(file: 'reading.json', returnPojo: true) :
+                        [commit: env.GIT_COMMIT_FULL, agent: env.NODE_NAME,
+                         runner: cleared && fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: [:]]
+                    for (String project in ['eprfs', 'orchestrator']) {
+                        def entry = reading.projects[project]
+                        if (entry?.file == "${project}.json") {
+                            files << "runner-gate-keys/${project}.json"
+                        } else {
+                            def unavailable = entry?.unavailable ?: reason ?: 'COLLECTION_INCOMPLETE (Error)'
+                            reading.projects[project] = [unavailable: unavailable]
+                            writeFile(file: "${project}-error.txt", text: "${unavailable}\n")
+                            files << "runner-gate-keys/${project}-error.txt"
+                            warning = 'Project key unavailable (see archived error files)'
                         }
-                        writeJSON(file: 'reading.json', json: [commit: env.GIT_COMMIT_FULL,
-                            agent: env.NODE_NAME, runner: fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: projects])
                     }
-                    files = 'runner-gate-keys/reading.json,runner-gate-keys/eprfs-error.txt,runner-gate-keys/orchestrator-error.txt'
-                    warning = reason
+                    // Elapsed stage time through material preparation, before uploading this index.
+                    reading.stageSeconds = (System.currentTimeMillis() - started) / 1000.0
+                    writeJSON(file: 'reading.json', json: reading)
                 }
-                archiveArtifacts artifacts: files
+                archiveArtifacts artifacts: files.join(',')
             }
         }
     } catch (Exception e) {
@@ -3139,8 +3147,9 @@ spec:
             }
         }
 
+        // Retire when both runners' key material has matched a device for five dev builds.
         stage('Runner gate keys (shadow)') {
-            when { expression { env.SKIP_CI != 'true' } }
+            when { expression { !env.CHANGE_ID && env.BRANCH_NAME == 'dev' && env.SKIP_CI != 'true' } }
             steps {
                 script { archiveRunnerGateKeys() }
             }
