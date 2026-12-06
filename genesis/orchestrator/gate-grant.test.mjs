@@ -1,3 +1,4 @@
+// gate-reads-exempt: device-epr-head (the head is compared with itself; no assertion depends on which epr it is)
 // gate-grant.mjs: the lander's grant check reads `epr flow carry admit-verdict` and fails closed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

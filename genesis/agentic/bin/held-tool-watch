@@ -2676,8 +2676,8 @@ def _run_owner_gone(owner, identity=None):
     if not isinstance(owner, dict):
         return False
     pid, start = owner.get("pid"), owner.get("start")
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or not isinstance(start, str):
-        return False
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or not isinstance(start, str) or not start:
+        return False  # an owner without a start time cannot be told from a successor: keep the hold
     mine = identity if identity is not None else _own_pid_identity()
     if mine is None or (owner.get("pidNamespace"), owner.get("bootId")) != mine:
         return False

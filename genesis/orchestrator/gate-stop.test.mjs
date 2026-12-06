@@ -262,6 +262,7 @@ function evidenceFixture(t, prefix, { seconds, recipe = null }) {
     if (args[0] === 'rev-parse') return ok('e'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
+    if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') return ok('[]');
     if (args[2] === 'signer') return ok(JSON.stringify({ agentId: 'ab'.repeat(32) }));

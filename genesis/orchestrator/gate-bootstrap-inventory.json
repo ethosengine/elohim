@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "da0263cdbaf7c31404962e98759b8ec12808c627b887ca427405bf44556081fc",
+      "sha256": "47ba731baa782d8fe492c4c2189ad86540e1f5b579db1411ec815a7a9beb17c9",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "492c9042eefb1f9a828a6513cc61e3011dc7be97e0e7b99fb128d0968e74cf4a",
+      "sha256": "a5082ff875f9f5c9ad683b5dcdf5eaf8bfe1d184f4064be26860768381f48819",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -200,7 +200,7 @@
     },
     "genesis/orchestrator/gate-input-audit.mjs": {
       "mode": "100644",
-      "sha256": "7b6fb84fe55a8caab720beb47a23a010207b310b4e07ff8a506ac72234051a60",
+      "sha256": "0d5ee11a2e43ec9b5c7f092d8ccb28fad79a7641c81e096495d91767590f7e7d",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-inputs.mjs": {

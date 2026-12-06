@@ -57,7 +57,9 @@ import {
   siblingVerdicts,
   signerIdentity,
   stepFingerprints,
+  deviceEprRow,
 } from './gate-evidence.mjs';
+import { DEVICE_EPR_MARKER } from './gate-input-audit.mjs';
 import { clearAdmitShadowBudget } from './gate-grant.mjs';
 
 const project = {
@@ -78,7 +80,7 @@ function fakeSpawn(table) {
       if (match(bin, args)) return typeof reply === 'function' ? reply(bin, args) : reply;
     }
     // The device-epr reader scan (finding 6) finds no reader unless a table says otherwise.
-    if (bin === 'git' && args[0] === 'grep' && args.includes('device-epr.mjs')) return { status: 1, stdout: '', stderr: '' };
+    if (bin === 'git' && args[0] === 'grep' && args.includes(DEVICE_EPR_MARKER)) return { status: 1, stdout: '', stderr: '' };
     return { status: 127, stdout: '', stderr: `no reply for ${bin} ${args.join(' ')}` };
   };
   return { spawn, calls };
@@ -2050,17 +2052,16 @@ test('closure key v3 includes every new piece of material and is deterministic',
   assert.equal(key, createHash('sha256').update(JSON.stringify(canonical(material))).digest('hex'));
 });
 
-test('a device-epr reader scan that cannot be read keys apart from one that found no reader', t => {
+test('a gate whose own device-epr reader scan cannot be read is refused evidence', t => {
   const { root, env } = evidenceFixture(t);
-  const keyWith = grep => gateEvidence(project, { env, root, commit: 'abc', spawn: fakeSpawn([
-    [(bin, args) => bin === 'git' && args[0] === 'grep', grep],
+  const { spawn } = fakeSpawn([
+    [(bin, args) => bin === 'git' && args[0] === 'grep', { status: 128, stdout: '', stderr: 'fatal: bad object\n' }],
     [isFingerprint, fingerprintReply('bafy-a')],
     ...closureReplies,
-  ]).spawn }).key;
-  const none = keyWith({ status: 1, stdout: '', stderr: '' });
-  const broken = keyWith({ status: 128, stdout: '', stderr: 'fatal: bad object\n' });
-  assert.ok(none && broken, 'both resolve a key');
-  assert.notEqual(broken, none, 'an unread scan is never taken for no reader');
+  ]);
+  const result = gateEvidence(project, { env, root, commit: 'abc', spawn });
+  assert.match(result.line, /unavailable \(device-epr reader scan failed: fatal: bad object; nothing is reused or recorded\)/);
+  assert.equal(result.key, undefined);
 });
 
 test('a gate whose tests read the device epr keys its head; every other key is unchanged', () => {
@@ -2069,10 +2070,27 @@ test('a gate whose tests read the device epr keys its head; every other key is u
   const plain = closureKey(base);
   assert.equal(closureKey({ ...base, deviceEpr: null }), plain, 'no reader: the key is what it was');
   const readers = ['genesis/orchestrator/gate-x2b-lander.test.mjs'];
-  const older = closureKey({ ...base, deviceEpr: { readers, head: 'bafyreiolder' } });
-  const newer = closureKey({ ...base, deviceEpr: { readers, head: 'bafyreinewer' } });
-  const unreadable = closureKey({ ...base, deviceEpr: { readers, head: 'unreadable' } });
-  assert.equal(new Set([plain, older, newer, unreadable]).size, 4, 'each head, and an unreadable one, keys apart');
+  const older = closureKey({ ...base, deviceEpr: { readers, head: { cid: 'bafyreiolder' } } });
+  const newer = closureKey({ ...base, deviceEpr: { readers, head: { cid: 'bafyreinewer' } } });
+  const unreadable = closureKey({ ...base, deviceEpr: { readers, head: { unreadable: true } } });
+  const namedSo = closureKey({ ...base, deviceEpr: { readers, head: { cid: 'unreadable' } } });
+  assert.equal(new Set([plain, older, newer, unreadable, namedSo]).size, 5,
+    'each head, an unreadable one, and a store that happens to be named "unreadable" key apart');
+});
+
+test('a recipe that declares the device epr read keys the head; a recipe that does not leaves the key alone', t => {
+  const { root } = evidenceFixture(t);
+  const recipeFile = 'justfile';
+  const spawnWith = body => (bin, args) => {
+    if (bin === 'git' && args[0] === 'grep') return { status: 1, stdout: '', stderr: '' };
+    if (bin === 'git' && args[0] === 'show' && args[1].endsWith(`:${recipeFile}`)) return { status: 0, stdout: body, stderr: '' };
+    return { status: 1, stdout: '', stderr: '' };
+  };
+  const gate = { name: 'tools', dir: 'genesis/tools', run: { kind: 'root-just', recipe: '_gate-tools' } };
+  const declared = `_gate-tools:\n    # ${DEVICE_EPR_MARKER} (the tests run it)\n    epr="$(node genesis/orchestrator/device-epr.mjs)"\n`;
+  const row = deviceEprRow(gate, { root, commit: 'abc', spawn: spawnWith(declared), env: { BIN_STORE: '/nonexistent-store' } });
+  assert.deepEqual(row, { readers: ['recipe:_gate-tools'], head: { unreadable: true } });
+  assert.equal(deviceEprRow(gate, { root, commit: 'abc', spawn: spawnWith('_gate-tools:\n    true\n'), env: {} }), null);
 });
 
 test('gateEvidence reads closure material at the commit and hashes the child compiler and sorted packages', t => {

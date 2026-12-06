@@ -720,6 +720,7 @@ _gate-agentic-tools:
     # The recipe always tests the device head: an EPR_BIN inherited from a developer's shell is not a
     # caller's choice (it may name a release that is not the head). Only a direct caller of a test file
     # (epr-cli tests/session_envelope.rs, the a2o steps, bootstrap_projection) passes a candidate.
+    # gate-reads: device-epr-head (the Python tests run this head; the gate keys its CID)
     epr_bin="$(node genesis/orchestrator/device-epr.mjs)" || epr_bin=""
     if [[ -n "$epr_bin" && -x "$epr_bin" ]]; then
       export EPR_BIN="$epr_bin"
