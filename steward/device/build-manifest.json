@@ -73,6 +73,11 @@
     "projects": {
       "steward-node": {
         "dir": "steward/node",
+        "steps": ["cargo-build-steward"],
+        "inputs": {
+          "sources": ["steward/node/tests/**"],
+          "buildProcess": []
+        },
         "run": {
           "kind": "root-just",
           "recipe": "_gate-steward-node",

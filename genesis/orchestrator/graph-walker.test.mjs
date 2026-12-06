@@ -388,6 +388,32 @@ describe('run classes — the walker exposes each stale step\'s class and the pi
   });
 });
 
+describe('Cargo integration-test selection in the real manifests', () => {
+  const manifests = loadManifests(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
+  for (const path of ['steward/node/tests/config_test.rs', 'steward/node/tests/fixtures/config.toml']) {
+    it(`${path} selects steward-node and leaves both pipeline walks empty`, () => {
+      const result = walkGraph(manifests, [path]);
+      assert.ok(result.projects.some(project => project.name === 'steward-node'));
+      assert.deepEqual(result.pipelines, []);
+      assert.deepEqual(walkGraph(manifests, [path], { ci: true }).pipelines, []);
+    });
+  }
+
+  it('shared modules compiled by the memory-ceremony tests select that gate', () => {
+    const selectsMemory = file => walkGraph(manifests, [`elohim/eprfs/epr-cli/tests/${file}`])
+      .projects.some(project => project.name === 'memory-ceremony');
+    assert.ok(selectsMemory('common/mod.rs'));
+    assert.ok(selectsMemory('support/exec_settle.rs'));
+    assert.ok(!selectsMemory('support/toolchain_pin.rs'));
+  });
+
+  it('the Steward gate still borrows the production build step', () => {
+    const selected = walkGraph(manifests, ['steward/node/src/main.rs']);
+    assert.ok(selected.projects.some(project => project.name === 'steward-node'));
+    assert.ok(selected.pipelines.some(pipeline => pipeline.name === 'elohim-steward'));
+  });
+});
+
 // ── Row 169: a test-only change to a path crate selects the crate's own test step ────────────────
 
 describe('REAL manifests: a change under elohim/epr-rea/tests selects its own test step and no consumer', () => {
