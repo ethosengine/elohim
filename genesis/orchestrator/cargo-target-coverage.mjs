@@ -21,15 +21,14 @@
 // Library usage: import { findUncoveredTargets } from './cargo-target-coverage.mjs'
 // CLI usage:     node cargo-target-coverage.mjs
 
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, resolve, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import picomatch from 'picomatch';
 import { findUnselectedTests } from './cargo-test-coverage.mjs';
-import { loadManifests } from './manifest-utils.mjs';
+import { auditDeadline, remainingMs, trackedFiles } from './cargo-test-inventory.mjs';
 
 const TARGET_KINDS = ['bin', 'bench', 'example'];
-const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.superpowers', '.cargo-target-pool']);
 
 /**
  * Extract `[[bin]]`, `[[bench]]`, and `[[example]]` targets from a Cargo.toml.
@@ -110,32 +109,11 @@ function posixJoin(...parts) {
     .join('/');
 }
 
-/**
- * Discover Cargo.toml files under root, skipping vendored/build trees.
- */
+/** Discover tracked Cargo manifests, including those in checked-out submodules. */
 export function findCargoTomls(rootDir) {
-  const found = [];
-  walk(rootDir, '.', found);
-  return found.sort();
-}
-
-function walk(rootDir, relDir, out) {
-  let entries;
-  try {
-    entries = readdirSync(resolve(rootDir, relDir), { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') && entry.name !== '.cargo') continue;
-    if (SKIP_DIRS.has(entry.name)) continue;
-    const relPath = relDir === '.' ? entry.name : `${relDir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      walk(rootDir, relPath, out);
-    } else if (entry.name === 'Cargo.toml') {
-      out.push(relPath);
-    }
-  }
+  return [...trackedFiles(rootDir, { deadline: auditDeadline() }, [
+    '--recurse-submodules', '--', ':(glob)**/Cargo.toml',
+  ]).keys()];
 }
 
 /**
@@ -170,14 +148,14 @@ function isCovered(path, matchers) {
  * manifest source glob. Vendored / forked / out-of-tree crates that
  * nobody covers are skipped silently.
  */
-export function findUncoveredTargets(rootDir, manifests) {
+export function findUncoveredTargets(rootDir, manifests, cargoFiles = findCargoTomls(rootDir), deadline = Infinity) {
   const matchers = buildManifestMatchers(manifests);
-  const cargoFiles = findCargoTomls(rootDir);
   const checked = [];
   const skipped = [];
   const gaps = [];
 
   for (const cargoFile of cargoFiles) {
+    remainingMs(deadline, cargoFile);
     if (!isCovered(cargoFile, matchers)) {
       skipped.push({ cargoFile, reason: 'no manifest covers Cargo.toml itself' });
       continue;
@@ -215,8 +193,25 @@ const isMain = entry !== undefined && fileURLToPath(import.meta.url) === resolve
 
 export function checkCargoCoverage(ROOT, exceptions, { verbose = false, ...inventoryOptions } = {}) {
   const started = performance.now();
-  const manifests = loadManifests(ROOT);
-  const { checked, skipped, gaps } = findUncoveredTargets(ROOT, manifests);
+  const deadline = auditDeadline(inventoryOptions);
+  let manifests, legacy;
+  try {
+    // Preserve the original bin/bench/example check of checked-out submodules.
+    // Both manifest sets come from Git, so build output cannot add a crate or a gate.
+    const files = trackedFiles(ROOT, { ...inventoryOptions, deadline }, [
+      '--recurse-submodules', '--', ':(glob)**/Cargo.toml', ':(glob)**/build-manifest.json',
+    ]);
+    const paths = [...files.keys()];
+    manifests = paths.filter(path => basename(path) === 'build-manifest.json').map(path => {
+      remainingMs(deadline, path);
+      return { path: './' + path, content: JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')) };
+    });
+    legacy = findUncoveredTargets(ROOT, manifests, paths.filter(path => basename(path) === 'Cargo.toml'), deadline);
+  } catch (error) {
+    console.error(error.message);
+    return 1;
+  }
+  const { checked, skipped, gaps } = legacy;
 
   console.log(`Checked ${checked.length} tracked crate(s); skipped ${skipped.length} (no manifest covers Cargo.toml).\n`);
 
@@ -231,7 +226,7 @@ export function checkCargoCoverage(ROOT, exceptions, { verbose = false, ...inven
     console.log();
   }
 
-  const integration = findUnselectedTests(ROOT, manifests, exceptions, inventoryOptions);
+  const integration = findUnselectedTests(ROOT, manifests, exceptions, { ...inventoryOptions, deadline });
   const seconds = ((performance.now() - started) / 1000).toFixed(2);
   for (const diagnostic of integration.diagnostics) console.error(diagnostic);
   console.log(`Examined ${integration.manifestCount} Cargo manifests; checked ${integration.checked} test source/gate pairs. Cargo coverage wall clock: ${seconds} s.`);

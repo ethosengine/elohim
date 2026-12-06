@@ -2,14 +2,32 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 
-// ls-files includes the index and unignored worktree additions. Its submodule
-// entries are gitlinks, so a populated submodule and an empty one agree here.
-function checkoutFiles(root) {
-  const result = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+// A single monotonic deadline covers discovery, metadata for every package and
+// gate selection. Each child gets at most the remaining time.
+export function auditDeadline({ budgetMs = 90_000 } = {}) {
+  return performance.now() + budgetMs;
+}
+
+export function remainingMs(deadline, subject, cap = Infinity) {
+  const left = Math.ceil(deadline - performance.now());
+  if (left <= 0) throw new Error(`cannot examine ${subject}: overall Cargo audit deadline reached (rerun cargo-coverage)`);
+  return Math.min(cap, left);
+}
+
+export function trackedFiles(root, { deadline, git = 'git', listingTimeoutMs = 5_000 }, args = []) {
+  const timeout = remainingMs(deadline, 'checkout', listingTimeoutMs);
+  const result = spawnSync(git, ['ls-files', '--cached', '--stage', '-z', ...args], {
+    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout, killSignal: 'SIGKILL',
   });
+  if (result.error?.code === 'ETIMEDOUT') throw new Error(`cannot examine checkout: git ls-files timed out after ${timeout} ms (retry the tracked file listing)`);
   if (result.status !== 0) throw new Error('cannot examine checkout: git ls-files failed (run from a Git worktree)');
-  return [...new Set(result.stdout.split('\0').filter(path => path && !dirname(path).split('/').includes('target')))].sort();
+  const files = new Map();
+  for (const record of result.stdout.split('\0')) {
+    if (!record) continue;
+    const tab = record.indexOf('\t');
+    files.set(record.slice(tab + 1), record.slice(0, 6));
+  }
+  return files;
 }
 
 function cargoMetadata(root, path, cargo, timeoutMs) {
@@ -36,31 +54,34 @@ function cargoMetadata(root, path, cargo, timeoutMs) {
   return metadata;
 }
 
-export function cargoTestInventory(root, diagnostics, { cargo = 'cargo', timeoutMs = 15_000 } = {}) {
-  const files = checkoutFiles(root);
+export function cargoTestInventory(root, diagnostics, options) {
+  const { cargo = 'cargo', timeoutMs = 15_000, deadline } = options;
+  const files = trackedFiles(root, options);
   const manifests = new Map();
   const packages = new Map();
-  for (const path of files.filter(path => basename(path) === 'Cargo.toml')) {
+  for (const path of [...files.keys()].filter(path => basename(path) === 'Cargo.toml')) {
     if (!lstatSync(resolve(root, path), { throwIfNoEntry: false })) continue; // deleted in the worktree
     manifests.set(path, null);
     try {
-      const metadata = cargoMetadata(root, path, cargo, timeoutMs);
+      const metadata = cargoMetadata(root, path, cargo, remainingMs(deadline, path, timeoutMs));
       manifests.set(path, metadata);
       const pkg = metadata.packages.find(pkg => relative(root, pkg.manifest_path) === path);
       if (!pkg) continue; // virtual workspace manifest
       const tests = relative(root, resolve(root, dirname(path), 'tests'));
-      const targets = pkg.targets.filter(t => t.kind.includes('test')).map(t => ({ name: t.name, path: relative(root, t.src_path) }));
+      // Cargo also auto-discovers tests generated on disk. Only the tracked
+      // sources can travel with this revision.
+      const targets = pkg.targets.filter(t => t.kind.includes('test'))
+        .map(t => ({ name: t.name, path: relative(root, t.src_path) })).filter(t => files.has(t.path));
       const sources = new Set(targets.map(t => t.path));
       const helpers = [];
-      for (const file of files) {
+      for (const [file, mode] of files) {
         if (file !== tests && !file.startsWith(tests + '/')) continue;
         const stat = lstatSync(resolve(root, file), { throwIfNoEntry: false });
-        if (!stat) continue;
-        if (stat.isSymbolicLink()) {
+        if (mode === '120000' || stat?.isSymbolicLink()) {
           diagnostics.push(`cannot examine ${file}: symlink under ${tests} (replace it with the test source in this checkout)`);
           continue;
         }
-        if (!file.endsWith('.rs') || !stat.isFile()) continue;
+        if (!file.endsWith('.rs') || !stat?.isFile()) continue;
         sources.add(file);
         // Top-level tests/*.rs are targets, even if another target imports a sibling
         // with mod. Below that level, every Rust file is shared by the package's gates.

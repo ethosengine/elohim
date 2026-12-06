@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -168,10 +169,16 @@ describe('candidateTargetPaths', () => {
 // ── End-to-end: catches the sprint bug shape ─────────────────────
 
 describe('findUncoveredTargets', () => {
+  function trackManifest(root, path) {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '--', path], { cwd: root });
+  }
+
   function setup({ cargoToml, sources }) {
     const root = mkdtempSync(join(tmpdir(), 'cargo-cov-'));
     mkdirSync(join(root, 'mycrate'), { recursive: true });
     writeFileSync(join(root, 'mycrate/Cargo.toml'), cargoToml);
+    trackManifest(root, 'mycrate/Cargo.toml');
     const manifests = [{
       path: 'pipeline/build-manifest.json',
       content: {
@@ -247,6 +254,7 @@ describe('findUncoveredTargets', () => {
         join(root, 'vendored/lib/Cargo.toml'),
         '[package]\nname = "v"\n\n[[bench]]\nname = "missing"\n',
       );
+      trackManifest(root, 'vendored/lib/Cargo.toml');
       const manifests = [{
         path: 'pipeline/build-manifest.json',
         content: {
