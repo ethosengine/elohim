@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSyn
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { resolve, dirname } from 'path';
+import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
@@ -29,6 +29,7 @@ import {
   slotlessBlockReason,
   worktreeTargetDir,
   parseStepTimes,
+  undeclaredDeviceEprRead,
 } from './gate-runner.mjs';
 import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
@@ -3404,4 +3405,20 @@ test('grade shadow: a green this run recorded is counted from its re-read record
   assert.match(ran.gradeLines[0], /own: green; .*\| today: ran green$/);
   const nothingHeld = run({});
   assert.match(nothingHeld.gradeLines[0], /own: none; /, 'a run whose record is not there says nothing for this device');
+});
+
+test('a recipe that read the device head epr undeclared is red with the cure; a declared read or none is not', t => {
+  // Finding 6 (third ruling, 2026-12-06).
+  const dir = mkdtempSync(join(tmpdir(), 'undeclared-epr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const readsPath = join(dir, 'reads.jsonl');
+  const project = { name: 'fixture', dir: 'fixture', run: { kind: 'just', recipe: 'gate' } };
+  const ask = (material, spawn = () => ({ status: 1, stdout: '', stderr: '' })) =>
+    undeclaredDeviceEprRead(project, { readsPath, material, root: dir, commit: 'abc', spawn, env: {} });
+  assert.equal(ask(JSON.stringify({})), null, 'no record file: no read');
+  writeFileSync(readsPath, `${JSON.stringify({ argv1: '/v/genesis/agentic/x_test.py', cwd: '/v' })}\n`);
+  assert.match(ask(JSON.stringify({ project: 'fixture' })), /x_test\.py.*without declaring it: add "gate-reads: device-epr-head"/);
+  assert.equal(ask(JSON.stringify({ deviceEpr: { readers: ['recipe:gate'], head: { cid: 'bafy' } } })), null, 'a declared read is not red');
+  assert.match(ask(undefined), /without declaring it/, 'no key material: the commit declares nothing here');
+  assert.match(ask(undefined, () => ({ status: 128, stdout: '', stderr: 'fatal' })), /without declaring it/, 'an unreadable declaration counts as none');
 });

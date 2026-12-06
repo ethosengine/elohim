@@ -1,4 +1,3 @@
-// gate-reads-exempt: device-epr-head (every resolution here reads a fixture store it builds)
 // Device acts run the device's head epr; session acts keep the session's pin (device-epr.mjs).
 //
 // A fake bin store holds an old release (the session's pin) and a newer head, each a stub that
@@ -13,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr,
+  DEVICE_EPR_READS_ENV, deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr,
 } from './device-epr.mjs';
 import { emitGateVerdict, siblingVerdicts } from './gate-evidence.mjs';
 import { postMisses } from './handover-record.mjs';
@@ -336,4 +335,22 @@ test('launcher: no launcher anywhere is an unreadable head, said in one line, an
   assert.equal(r.source, 'path');
   assert.equal(r.command, 'epr');
   assert.match(r.why, /no epr launcher/);
+});
+
+test('a head read with the gate runner\'s record variable in its env appends one line; any other env records nothing', t => {
+  // Finding 6 (third ruling, 2026-12-06): the gate runner observes reads of the device head.
+  const { mkdtempSync, readFileSync, rmSync, existsSync } = process.getBuiltinModule('node:fs');
+  const { tmpdir } = process.getBuiltinModule('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'epr-reads-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const record = join(dir, 'reads.jsonl');
+  const missing = { BIN_STORE: join(dir, 'no-store') };
+  assert.throws(() => deviceHead({ env: missing }));
+  assert.equal(existsSync(record), false, 'an env without the variable records nothing');
+  assert.throws(() => deviceHead({ env: { ...missing, [DEVICE_EPR_READS_ENV]: record } }));
+  resolveDeviceEpr({ env: { ...missing, [DEVICE_EPR_READS_ENV]: record } });
+  const lines = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(lines.length, 2, 'an unreadable head is still a read; one line per resolution');
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['argv1', 'cwd']);
+  assert.equal(lines[0].cwd, process.cwd());
 });
