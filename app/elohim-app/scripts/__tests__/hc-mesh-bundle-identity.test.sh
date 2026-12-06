@@ -4,11 +4,10 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
 tmp="$(mktemp -d)"
-hc_test_cleanup() { rm -rf "$tmp"; }
+trap 'rm -rf "$tmp"' EXIT
 fail=0
-t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 export MESH_DIR="$tmp/mesh" MESH_PEERS=unit TMPDIR="$tmp/scratch"
 mkdir -p "$TMPDIR" "$tmp/bin" "$tmp/unpacked"

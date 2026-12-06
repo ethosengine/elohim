@@ -3,8 +3,6 @@
 # Exercise the actual helper with an owned executable, data root and session.
 set -eu
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
-hc_test_scenario="late join storage survives caller teardown"
 python3 - "$here/../hc-mesh.sh" <<'PY'
 import os
 import pathlib
@@ -30,16 +28,14 @@ with tempfile.TemporaryDirectory(prefix='mesh-storage-lifetime-') as directory:
     fake = root / 'owned-storage'
     fake.write_text('''#!/usr/bin/env python3
 import os, pathlib, time
-marker = pathlib.Path(os.environ['STORAGE_DIR']) / 'fixture.pid'
-marker.with_suffix('.tmp').write_text(str(os.getpid()))
-marker.with_suffix('.tmp').replace(marker)
+pathlib.Path(os.environ['STORAGE_DIR']).joinpath('fixture.pid').write_text(str(os.getpid()))
 while True: time.sleep(1)
 ''')
     fake.chmod(0o755)
     runner = root / 'caller.sh'
     runner.write_text('''#!/usr/bin/env bash
 set -eu
-export MESH_DIR="$1/mesh" MESH_PEERS=unit MONGOD_BIN=/bin/false
+export MESH_DIR="$1/mesh" MESH_PEERS=unit
 source "$2" >/dev/null
 STORAGE_BIN="$1/owned-storage"
 LOCAL_DEV_DIR="$1/local-dev"
@@ -58,13 +54,12 @@ while :; do sleep 1; done
     caller_start, _ = identity(caller.pid)
     try:
         deadline = time.monotonic() + 10
-        pid_file = root / 'mesh/unit/fixture.pid'
-        while not ((root / 'mesh/launcher-ready').exists() and pid_file.exists()):
+        while not (root / 'mesh/launcher-ready').exists():
             if caller.poll() is not None:
                 raise AssertionError(caller.stderr.read().decode())
             assert time.monotonic() < deadline, 'owned storage launch timed out'
             time.sleep(0.05)
-        child = int(pid_file.read_text())
+        child = int((root / 'mesh/unit/fixture.pid').read_text())
         child_start, _ = identity(child)
         args = pathlib.Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')
         assert str(fake).encode() in args, 'storage PID does not name our executable'
