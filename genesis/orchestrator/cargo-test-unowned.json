@@ -1,0 +1,44 @@
+[
+  {
+    "package": "bridges/did/did-bridge/Cargo.toml",
+    "testCount": 1,
+    "runsToday": "Manual cargo test in bridges/did, as documented in its README.",
+    "reason": "Consumer gates compile the DID bridge as a dependency. Its codec integration test belongs to the separate DID workspace."
+  },
+  {
+    "package": "bridges/did/did-tests/Cargo.toml",
+    "testCount": 5,
+    "runsToday": "Manual cargo test in bridges/did, as documented in its README.",
+    "reason": "The DID workspace's conformance test package has no manifest gate that runs it."
+  },
+  {
+    "package": "bridges/valueflows/valueflows-tests/Cargo.toml",
+    "testCount": 2,
+    "runsToday": "Manual cargo test --all in bridges/valueflows, as documented in its README.",
+    "reason": "The bridge's dedicated integration package exercises ValueFlows endpoints outside the storage consumer's Cargo suite."
+  },
+  {
+    "package": "crates/doorway-client/Cargo.toml",
+    "testCount": 1,
+    "runsToday": "No manifest gate runs render_field.",
+    "reason": "Doorway, Storage and the SDK compile doorway-client as a dependency. Cargo runs their own tests only."
+  },
+  {
+    "package": "elohim/elohim-agent/gate-client/Cargo.toml",
+    "testCount": 9,
+    "runsToday": "No manifest gate runs the gate-client integration suite.",
+    "reason": "The Elohim workspace's registered gates test other packages. Several gate-client targets also require its testing feature."
+  },
+  {
+    "package": "elohim/elohim-render/Cargo.toml",
+    "testCount": 11,
+    "runsToday": "No manifest gate runs the render crate's integration suite.",
+    "reason": "Doorway and Storage consume the renderer as a dependency. Those gates do not test the renderer's own targets."
+  },
+  {
+    "package": "elohim/holochain/dna/infrastructure/zomes/infrastructure/Cargo.toml",
+    "testCount": 2,
+    "runsToday": "Manual test recipe in elohim/holochain/dna/infrastructure/justfile.",
+    "reason": "The local DNA gate lints externs. The sweettest gate compiles a different crate from these placement and peer status tests."
+  }
+]

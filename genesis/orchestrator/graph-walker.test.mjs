@@ -405,12 +405,13 @@ describe('Cargo integration-test selection in the real manifests', () => {
     assert.deepEqual(walkGraph(manifests, [path], { ci: true }).pipelines, []);
   });
 
-  it('shared modules compiled by the memory-ceremony tests select that gate', () => {
+  it('nested Rust helpers select memory-ceremony while unrelated top-level targets stay scoped', () => {
     const selectsMemory = file => walkGraph(manifests, [`elohim/eprfs/epr-cli/tests/${file}`])
       .projects.some(project => project.name === 'memory-ceremony');
     assert.ok(selectsMemory('common/mod.rs'));
     assert.ok(selectsMemory('support/exec_settle.rs'));
-    assert.ok(!selectsMemory('support/toolchain_pin.rs'));
+    assert.ok(selectsMemory('support/toolchain_pin.rs'));
+    assert.ok(!selectsMemory('flow_cites.rs'));
   });
 
   it('the Steward gate still borrows the production build step', () => {

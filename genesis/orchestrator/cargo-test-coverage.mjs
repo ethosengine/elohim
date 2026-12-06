@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { matchInputs } from './gate-inputs.mjs';
+import { cargoTestInventory } from './cargo-test-inventory.mjs';
 import { walkGraph } from './graph-walker.mjs';
 
 // The ordinary case is the gate's own crate. These recipes compile a different
@@ -40,78 +40,48 @@ function namedTargets(root, name) {
   return new Set(targets);
 }
 
-// Cargo itself resolves implicit tests/foo.rs and tests/foo/main.rs, explicit
-// paths, autotests=false, and workspace members (including out-of-tree members).
-// Metadata neither builds the crate nor consults the network or dependency cache.
-function cargoInventory(root, timeoutMs) {
-  const cache = new Map();
-  return dir => {
-    const manifest = resolve(root, dir, 'Cargo.toml');
-    if (!cache.has(manifest)) {
-      const path = relative(root, manifest);
-      const args = ['metadata', '--locked', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', path];
-      const result = spawnSync('cargo', args, {
-        cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL',
-      });
-      const fail = (reason, cure) => { throw new Error(`cannot examine ${path}: ${reason} (${cure})`); };
-      if (result.error?.code === 'ENOENT') fail('cargo is unavailable', 'install Cargo and put it on PATH');
-      if (result.error?.code === 'ETIMEDOUT') fail(`cargo metadata timed out after ${timeoutMs} ms`, `try cargo ${args.join(' ')}`);
-      if (result.error || result.status !== 0) {
-        const detail = result.stderr?.trim().split(/\r?\n/).filter(Boolean).at(-1)?.trim();
-        fail(detail || result.error?.code || `cargo exited ${result.status ?? result.signal}`, `run cargo ${args.join(' ')} and resolve the error`);
-      }
-      let metadata;
-      try {
-        metadata = JSON.parse(result.stdout);
-      } catch {
-        fail('cargo metadata returned invalid JSON', `run cargo ${args.join(' ')} and inspect its output`);
-      }
-      if (![metadata?.packages, metadata?.workspace_members, metadata?.workspace_default_members].every(Array.isArray)) {
-        fail('cargo metadata omitted workspace members or packages', 'use the pinned Cargo toolchain');
-      }
-      cache.set(manifest, metadata);
-    }
-    return cache.get(manifest);
-  };
-}
-
 // These three commands explicitly pass --workspace, even if default-members
 // later narrows. For other dirs Cargo reports the selected package(s) itself.
 const workspaceGates = new Set(['eprfs', 'eprfs-live-corpus', 'memory-ceremony']);
 
-function testPaths(root, owner, dir, inventory) {
+function testPaths(root, owner, dir, inventory, diagnostics) {
   const names = namedTargets(root, owner);
   const found = new Set();
   const paths = new Set();
   for (const directory of packageDirs[owner] || [dir]) {
-    const metadata = inventory(directory);
+    const manifest = relative(root, resolve(root, directory, 'Cargo.toml'));
+    if (!inventory.manifests.has(manifest)) diagnostics.push(`${owner} references missing Cargo manifest ${manifest}`);
+    const metadata = inventory.manifests.get(manifest);
+    if (!metadata) continue;
     const members = workspaceGates.has(owner) ? metadata.workspace_members : metadata.workspace_default_members;
-    for (const pkg of metadata.packages.filter(pkg => members.includes(pkg.id))) {
-      // A package-wide gate owns the entire tests tree, including helpers that
-      // Cargo metadata omits. Named recipes additionally own their named roots.
-      const tests = resolve(dirname(pkg.manifest_path), 'tests');
-      if (!names && existsSync(tests)) {
-        for (const entry of readdirSync(tests, { recursive: true, withFileTypes: true })) {
-          if (!entry.isDirectory() && entry.name.endsWith('.rs')) {
-            paths.add(relative(root, resolve(entry.parentPath, entry.name)));
-          }
-        }
-      }
-      for (const target of pkg.targets) {
-        if (!target.kind.includes('test') || (names && !names.has(target.name))) continue;
-        found.add(target.name);
-        paths.add(relative(root, target.src_path));
+    for (const id of members) {
+      const pkg = inventory.packages.get(id);
+      if (!pkg) continue;
+      const targets = pkg.targets.filter(t => !names || names.has(t.name));
+      if (names && !targets.length) continue; // this named recipe runs no target of the package
+      pkg.owners.add(owner);
+      for (const target of targets) found.add(target.name);
+      const sources = names ? [...targets.map(t => t.path), ...pkg.helpers] : pkg.sources;
+      for (const path of sources) {
+        pkg.claimed.add(path);
+        paths.add(path);
       }
     }
   }
   for (const name of names || []) {
-    if (!found.has(name)) throw new Error(`${owner} names missing Cargo test target '${name}'`);
+    if (!found.has(name)) diagnostics.push(`${owner} names missing or unexamined Cargo test target '${name}'`);
   }
   return paths;
 }
 
-export function findUnselectedTests(root, manifests, exceptions = [], { timeoutMs = 15_000 } = {}) {
-  const inventory = cargoInventory(root, timeoutMs);
+export function findUnselectedTests(root, manifests, exceptions = [], options = {}) {
+  const diagnostics = [];
+  let inventory;
+  try {
+    inventory = cargoTestInventory(root, diagnostics, options);
+  } catch (error) {
+    return { checked: 0, gaps: [], pending: [], stale: [], diagnostics: [error.message], manifestCount: 0 };
+  }
   const gaps = [];
   const pendingCounts = new Map();
   let checked = 0;
@@ -122,7 +92,14 @@ export function findUnselectedTests(root, manifests, exceptions = [], { timeoutM
     for (const [owner, project] of Object.entries(manifest.content.gate?.projects || {})) {
       if (!project.run.cargo) continue;
       const awaitingRoll = exceptions.filter(e => e.owner === owner && !project.inputs?.sources?.includes(e.input));
-      for (const path of testPaths(root, owner, project.dir, inventory)) {
+      let paths;
+      try {
+        paths = testPaths(root, owner, project.dir, inventory, diagnostics);
+      } catch (error) {
+        diagnostics.push(`${owner}: ${error.message}`);
+        continue;
+      }
+      for (const path of paths) {
         checked++;
         if (!selected.has(path)) selected.set(path, walkGraph([manifest], [path]).projects.map(p => p.name));
         if (selected.get(path).includes(owner)) continue;
@@ -137,5 +114,18 @@ export function findUnselectedTests(root, manifests, exceptions = [], { timeoutM
   }
   const pending = [...pendingCounts].map(([declaration, count]) => ({ ...declaration, count }));
   const stale = exceptions.filter(declaration => !pendingCounts.has(declaration));
-  return { checked, gaps, pending, stale };
+  const allowed = new Map((options.unowned || []).map(entry => [entry.package, entry]));
+  for (const pkg of inventory.packages.values()) {
+    const entry = allowed.get(pkg.path);
+    allowed.delete(pkg.path);
+    if (entry && (pkg.owners.size || !pkg.sources.size)) {
+      diagnostics.push(`stale unowned declaration for ${pkg.path} (remove it from cargo-test-unowned.json)`);
+    }
+    const missing = [...pkg.sources].filter(path => !pkg.claimed.has(path));
+    if (!missing.length) continue;
+    if (!pkg.owners.size && entry?.reason?.trim() && entry.runsToday?.trim() && entry.testCount === pkg.targets.length) continue;
+    diagnostics.push(`unowned Cargo test sources in ${pkg.path}: ${missing.join(', ')} (declare a gate owner or document the unowned package and its current test count)`);
+  }
+  for (const path of allowed.keys()) diagnostics.push(`unexamined or stale unowned declaration for ${path}`);
+  return { checked, gaps, pending, stale, diagnostics, manifestCount: inventory.manifests.size };
 }

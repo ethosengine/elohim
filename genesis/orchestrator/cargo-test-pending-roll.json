@@ -18,5 +18,10 @@
     "owner": "epr-storage",
     "input": "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs",
     "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762"
+  },
+  {
+    "owner": "epr-storage",
+    "input": "elohim/elohim-storage/tests/*/**/*.rs",
+    "ref": "self/edge-cargo-test-helpers@b8045e219b2ef30c3f188bf63d3fbc7118380bc6"
   }
 ]
