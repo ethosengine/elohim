@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
@@ -43,11 +43,11 @@ export function runHcFixture(file, { cwd, env, probes, spawn = spawnSync, report
       // These two fixtures exercise Python validators that return one for a negative verdict.
       // Interpreter and utility failures on the remaining calls must surface.
       const pythonPredicate = [];
-      if (tool === 'python3' && file.endsWith('/hc-mesh-lamad-readiness.test.sh')) {
+      if (tool === 'python3' && basename(file) === 'hc-mesh-lamad-readiness.test.sh') {
         pythonPredicate.push('if [ "$rc" -eq 1 ] && [ "$1" = - ]; then',
           '  case "$2" in */mesh-lamad-ready.*) exit 1;; esac', 'fi');
       }
-      if (tool === 'python3' && file.endsWith('/hc-mesh-initialization-continuation.test.sh')) {
+      if (tool === 'python3' && basename(file) === 'hc-mesh-initialization-continuation.test.sh') {
         pythonPredicate.push('if [ "$rc" -eq 1 ] && [ "$1" = - ]; then',
           '  case "$3" in proof|verify|inventory|prelaunch) exit 1;; esac', 'fi',
           // initialization_app_identities passes these only to the installed-app JSON validator.

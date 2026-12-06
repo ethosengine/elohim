@@ -139,7 +139,13 @@ curl() { return 0; }
 ss() { echo LISTEN; }
 unset MESH_CONTINUE_INITIALIZATION_LOG_SHA256
 mv "$MESH_DIR/initialization-continuation/complete" "$tmp/complete"
-refuses wait_all --timeout 0
+# The first time inquiry and subsequent deadline checks share this fixture clock.
+wait_clock=100
+date() { [[ "$#" = 1 && "$1" = +%s ]] || return 2; printf '%s\n' "$wait_clock"; }
+sleep() { wait_clock=$((wait_clock + $1)); }
+wait_rc=0
+wait_message="$(wait_all --timeout 2 2>&1)" || wait_rc=$?
+[[ "$wait_rc" = 1 && "$wait_message" == *'timed out after 2s'* ]]
 printf 'REFUSED installed identities changed\n' > "$LOGDIR/start.log"
 refuses wait_all --timeout 0
 mv "$tmp/complete" "$MESH_DIR/initialization-continuation/complete"
@@ -150,6 +156,7 @@ wait_all --timeout 0
 printf 'changed retained evidence\n' >> "$MESH_DIR/initialization-continuation/start.log"
 refuses wait_all --timeout 0
 refuses household_start_mode
+unset -f date sleep
 echo 'ok healthy services wait for valid retained completion proof, including without opt-in; refusal remains fatal'
 scenario='readiness can exceed 60s; requests share deadline and late success cannot pass'
 # Advance the shell clock rather than sleeping; exercise the actual observer.

@@ -330,8 +330,8 @@ test('the tree runner reports missing fixture tools before starting scenarios', 
   const run = spawnSync(process.execPath, [join(HERE, 'suite-run.mjs'), 'tree'], {
     cwd: HERE, env: { ...process.env, PATH: '' }, encoding: 'utf8',
   });
-  assert.equal(run.status, 1);
-  assert.match(run.stdout, /\[suite\] tree: REFUSED:/);
+  assert.equal(run.status, 73);
+  assert.match(run.stdout, /\[suite\] tree: NOT RUN:/);
   for (const tool of ['awk', 'python3', 'setsid', 'head', 'stat', 'git', 'tail']) assert.ok(run.stdout.includes('`' + tool + ' '), run.stdout);
   assert.ok(suite.treeTools.some(argv => argv.some(arg => arg.includes('MONGOD_BIN=/bin/false'))));
   assert.doesNotMatch(run.stdout, /tree: (red|green)/);

@@ -224,7 +224,7 @@ function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
   let status = 0;
   const groups = [];
   for (const step of steps) {
-    const hc = hcTools && step.runner === 'bash' && /(?:^|\/)hc-[^/]*\.test\.sh$/.test(step.args[0]);
+    const hc = hcTools && step.runner === 'bash' && step.args[0].startsWith('../../app/elohim-app/scripts/') && step.args[0].endsWith('.test.sh');
     const result = hc ? runHcFixture(step.args[0], { cwd, env, spawn, probes: hcTools })
       : spawn(step.cmd, step.args, { cwd, stdio: 'inherit', env });
     const code = result.status ?? 1;
@@ -343,8 +343,8 @@ function runTree(suite, { spawn = spawnSync } = {}) {
   const env = treeEnv();
   const missing = missingTools(suite.treeTools, env);
   if (missing.length) {
-    process.stdout.write(`[suite] tree: REFUSED: ${missing.join('; ')}\n`);
-    return 1;
+    process.stdout.write(`[suite] tree: NOT RUN: ${missing.join('; ')}\n`);
+    return 73;
   }
   const started = process.hrtime.bigint();
   const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
