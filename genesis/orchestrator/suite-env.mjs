@@ -4,8 +4,9 @@
 // The named half runs in a view with a private HOME and nothing of the device's (namedEnv). The tree
 // half runs in this checkout against this device's tools, so its envelope is declared by name in
 // suite-reads.json `treeEnv` and built here from the caller's environment:
-//   - PATH is node's directory, then a private tool directory holding one exec wrapper per declared tool (toolWrapper)
-//     exec'ing the path it was found at, then /usr/local/bin:/usr/bin:/bin. A tool's neighbours in its own
+//   - PATH is a private tool directory holding one exec wrapper per declared tool (toolWrapper) exec'ing
+//     the path it was found at, then node's directory, then /usr/local/bin:/usr/bin:/bin. A declared tool
+//     is never shadowed. A tool's neighbours in its own
 //     directory are not on PATH.
 //   - The declared `pass` variables are copied when the caller has them, the `fixed` ones set.
 //   - EPR_BIN is the caller's, when it names an executable file, and the key names that file's identity
@@ -58,7 +59,7 @@ export const REFUSAL_PREFIX = 'envelope cannot be satisfied on this device';
 
 /** PATH from node's directory, any tool directories, and the system directories; then the values. */
 export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed = {}, carry = {} } = {}) {
-  return { PATH: [...new Set([dirname(execPath), ...toolDirs, ...SYSTEM_PATH])].join(':'), ...carry, ...fixed };
+  return { PATH: [...new Set([...toolDirs, dirname(execPath), ...SYSTEM_PATH])].join(':'), ...carry, ...fixed };
 }
 
 /**
@@ -339,9 +340,10 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   const missing = [];
   const links = {};
   const exceptionDirs = [];
-  // Node's directory comes first on the constructed PATH, so a tool there is resolved there first: the
-  // link then names the file the run would find anyway.
-  const searchPath = [dirname(execPath), base.PATH || ''].join(':');
+  // A declared tool is never shadowed: it resolves from the caller's PATH first, and the tool directory
+  // comes first on the constructed PATH. Node's directory is searched only after the caller's PATH, so
+  // a same-named program beside node (an image's own just) does not replace the one the caller pinned.
+  const searchPath = [base.PATH || '', dirname(execPath)].join(':');
   for (const name of decl.tools) {
     const tool = resolveTool(name, searchPath);
     if (!tool) { missing.push(`${name} does not resolve on PATH (install ${name}, then rerun: just gate orchestrator-tree)`); continue; }

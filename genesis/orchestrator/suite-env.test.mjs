@@ -110,11 +110,11 @@ test('two HOME paths give the same key row; the environment differs in HOME alon
   assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID })), new RegExp(f.root));
 });
 
-test('PATH is node\'s directory, a private tool directory and the system directories; a neighbour is not found', t => {
+test('PATH is a private tool directory, node\'s directory and the system directories; a neighbour is not found', t => {
   const f = fixture(t, { neighbours: ['undeclared-neighbour'] });
   const { env, toolDir, refused } = treeEnvelope(f.base, f.decl, { execPath: '/opt/node/bin/node' });
   assert.equal(refused, null);
-  assert.equal(env.PATH, `/opt/node/bin:${toolDir}:/usr/local/bin:/usr/bin:/bin`);
+  assert.equal(env.PATH, `${toolDir}:/opt/node/bin:/usr/local/bin:/usr/bin:/bin`);
   assert.deepEqual(readdirSync(toolDir).sort(), [...f.decl.tools].sort());
   assert.equal(resolveTool('just', env.PATH).real, join(f.bin, 'just'));
   assert.equal(resolveTool('undeclared-neighbour', env.PATH), null);
@@ -458,4 +458,18 @@ test('the wrapper leaves the key unchanged: each tool is identified as the file 
   const direct = { ...env, PATH: `${f.bin}:/usr/local/bin:/usr/bin:/bin` };
   assert.deepEqual(envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID }).tools, envelopeRow(f.decl, direct, { deviceEprHead: HEAD_CID }).tools);
   assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID })), new RegExp(toolDir));
+});
+
+test('a declared tool is never shadowed by a same-named program in node\'s directory', t => {
+  const f = fixture(t);
+  const nodeDir = join(f.root, 'node-bin');
+  mkdirSync(nodeDir);
+  writeFileSync(join(nodeDir, 'node'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(nodeDir, 'just'), "#!/bin/sh\necho 'just 9.9'\n", { mode: 0o755 });
+  const { env, refused, toolDir } = treeEnvelope(f.base, f.decl, { execPath: join(nodeDir, 'node') });
+  assert.equal(refused, null);
+  assert.equal(env.PATH.split(':')[0], toolDir, 'the tool directory comes first');
+  assert.equal(resolveTool('just', env.PATH).real, join(f.bin, 'just'), 'the declared just, not the one beside node');
+  assert.equal(spawnSync('just', ['--version'], { env, encoding: 'utf8' }).stdout, 'just 1.0\n');
+  assert.equal(resolveTool('node', env.PATH).real, join(nodeDir, 'node'), 'node still resolves from its own directory');
 });
