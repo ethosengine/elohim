@@ -46,7 +46,7 @@ import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, ou
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
-import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
+import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -656,7 +656,7 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   // envelope, built from the caller's environment, instead of the caller's environment itself: every
   // key computation and the run read what is returned here. One that cannot be built carries its
   // refusal line in ENVELOPE_REFUSED_ENV, and runProject runs nothing for it. Other projects: unchanged.
-  const envelope = gateEnvelope(project, baseEnv, root);
+  const envelope = gateEnvelope(project, baseEnv, root, { cargoEnv: Object.keys(declared).length ? declared : null });
   const childEnv = envelope
     ? { ...envelope.env, ...(envelope.refused ? { [ENVELOPE_REFUSED_ENV]: envelope.refused } : {}) }
     : { ...baseEnv };
@@ -2565,6 +2565,15 @@ export function runProject(project, printOnly, namesOnly, {
   });
   const { result, tapped } = ran;
   if (tapped?.stopped) return stoppedGate(tapped.stopped);
+  if (result.status === GATE_SLOT_BUSY_EXIT && ENVELOPE_LISTS[project.name] && !carriedNotRunFact(tapped, slotWait)) {
+    // A declared envelope refused after the early check passed (the tests stage's own check in
+    // suite-run.mjs, when a tool went away between them): NOT RUN, never a verdict, and for a carrier
+    // a staged decline, never a veto. The runner builds the envelope again itself, so the reason is
+    // its own, not the recipe's text.
+    const again = gateEnvelope(project, env, root, { cargoEnv: (() => { try { return JSON.parse(childEnv.GATE_CARGO_ENV || 'null'); } catch { return null; } })() });
+    return envelopeRefusedGate(again?.refused
+      || `${REFUSAL_PREFIX}: the recipe's tests stage refused its envelope after the gate's check passed, and it builds again now (rerun: just gate ${project.name})`);
+  }
   if (result.status === GATE_SLOT_BUSY_EXIT) {
     const fact = carriedNotRunFact(tapped, slotWait);
     if (carried && fact) {
