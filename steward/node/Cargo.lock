@@ -2045,7 +2045,6 @@ dependencies = [
  "elohim-views",
  "futures",
  "hostname 0.3.1",
- "libc",
  "libp2p",
  "num_cpus",
  "rand 0.8.6",

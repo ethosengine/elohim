@@ -17,7 +17,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 use super::UpdateError;
 
@@ -208,62 +208,4 @@ impl UpdateApplier {
 
         Ok(())
     }
-
-    /// Check if an update is pending restart
-    #[allow(dead_code)]
-    pub fn is_restart_pending(&self) -> Option<String> {
-        let marker_path = self.update_dir.join(".update-pending-restart");
-        fs::read_to_string(&marker_path).ok()
-    }
-
-    /// Clear the restart pending marker (called after successful restart)
-    #[allow(dead_code)]
-    pub fn clear_restart_pending(&self) {
-        let marker_path = self.update_dir.join(".update-pending-restart");
-        fs::remove_file(&marker_path).ok();
-
-        // Also clean up any .old files
-        if let Ok(current_exe) = std::env::current_exe() {
-            let old_path = current_exe.with_extension("old");
-            if old_path.exists() {
-                fs::remove_file(&old_path).ok();
-            }
-        }
-    }
-}
-
-/// Request a restart of the service
-#[allow(dead_code)]
-pub fn request_restart() -> Result<(), UpdateError> {
-    info!("Requesting service restart");
-
-    #[cfg(target_os = "linux")]
-    {
-        // Try systemd first
-        let status = std::process::Command::new("systemctl")
-            .args(["restart", "elohim-node"])
-            .status();
-
-        match status {
-            Ok(s) if s.success() => {
-                info!("Restart requested via systemd");
-                return Ok(());
-            }
-            _ => {
-                warn!("systemctl restart failed, trying SIGHUP");
-            }
-        }
-
-        // Fall back to SIGHUP (if the process handles it for reload)
-        unsafe {
-            libc::raise(libc::SIGHUP);
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        warn!("Auto-restart not implemented for this platform");
-    }
-
-    Ok(())
 }

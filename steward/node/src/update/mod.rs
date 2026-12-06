@@ -249,25 +249,6 @@ impl UpdateService {
         Ok(())
     }
 
-    /// Check and auto-apply if configured
-    #[allow(dead_code)]
-    pub async fn check_and_auto_apply(&mut self) -> Result<bool, UpdateError> {
-        if !self.config.enabled {
-            return Ok(false);
-        }
-
-        self.check_for_updates().await?;
-
-        if let UpdateStatus::UpdateAvailable { .. } = &self.status {
-            if self.config.auto_apply {
-                self.apply_update().await?;
-                return Ok(true);
-            }
-        }
-
-        Ok(false)
-    }
-
     async fn fetch_manifest(&self, url: &str) -> Result<UpdateManifest, UpdateError> {
         let client = reqwest::Client::new();
         let response = client
@@ -313,10 +294,6 @@ pub enum UpdateError {
 
     #[error("Checksum mismatch")]
     ChecksumMismatch,
-
-    #[allow(dead_code)]
-    #[error("Invalid signature")]
-    InvalidSignature,
 
     #[error("Apply failed: {0}")]
     ApplyFailed(String),

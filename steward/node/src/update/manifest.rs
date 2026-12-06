@@ -104,15 +104,6 @@ impl UpdateManifest {
             .filter(|r| r.channel == *channel && r.arch == arch && r.os == os)
             .max_by(|a, b| compare_versions(&a.version, &b.version))
     }
-
-    /// Check if a version is below minimum supported
-    #[allow(dead_code)]
-    pub fn is_version_supported(&self, version: &str) -> bool {
-        match &self.minimum_version {
-            Some(min) => !is_older_version(version, min),
-            None => true,
-        }
-    }
 }
 
 /// Compare two semver strings
@@ -130,11 +121,6 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     };
 
     parse(a).cmp(&parse(b))
-}
-
-#[allow(dead_code)]
-fn is_older_version(version: &str, than: &str) -> bool {
-    compare_versions(version, than) == std::cmp::Ordering::Less
 }
 
 /// Example manifest for a doorway to serve
