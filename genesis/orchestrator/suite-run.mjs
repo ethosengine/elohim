@@ -321,9 +321,11 @@ export const TREE_NOT_RUN_EXIT = 73;
 
 function runTree(suite, { spawn = spawnSync } = {}) {
   const { env, refused } = treeEnvelope(process.env, suite.treeEnv, { stage: 'tests' });
-  const missing = refused ? [] : missingTools(suite.treeTools, env);
+  // The fixture tools are checked even when the envelope refuses, against the caller's environment then,
+  // so one NOT RUN line names everything this device lacks.
+  const missing = missingTools(suite.treeTools, refused ? process.env : env);
   if (refused || missing.length) {
-    process.stdout.write(`[suite] tree: NOT RUN: ${refused || missing.join('; ')}\n`);
+    process.stdout.write(`[suite] tree: NOT RUN: ${[refused, ...missing].filter(Boolean).join('; ')}\n`);
     return TREE_NOT_RUN_EXIT;
   }
   const started = process.hrtime.bigint();
