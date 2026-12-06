@@ -1493,6 +1493,48 @@ fn a_verdict_naming_no_carry_claim_at_another_second_is_not_admitted() {
             "carrier record is on the verdict's carry claim"
         ]
     );
+
+    // The same second as the clean record (Codex residual): the missing claim alone refuses.
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let claim = append_carry_claim_for_miss(f.root(), "clean landing intent", miss_cid);
+    let at = rfc3339(Utc::now());
+    write_carrier_record(&f, &claim, &grant, Some(&at), 0, None, &at);
+    append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(
+        checks(&answer),
+        ["carrier record is on the verdict's carry claim"]
+    );
+}
+
+#[test]
+// Codex residual: an ordinary rerun on this device (no grant, no claim) of the same project,
+// closure and commit as a carried run meets that run's carrier record. Pinned: what it gets.
+fn an_ordinary_rerun_beside_a_carried_run_of_the_same_closure_is_answered() {
+    let f = Local::new();
+    let grant = f.grant(Utc::now() + TimeDelta::hours(1));
+    let miss_cid = append_one(f.root(), miss(MISS_REF));
+    let claim = append_carry_claim_for_miss(f.root(), "carried landing intent", miss_cid);
+    let earlier = rfc3339(Utc::now() - TimeDelta::seconds(30));
+    write_carrier_record(&f, &claim, &grant, Some(&earlier), 0, None, &earlier);
+    let at = rfc3339(Utc::now());
+    append(f.root(), [verdict(None, Some(&at), None)]);
+    // Observed and pinned (2026-12-06): it is judged under the carried run's grant, the one grant
+    // the carrier records name, and refused as a mismatch on both the second and the claim. So a
+    // device's own plain rerun is not admitted as its own once a carried run of that closure exists.
+    let answer = f.admit(&["--own"]);
+    assert_reason(&answer, false, "carrier-record-mismatch");
+    assert_eq!(answer["grant"], grant.as_str());
+    assert_eq!(
+        checks(&answer),
+        [
+            "carrier record's builtAt is the verdict's observedAt",
+            "carrier record is on the verdict's carry claim"
+        ]
+    );
 }
 
 #[test]
