@@ -7,14 +7,13 @@ out=runner-gate-keys
 mkdir -p "$out"
 printf '%s\n' "${EDGE_RUNNER_NODE:-}" > "$out/runner-node.txt"
 if ! command -v node >/dev/null; then
-    reason='node is unavailable on the builder'
+    reason='NODE_UNAVAILABLE (CommandNotFound)'
 else
-    # Buffer startup diagnostics: an old Node can print a full syntax-error stack.
-    if node genesis/orchestrator/scripts/runner-gate-keys.mjs "$GIT_COMMIT_FULL" "$out" >"$out/collector.log" 2>&1; then
-        sed -n '/^\[runner-gate-keys\] WARN /p' "$out/collector.log"
+    # A startup error can contain environment values. Jenkins archives fixed reason codes.
+    if node genesis/orchestrator/scripts/runner-gate-keys.mjs "$GIT_COMMIT_FULL" "$out" >/dev/null 2>&1; then
         exit 0
     else
-        reason="runner key collector exited $?"
+        reason='COLLECTOR_EXIT (Error)'
     fi
 fi
 printf '%s\n' "$reason" > "$out/collector-error.txt"
