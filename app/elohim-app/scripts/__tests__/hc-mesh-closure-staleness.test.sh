@@ -134,6 +134,8 @@ source "$here/../hc-mesh.sh" >/dev/null
 POOL="$tmp/pool"
 _storage_mesh="$POOL/elohim__elohim-storage/mesh-bin/elohim-storage"
 STORAGE_BIN="$_storage_mesh"
+# This section models the default mesh slot even when the caller provided a binary.
+STORAGE_BIN_EXPLICIT=0
 MESH_DOORWAYS_EFFECTIVE=0
 mkdir -p "$(dirname "$STORAGE_BIN")"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$STORAGE_BIN"

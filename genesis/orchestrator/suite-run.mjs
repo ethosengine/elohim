@@ -63,6 +63,7 @@
 //   - The scratch root is the OS temporary directory (realpath of tmpdir()); a node_modules there or
 //     in any ancestor refuses the run, since a missing import could resolve from it.
 import { spawnSync } from 'node:child_process';
+import { runHcFixture } from './hc-shell-fixture.mjs';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync,
@@ -192,7 +193,7 @@ function sizeOf(dir) {
 
 let interrupted = null;
 
-function runSteps(steps, side, { cwd, env, spawn }) {
+function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
   // node --test skips a file it cannot find without failing, so a listed file that is absent here
   // refuses the half before anything runs.
   const absent = steps.flatMap(step => step.args.filter(a => /\.test\.(mjs|ts|sh)$/.test(a) && !existsSync(resolve(cwd, a))));
@@ -203,7 +204,9 @@ function runSteps(steps, side, { cwd, env, spawn }) {
   let status = 0;
   const groups = [];
   for (const step of steps) {
-    const result = spawn(step.cmd, step.args, { cwd, stdio: 'inherit', env });
+    const hc = hcTools && step.runner === 'bash' && /(?:^|\/)hc-[^/]*\.test\.sh$/.test(step.args[0]);
+    const result = hc ? runHcFixture(step.args[0], { cwd, env, spawn, probes: hcTools })
+      : spawn(step.cmd, step.args, { cwd, stdio: 'inherit', env });
     const code = result.status ?? 1;
     groups.push({ runner: step.runner, files: step.args.filter(a => /\.test\./.test(a)).length, status: result.status, signal: result.signal || null });
     if (code !== 0) {
@@ -324,7 +327,7 @@ function runTree(suite, { spawn = spawnSync } = {}) {
     return TREE_NOT_RUN_EXIT;
   }
   const started = process.hrtime.bigint();
-  const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn });
+  const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
   process.stdout.write(`[suite] tree: ${status === 0 ? 'green' : `red (${status})`} in ${seconds(started)} s\n`);
   return status;
 }
