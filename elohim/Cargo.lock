@@ -1438,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-local"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "bytes",
  "eprfs-core",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-storage"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "async-trait",
  "blake3",
