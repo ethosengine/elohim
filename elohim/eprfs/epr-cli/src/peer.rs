@@ -44,7 +44,7 @@ use crate::actor::{
     channel_standing, steward_lineage, ActorError, ChannelStanding, StewardLineage,
 };
 use crate::device_key::{self, DeviceKey};
-use crate::flow::carry::{live_carries, own_declines, LiveCarry};
+use crate::flow::carry::{live_carries, own_declines, sibling_declines, LiveCarry};
 use crate::flow::intend::{
     own_state, parse_joined_closures, unix_slot_ms, INTENT_TAG, KINDS, LANDING_MEASURE,
 };
@@ -2550,6 +2550,18 @@ struct OpenMissOutput {
     carried_by: Vec<CarriedBy>,
     /// This device's own declines of this miss, one per grant it was declined under.
     declined: Vec<DeclinedBy>,
+    /// Admitted siblings' declines of this miss: a reading for the requester only. No carry
+    /// decision reads it (N4), and the watcher ignores it.
+    sibling_declines: Vec<SiblingDeclinedBy>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SiblingDeclinedBy {
+    device: String,
+    grant: String,
+    reason: String,
+    at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2705,6 +2717,22 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
                     at: wait_until_iso(decline.at),
                 })
                 .collect(),
+            sibling_declines: sibling_declines(
+                &records,
+                &admits,
+                me.as_deref(),
+                &miss.event,
+                &miss.project,
+                &miss.closure,
+            )
+            .into_iter()
+            .map(|sibling| SiblingDeclinedBy {
+                device: sibling.device,
+                grant: sibling.decline.grant,
+                reason: sibling.decline.reason,
+                at: wait_until_iso(sibling.decline.at),
+            })
+            .collect(),
             miss,
         })
         .collect();
