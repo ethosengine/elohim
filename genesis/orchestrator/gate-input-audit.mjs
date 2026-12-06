@@ -30,6 +30,39 @@ import { loadGateRegistry } from './pipeline-registry.mjs';
  */
 export const UNAUDITED_RECIPE_PROJECTS = Object.freeze(['orchestrator-tree']);
 
+/**
+ * A test file reads this device's epr when it imports device-epr.mjs's deviceHead or deviceEpr:
+ * what it asserts is then the pair of this tree's code and that epr, so a gate running it keys
+ * the device head epr's CID (finding 6, ruled 2026-12-06). Found here, never hand-listed.
+ */
+const DEVICE_EPR_IMPORT = /^\s*import\s*\{[^}]*\b(?:deviceHead|deviceEpr)\b[^}]*\}\s*from\s*['"]\.\/device-epr\.mjs['"]/m;
+
+/** Whether one test file's text imports the device epr resolver. */
+export function readsDeviceEpr(text) {
+  return DEVICE_EPR_IMPORT.test(String(text ?? ''));
+}
+
+/**
+ * The test files under `dir` at `commit` that read the device epr, in path order. `named`, when
+ * given (a suite list's named files), narrows to those the gate runs. One grep, then each hit is
+ * confirmed by the import itself.
+ */
+export function deviceEprReaders({ root, commit, dir, named = null, spawn = spawnSync }) {
+  const pathspec = dir === '.' ? '*.test.mjs' : `${dir}/*.test.mjs`;
+  const r = spawn('git', ['grep', '-l', '-F', 'device-epr.mjs', commit, '--', pathspec],
+    { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`device-epr reader scan failed: ${String(r.stderr || '').trim().split('\n')[0]}`);
+  const readers = [];
+  for (const line of String(r.stdout || '').split('\n').filter(Boolean)) {
+    const path = line.slice(line.indexOf(':') + 1);
+    if (named && !named.has(path)) continue;
+    const text = spawn('git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
+    if (text.status !== 0) throw new Error(`device-epr reader scan could not read ${path}`);
+    if (readsDeviceEpr(text.stdout)) readers.push(path);
+  }
+  return readers.sort();
+}
+
 /** Gate projects whose suite declares its own reads, by the repo-relative path of the list. */
 export const SUITE_READ_LISTS = Object.freeze({ orchestrator: 'genesis/orchestrator/suite-reads.json' });
 

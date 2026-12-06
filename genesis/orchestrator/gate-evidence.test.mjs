@@ -77,6 +77,8 @@ function fakeSpawn(table) {
     for (const [match, reply] of table) {
       if (match(bin, args)) return typeof reply === 'function' ? reply(bin, args) : reply;
     }
+    // The device-epr reader scan (finding 6) finds no reader unless a table says otherwise.
+    if (bin === 'git' && args[0] === 'grep' && args.includes('device-epr.mjs')) return { status: 1, stdout: '', stderr: '' };
     return { status: 127, stdout: '', stderr: `no reply for ${bin} ${args.join(' ')}` };
   };
   return { spawn, calls };
@@ -2046,6 +2048,30 @@ test('closure key v3 includes every new piece of material and is deterministic',
     : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])])) : value;
   const material = { v: 3, project: project.name, run: project.run, manifest: 'manifest', steps: [], env: {}, ...closureMaterial, rustc: 'compiler', gitlinks: base.gitlinks, packages: [] };
   assert.equal(key, createHash('sha256').update(JSON.stringify(canonical(material))).digest('hex'));
+});
+
+test('a device-epr reader scan that cannot be read leaves the closure unavailable', t => {
+  const { root, env } = evidenceFixture(t);
+  const { spawn } = fakeSpawn([
+    [(bin, args) => bin === 'git' && args[0] === 'grep', { status: 128, stdout: '', stderr: 'fatal: bad object\n' }],
+    [isFingerprint, fingerprintReply('bafy-a')],
+    ...closureReplies,
+  ]);
+  const result = gateEvidence(project, { env, root, commit: 'abc', spawn });
+  assert.match(result.line, /unavailable \(device-epr reader scan failed: fatal: bad object\)/);
+  assert.equal(result.key, undefined);
+});
+
+test('a gate whose tests read the device epr keys its head; every other key is unchanged', () => {
+  // Finding 6 (ruled 2026-12-06): the F3 tests assert this tree's JS with this device's epr.
+  const base = { project, fingerprints: [], manifestBlob: 'manifest', cargoEnv: {}, ...closureMaterial, rustc: 'compiler', gitlinks: [], packages: [] };
+  const plain = closureKey(base);
+  assert.equal(closureKey({ ...base, deviceEpr: null }), plain, 'no reader: the key is what it was');
+  const readers = ['genesis/orchestrator/gate-x2b-lander.test.mjs'];
+  const older = closureKey({ ...base, deviceEpr: { readers, head: 'bafyreiolder' } });
+  const newer = closureKey({ ...base, deviceEpr: { readers, head: 'bafyreinewer' } });
+  const unreadable = closureKey({ ...base, deviceEpr: { readers, head: 'unreadable' } });
+  assert.equal(new Set([plain, older, newer, unreadable]).size, 4, 'each head, and an unreadable one, keys apart');
 });
 
 test('gateEvidence reads closure material at the commit and hashes the child compiler and sorted packages', t => {
