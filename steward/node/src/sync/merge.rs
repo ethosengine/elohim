@@ -157,12 +157,6 @@ impl SyncEngine {
     pub fn events_since(&self, position: u64) -> Vec<SyncEvent> {
         self.state.events_since(position)
     }
-
-    /// Get the current local stream position.
-    #[allow(dead_code)]
-    pub fn local_position(&self) -> u64 {
-        self.state.local_position
-    }
 }
 
 /// Hex encoding helper (avoids adding hex crate dependency).
