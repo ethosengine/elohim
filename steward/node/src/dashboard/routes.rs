@@ -157,6 +157,9 @@ pub async fn api_approve_pairing(
 #[derive(Deserialize)]
 pub struct RejectRequest {
     pub request_id: String,
+    // Validated as an optional string on the wire; the handler does not read it.
+    #[serde(rename = "reason")]
+    _reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -576,5 +579,25 @@ pub async fn api_proxy_node(
             StatusCode::BAD_GATEWAY,
             format!("Failed to reach node: {}", e),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RejectRequest;
+
+    #[test]
+    fn reject_request_accepts_string_or_absent_reason() {
+        assert!(serde_json::from_str::<RejectRequest>(r#"{"request_id":"x"}"#).is_ok());
+        assert!(
+            serde_json::from_str::<RejectRequest>(r#"{"request_id":"x","reason":"no"}"#).is_ok()
+        );
+    }
+
+    #[test]
+    fn reject_request_refuses_non_string_reason() {
+        assert!(
+            serde_json::from_str::<RejectRequest>(r#"{"request_id":"x","reason":123}"#).is_err()
+        );
     }
 }
