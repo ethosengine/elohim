@@ -14,7 +14,10 @@
 // same lock on the same runtime) does not apply here. Switching to
 // `tokio::sync::Mutex` would be wrong: that's a task-level mutex and would
 // not protect against cross-runtime env-var contention.
-#![allow(clippy::await_holding_lock)]
+#![allow(
+    clippy::await_holding_lock,
+    reason = "each tokio::test runs its own current-thread runtime, so this std Mutex only serializes env-var access across OS threads; no task on the same runtime contends for it"
+)]
 
 use elohim_storage::{
     build_peer_status_view, load_render_capability_from_url, BundleEntry, RendererKind,
