@@ -423,3 +423,39 @@ test('a tool from a bin store is keyed by its release CID, directly or through t
   assert.deepEqual(toolIdentity('brit', join(root, 'bin', 'bin-launch'), {}, { run: never }), { store: `brit/${cid}` });
   assert.throws(() => toolIdentity('nothing-holds-me', join(root, 'bin', 'bin-launch'), {}, { run: never }), /no current release/);
 });
+
+test('a shim that finds its program by the dirname of $0 runs through the envelope from its own home', t => {
+  const f = fixture(t, { tools: ['just', 'cargo', 'brit'] });
+  // pnpm's global installer writes this shape: a sh shim that execs a sibling relative to its own path.
+  mkdirSync(join(f.bin, 'real'));
+  writeFileSync(join(f.bin, 'real', 'pnpm-exe'), '#!/bin/sh\necho "pnpm 10.30.3"\n', { mode: 0o755 });
+  writeFileSync(join(f.bin, 'pnpm'), '#!/bin/sh\nbasedir=$(dirname "$0")\nexec "$basedir/real/pnpm-exe" "$@"\n', { mode: 0o755 });
+  const decl = { ...f.decl, tools: [...f.decl.tools, 'pnpm'], versions: { ...f.decl.versions, pnpm: '(\\d+\\.\\d+\\.\\d+)' } };
+  const { env, refused, toolDir } = treeEnvelope(f.base, decl);
+  assert.equal(refused, null);
+  const run = spawnSync('pnpm', ['--version'], { env, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, 'pnpm 10.30.3\n');
+  assert.equal(lstatSync(join(toolDir, 'pnpm')).isSymbolicLink(), false, 'the tool directory holds a wrapper, not a link');
+});
+
+test('a multi-call program reached through a name link still sees that name', t => {
+  const f = fixture(t, { tools: ['just', 'cargo', 'pnpm'] });
+  writeFileSync(join(f.root, 'multicall'), '#!/bin/sh\n[ "$1" = --version ] && echo "multicall 2.0" && exit 0\necho "called as $(basename "$0")"\n', { mode: 0o755 });
+  rmSync(join(f.bin, 'brit'), { force: true });
+  symlinkSync(join(f.root, 'multicall'), join(f.bin, 'brit'));
+  const decl = { ...f.decl, tools: [...f.decl.tools, 'brit'], versions: { ...f.decl.versions, brit: '(\\d+\\.\\d+)' } };
+  const { env, refused } = treeEnvelope(f.base, decl);
+  assert.equal(refused, null);
+  assert.equal(spawnSync('brit', [], { env, encoding: 'utf8' }).stdout, 'called as brit\n');
+});
+
+test('the wrapper leaves the key unchanged: each tool is identified as the file it execs', t => {
+  const f = fixture(t);
+  const { env, refused, toolDir } = treeEnvelope(f.base, f.decl, { execPath: '/opt/node/bin/node' });
+  assert.equal(refused, null);
+  for (const name of f.decl.tools) assert.equal(resolveTool(name, toolDir).real, join(f.bin, name), name);
+  const direct = { ...env, PATH: `${f.bin}:/usr/local/bin:/usr/bin:/bin` };
+  assert.deepEqual(envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID }).tools, envelopeRow(f.decl, direct, { deviceEprHead: HEAD_CID }).tools);
+  assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID })), new RegExp(toolDir));
+});

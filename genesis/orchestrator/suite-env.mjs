@@ -4,8 +4,8 @@
 // The named half runs in a view with a private HOME and nothing of the device's (namedEnv). The tree
 // half runs in this checkout against this device's tools, so its envelope is declared by name in
 // suite-reads.json `treeEnv` and built here from the caller's environment:
-//   - PATH is node's directory, then a private tool directory holding one symlink per declared tool
-//     to the file it resolves to, then /usr/local/bin:/usr/bin:/bin. A tool's neighbours in its own
+//   - PATH is node's directory, then a private tool directory holding one exec wrapper per declared tool (toolWrapper)
+//     exec'ing the path it was found at, then /usr/local/bin:/usr/bin:/bin. A tool's neighbours in its own
 //     directory are not on PATH.
 //   - The declared `pass` variables are copied when the caller has them, the `fixed` ones set.
 //   - EPR_BIN is the caller's, when it names an executable file, and the key names that file's identity
@@ -41,7 +41,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
-  readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeSync,
+  readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { deviceHead, storeOf } from './device-epr.mjs';
@@ -132,12 +132,25 @@ export function envelopeDeclaration(project, root) {
   }
 }
 
+/** The absolute path a toolWrapper file execs, or null when `file` is not one. */
+function wrappedTool(file) {
+  let text;
+  try { if (statSync(file).size > 4096) return null; text = readFileSync(file, 'utf8'); } catch { return null; }
+  const m = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(text);
+  if (!m) return null;
+  const target = m[1].replaceAll(`'\\''`, "'");
+  return isAbsolute(target) && toolWrapper(target) === text ? target : null;
+}
+
 /** The first file `name` resolves to on `pathValue`, skipping relative and node_modules entries. */
 export function resolveTool(name, pathValue) {
   for (const dir of String(pathValue || '').split(':')) {
     if (!isAbsolute(dir) || /(^|\/)node_modules(\/|$)/.test(dir)) continue;
-    const found = join(dir, name);
+    let found = join(dir, name);
     try {
+      // A tool directory's wrapper (toolWrapper) stands for the path it execs: the key and a reused
+      // tool directory see the tool itself, never the wrapper.
+      found = wrappedTool(found) ?? found;
       const real = realpathSync(found);
       if (!statSync(real).isFile()) continue;
       accessSync(real, constants.X_OK);
@@ -269,11 +282,22 @@ export function runTop(base = RUN_TEMP_BASE) {
   return top;
 }
 
-/** Whether `dir` holds exactly one link per tool, each to the file it resolved to. */
+/**
+ * The tool directory's entry for one tool: a two-line sh wrapper that execs the absolute path the tool
+ * was found at on PATH, not a symlink. A shim that locates its real program by `dirname "$0"` (pnpm's
+ * global installer writes one) then runs from its own home, and a multi-call program reached through a
+ * name link (coreutils, busybox) still sees that name. The wrapper is unkeyed: a tool's identity stays
+ * its declared version token or bin-store CID.
+ */
+export function toolWrapper(found) {
+  return `#!/bin/sh\nexec '${found.replaceAll("'", `'\\''`)}' "$@"\n`;
+}
+
+/** Whether `dir` holds exactly one wrapper per tool, each exec'ing the path that tool was found at. */
 function toolDirMatches(dir, links) {
   try {
     if (readdirSync(dir).sort().join('\0') !== Object.keys(links).sort().join('\0')) return false;
-    return Object.entries(links).every(([name, real]) => readlinkSync(join(dir, name)) === real);
+    return Object.entries(links).every(([name, found]) => readFileSync(join(dir, name), 'utf8') === toolWrapper(found));
   } catch {
     return false;
   }
@@ -286,7 +310,7 @@ function toolDirFor(links, handed, top) {
   const dir = join(top, `tools-${signature}`);
   if (toolDirMatches(dir, links)) return dir;
   mkdirSync(dir, { mode: 0o755 });
-  for (const [name, real] of Object.entries(links)) symlinkSync(real, join(dir, name));
+  for (const [name, found] of Object.entries(links)) writeFileSync(join(dir, name), toolWrapper(found), { mode: 0o755 });
   return dir;
 }
 
@@ -323,7 +347,7 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
     if (!tool) { missing.push(`${name} does not resolve on PATH (install ${name}, then rerun: just gate orchestrator-tree)`); continue; }
     // A tool that cannot work through a link is declared with its directory, by name and reason.
     if (Object.hasOwn(decl.toolDirs, name)) exceptionDirs.push(dirname(tool.found));
-    else links[name] = tool.real;
+    else links[name] = tool.found;
   }
   const carry = {};
   for (const [name] of Object.entries(decl.pass)) if (base[name]) carry[name] = base[name];
