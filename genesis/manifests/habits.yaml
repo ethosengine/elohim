@@ -2374,10 +2374,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-05 (F2 policy recovery): policy errors suspend reaping. Mooring remains available with a provisional TTL marker. A healthy reader evaluates that mooring with recovered policy, and its next write replaces the marker and publishes the repaired bounds. The regression covers continued lease liveness, suspended reaping, a read without persistence and recovery on touch.
-    evidence-fingerprint: sha256:7a4826aa8b16ca70
-    evidence-bytes: 35428
-    evidence-entries: 41
+      DELTA 2026-12-06 (local note delivery). The sender sees a warning above the inbox renderer’s 600-character limit. A busy channel lookup gets one more read and a busy observation write shares the three-attempt timeout budget with the same device record number. Text and addresses exhausting the 64 KiB peer event limit are refused before the local append. On the af0363ba14 base all 383 berth tests and 32 observation tests passed, including busy recovery, exhaustion, permanent refusal and normalized Unicode preview boundaries.
+    evidence-fingerprint: sha256:f06078b4eef83e2a
+    evidence-bytes: 35960
+    evidence-entries: 42
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"

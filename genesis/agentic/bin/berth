@@ -1144,7 +1144,9 @@ class Berth:
                                 "device-local grant" if holder.startswith("grant:") else holder
                                 for holder in env[field].split(",")
                             )
-                landed = bool(obs.emit(EVENTS_MEASURE, ".", 1, reason=reason, env=env, root=root))
+                # Retry the same observation and dseq; retrying say() would mint a second note.
+                retry = {"retry_if": _store_busy} if kind == "note" else {}
+                landed = bool(obs.emit(EVENTS_MEASURE, ".", 1, reason=reason, env=env, root=root, **retry))
         except Exception:
             landed = False
         # A note bound for the channel store is a crossing record too: one the emitter could not write
@@ -1204,6 +1206,10 @@ class Berth:
             return REPO_ROOT, None
         if not self._channel_read:
             self.peer_leases()
+        if note and self.channel_error and (
+                _store_busy(self.channel_error) or "timed out" in self.channel_error.lower()):
+            self.sleep(0.15)
+            self.peer_leases(timeout=min(5, PEER_TIMEOUT_S))
         if self.channel_root:
             return self.channel_root, None
         if self.channel_standing == "not_a_device":
@@ -1657,8 +1663,8 @@ class Berth:
         dseq = note.get("dseq")
         seq = f" #{dseq}" if isinstance(dseq, int) and not isinstance(dseq, bool) and dseq >= 0 else ""
         text = _one_line(note.get("text"))
-        if len(text) > 600:
-            text = text[:599] + "…"
+        if len(text) > NOTE_PREVIEW_LIMIT:
+            text = text[:NOTE_PREVIEW_LIMIT - 1] + "…"
         at = note.get("at")
         when = (f"{_age(now - at)} ago" if isinstance(at, (int, float)) and not isinstance(at, bool)
                 and math.isfinite(at) and math.isfinite(now) else "at an unknown time")
@@ -3039,7 +3045,18 @@ class Berth:
 
 # ---------------------------------------------------------------- rendering
 
+NOTE_PREVIEW_LIMIT = 600
+PEER_EVENT_MAX_BYTES = 64 * 1024  # eprfs-peer/src/fold.rs MAX_EVENT_BYTES, complete encoded event
 NOTE_PREFIX_MIN = 8
+
+
+def _store_busy(message):
+    """A transient store/lock diagnostic from epr; a denied or unknown store stays a refusal."""
+    detail = message.lower()
+    return any(marker in detail for marker in (
+        "store is busy", "store busy", "store lock busy", "database is locked",
+        "resource temporarily unavailable", "device or resource busy",
+    ))
 
 
 def _addressed_to(to, session):
@@ -5194,6 +5211,23 @@ def _main(argv):
         if not text:
             print("usage: berth say --session S [--to SESSION] TEXT", file=sys.stderr)
             return 2
+        # These UTF-8 fields alone are a lower bound on the encoded peer event.
+        try:
+            field_bytes = sum(len(part.encode("utf-8")) for part in (text, session or "", to or ""))
+        except UnicodeEncodeError:
+            print("berth say: text and addresses must be valid UTF-8", file=sys.stderr)
+            return 2
+        if field_bytes >= PEER_EVENT_MAX_BYTES:
+            print(f"berth say: text and addresses alone take {field_bytes} bytes; "
+                  f"the complete peer event must fit in {PEER_EVENT_MAX_BYTES} bytes. Shorten the note.",
+                  file=sys.stderr)
+            return 2
+        preview_length = len(_one_line(text))
+        if preview_length > NOTE_PREVIEW_LIMIT:
+            print(f"berth say: inbox preview limit is {NOTE_PREVIEW_LIMIT} characters "
+                  f"(this note renders to {preview_length}); the preview will be shortened. "
+                  f"Peer transfer separately limits the complete encoded event to {PEER_EVENT_MAX_BYTES} bytes",
+                  file=sys.stderr)
         row = b.say(session, text, to=to)
         failed = b.take_fold_failures(None)
         if failed:
