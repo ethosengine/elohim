@@ -399,6 +399,12 @@ describe('Cargo integration-test selection in the real manifests', () => {
     });
   }
 
+  it('a new test-only target selects the coverage audit without dispatching Steward', () => {
+    const path = 'steward/node/tests/new_case/main.rs';
+    assert.ok(walkGraph(manifests, [path]).projects.some(p => p.name === 'cargo-coverage'));
+    assert.deepEqual(walkGraph(manifests, [path], { ci: true }).pipelines, []);
+  });
+
   it('shared modules compiled by the memory-ceremony tests select that gate', () => {
     const selectsMemory = file => walkGraph(manifests, [`elohim/eprfs/epr-cli/tests/${file}`])
       .projects.some(project => project.name === 'memory-ceremony');
