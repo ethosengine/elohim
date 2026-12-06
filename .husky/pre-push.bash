@@ -2267,20 +2267,50 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
 fi
 
 # The general gate selection is empty at the two early returns below. The optional
-# read selector gets the original path union. Only add can return project names.
-# A selector that fails (non-zero, a signal) or prints anything but project names adds
-# nothing: the selection stays what off gives, and the push's exit is never its doing.
+# read selector gets the original path union. Shadow decides nothing: its stdout is discarded.
+# Add takes its names only whole: the selector exits 0, its last line is `read-select-end N` for
+# the N names above it, and every name is in `gate-runner.mjs --list`. Anything else (a non-zero
+# exit, a signal, a missing or wrong count, one unknown or malformed name, a failed listing) adds
+# nothing, prints one line, and leaves off's selection: the push's exit is never the selector's.
+# A hand-over runs no project gate, so it takes none. Additions taken here run only their gates
+# (READ_ADDITIONS_ONLY): none of the non-project checks off would have skipped by returning here.
 READ_PROJECTS=""
+READ_ADDITIONS_ONLY=""
 read_select_empty() {
-  if [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]]; then
-    local read_out read_status=0
-    read_out=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || read_status=$?
-    if [ "$read_status" -ne 0 ]; then
-      echo "[pre-push] read-select: selector exited $read_status; no additions" >&2
-    elif grep -qvE '^([A-Za-z0-9][A-Za-z0-9_.-]*)?$' <<<"$read_out"; then
-      echo "[pre-push] read-select: selector exited 0 with output that is not project names; no additions" >&2
+  [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]] || return 0
+  local read_out read_status=0 read_why="" read_last read_listed read_name
+  local -a read_lines=() read_names=()
+  read_out=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || read_status=$?
+  mapfile -t read_lines <<<"$read_out"
+  read_last=${read_lines[${#read_lines[@]}-1]}
+  read_names=("${read_lines[@]:0:${#read_lines[@]}-1}")
+  if [ "$read_status" -ne 0 ]; then
+    read_why="exited $read_status"
+  elif ! [[ "$read_last" =~ ^read-select-end\ ([0-9]+)$ ]] || [ "${BASH_REMATCH[1]}" -ne "${#read_names[@]}" ]; then
+    read_why="exited 0 with incomplete output"
+  elif [ "${#read_names[@]}" -gt 0 ]; then
+    if ! read_listed=$(node genesis/orchestrator/gate-runner.mjs --list); then
+      read_why="exited 0, but the gate registry could not be listed"
     else
-      READ_PROJECTS=$read_out
+      # Here-strings, never a pipe into grep -q: under pipefail its early exit fails the writer.
+      read_listed=$(cut -f1 <<<"$read_listed")
+      for read_name in "${read_names[@]}"; do
+        if ! [[ "$read_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+           ! grep -Fxq -- "$read_name" <<<"$read_listed"; then
+          read_why="exited 0 with a name that is not a gate project"
+          break
+        fi
+      done
+    fi
+  fi
+  if [ -n "$read_why" ]; then
+    echo "[pre-push] read-select: selector $read_why; no additions" >&2
+  elif [ "$GATE_READ_SELECT" = add ] && [ "${#read_names[@]}" -gt 0 ]; then
+    if [ -n "$PUSH_IS_HANDOVER" ]; then
+      echo "[pre-push] read-select: a hand-over runs no project gate; not added: ${read_names[*]}" >&2
+    else
+      READ_PROJECTS=$(printf '%s\n' "${read_names[@]}")
+      READ_ADDITIONS_ONLY=1
     fi
   fi
   return 0
@@ -2383,6 +2413,9 @@ PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
 attested_decide
 attested_pins_gated
 
+# Read-select additions at an early return run their gates and nothing else: off returned before
+# every check from here to the hand-over lane, so they stay skipped (unindented to keep the hunk small).
+if [ -z "$READ_ADDITIONS_ONLY" ]; then
 unset GATE_RUST_STYLE_SHADOW_REPORT
 if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v node >/dev/null 2>&1; then
   STYLE_SHADOW_REPORT=$(mktemp) || STYLE_SHADOW_REPORT=-
@@ -2696,6 +2729,8 @@ gate_step_reading "$T2_STATUS" t2-receipt ran \
   "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
 T2_STATUS=$?
 [ "$T2_STATUS" -eq 0 ] || leg_red t2-receipt "household serving receipt refused (exit $T2_STATUS, above)"
+
+fi # READ_ADDITIONS_ONLY
 
 # ── Hand-over lane: every seconds check above has run ────────────
 # What follows is long: PVC reclamation, the project gate recipes, the household epr landing (dev

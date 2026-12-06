@@ -136,7 +136,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   assert.match(ignored.stderr, /selected 0, .*eprfs \(\.claude\/epr-meta\/policies.yaml\)/);
   assert.match(ignored.stderr, /declared-read candidates before recipe verification: .*bridge \(\.claude\/epr-meta\/policies.yaml\)/);
   const early = compare(['--read-select-only'], scope);
-  assert.equal(early.stdout, '');
+  assert.equal(early.stdout, 'read-select-end 0\n', 'the early-return selector always ends with its count');
   assert.match(early.stderr, /before recipe verification: eprfs-live-corpus \(\.claude\/walk\/child.json\)/);
   assert.doesNotMatch(early.stderr, /eprfs \(/);
 
@@ -151,7 +151,7 @@ test('read-select shadow keeps the gate CLI result for mixed and all-ignored cha
   };
   assert.deepEqual(add('.claude/vectors.json'), ['eprfs']);
   assert.match(compare(normal, '.claude/vectors.json').stderr, /verified addition eprfs: .*checks_vectors -> vectors/);
-  assert.deepEqual(add('.claude/epr-meta/measures.yaml', ['--read-select-only']), ['eprfs']);
+  assert.deepEqual(add('.claude/epr-meta/measures.yaml', ['--read-select-only']), ['eprfs', 'read-select-end 1']);
   assert.deepEqual(add('.claude/optional'), []);
   put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n[features]\noptional=[]\n');
   put('justfile', 'gate:\n    cd rust && cargo test --lib --features optional\n');
@@ -204,6 +204,8 @@ test('the policy registry selects the canon parity workspace and none of its fiv
   });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.split('\n').includes('eprfs'));
+  const lines = r.stdout.split('\n').filter(Boolean);
+  assert.equal(lines.at(-1), `read-select-end ${lines.length - 1}`, 'the last line counts the names above it');
   assert.match(r.stderr, /verified addition eprfs: .*canon_lift_parity/);
   for (const bridge of ['browser', 'cargo', 'jenkins', 'k8s', 'workspace']) {
     assert.ok(!r.stdout.split('\n').includes(bridge + '-bridge'));
@@ -276,7 +278,7 @@ test('read-select falls back whole, keeps attested gates, and --order cost chang
   assert.deepEqual(addByCost, ['pin', 'eprfs', 'visible'], 'cost order places the 5 s addition before the 300 s gate');
   assert.deepEqual(sorted(addByCost), sorted(add), '--order cost selects the same gates');
   assert.equal(new Set(addByCost).size, addByCost.length, 'no gate twice');
-  assert.deepEqual(names('add', ['--read-select-only'], '.claude/vectors.json\n'), ['eprfs']);
+  assert.deepEqual(names('add', ['--read-select-only'], '.claude/vectors.json\n'), ['eprfs', 'read-select-end 1']);
 
   // A failure inside read-selection: the raw path list is unreadable. Every mode prints off's selection.
   const absent = { GATE_CHANGED_FILES: resolve(root, 'absent') };
@@ -292,7 +294,7 @@ test('read-select falls back whole, keeps attested gates, and --order cost chang
   put('extra/build-manifest.json', JSON.stringify({ pipeline: 'extra', steps: {}, gate: { projects: {
     visible: { dir: 'extra', inputs: { sources: ['extra/**'] }, run: { kind: 'root-just', recipe: 'gate' } } } } }));
   for (const mode of ['off', 'shadow', 'add']) {
-    assert.deepEqual(names(mode, ['--read-select-only'], '.claude/vectors.json\n'), [], `${mode}: no additions`);
+    assert.deepEqual(names(mode, ['--read-select-only'], '.claude/vectors.json\n'), ['read-select-end 0'], `${mode}: no additions`);
   }
 });
 
@@ -322,6 +324,11 @@ mod tests {
     // gate-reads(eprfs): .claude/inline.json
     std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/inline.json")).unwrap();
   }
+  #[test]
+  fn live_corpus_reads() {
+    // gate-reads(eprfs): .claude/live.json
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/live.json")).unwrap();
+  }
 }
 `);
   put('rust/src/walk.rs', `#[test]
@@ -337,8 +344,12 @@ fn reads_walk() {
       env: { ...process.env, GATE_ROOT: root, GATE_READ_SELECT: 'add', GATE_ORACLE: 'path', GATE_INPUTS: 'off' },
     });
     assert.equal(r.status, 0, r.stderr);
-    return r.stdout.split('\n').filter(Boolean);
+    const lines = r.stdout.split('\n').filter(Boolean);
+    assert.equal(lines.pop(), `read-select-end ${lines.length}`);
+    return lines;
   };
+  // These ten recipes are synthetic fixture forms, chosen to separate module and function names;
+  // none is a committed recipe. The committed forms follow the table.
   for (const [recipe, inline, walk] of [
     ['', ['eprfs'], ['eprfs']],
     // A filter naming a module: its tests run, though no function name contains it.
@@ -357,6 +368,12 @@ fn reads_walk() {
     assert.deepEqual(added(recipe, '.claude/inline.json'), inline, `inline read under \`cargo test --lib ${recipe}\``);
     assert.deepEqual(added(recipe, '.claude/walk.json'), walk, `walk read under \`cargo test --lib ${recipe}\``);
   }
+  // The two committed eprfs forms (gate-read-recipe.mjs: the workspace leg's `--skip live_corpus_`
+  // and the live legs' `live_corpus_` filter), here on this fixture's lib target.
+  assert.deepEqual(added('-- --skip live_corpus_', '.claude/live.json'), []);
+  assert.deepEqual(added('-- --skip live_corpus_', '.claude/inline.json'), ['eprfs']);
+  assert.deepEqual(added('-- live_corpus_', '.claude/live.json'), ['eprfs']);
+  assert.deepEqual(added('-- live_corpus_', '.claude/inline.json'), []);
 });
 
 function readShadowKeyFixture(t, changed) {
