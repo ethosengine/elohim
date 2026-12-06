@@ -46,7 +46,7 @@ import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, ou
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
-import { ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
+import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -1795,12 +1795,26 @@ export function runProject(project, printOnly, namesOnly, {
     readingComplete = true;
     reading.key = `none: ${refused}`;
     write(`[gate] ${project.name} NOT RUN: ${refused}; no evidence, verdict, or cycle recorded\n`);
+    // A carried run stages the not-run, which its carrier reads as a decline with this reason (never a
+    // veto and never a verdict: held-tool-watch settle_carried_stage). The commit is the carrier's own.
+    if (carried) {
+      const named = (env.GATE_COMMIT || '').trim() || 'HEAD';
+      const resolved = spawn('git', ['rev-parse', '--verify', '--quiet', `${named}^{commit}`], { cwd: root, encoding: 'utf8' });
+      const commit = (resolved?.status === 0 && String(resolved.stdout || '').trim()) || named;
+      stageCarried({ outcome: 'not-run', reason: `environment: ${refused}`, project: project.name, commit, closure: null });
+    }
     liveEvent(env, {
       kind: 'not-run', project: project.name, reason: 'environment', resource: 'envelope',
       holder: `blocked: ${refused}`, waited_seconds: 0,
     });
     return GATE_SLOT_BUSY_EXIT;
   };
+  // A declared envelope is checked first, before any recipe, cost line, deferral, key, reuse or carry:
+  // one that cannot be built is NOT RUN, and nothing else is decided for it.
+  if (ENVELOPE_LISTS[project.name]) {
+    const envelopeEnv = gateChildEnv(project, env, root);
+    if (envelopeEnv[ENVELOPE_REFUSED_ENV]) return envelopeRefusedGate(envelopeEnv[ENVELOPE_REFUSED_ENV]);
+  }
   const notRunGate = (slotWait, childEnv) => {
     if (slotWait.blocked) return blockedGate(slotWait);
     if (!cargo.workspace && !targetDir) return blockedGate({ ...slotWait, blocked: slotlessBlockReason(childEnv, spawn) });
@@ -2470,7 +2484,11 @@ export function runProject(project, printOnly, namesOnly, {
   const eprObserved = eprObservation({ env: childEnv });
   childEnv[DEVICE_EPR_READS_ENV] = eprObserved.path;
   let task = null;
-  if (taskOn) {
+  if (taskOn && childEnv[TREE_ENV_MARKER]) {
+    // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
+    // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
+    write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
+  } else if (taskOn) {
     task = prepareTask(project, {
       root, env, childEnv, args: slotAttempt.argv, evidence, spawn, device: selfId,
       // gate-runner made the reuse decision; the Task is asked to run, never to reuse.

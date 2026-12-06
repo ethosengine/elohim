@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "0771f88e74c357de7e74e61e5b363cde1838eca298bca10ae13fc9332c7fb686",
+      "sha256": "e6a1bea0064627f41b9811d8c05a038f8da7836abd33e74c14b714c18503d8f8",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "069dc01130129656282540bcec4d274313f91c58f18872877e80d600355d07dc",
+      "sha256": "603208f9b0bd669ab373510bfda8bb61e31f1a117f0fbe9e9b476572982efe90",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -370,8 +370,8 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "6ae6579fa18ffd40c0146f7aefd18899ed5e6014b85b29a737719813b0bee24a",
-      "site": "orchestrator-tree envelope: declared tools, values and the epr identity, read from suite-reads.json"
+      "sha256": "dd5e1ad5584231a113949a1e129b48a731535952db0d8fa319d079b31ed10b39",
+      "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",

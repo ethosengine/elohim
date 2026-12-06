@@ -3613,7 +3613,7 @@ test('an observation record that goes missing, or holds any malformed line, is u
   assert.equal(existsSync(dirname(good.path)), false, 'collected records are removed');
 });
 
-function eprReadingRun(t, { task = false, declared = false, storeOverride = false, arkReadsElsewhere = false } = {}) {
+function eprReadingRun(t, { task = false, declared = false, storeOverride = false, arkReadsElsewhere = false, envelope = false } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-epr-observed-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = resolve(root, 'brit');
@@ -3622,9 +3622,15 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
   writeFileSync(ark, '', { mode: 0o755 });
   mkdirSync(resolve(root, 'genesis/orchestrator'), { recursive: true });
   writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\n'); // the Task pins it by digest
-  const project = { name: 'fixture', dir: 'fixture', steps: ['build'],
+  // `envelope`: the project is orchestrator-tree, whose environment is a declared envelope (suite-env.mjs).
+  if (envelope) {
+    writeFileSync(resolve(root, 'genesis/orchestrator/suite-reads.json'), JSON.stringify({ treeEnv: {
+      tools: [], toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: {}, runner: {}, launcher: {},
+    } }));
+  }
+  const project = { name: envelope ? 'orchestrator-tree' : 'fixture', dir: 'fixture', steps: ['build'],
     manifestPath: 'build-manifest.json', run: { kind: 'just', recipe: 'gate' } };
-  let output = '', puts = 0, recipeRuns = 0, viaArk = 0;
+  let output = '', puts = 0, recipeRuns = 0, viaArk = 0, recipeEnv = null;
   // A read resolves the store its env names, as device-epr.mjs does; with none, it did not resolve.
   const storeIn = env => (env.EPR_STORE ? realpathSync(env.EPR_STORE) : 'unresolved:no store in this fixture');
   const readInto = (path, env) => appendFileSync(path, `${JSON.stringify({ argv1: '/v/reads_head_test.py', cwd: root, store: storeIn(env) })}\n`);
@@ -3658,6 +3664,7 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
     }
     if (command === 'bash' && String(args[0]).endsWith('run-local-gate.sh')) {
       recipeRuns++;
+      recipeEnv = options.env || null;
       if (options.env?.GATE_DEVICE_EPR_READS) readInto(options.env.GATE_DEVICE_EPR_READS, options.env);
       return { status: 0, stdout: '', stderr: '' };
     }
@@ -3675,7 +3682,7 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
     env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_TASK: task ? 'on' : 'off',
       GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...(storeOverride ? { EPR_STORE: fixtureStore } : {}) },
     write: line => { output += line; }, warn: line => { output += line; } });
-  return { status, output, puts, recipeRuns, viaArk };
+  return { status, output, puts, recipeRuns, viaArk, recipeEnv };
 }
 
 test('a recipe that reads the head undeclared exits 1 with the cure and records nothing, run direct or as a Task', t => {
@@ -3741,6 +3748,23 @@ test('a braced store override never starts a Task: the gate runs direct, compare
   assert.equal(run.status, 1, 'the direct run read the overridden store and was observed');
 });
 
+test('orchestrator-tree under GATE_TASK=on never starts a Task: its envelope runs direct, whole', t => {
+  // A Task child gets TASK_ENV only (gate-task.mjs), which would drop the envelope's TMPDIR, TZ, tool
+  // directory and slot token: no variable outside the key may change how a declared project executes.
+  const run = eprReadingRun(t, { task: true, envelope: true });
+  assert.match(run.output, /gate-task: orchestrator-tree runs in its declared envelope \(suite-env\.mjs\), which a Task child would not receive whole \(TMPDIR, TZ, its tool directory, the slot token\) — ran direct/);
+  assert.equal(run.viaArk, 0, 'no Task started');
+  assert.equal(run.recipeRuns, 1, run.output);
+  assert.equal(run.recipeEnv.TZ, 'UTC');
+  assert.match(run.recipeEnv.TMPDIR, /^\/.+\/gt-[^/]+\/tmp$/);
+  assert.ok(run.recipeEnv.GATE_TREE_ENV, 'the tool directory reaches the recipe');
+  // GATE_TASK=off gives the identical recipe environment, the per-run paths aside.
+  const off = eprReadingRun(t, { task: false, envelope: true });
+  const strip = env => Object.fromEntries(Object.entries(env).filter(([name]) => !/^(TMPDIR|GATE_TREE_ENV|GATE_SLOT_|GATE_STEP_TIMES|GATE_CARGO_ENV|CARGO_TARGET_DIR)/.test(name)));
+  assert.deepEqual(strip(off.recipeEnv), strip(run.recipeEnv));
+  assert.doesNotMatch(off.output, /gate-task:/);
+});
+
 // The orchestrator-tree envelope (suite-env.mjs, suite-reads.json treeEnv) at the gate runner.
 function envelopeFixture(t, { tools = ['just', 'cargo'] } = {}) {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-')));
@@ -3753,7 +3777,7 @@ function envelopeFixture(t, { tools = ['just', 'cargo'] } = {}) {
   mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
   writeFileSync(join(root, 'genesis/orchestrator/suite-reads.json'), JSON.stringify({ treeEnv: {
     tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' }, pass: { HOME: 'presence' },
-    runner: ['GATE_*'], launcher: [],
+    runner: { GATE_EVIDENCE_RECORD: 'the evidence lookup' }, launcher: {},
   } }));
   const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', steps: ['build'],
     manifestPath: 'build-manifest.json', run: {
@@ -3803,6 +3827,58 @@ test('orchestrator-tree: a missing declared tool is NOT RUN (73): one line, noth
   assert.equal(events.some(event => event.kind === 'gate-start' || event.kind === 'gate-verdict'), false);
 });
 
+test('orchestrator-tree: an unsatisfied envelope is checked before any cost line or deferral, and is never deferred', t => {
+  // A push that would defer this project to CI (ten 11-minute successes on a CI branch) still gets the
+  // NOT RUN line first and only: no expectation, no deferral, no cycle observation, exit 73.
+  const f = envelopeFixture(t, { tools: ['just', 'cargo', 'never-installed-tool'] });
+  mkdirSync(resolve(f.root, '.eprfs/status'), { recursive: true });
+  writeFileSync(resolve(f.root, '.eprfs/status/flows.jsonl'), Array.from({ length: 10 }, (_, i) => JSON.stringify({
+    cid: `bafycycle${i}`, record: { occurredAt: new Date(Date.UTC(2026, 9, 1, 0, i)).toISOString(),
+      classifiedAs: ['run:observation', 'genesis/orchestrator/justfile', 'measure:gate-cycle-seconds@1', 'value:660',
+        'env:run-kind=full-gate', 'env:exit=ok', 'env:project=orchestrator-tree'] } })).join('\n'));
+  const calls = [];
+  let output = '';
+  const status = runProject(f.project, false, false, { root: f.root,
+    spawn: (command, args) => { calls.push({ command, args }); return { status: 7, stdout: '', stderr: '' }; },
+    env: { ...f.base, GATE_RUN_KIND: 'pre-push', GATE_PUSH_TARGETS: 'refs/heads/feat-x', GATE_PUSH_BRANCHES: 'feat-x' },
+    write: line => { output += line; }, warn: line => { output += line; } });
+  assert.equal(status, GATE_SLOT_BUSY_EXIT, output);
+  assert.doesNotMatch(output, /deferred to CI|expect ~|no recorded runs/);
+  const lines = output.split('\n').filter(line => line.startsWith('[gate]'));
+  assert.equal(lines.length, 1, `the NOT RUN line only:\n${output}`);
+  assert.match(lines[0], /^\[gate\] orchestrator-tree NOT RUN: envelope cannot be satisfied/);
+  assert.deepEqual(calls, [], 'nothing spawned: no recipe, no cycle record, no evidence');
+});
+
+test('orchestrator-tree: a carried run with an unsatisfied envelope stages a not-run its carrier reads as a decline', t => {
+  // held-tool-watch settle_carried_stage: a staged not-run with a non-zero exit is ("not-run", reason),
+  // which the carrier declines with that reason (held_tool_watch_test.py covers that side); no stage
+  // and a non-zero exit would be a veto.
+  const f = envelopeFixture(t, { tools: ['just', 'cargo', 'never-installed-tool'] });
+  const stageDir = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-stage-')));
+  t.after(() => rmSync(stageDir, { recursive: true, force: true }));
+  const stage = join(stageDir, 'stage.json');
+  const sha = 'c'.repeat(40);
+  let output = '';
+  const spawned = [];
+  const status = runProject(f.project, false, false, { root: f.root, carryStage: stage,
+    spawn: (command, args) => {
+      spawned.push(args);
+      return args[0] === 'rev-parse' ? { status: 0, stdout: `${sha}\n`, stderr: '' } : { status: 7, stdout: '', stderr: '' };
+    },
+    env: { ...f.base, GATE_RUN_KIND: 'carried', GATE_TASK: 'off', GATE_DEFER: 'off' },
+    write: line => { output += line; }, warn: line => { output += line; } });
+  assert.equal(status, GATE_SLOT_BUSY_EXIT, output);
+  const entry = JSON.parse(readFileSync(stage, 'utf8'));
+  assert.equal(entry.outcome, 'not-run');
+  assert.equal(entry.project, 'orchestrator-tree');
+  assert.equal(entry.commit, sha, 'the carrier\'s own commit, resolved as gateCommit resolves it');
+  assert.equal(entry.closure, null, 'no closure: nothing was keyed');
+  assert.match(entry.reason, /^environment: envelope cannot be satisfied on this device: never-installed-tool does not resolve on PATH/);
+  assert.match(output, /evidence: staged for the carrier/);
+  assert.deepEqual(spawned.map(args => args[0]), ['rev-parse'], 'only the commit is read');
+});
+
 test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PNPM_HOME seeded and HOME moved', t => {
   const project = loadGateRegistry(ROOT).get('orchestrator-tree');
   const home = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-envelope-home-')));
@@ -3819,14 +3895,13 @@ test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PN
   };
   const plain = keyOf(base);
   const seeded = keyOf({ ...base, EPR_FOLLOW_SIBLING: '1', PNPM_HOME: '/elsewhere/pnpm', HOME: home });
-  assert.equal(seeded.line, plain.line);
+  // Two unavailable keys are not equality: both sides must have a key.
+  assert.equal(plain.line, undefined, `the envelope is satisfied here: ${plain.line}`);
+  assert.ok(plain.key && seeded.key, `both keys exist: ${JSON.stringify({ plain: plain.key ?? plain.line, seeded: seeded.key ?? seeded.line })}`);
   assert.equal(seeded.key, plain.key);
   assert.equal(seeded.material, plain.material);
-  if (plain.material) {
-    const row = JSON.parse(plain.material).envelope;
-    assert.ok(row, 'the key carries the envelope row');
-    assert.doesNotMatch(JSON.stringify(row), new RegExp(`${home}|${process.env.HOME || '/nonexistent-home'}`));
-  } else {
-    t.diagnostic(`no key on this tree (${plain.line}); both sides agree on that`);
-  }
+  const row = JSON.parse(plain.material).envelope;
+  assert.ok(row, 'the key carries the envelope row');
+  assert.ok(Object.values(row.tools).every(id => id.store || id.version), 'each declared tool enters by identity');
+  assert.doesNotMatch(JSON.stringify(row), new RegExp(`${home}|${process.env.HOME || '/nonexistent-home'}`));
 });

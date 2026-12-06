@@ -11,8 +11,10 @@
 //   - EPR_BIN is the caller's, when it names an executable file, and the key names that file's identity
 //     once (envelopeRow). Unset, it stays unset: the recipe builds this tree's epr, which the tree
 //     key already covers.
-//   - TMPDIR is the run's own directory under /var/tmp (runTempDir), never /tmp and never inside a
-//     repository; the tests get the gate's. It is a per-run path and is not keyed.
+//   - TMPDIR is <run directory>/tmp under /var/tmp (runTop), never /tmp and never inside a
+//     repository; the tests get the gate's, checked again. It is a per-run path and is not keyed.
+//   - The runner's names (`runner`) reach the launcher only; the tests get the `launcher` names. Each
+//     is an exact name with its reason: no pattern passes a family of variables.
 //   - Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING among them). A
 //     fixture that needs one sets it itself.
 // A declared tool that does not resolve, or an epr that cannot be named, is a refusal: one line
@@ -21,16 +23,26 @@
 //
 // gate-runner.mjs gateChildEnv builds the gate stage once per process; its key (gate-evidence.mjs)
 // and its run read that same environment. suite-run.mjs builds the tests stage from what reaches it,
-// reusing the gate's tool directory (TREE_ENV_MARKER), so the tests see the same PATH and values.
+// reusing the gate's run directory and tool directory, so the tests see the same PATH and values.
 //
-// This constructs the initial environment and nothing more. The run is the same user: no filesystem,
-// network or resource sandbox. HOME passes through, so dotfiles under it stay reachable.
+// The key names each declared tool by identity (its bin-store release, else its reported version).
+//
+// Residuals, stated plainly:
+//   - /usr/local/bin, /usr/bin and /bin are on PATH (node's directory is one of them here), and the
+//     tools in them are not declared; their bytes are not keyed, and a declared system tool is keyed
+//     by its reported version only.
+//   - HOME, CARGO_HOME, RUSTUP_HOME and the stores pass through and are keyed by presence only:
+//     dotfiles, tool configuration, installed toolchains and store contents are reachable and unkeyed.
+//   - A tool run through the bin store's launcher is keyed as its family's current release; a
+//     release the launcher picks for a session pin is not seen.
+//   - This constructs the initial environment only: the run is the same user, with no filesystem,
+//     network or resource sandbox. Non-node recipes (Python, Groovy) get the gate stage's environment.
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import {
-  accessSync, chmodSync, closeSync, constants, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync,
-  readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
+  readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { deviceHead, storeOf } from './device-epr.mjs';
 
@@ -43,8 +55,6 @@ export const TREE_ENV_MARKER = 'GATE_TREE_ENV';
 /** Set instead of running when the envelope cannot be built: the refusal line. */
 export const ENVELOPE_REFUSED_ENV = 'GATE_TREE_ENV_REFUSED';
 export const REFUSAL_PREFIX = 'envelope cannot be satisfied on this device';
-const TOOL_DIR_PREFIX = 'gate-tree-tools-';
-const DAY_MS = 24 * 3600 * 1000;
 
 /** PATH from node's directory, any tool directories, and the system directories; then the values. */
 export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed = {}, carry = {} } = {}) {
@@ -79,8 +89,15 @@ export function declarationProblems(decl) {
   const problems = [];
   const names = value => Array.isArray(value) && value.every(name => typeof name === 'string' && name);
   if (!names(decl.tools)) problems.push('tools is not a list of names');
-  if (!names(decl.runner)) problems.push('runner is not a list of names');
-  if (!names(decl.launcher)) problems.push('launcher is not a list of names');
+  // runner and launcher: each name with its one-line reason; a name is exact (no pattern).
+  for (const field of ['runner', 'launcher']) {
+    const value = decl[field];
+    if (!value || typeof value !== 'object' || Array.isArray(value)) { problems.push(`${field} is not an object of names and reasons`); continue; }
+    for (const [name, reason] of Object.entries(value)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) problems.push(`${field}.${name} is not an exact variable name`);
+      if (typeof reason !== 'string' || !reason.trim()) problems.push(`${field}.${name} has no reason`);
+    }
+  }
   for (const field of ['pass', 'fixed', 'toolDirs']) {
     const value = decl[field];
     if (!value || typeof value !== 'object' || Array.isArray(value)) problems.push(`${field} is not an object`);
@@ -123,37 +140,29 @@ export function resolveTool(name, pathValue) {
   return null;
 }
 
-const toolDirs = new Map();
-let sweptToolDirs = false;
-
 function removeOnExit(dir) {
   process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } });
 }
 
-/** A tool directory left by a run that was killed, older than a day, is removed. */
-function sweepToolDirs(base) {
-  if (sweptToolDirs) return;
-  sweptToolDirs = true;
-  const now = Date.now();
-  try {
-    for (const name of readdirSync(base)) {
-      if (!name.startsWith(TOOL_DIR_PREFIX)) continue;
-      try { if (now - lstatSync(join(base, name)).mtimeMs > DAY_MS) rmSync(join(base, name), { recursive: true, force: true }); } catch { /* another run's */ }
-    }
-  } catch { /* unreadable temp: nothing to sweep */ }
-}
+const uidNow = () => (typeof process.getuid === 'function' ? process.getuid() : -1);
 
 /**
- * The run's own temporary directory: TMPDIR for the tree run, one per process, under `base` (/var/tmp:
- * outside /tmp, which another tool may turn into a repository, and short, because a unix socket path is
- * limited to about 108 bytes). Mode 1777 as the named half's (a test may drop its uid), removed when
- * the process exits; one left by a killed run is swept after a day. Unkeyed: it is a per-run path.
- * Refused when any directory from it up to / holds a `.git`, so no run temp sits inside a repository.
+ * The run's own directory under `base` (/var/tmp: outside /tmp, which another tool may turn into a
+ * repository, and short, because a unix socket path is limited to about 108 bytes), one per process:
+ *   <base>/gt-XXXXXX/        0755, owned by the runner, so no other user can plant an entry beside its own
+ *   <base>/gt-XXXXXX/owner   the creating process's pid and start time
+ *   <base>/gt-XXXXXX/tmp/    1777: TMPDIR for the run (a test may drop its uid, as in the named half)
+ *   <base>/gt-XXXXXX/tools-* the tool directories
+ * Removed when the process exits. A sweep removes another such directory only when it is this user's
+ * and its recorded owner process is gone; a live owner, or one that cannot be read, is never swept.
+ * Refused when any directory from it up to / holds a `.git`, here and whenever one is handed in.
+ * Unkeyed: it is a per-run path.
  */
 export const RUN_TEMP_BASE = '/var/tmp';
-const RUN_TEMP_PREFIX = 'gt-';
-const runTemps = new Map();
-const sweptRunTemps = new Set();
+const RUN_TOP_PREFIX = 'gt-';
+const OWNER_FILE = 'owner';
+const runTops = new Map();
+const sweptBases = new Set();
 
 /** The first directory from `dir` up to / that holds a `.git` entry, or null. */
 export function repositoryMarkerAbove(dir) {
@@ -163,30 +172,75 @@ export function repositoryMarkerAbove(dir) {
   }
 }
 
-/** Whether `dir` is a run temp this module made (or a sibling run's) under `base`. */
-function isRunTemp(dir, base) {
-  return typeof dir === 'string' && dirname(dir) === base && dir.slice(base.length + 1).startsWith(RUN_TEMP_PREFIX);
+/** The start time of process `pid` (field 22 of /proc/<pid>/stat), or null when it is not running. */
+export function processStart(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] || null;
+  } catch {
+    return null;
+  }
 }
 
-export function runTempDir(base = RUN_TEMP_BASE) {
+function readOwner(top) {
+  try {
+    const owner = JSON.parse(readFileSync(join(top, OWNER_FILE), 'utf8'));
+    return Number.isInteger(owner?.pid) && typeof owner.start === 'string' ? owner : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Removes this user's run directories under `real` whose recorded owner process is gone. */
+export function sweepRunTops(real) {
+  const uid = uidNow();
+  let names = [];
+  try { names = readdirSync(real); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(RUN_TOP_PREFIX)) continue;
+    const top = join(real, name);
+    try {
+      const st = lstatSync(top);
+      if (!st.isDirectory() || st.uid !== uid) continue;
+      const owner = readOwner(top);
+      if (!owner || processStart(owner.pid) === owner.start) continue;
+      rmSync(top, { recursive: true, force: true });
+    } catch { /* another run's, or gone */ }
+  }
+}
+
+/** Whether `top` is a run directory as runTop makes them, under `realBase`, with no repository above it. */
+export function validRunTop(top, realBase) {
+  try {
+    if (typeof top !== 'string' || realpathSync(top) !== top || dirname(top) !== realBase) return false;
+    if (!top.slice(realBase.length + 1).startsWith(RUN_TOP_PREFIX)) return false;
+    const st = lstatSync(top);
+    if (!st.isDirectory() || st.uid !== uidNow() || (st.mode & 0o7777) !== 0o755) return false;
+    const tmp = lstatSync(join(top, 'tmp'));
+    if (!tmp.isDirectory() || tmp.uid !== uidNow() || (tmp.mode & 0o7777) !== 0o1777) return false;
+    return repositoryMarkerAbove(top) === null;
+  } catch {
+    return false;
+  }
+}
+
+/** This process's run directory under `base`, made once. Throws with the reason it cannot be. */
+export function runTop(base = RUN_TEMP_BASE) {
   const real = realpathSync(base);
-  const known = runTemps.get(real);
-  if (known) return known;
+  const known = runTops.get(real);
+  if (known && validRunTop(known, real)) return known;
   const marker = repositoryMarkerAbove(real);
   if (marker) throw new Error(`${marker}/.git makes ${real} part of a repository`);
-  if (!sweptRunTemps.has(real)) {
-    sweptRunTemps.add(real);
-    const now = Date.now();
-    for (const name of readdirSync(real)) {
-      if (!name.startsWith(RUN_TEMP_PREFIX)) continue;
-      try { if (now - lstatSync(join(real, name)).mtimeMs > DAY_MS) rmSync(join(real, name), { recursive: true, force: true }); } catch { /* another run's */ }
-    }
-  }
-  const dir = mkdtempSync(join(real, RUN_TEMP_PREFIX));
-  chmodSync(dir, 0o1777);
-  removeOnExit(dir);
-  runTemps.set(real, dir);
-  return dir;
+  if (!sweptBases.has(real)) { sweptBases.add(real); sweepRunTops(real); }
+  const top = mkdtempSync(join(real, RUN_TOP_PREFIX));
+  removeOnExit(top);
+  chmodSync(top, 0o755);
+  const fd = openSync(join(top, OWNER_FILE), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  try { writeSync(fd, JSON.stringify({ pid: process.pid, start: processStart(process.pid) })); } finally { closeSync(fd); }
+  mkdirSync(join(top, 'tmp'));
+  chmodSync(join(top, 'tmp'), 0o1777);
+  runTops.set(real, top);
+  return top;
 }
 
 /** Whether `dir` holds exactly one link per tool, each to the file it resolved to. */
@@ -199,30 +253,19 @@ function toolDirMatches(dir, links) {
   }
 }
 
-/** The private tool directory for these links: the handed one when it matches, else this process's own. */
-function toolDirFor(links, handed) {
-  if (handed && toolDirMatches(handed, links)) return handed;
-  const signature = JSON.stringify(Object.entries(links).sort());
-  const known = toolDirs.get(signature);
-  if (known && toolDirMatches(known, links)) return known;
-  const base = realpathSync(tmpdir());
-  sweepToolDirs(base);
-  const dir = mkdtempSync(join(base, TOOL_DIR_PREFIX));
-  removeOnExit(dir);
+/** The tool directory for these links inside `top`: the handed one when it is there and matches, else made. */
+function toolDirFor(links, handed, top) {
+  if (handed && dirname(handed) === top && toolDirMatches(handed, links)) return handed;
+  const signature = createHash('sha256').update(JSON.stringify(Object.entries(links).sort())).digest('hex').slice(0, 12);
+  const dir = join(top, `tools-${signature}`);
+  if (toolDirMatches(dir, links)) return dir;
+  mkdirSync(dir, { mode: 0o755 });
   for (const [name, real] of Object.entries(links)) symlinkSync(real, join(dir, name));
-  toolDirs.set(signature, dir);
   return dir;
 }
 
 function copyNamed(base, names, into) {
-  for (const name of names) {
-    if (name.endsWith('*')) {
-      const prefix = name.slice(0, -1);
-      for (const [key, value] of Object.entries(base)) if (key.startsWith(prefix) && value !== undefined) into[key] = value;
-    } else if (base[name] !== undefined && base[name] !== '') {
-      into[name] = base[name];
-    }
-  }
+  for (const name of names) if (base[name] !== undefined && base[name] !== '') into[name] = base[name];
   return into;
 }
 
@@ -259,7 +302,17 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   const carry = {};
   for (const [name] of Object.entries(decl.pass)) if (base[name]) carry[name] = base[name];
   if (missing.length) return refuse(missing);
-  const toolDir = toolDirFor(links, base[TREE_ENV_MARKER] || null);
+  // The run directory: the gate's, handed to the tests in TMPDIR and checked again here; else this
+  // process's own.
+  let top;
+  try {
+    const realBase = realpathSync(tempBase);
+    const handed = stage !== 'gate' && typeof base.TMPDIR === 'string' && base.TMPDIR.endsWith('/tmp') ? dirname(base.TMPDIR) : null;
+    top = handed && validRunTop(handed, realBase) ? handed : runTop(tempBase);
+  } catch (error) {
+    return refuse([`no private temporary directory under ${tempBase} (${String(error?.message || error).split('\n')[0]}) (make ${tempBase} a writable directory outside every repository, then rerun: just gate orchestrator-tree)`]);
+  }
+  const toolDir = toolDirFor(links, base[TREE_ENV_MARKER] || null, top);
   // The epr the run executes. When the caller names one, it is that file, and it must be one. When
   // EPR_BIN is unset it stays unset: the recipe (justfile test-suite-tree) builds this tree's epr into
   // the gate's cargo slot and runs the tests against that, so the epr under test is a derivation of the
@@ -274,24 +327,14 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
     }
     carry.EPR_BIN = epr;
   }
+  // The runner's names reach the launcher only; the tests get the launcher's names, each declared.
   if (stage === 'gate') {
-    copyNamed(base, decl.runner, carry);
+    copyNamed(base, Object.keys(decl.runner), carry);
     carry[TREE_ENV_MARKER] = toolDir;
   } else {
-    copyNamed(base, decl.launcher, carry);
+    copyNamed(base, Object.keys(decl.launcher), carry);
   }
-  // TMPDIR: the gate's run temp, handed on to the tests; one of its own for a run started any other way.
-  let realTempBase = null;
-  try { realTempBase = realpathSync(tempBase); } catch { /* refused below */ }
-  if (stage !== 'gate' && isRunTemp(base.TMPDIR, realTempBase)) {
-    carry.TMPDIR = base.TMPDIR;
-  } else {
-    try {
-      carry.TMPDIR = runTempDir(tempBase);
-    } catch (error) {
-      return refuse([`no private temporary directory under ${tempBase} (${String(error?.message || error).split('\n')[0]}) (make ${tempBase} a writable directory outside every repository, then rerun: just gate orchestrator-tree)`]);
-    }
-  }
+  carry.TMPDIR = join(top, 'tmp');
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];
   if (stage !== 'gate') delete carry[TREE_ENV_MARKER];
@@ -309,28 +352,18 @@ export function gateEnvelope(project, base, root) {
   return treeEnvelope(base, declared.decl, { stage: 'gate' });
 }
 
-const HASH_CACHE_VERSION = 1;
-
-function hashCachePath() {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
-  return join(realpathSync(tmpdir()), `gate-epr-identity-${uid}.json`);
-}
+const hashes = new Map();
 
 /**
- * sha256 of a file's bytes, cached by real path, size, mtime and inode in a file under the temporary
- * directory (a restart that clears it only costs one hash). A cache that cannot be read or written is
- * no cache.
+ * sha256 of a file's bytes, at most once per process for one file as it is on disk (real path, size,
+ * mtime, inode), held in memory only: nothing is written to a shared directory.
  */
-export function fileSha256(path, { cachePath = hashCachePath() } = {}) {
+export function fileSha256(path) {
   const real = realpathSync(path);
   const st = statSync(real);
   const id = [real, st.size, st.mtimeMs, st.ino].join('\0');
-  let cache = {};
-  try {
-    const read = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (read?.v === HASH_CACHE_VERSION && read.entries && typeof read.entries === 'object') cache = read.entries;
-  } catch { /* no cache yet */ }
-  if (typeof cache[id] === 'string') return cache[id];
+  const known = hashes.get(id);
+  if (known) return known;
   const hash = createHash('sha256');
   const fd = openSync(real, 'r');
   try {
@@ -340,14 +373,7 @@ export function fileSha256(path, { cachePath = hashCachePath() } = {}) {
     closeSync(fd);
   }
   const sha = hash.digest('hex');
-  try {
-    // Entries for a path that changed are dropped: the cache holds what is on disk now.
-    const entries = Object.fromEntries(Object.entries(cache).filter(([key]) => key.split('\0')[0] !== real));
-    entries[id] = sha;
-    const tmp = `${cachePath}.${process.pid}`;
-    writeFileSync(tmp, JSON.stringify({ v: HASH_CACHE_VERSION, entries }), { mode: 0o600 });
-    renameSync(tmp, cachePath);
-  } catch { /* uncached */ }
+  hashes.set(id, sha);
   return sha;
 }
 
@@ -373,26 +399,91 @@ export function eprIdentity(path, env, { hash = fileSha256 } = {}) {
   return { sha256 };
 }
 
+const CID = /^b[a-z2-7]{20,}$/;
+const toolIdentities = new Map();
+
+/** `<family>/<cid>` when `real` is a release file in a bin store (<store>/<family>/<cid>/<name>), else null. */
+function storeResident(real) {
+  const release = dirname(real);
+  const family = dirname(release);
+  if (!CID.test(release.slice(family.length + 1))) return null;
+  try { statSync(join(family, 'current.json')); } catch { return null; }
+  return `${family.slice(dirname(family).length + 1)}/${release.slice(family.length + 1)}`;
+}
+
+/** `<family>/<cid>` of the current release that holds `name`, for a tool run through the store's launcher. */
+function launchedRelease(name, launcher) {
+  const store = dirname(dirname(launcher));
+  for (const family of readdirSync(store).sort()) {
+    if (family === 'bin' || family === 'incoming') continue;
+    try {
+      const { cid } = JSON.parse(readFileSync(join(store, family, 'current.json'), 'utf8'));
+      if (typeof cid === 'string' && CID.test(cid) && statSync(join(store, family, cid, name)).isFile()) return `${family}/${cid}`;
+    } catch { /* not this family */ }
+  }
+  throw new Error(`${name} runs through ${launcher}, and no current release in ${store} holds it`);
+}
+
+/**
+ * A declared tool's identity, as the key names it: `{ store: '<family>/<cid>' }` when it comes from a
+ * bin store (directly, or through the store's launcher, as its current release), else `{ version }`,
+ * the first line `<tool> --version` prints, from one bounded call per process for the file as it is
+ * on disk. Throws when neither can be read, so a key is never made without it. A system tool's bytes
+ * are not keyed, only its reported version.
+ */
+export function toolIdentity(name, real, env, { run = spawnSync, invoke = real } = {}) {
+  const st = statSync(real);
+  const id = [name, real, st.size, st.mtimeMs, st.ino].join('\0');
+  const known = toolIdentities.get(id);
+  if (known) return known;
+  let identity;
+  const resident = real.endsWith('/bin/bin-launch') ? launchedRelease(name, real) : storeResident(real);
+  if (resident) {
+    identity = { store: resident };
+  } else {
+    // Called by its own name (`invoke`, the run's link), since rustup's proxies dispatch on it, under the
+    // cargo env the run gets, so cargo and rustc report the pinned toolchain.
+    let cargoEnv = {};
+    try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}') || {}; } catch { /* none */ }
+    const result = run(invoke, ['--version'], { env: { ...env, ...cargoEnv }, encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 20 });
+    const line = String(result.stdout || '').split('\n').map(text => text.trim()).find(Boolean);
+    if (result.error || result.status !== 0 || !line) {
+      throw new Error(`${name} --version ${result.error ? `did not run (${result.error.code || result.error.message})` : `exited ${result.status}`}`);
+    }
+    identity = { version: line };
+  }
+  toolIdentities.set(id, identity);
+  return identity;
+}
+
+/** Each declared tool in `env`: the path the run calls it by and its real file. */
+function declaredToolFiles(decl, env) {
+  const files = {};
+  for (const name of decl.tools) {
+    const found = resolveTool(name, env.PATH);
+    if (!found) throw new Error(`${name} does not resolve`);
+    files[name] = found;
+  }
+  return files;
+}
+
 /**
  * The key's envelope row: what of the environment the verdict depends on, with no device path in it.
- * `epr` is 'tree-built' when no EPR_BIN is given (the recipe builds this tree's epr), 'head' when the
- * given epr is the head the key's device-epr row already names (one fact, one field), else its identity. Device paths (HOME, the tool directory, the homes) never enter it.
+ * `tools` names each declared tool's identity (toolIdentity). `epr` is 'tree-built' when no EPR_BIN is
+ * given (the recipe builds this tree's epr), 'head' when the given epr is the head the key's device-epr
+ * row already names (one fact, one field), else its identity. HOME and the stores enter by presence
+ * only. Device paths (HOME, the run directory, the homes) never enter it.
  */
-export function envelopeRow(decl, env, { deviceEprHead = null, identity = eprIdentity } = {}) {
+export function envelopeRow(decl, env, { deviceEprHead = null, identity = eprIdentity, tool = toolIdentity } = {}) {
   // No EPR_BIN: the recipe builds this tree's epr, whose identity is the tree and toolchain the key holds.
   const epr = env.EPR_BIN ? identity(env.EPR_BIN, env) : 'tree-built';
+  const files = declaredToolFiles(decl, env);
   return {
     node: process.version,
-    tools: [...decl.tools].sort(),
+    tools: Object.fromEntries(Object.keys(files).sort().map(name => [name, tool(name, files[name].real, env, { invoke: files[name].found })])),
     toolDirs: Object.keys(decl.toolDirs).sort(),
     fixed: decl.fixed,
     present: Object.entries(decl.pass).filter(([name, how]) => how === 'presence' && env[name]).map(([name]) => name).sort(),
     epr: epr?.head && epr.head === deviceEprHead ? 'head' : epr,
   };
 }
-
-/** Exported for tests: forget this process's tool directories (the files stay until exit). */
-export function resetToolDirs() {
-  toolDirs.clear();
-}
-

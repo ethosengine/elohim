@@ -22,21 +22,38 @@
       "The tree half's envelope (suite-env.mjs treeEnvelope): the orchestrator-tree gate's key and run, and the tree tests, see only this.",
       "PATH is node's directory, a private directory with one link per name in tools (to the file it resolves to on the caller's PATH), then /usr/local/bin:/usr/bin:/bin.",
       "A tool that cannot work through a link is named in toolDirs with its reason; its own directory then goes on PATH. None does today.",
-      "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73).",
+      "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73), never deferred, recorded, reused or carried.",
+      "The key names each tool by identity: its bin-store release (epr, brit, brit-build-ref), else the first line of `<tool> --version`, read once per run.",
       "EPR_BIN: the caller's, when it names an executable file (else a refusal); the key names it once: 'head' when it is the head the key's device-epr row names, else its release CID or its bytes' sha256. Unset, it stays unset: the recipe builds this tree's epr (keyed as 'tree-built', its identity being the tree and toolchain the key already holds).",
       "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No path value enters the key.",
-      "fixed: set to this value on every device. runner: the gate machinery's own names, handed to the launcher (run-local-gate.sh, just) and its non-node recipes, never to a node test.",
-      "launcher: what run-local-gate.sh and the recipe set from the manifest, handed on to the tests.",
-      "TMPDIR is the run's own directory under /var/tmp (suite-env.mjs runTempDir): outside /tmp and every repository, short for socket paths, created before the run, removed after, not keyed.",
-      "Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING, PNPM_HOME, JENKINS_URL, XDG_*, proxies): a fixture that needs one sets it itself.",
-      "Residual: HOME passes through, so dotfiles under it (version-control settings, tool state) are reachable. This constructs the initial environment only: the run is the same user, with no filesystem, network or resource sandbox."
+      "fixed: set to this value on every device. runner: names the gate machinery reads, handed to the launcher (run-local-gate.sh, gate-tap.mjs, just), never to a node test. launcher: names the launcher sets, handed on to the tests. Each is an exact name with its reason; no pattern.",
+      "TMPDIR is <run directory>/tmp, the run directory being /var/tmp/gt-XXXXXX (0755, this user's; tmp/ inside is 1777): outside /tmp and every repository, short for socket paths, made before the run, removed after, not keyed.",
+      "Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING, PNPM_HOME, JENKINS_URL, XDG_*, proxies, any other GATE_*): a fixture that needs one sets it itself.",
+      "Residuals: /usr/local/bin, /usr/bin and /bin are on PATH and their tools are not declared; a declared system tool is keyed by its reported version, never its bytes. HOME, the homes and the stores pass through and are keyed by presence only, so dotfiles, tool configuration and store contents are reachable and unkeyed (a private HOME is the next slice). Non-node recipes get the gate stage's environment. This constructs the initial environment only: the run is the same user, with no filesystem, network or resource sandbox. The native keying read (gate-source-state.mjs) strips EPR_FOLLOW_SIBLING and is not otherwise closed: EPR_BIN, EPR_BIN_TOOLS, EPR_REPO_ROOT, PATH, the stores and Cargo and Git settings still reach it."
     ],
     "tools": ["just", "cargo", "rustc", "rustup", "pnpm", "epr", "brit", "brit-build-ref"],
     "toolDirs": {},
     "fixed": { "LANG": "C.UTF-8", "TZ": "UTC" },
     "pass": { "HOME": "presence", "CARGO_HOME": "presence", "RUSTUP_HOME": "presence", "EPR_STORE": "presence", "BIN_STORE": "presence" },
-    "runner": ["CARGO_TARGET_POOL_ROOT", "CARGO_TARGET_POOL_FAMILY", "CARGO_TARGET_POOL_POLICY", "GATE_*"],
-    "launcher": ["CARGO_TARGET_DIR", "RUSTFLAGS", "RUSTC_WRAPPER", "RUSTUP_TOOLCHAIN", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "GIT_CEILING_DIRECTORIES", "GATE_DEVICE_EPR_READS"]
+    "runner": {
+      "CARGO_TARGET_POOL_ROOT": "the runner and run-local-gate.sh (pool-lib.sh) must name the same cargo slot, or the slot check refuses",
+      "CARGO_TARGET_POOL_FAMILY": "as CARGO_TARGET_POOL_ROOT: part of the slot's name",
+      "CARGO_TARGET_POOL_POLICY": "as CARGO_TARGET_POOL_ROOT: the pool policy the slot is chosen under",
+      "GATE_EVIDENCE_RECORD": "read from this environment by the key's evidence lookup (gate-evidence.mjs)",
+      "GATE_SIBLING_READ_TIMEOUT_MS": "read from this environment by the sibling verdict read (gate-evidence.mjs)",
+      "GATE_CARGO_PACKAGES": "read from this environment into the key material (gate-evidence.mjs)",
+      "GATE_REMAINING": "the push's gates still to run, which gate-tap.mjs names in its outlook line"
+    },
+    "launcher": {
+      "CARGO_TARGET_DIR": "the gate's cargo slot, set by run-local-gate.sh; the recipe builds this tree's epr there",
+      "RUSTFLAGS": "the manifest's rustflags, set by run-local-gate.sh",
+      "RUSTC_WRAPPER": "set by run-local-gate.sh",
+      "RUSTUP_TOOLCHAIN": "the pinned toolchain run-local-gate.sh exports from the cargo env",
+      "CARGO_BUILD_JOBS": "a cargo cap from the manifest's cargo env",
+      "RUST_TEST_THREADS": "a cargo cap from the manifest's cargo env",
+      "GIT_CEILING_DIRECTORIES": "set by run-local-gate.sh so a fixture's git finds no enclosing repository",
+      "GATE_DEVICE_EPR_READS": "the runner's record of reads of the device head epr (finding 6), set per run"
+    }
   },
   "groups": [
     { "runner": "node", "files": [

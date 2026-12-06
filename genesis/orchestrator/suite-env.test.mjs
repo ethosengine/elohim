@@ -3,13 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, RUN_TEMP_BASE, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
-  fileSha256, namedEnv, repositoryMarkerAbove, resolveTool, treeEnvelope,
+  fileSha256, namedEnv, processStart, repositoryMarkerAbove, resolveTool, sweepRunTops, toolIdentity, treeEnvelope,
 } from './suite-env.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 
@@ -22,7 +23,7 @@ function fixture(t, { tools = ['just', 'cargo', 'pnpm', 'brit'], neighbours = []
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin');
   mkdirSync(bin);
-  for (const name of [...tools, ...neighbours]) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (const name of [...tools, ...neighbours]) writeFileSync(join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo '${name} 1.0'\nexit 0\n`, { mode: 0o755 });
   // A bin store with a head, as the device's: <store>/current.json names <store>/<cid>/epr.
   const store = join(root, 'store');
   mkdirSync(join(store, HEAD_CID), { recursive: true });
@@ -31,7 +32,8 @@ function fixture(t, { tools = ['just', 'cargo', 'pnpm', 'brit'], neighbours = []
   const decl = {
     tools, toolDirs: {}, fixed: { LANG: 'C.UTF-8', TZ: 'UTC' },
     pass: { HOME: 'presence', EPR_STORE: 'presence' },
-    runner: ['CARGO_TARGET_POOL_ROOT', 'GATE_*'], launcher: ['CARGO_TARGET_DIR', 'GATE_DEVICE_EPR_READS'],
+    runner: { CARGO_TARGET_POOL_ROOT: 'the slot', GATE_EVIDENCE_RECORD: 'the evidence lookup' },
+    launcher: { CARGO_TARGET_DIR: 'the slot', GATE_DEVICE_EPR_READS: 'the read record' },
   };
   const home = join(root, 'home');
   mkdirSync(home);
@@ -41,12 +43,18 @@ function fixture(t, { tools = ['just', 'cargo', 'pnpm', 'brit'], neighbours = []
 test('suite-reads.json declares a usable envelope with no mode switch in it', () => {
   const decl = LIST.treeEnv;
   assert.deepEqual(declarationProblems(decl), []);
-  const passed = [...Object.keys(decl.pass), ...decl.runner, ...decl.launcher, ...Object.keys(decl.fixed)];
+  const passed = [...Object.keys(decl.pass), ...Object.keys(decl.runner), ...Object.keys(decl.launcher), ...Object.keys(decl.fixed)];
   for (const name of ['EPR_FOLLOW_SIBLING', 'PNPM_HOME', 'JENKINS_URL', 'JAVA_HOME', 'HTTPS_PROXY', 'https_proxy', 'XDG_CONFIG_HOME', 'NODE_OPTIONS', 'EPR_BIN']) {
     assert.equal(passed.includes(name), false, `${name} is not declared`);
   }
-  // Only the gate machinery's own prefix is a pattern; nothing device-wide is passed by prefix.
-  assert.deepEqual(decl.runner.filter(name => name.endsWith('*')), ['GATE_*']);
+  // No pattern: every passed name is exact and carries its reason.
+  for (const field of ['runner', 'launcher']) {
+    for (const [name, reason] of Object.entries(decl[field])) {
+      assert.match(name, /^[A-Za-z_][A-Za-z0-9_]*$/, `${field}.${name}`);
+      assert.ok(reason.trim(), `${field}.${name} has a reason`);
+    }
+  }
+  assert.match(declarationProblems({ ...decl, runner: { 'GATE_*': 'all of them' } }).join(), /runner\.GATE_\* is not an exact variable name/);
   // No value in the declaration names a device, a person or a checkout path.
   assert.doesNotMatch(JSON.stringify({ ...decl, _comment: undefined }), /\/projects|\/home\/|shem|thinkpad|ethosengine|matthew/i);
 });
@@ -141,9 +149,8 @@ test('EPR_BIN, when set, is the epr that runs and must be a file; unset, it stay
 
 test('the epr identity is keyed once: the head by its CID whatever path names it, others by release or bytes', t => {
   const f = fixture(t);
-  const cachePath = join(f.root, 'hash-cache.json');
   let hashed = 0;
-  const hash = path => { hashed += 1; return fileSha256(path, { cachePath }); };
+  const hash = path => { hashed += 1; return fileSha256(path); };
   const headPath = join(f.store, HEAD_CID, 'epr');
   const env = { ...f.base };
   assert.deepEqual(eprIdentity(headPath, env, { hash }), { head: HEAD_CID });
@@ -173,26 +180,26 @@ test('the epr identity is keyed once: the head by its CID whatever path names it
   assert.deepEqual(envelopeRow(f.decl, { ...headEnv, EPR_BIN: lane }, { deviceEprHead: HEAD_CID }).epr, id);
 });
 
-test('a file\'s hash is cached by path, size, mtime and inode', t => {
+test('a file is hashed at most once per run, in memory: nothing is written to a shared directory', t => {
   const f = fixture(t);
-  const cachePath = join(f.root, 'cache.json');
   const file = join(f.root, 'blob');
   writeFileSync(file, 'one');
-  const first = fileSha256(file, { cachePath });
-  const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
-  assert.equal(Object.values(cached.entries)[0], first);
-  // A planted cache entry for the same identity is what is returned: the bytes are not read again.
-  writeFileSync(cachePath, JSON.stringify({ v: 1, entries: Object.fromEntries(Object.keys(cached.entries).map(k => [k, 'planted'])) }));
-  assert.equal(fileSha256(file, { cachePath }), 'planted');
+  const before = new Set(readdirSync(tmpdir()));
+  const first = fileSha256(file);
+  assert.equal(first, createHash('sha256').update('one').digest('hex'));
+  assert.equal(fileSha256(file), first);
   writeFileSync(file, 'two, longer');
-  assert.notEqual(fileSha256(file, { cachePath }), 'planted', 'a changed file is hashed again');
+  assert.equal(fileSha256(file), createHash('sha256').update('two, longer').digest('hex'), 'a changed file is hashed again');
+  assert.deepEqual([...new Set(readdirSync(tmpdir()))].filter(name => !before.has(name) && /gate-epr-identity/.test(name)), []);
+  assert.equal(fileSha256.length, 1, 'no cache path is accepted');
 });
 
 test('the tests stage reuses the gate stage\'s tool directory and values; the gate\'s bookkeeping does not reach a test', t => {
   const f = fixture(t);
-  const gate = treeEnvelope({ ...f.base, CARGO_TARGET_POOL_ROOT: '/pool', GATE_LIVE_RUN: '/run/live.jsonl', GATE_COMMIT: 'abc' }, f.decl);
+  const gate = treeEnvelope({ ...f.base, CARGO_TARGET_POOL_ROOT: '/pool', GATE_EVIDENCE_RECORD: 'off', GATE_LIVE_RUN: '/run/live.jsonl', GATE_COMMIT: 'abc', GATE_TASK: 'on' }, f.decl);
   assert.equal(gate.env[TREE_ENV_MARKER], gate.toolDir);
-  assert.equal(gate.env.GATE_LIVE_RUN, '/run/live.jsonl', 'the runner names reach the launcher');
+  assert.equal(gate.env.GATE_EVIDENCE_RECORD, 'off', 'a declared runner name reaches the launcher');
+  for (const name of ['GATE_LIVE_RUN', 'GATE_COMMIT', 'GATE_TASK']) assert.equal(Object.hasOwn(gate.env, name), false, `${name} is no runner name`);
   assert.equal(gate.env.CARGO_TARGET_POOL_ROOT, '/pool');
   // What the launcher, just and pnpm add on the way, then the tests stage.
   // The recipe builds this tree's epr into the slot and hands it on as EPR_BIN.
@@ -204,7 +211,7 @@ test('the tests stage reuses the gate stage\'s tool directory and values; the ga
   const tests = treeEnvelope(reached, f.decl, { stage: 'tests' });
   assert.equal(tests.toolDir, gate.toolDir, 'one tool directory: the gate\'s');
   assert.equal(tests.env.PATH, gate.env.PATH);
-  for (const name of ['GATE_LIVE_RUN', 'GATE_COMMIT', TREE_ENV_MARKER, 'npm_lifecycle_event', 'NODE_TEST_CONTEXT', 'CARGO_TARGET_POOL_ROOT']) {
+  for (const name of ['GATE_EVIDENCE_RECORD', 'GATE_LIVE_RUN', 'GATE_COMMIT', TREE_ENV_MARKER, 'npm_lifecycle_event', 'NODE_TEST_CONTEXT', 'CARGO_TARGET_POOL_ROOT']) {
     assert.equal(Object.hasOwn(tests.env, name), false, `${name} does not reach a test`);
   }
   assert.equal(tests.env.CARGO_TARGET_DIR, '/slot');
@@ -232,8 +239,13 @@ test('the run\'s TMPDIR is its own, outside /tmp: a repository marker at /tmp ca
   const { env, refused } = treeEnvelope(f.base, f.decl);
   assert.equal(refused, null);
   const temp = env.TMPDIR;
-  assert.equal(dirname(temp), realpathSync(RUN_TEMP_BASE));
+  assert.equal(dirname(dirname(temp)), realpathSync(RUN_TEMP_BASE));
   assert.ok(temp.length < 40, 'short enough for unix socket paths beneath it');
+  // The run directory is this user's and 0755, so no other user can plant an entry beside tmp/ (1777).
+  const top = dirname(temp);
+  assert.equal(lstatSync(top).mode & 0o7777, 0o755);
+  assert.equal(lstatSync(top).uid, process.getuid());
+  assert.equal(lstatSync(temp).mode & 0o7777, 0o1777);
   // No directory from the run temp up to / is /tmp (or this process's temp), so a .git placed there
   // by any tool is not above it; and none above it holds a .git now.
   const above = [];
@@ -261,4 +273,92 @@ test('a temp base with a repository marker above it is refused, never used', t =
   assert.equal(built.toolDir, null);
   assert.match(built.refused, new RegExp(`^${REFUSAL_PREFIX}: no private temporary directory under .*/tmp/base \\(.*/tmp/\\.git makes .* part of a repository\\) \\(make .* a writable directory outside every repository, then rerun: just gate orchestrator-tree\\)$`));
   assert.deepEqual(readdirSync(join(scratch, 'tmp', 'base')), [], 'nothing was created there');
+});
+
+function scratchBase(t) {
+  // Under /var/tmp, with no repository above it: a stand-in base for run directories.
+  const base = realpathSync(mkdtempSync(join(RUN_TEMP_BASE, 'suite-env-base-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  return base;
+}
+
+test('the sweep removes only this user\'s run directories whose recorded owner process is gone', t => {
+  const base = scratchBase(t);
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+  const deadPid = Number(dead.stdout);
+  const tops = {
+    'gt-live': { pid: process.pid, start: processStart(process.pid) },
+    'gt-dead': { pid: deadPid, start: '1' },
+    'gt-reused': { pid: process.pid, start: 'not-this-start' },
+    'gt-unowned': null,
+  };
+  for (const [name, owner] of Object.entries(tops)) {
+    mkdirSync(join(base, name, 'tmp'), { recursive: true });
+    if (owner) writeFileSync(join(base, name, 'owner'), JSON.stringify(owner));
+  }
+  mkdirSync(join(base, 'not-a-run'));
+  assert.ok(processStart(process.pid), 'this process has a start time');
+  assert.equal(processStart(deadPid), null, 'the exited process is gone');
+  sweepRunTops(base);
+  assert.deepEqual(readdirSync(base).sort(), ['gt-live', 'gt-unowned', 'not-a-run'],
+    'a live owner is kept, an owner file that cannot be read is kept, a dead or reused pid is swept');
+});
+
+test('a run directory is made with its owner recorded, and a handed one is checked again before it is reused', t => {
+  const base = scratchBase(t);
+  const f = fixture(t);
+  const gate = treeEnvelope(f.base, f.decl, { tempBase: base });
+  assert.equal(gate.refused, null);
+  const top = dirname(gate.env.TMPDIR);
+  assert.equal(dirname(top), base);
+  assert.deepEqual(JSON.parse(readFileSync(join(top, 'owner'), 'utf8')), { pid: process.pid, start: processStart(process.pid) });
+  assert.equal(dirname(gate.toolDir), top, 'the tool directory lives in the run directory, not in a shared temp');
+  // Handed in as it was made: reused.
+  const tests = treeEnvelope({ ...gate.env, TMPDIR: gate.env.TMPDIR }, f.decl, { stage: 'tests', tempBase: base });
+  assert.equal(tests.env.TMPDIR, gate.env.TMPDIR);
+  // A directory other users could plant in is not trusted: a fresh one is made.
+  chmodSync(top, 0o777);
+  const loose = treeEnvelope(gate.env, f.decl, { stage: 'tests', tempBase: base });
+  assert.notEqual(loose.env.TMPDIR, gate.env.TMPDIR);
+  chmodSync(top, 0o755);
+  // A lookalike path under the base that this run did not make is not trusted either.
+  mkdirSync(join(base, 'gt-planted', 'tmp'), { recursive: true });
+  const planted = treeEnvelope({ ...gate.env, TMPDIR: join(base, 'gt-planted', 'tmp') }, f.decl, { stage: 'tests', tempBase: base });
+  assert.notEqual(planted.env.TMPDIR, join(base, 'gt-planted', 'tmp'));
+  // A repository marker that appears above it after creation is seen when it is handed in.
+  mkdirSync(join(base, '.git'));
+  const marked = treeEnvelope(gate.env, f.decl, { stage: 'tests', tempBase: base });
+  assert.match(marked.refused, /no private temporary directory under .*\.git makes .* part of a repository/);
+});
+
+test('each declared tool enters the key by identity: a changed version moves it, an unreadable one gives no key', t => {
+  const f = fixture(t);
+  // A node directory holding none of the tools, so each resolves to the fixture's.
+  const { env } = treeEnvelope(f.base, f.decl, { execPath: join(f.root, 'no-node', 'node') });
+  const before = envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID });
+  assert.deepEqual(before.tools.just, { version: 'just 1.0' });
+  assert.deepEqual(Object.keys(before.tools), [...f.decl.tools].sort());
+  // The same file, a new version: the row moves.
+  writeFileSync(join(f.bin, 'just'), '#!/bin/sh\n[ "$1" = --version ] && echo \'just 1.1 (newer)\'\nexit 0\n', { mode: 0o755 });
+  const after = envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID });
+  assert.deepEqual(after.tools.just, { version: 'just 1.1 (newer)' });
+  assert.notDeepEqual(after, before);
+  // A tool whose version cannot be read leaves the key unavailable, never a guess.
+  writeFileSync(join(f.bin, 'cargo'), '#!/bin/sh\nexit 3\n#padding so the file differs in size\n', { mode: 0o755 });
+  assert.throws(() => envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID }), /cargo --version exited 3/);
+});
+
+test('a tool from a bin store is keyed by its release CID, directly or through the store\'s launcher, without running it', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'suite-env-store-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cid = 'bafyreibritbritbritbritbritbritbritbrit';
+  mkdirSync(join(root, 'brit', cid), { recursive: true });
+  writeFileSync(join(root, 'brit', 'current.json'), JSON.stringify({ cid }));
+  writeFileSync(join(root, 'brit', cid, 'brit'), '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+  mkdirSync(join(root, 'bin'));
+  writeFileSync(join(root, 'bin', 'bin-launch'), '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+  const never = () => { throw new Error('a store tool is not run'); };
+  assert.deepEqual(toolIdentity('brit', join(root, 'brit', cid, 'brit'), {}, { run: never }), { store: `brit/${cid}` });
+  assert.deepEqual(toolIdentity('brit', join(root, 'bin', 'bin-launch'), {}, { run: never }), { store: `brit/${cid}` });
+  assert.throws(() => toolIdentity('nothing-holds-me', join(root, 'bin', 'bin-launch'), {}, { run: never }), /no current release/);
 });
