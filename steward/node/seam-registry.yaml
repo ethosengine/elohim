@@ -42,7 +42,7 @@ decisionPoints:
           leader election — C1 at the seam where self-election is the definitional question,
           entirely unbound") rather than independently re-derived here; flagged as
           plan-sourced, not code-proven, so a future reader can re-verify the self-vote claim
-          directly against evaluate_request / receive_response.
+          directly against receive_response.
       - id: C4
         status: partial
         justification: >
@@ -56,9 +56,9 @@ decisionPoints:
         testName: test_safe_action_no_consensus
         kind: unit
     notes: >
-      test_evaluate_request (same file) exercises ConsensusManager::evaluate_request, which
-      produces a single ConsensusResponse, not a ConsensusOutcome — it is NOT additional
-      coverage for this row's outcome type.
+      No other consensus test exists: the uncalled ConsensusManager::evaluate_request and its
+      self-test (test_evaluate_request) were removed, so nothing else covers this row's
+      outcome type.
 
   - name: ConsensusOutcome
     kind: boundary-answer-type
@@ -81,8 +81,7 @@ decisionPoints:
         status: partial
         justification: >
           Five-way vocabulary in principle; only Approved (via the Safe-risk short-circuit) is
-          exercised by any test. is_final()/is_approved() helper methods are also untested
-          directly.
+          exercised by any test. The is_approved() helper is also untested directly.
     contractTests:
       - path: steward/node/src/pod/consensus.rs
         testName: test_safe_action_no_consensus
