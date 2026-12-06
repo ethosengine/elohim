@@ -238,3 +238,14 @@ sixth review.
 The coordinator wrote times into this sprint's record that were ahead of the clock three times before
 it began reading the clock (`date -u`) before writing any time. A time in this record is one read from
 the clock, a log or an API at the moment of writing, or one given by whoever observed it.
+
+## (z) `brit fetch` writes packs other uids cannot read, and no reverse index
+
+Found after the sprint, on 2026-12-06; owner: the brit lane, with the hand-over owed by the gate
+carry orchestrator. Measured on one device (Ethosengine) at 18:26Z, brit 0.3.20 against git 2.52.0,
+umask 022, as root: two fresh repositories, one commit in the source. `brit fetch` into the
+destination writes the pack and its index with mode 0600 and writes no `.rev` file; the same fetch
+with stock git (`fetch.unpackLimit=1`) writes `.pack`, `.idx` and `.rev`, all 0444. So a pack brit
+fetched cannot be read by any other uid (the gate's stage guest is uid 65534), and unlike stock
+git's it stays writable. On that device's main checkout one fetch left two packs at 0600, one at
+0400 and one at 0444. Would close it: match stock git's modes and write the reverse index.
