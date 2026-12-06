@@ -33,7 +33,7 @@ import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
@@ -500,9 +500,11 @@ export function closureMaterial({ project, fingerprints, manifestBlob: blob, car
 }
 
 /**
- * The device-epr row of a gate's key: the test files it runs that read this device's epr and the
- * head epr's CID, or null when none reads it. An unreadable head, or a scan that cannot be read,
- * keys `unreadable`, never nothing.
+ * The device-epr row of a gate's key (finding 6, ruled 2026-12-06): what of the gate declares it
+ * reads this device's head epr (DEVICE_EPR_MARKER in its recipe body, or in a file it runs), and
+ * that head, tagged: `{ cid }`, or `{ unreadable: true }` when it cannot be read, never a bare value
+ * a store directory could also yield. Null when nothing the gate runs declares it, so its key is
+ * what it was. A scan that cannot be read throws, and the caller refuses that gate's evidence.
  */
 export function deviceEprRow(project, { root, commit, spawn, env, listText = null }) {
   let named = null;
@@ -514,26 +516,20 @@ export function deviceEprRow(project, { root, commit, spawn, env, listText = nul
       .filter(entry => !entry.tree && typeof entry.file === 'string')
       .map(entry => posix.normalize(posix.join(project.dir, entry.file)))));
   }
-  let head = 'unreadable';
-  const readHead = () => { try { head = deviceHead({ env }).cid; } catch { /* keyed as unreadable */ } };
-  let readers;
-  try {
-    readers = deviceEprReaders({ root, commit, dir: project.dir, named, spawn });
-  } catch {
-    // A scan that cannot be read is no proof that nothing reads the epr: it keys apart, never nothing.
-    readHead();
-    return { readers: 'unreadable', head };
-  }
-  if (project.dir === '.' && readers.length) {
-    // A gate rooted at the repository runs what its recipe names, not every test file under it: a
-    // reader counts when the recipe body names its path or a glob covering it. A reader such a gate
-    // reaches only through a sub-recipe is not found here; name it in the gate's own recipe.
-    const body = recipeBody(project, path => gitRead(root, ['show', `${commit}:${path}`], spawn) || '');
+  const body = project.run?.recipe
+    ? recipeBody(project, path => gitRead(root, ['show', `${commit}:${path}`], spawn) || '') : '';
+  let readers = deviceEprReaders({ root, commit, dir: project.dir, named, spawn });
+  if (project.dir === '.') {
+    // A gate rooted at the repository runs what its recipe names, not every file under it: a file
+    // counts when the recipe body names its path or a glob covering it. A reader such a gate
+    // reaches only through a sub-recipe is not found here; the recipe declares it itself.
     const words = body.split(/[\s'"]+/).filter(word => word.includes('/'));
     readers = readers.filter(path => words.some(word => word === path || (word.includes('*') && globCovers(word, path))));
   }
+  if (declaresDeviceEpr(body)) readers = [`recipe:${project.run.recipe}`, ...readers];
   if (readers.length === 0) return null;
-  readHead();
+  let head;
+  try { head = { cid: deviceHead({ env }).cid }; } catch { head = { unreadable: true }; }
   return { readers, head };
 }
 
@@ -1279,11 +1275,17 @@ export function gateKeyMaterials(project, {
     const sources = stepSources(project, root, commit, spawn);
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
     if (!tree) return { error: `unavailable (read tree absent at ${String(commit).slice(0, 9)})` };
-    // Finding 6: a gate whose tests read this device's epr keys its head.
-    const deviceEpr = deviceEprRow(project, {
-      root, commit, spawn, env: execution?.env ?? env,
-      listText: SUITE_READ_LISTS[project.name] ? gitRead(root, ['show', `${commit}:${SUITE_READ_LISTS[project.name]}`], spawn) : null,
-    });
+    // Finding 6: a gate that declares it reads this device's epr keys its head; a gate whose own
+    // scan cannot be read is refused evidence, and no other gate is made head-dependent by it.
+    let deviceEpr;
+    try {
+      deviceEpr = deviceEprRow(project, {
+        root, commit, spawn, env: execution?.env ?? env,
+        listText: SUITE_READ_LISTS[project.name] ? gitRead(root, ['show', `${commit}:${SUITE_READ_LISTS[project.name]}`], spawn) : null,
+      });
+    } catch (error) {
+      return { error: `unavailable (${String(error?.message || error).split('\n')[0]}; nothing is reused or recorded)` };
+    }
     shared.rustc ||= new Map();
     const rustcCacheParts = [resolve(root), project.dir, cargoEnv || {}, env.RUSTUP_TOOLCHAIN || null];
     const rustcCacheKey = JSON.stringify(execution

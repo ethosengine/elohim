@@ -1,3 +1,4 @@
+// gate-reads-exempt: device-epr-head (every resolution here reads a fixture store it builds)
 // Device acts run the device's head epr; session acts keep the session's pin (device-epr.mjs).
 //
 // A fake bin store holds an old release (the session's pin) and a newer head, each a stub that

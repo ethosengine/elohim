@@ -3607,7 +3607,8 @@ class CarryWatchTest(CarryWatchFixture):
     def test_an_owner_is_judged_gone_only_on_a_kernel_answer_that_it_is(self):
         """Review P3 (2026-12-06): every path of _run_owner_gone but a missing process keeps the
         hold: hidepid (ENOENT then EPERM), EACCES, a short stat, an unreadable reader identity,
-        an invalid pid or start; a zombie or ESRCH is gone."""
+        an invalid pid or start, an empty start (review of the batched ref, 2026-12-06); a zombie
+        or ESRCH is gone."""
         gone = W["_run_owner_gone"]
         here = ("pid:[7]", "boot")
         owner = {"pid": 4242, "start": "99", "pidNamespace": "pid:[7]", "bootId": "boot"}
@@ -3639,7 +3640,7 @@ class CarryWatchTest(CarryWatchFixture):
             with self.subTest(name), mock.patch("builtins.open", opener), mock.patch("os.kill", killer):
                 self.assertIs(gone(owner, here), expected)
         for bad in ({**owner, "pid": 0}, {**owner, "pid": True}, {**owner, "pid": "4242"},
-                    {**owner, "start": 99}, {**owner, "start": None}):
+                    {**owner, "start": 99}, {**owner, "start": None}, {**owner, "start": ""}):
             with self.subTest(bad=bad):
                 self.assertIs(gone(bad, here), False)
         with mock.patch.dict(W, {"_own_pid_identity": lambda: None}):

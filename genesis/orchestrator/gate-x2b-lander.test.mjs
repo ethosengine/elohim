@@ -1,4 +1,5 @@
 // X2b, the lander (commitment bafyreifrpnz4vtwfxncalprbzj35e6yvh4azgwmua2jpm2lrbyztmxy33y).
+// gate-reads: device-epr-head (the F3 tests run this device's head epr; a gate running this file keys it)
 // Rule for authors (finding 6, ruled 2026-12-06): the F3 tests assert this tree's JS with this
 // device's head epr. A Rust rule they read lands first; the JS assertion of it lands after the
 // devices' heads follow that epr, or every device on an older head goes red, rightly.
@@ -659,15 +660,31 @@ function f3HeadEpr() {
  */
 function f3EprTest(name, body) {
   test(name, async t => {
-    const head = f3HeadEpr();
-    try {
-      await body(t, head);
-    } catch (error) {
+    let head = null;
+    // The cure names what ran. A subtest's failure resolves its await, so it is named in the subtest.
+    const cure = error => {
       let commit = 'unknown';
       try { commit = JSON.parse(x2bRead(f3Join(head.store, 'current.json'), 'utf8')).commit || commit; } catch { /* named unknown */ }
-      error.message += `\n  device head epr ${head.cid} was built at ${commit}; if that predates the rule asserted here, `
-        + 'follow epr from a clean worktree at dev and run this gate again';
-      throw error;
+      error.message += head
+        ? `\n  device head epr ${head.cid} was built at ${commit}; if that predates the rule asserted here, `
+          + 'follow epr from a clean worktree at dev and run this gate again'
+        : '\n  the device head epr did not resolve; follow epr from a clean worktree at dev and run this gate again';
+      return error;
+    };
+    const named = new Proxy(t, {
+      get(target, key) {
+        if (key !== 'test') { const v = Reflect.get(target, key, target); return typeof v === 'function' ? v.bind(target) : v; }
+        return (subName, ...rest) => {
+          const fn = rest.pop();
+          return target.test(subName, ...rest, async (...args) => { try { return await fn(...args); } catch (error) { throw cure(error); } });
+        };
+      },
+    });
+    try {
+      head = f3HeadEpr();
+      await body(named, head);
+    } catch (error) {
+      throw cure(error);
     }
   });
 }

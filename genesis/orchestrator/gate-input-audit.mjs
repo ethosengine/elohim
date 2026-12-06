@@ -31,36 +31,50 @@ import { loadGateRegistry } from './pipeline-registry.mjs';
 export const UNAUDITED_RECIPE_PROJECTS = Object.freeze(['orchestrator-tree']);
 
 /**
- * A test file reads this device's epr when it imports device-epr.mjs's deviceHead or deviceEpr:
- * what it asserts is then the pair of this tree's code and that epr, so a gate running it keys
- * the device head epr's CID (finding 6, ruled 2026-12-06). Found here, never hand-listed.
+ * A reader of this device's head epr declares it (finding 6, ruled 2026-12-06), as a gate-reads
+ * declaration does: a test file whose assertions read the real head, or a recipe that hands the head
+ * to its tests, carries this marker, and a gate running it keys the head epr's CID. A file that
+ * imports the resolver against a fixture store declares DEVICE_EPR_EXEMPT with its reason instead;
+ * the rail test (gate-input-audit.test.mjs) refuses a resolver import that declares neither.
  */
-const DEVICE_EPR_IMPORT = /^\s*import\s*\{[^}]*\b(?:deviceHead|deviceEpr)\b[^}]*\}\s*from\s*['"]\.\/device-epr\.mjs['"]/m;
+export const DEVICE_EPR_MARKER = 'gate-reads: device-epr-head';
+export const DEVICE_EPR_EXEMPT = 'gate-reads-exempt: device-epr-head';
 
-/** Whether one test file's text imports the device epr resolver. */
-export function readsDeviceEpr(text) {
+/** The resolver imports and recipe invocations that read a device head, for the rail. */
+const DEVICE_EPR_IMPORT = /^\s*import\s*\{[^}]*\b(?:deviceHead|deviceEpr|resolveDeviceEpr|deviceEprResolution)\b[^}]*\}\s*from\s*['"]\.\/device-epr\.mjs['"]/m;
+const DEVICE_EPR_RECIPE = /\bnode\s+\S*device-epr\.mjs\b/;
+
+/** Whether a test file's text resolves a device epr (imports the resolver), declared or not. */
+export function resolvesDeviceEpr(text) {
   return DEVICE_EPR_IMPORT.test(String(text ?? ''));
 }
 
+/** Whether a recipe body hands a device epr to what it runs. */
+export function recipeResolvesDeviceEpr(body) {
+  return DEVICE_EPR_RECIPE.test(String(body ?? ''));
+}
+
+/** Whether text declares itself a reader of the device head epr. */
+export function declaresDeviceEpr(text) {
+  return String(text ?? '').includes(DEVICE_EPR_MARKER);
+}
+
 /**
- * The test files under `dir` at `commit` that read the device epr, in path order. `named`, when
- * given (a suite list's named files), narrows to those the gate runs. One grep, then each hit is
- * confirmed by the import itself.
+ * The files under `dir` at `commit` that declare DEVICE_EPR_MARKER, in path order. `named`, when
+ * given (a suite list's named files), narrows to those the gate runs. One grep; a grep that cannot
+ * answer throws, and the caller refuses that gate's evidence.
  */
 export function deviceEprReaders({ root, commit, dir, named = null, spawn = spawnSync }) {
-  const pathspec = dir === '.' ? '*.test.mjs' : `${dir}/*.test.mjs`;
-  const r = spawn('git', ['grep', '-l', '-F', 'device-epr.mjs', commit, '--', pathspec],
+  const r = spawn('git', ['grep', '-l', '-F', DEVICE_EPR_MARKER, commit, '--', dir === '.' ? '.' : dir],
     { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
-  if (r.status !== 0 && r.status !== 1) throw new Error(`device-epr reader scan failed: ${String(r.stderr || '').trim().split('\n')[0]}`);
-  const readers = [];
-  for (const line of String(r.stdout || '').split('\n').filter(Boolean)) {
-    const path = line.slice(line.indexOf(':') + 1);
-    if (named && !named.has(path)) continue;
-    const text = spawn('git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 });
-    if (text.status !== 0) throw new Error(`device-epr reader scan could not read ${path}`);
-    if (readsDeviceEpr(text.stdout)) readers.push(path);
+  if (r?.status !== 0 && r?.status !== 1) {
+    throw new Error(`device-epr reader scan failed: ${String(r?.stderr || `exit ${r?.status}`).trim().split('\n')[0]}`);
   }
-  return readers.sort();
+  return String(r.stdout || '').split('\n').filter(Boolean)
+    .map(line => line.slice(line.indexOf(':') + 1))
+    .filter(path => !path.endsWith('gate-input-audit.mjs') && !path.endsWith('gate-input-audit.test.mjs'))
+    .filter(path => !named || named.has(path))
+    .sort();
 }
 
 /** Gate projects whose suite declares its own reads, by the repo-relative path of the list. */
