@@ -2415,6 +2415,11 @@ spec:
         memory: "2Gi"
         cpu: "1"
   - name: builder
+    env:
+    - name: EDGE_RUNNER_NODE
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
     image: harbor.ethosengine.com/ethosengine/ci-builder:latest
     # Always: :latest is a moving tag — a cached node can silently serve a stale
     # toolchain (#1218 shape). Freshness > outage-resilience (operator, 2026-06-07;
@@ -2693,6 +2698,19 @@ spec:
 
                         // Milestone 2: Abort older builds that reach this point after checkout
                         milestone(ordinal: 2, label: 'Checkout Complete')
+                    }
+                }
+            }
+        }
+
+        stage('Runner gate keys (shadow)') {
+            when { expression { env.SKIP_CI != 'true' } }
+            steps {
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', catchInterruptions: false) {
+                    container('builder') {
+                        dir('runner-gate-keys') { deleteDir() }
+                        sh 'node genesis/orchestrator/scripts/runner-gate-keys.mjs "$GIT_COMMIT_FULL" runner-gate-keys'
+                        archiveArtifacts artifacts: 'runner-gate-keys/*.json', fingerprint: true
                     }
                 }
             }
