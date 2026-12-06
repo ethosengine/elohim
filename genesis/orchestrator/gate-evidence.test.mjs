@@ -3021,6 +3021,38 @@ test('the native evaluator runs under the gate\'s pinned toolchain, not the devi
   assert.deepEqual(keys[2], keys[0]);
 });
 
+test('the keying read never sees a caller\'s EPR_FOLLOW_SIBLING: its environment is the same with or without it', t => {
+  // Ruling (a), 2026-12-06: peer-first reads another path set (bin-build-view.json), so a lander that
+  // exported the switch keyed a closure the carrier, whose watcher never forwards it, could not reproduce.
+  const root = mkdtempSync(join(tmpdir(), 'native-mode-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manifestPath = 'elohim/eprfs/build-manifest.json';
+  mkdirSync(join(root, 'elohim/eprfs'), { recursive: true });
+  writeFileSync(join(root, manifestPath), '{}\n');
+  const project = { dir: 'elohim/eprfs', manifestPath };
+  const head = 'b'.repeat(40);
+  const seen = [];
+  const keys = [];
+  for (const incoming of [{}, { EPR_FOLLOW_SIBLING: '1' }, { EPR_FOLLOW_SIBLING: '0' }]) {
+    // A stand-in evaluator whose closure follows the switch, as `epr bin source-state` does.
+    const run = (bin, args, options) => {
+      if (bin === 'git') return { status: 0, stdout: args[0] === 'rev-parse' ? `${head}\n` : '{}\n', stderr: '' };
+      seen.push(options.env);
+      const peer = options.env.EPR_FOLLOW_SIBLING === '1';
+      return { status: 0, stderr: '', stdout: JSON.stringify({ clean: true, status: '', head, closure: ['x'],
+        closureCid: `bafkr4i${(peer ? 'p' : 'd').repeat(52)}` }) };
+    };
+    const env = { EPR_BIN: '/pin/epr', PATH: '/usr/bin', HOME: '/h', ...incoming };
+    keys.push(nativeGateState(project, { root, env, run, toolchain: '1.100.0', commit: head }).key);
+    assert.equal(env.EPR_FOLLOW_SIBLING, incoming.EPR_FOLLOW_SIBLING, 'the caller\'s env is not mutated');
+  }
+  assert.deepEqual(seen[1], seen[0], 'the read\'s environment is identical with the switch set');
+  assert.deepEqual(seen[2], seen[0]);
+  assert.equal(Object.hasOwn(seen[1], 'EPR_FOLLOW_SIBLING'), false);
+  assert.deepEqual(keys[1], keys[0]);
+  assert.deepEqual(keys[2], keys[0]);
+});
+
 
 test('attestation output carries the measured cost vector unchanged', () => {
   const cost = { cpu_s: 42.5, throttled_s: 0, rss_peak_bytes: 123456,

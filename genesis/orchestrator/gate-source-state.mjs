@@ -18,6 +18,22 @@ function evaluatorMiss(bin, result) {
   return `native evaluator ${bin} exited ${result.status}: ${stderr.trim().split('\n')[0] || 'no stderr'}`;
 }
 
+/**
+ * The environment of the keying read. The evaluator runs under the gate's pinned toolchain, never the
+ * device's rustup default: the key names `toolchain`, so the closure it describes must be the one that
+ * toolchain sees. EPR_FOLLOW_SIBLING is removed: it is a device's mode switch (epr-cli bin.rs, the
+ * peer-first store for `source-state`), and peer-first reads its path set from bin-build-view.json
+ * (device-runtime bin_store/source.rs), a different closure from the default. A carrier's watcher
+ * never forwards it (held-tool-watch CARRY_WATCH_KEEP at 3538, applied in carry_watch_env at 3583),
+ * so a lander that exported it keyed a closure no carrier could reproduce. The key is a function of
+ * the tree, never of a device's mode. Every other variable still passes (no allow-list here yet).
+ */
+export function sourceStateEnv(env, toolchain) {
+  const out = { ...env, RUSTUP_TOOLCHAIN: toolchain };
+  delete out.EPR_FOLLOW_SIBLING;
+  return out;
+}
+
 /** `{ key }` on a clean closure at the commit, else `{ miss }` naming why. Fails closed. */
 export function nativeGateState(project, { root, env = process.env, run = spawnSync, toolchain, commit = env.GATE_COMMIT || 'HEAD' }) {
   if (!toolchain) return { miss: 'no toolchain declared' };
@@ -28,10 +44,7 @@ export function nativeGateState(project, { root, env = process.env, run = spawnS
     return result.error || result.status !== 0 ? null : result.stdout;
   };
   const bin = env.EPR_BIN || 'epr';
-  // The evaluator runs under the gate's pinned toolchain, never the device's rustup default: the
-  // key names `toolchain`, so the closure it describes must be the one that toolchain sees.
-  const evaluated = spawn(bin, ['bin', 'source-state', '--tool', 'epr', '--repo', root, '--json'],
-    { ...env, RUSTUP_TOOLCHAIN: toolchain });
+  const evaluated = spawn(bin, ['bin', 'source-state', '--tool', 'epr', '--repo', root, '--json'], sourceStateEnv(env, toolchain));
   if (evaluated.error || evaluated.status !== 0) return { miss: evaluatorMiss(bin, evaluated) };
   let state;
   try {

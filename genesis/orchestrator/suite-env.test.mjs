@@ -83,9 +83,10 @@ test('the native source state is read in the envelope: a caller\'s EPR_FOLLOW_SI
   assert.ok(before, 'the stand-in evaluator keyed');
   assert.deepEqual(after, before);
   assert.deepEqual(seen, [null, null], 'the evaluator never saw the mode switch');
-  // Without the envelope, the caller's switch reaches it and the key moves: the leak this closes.
+  // Without the envelope the keying read strips the switch itself (gate-source-state.mjs, ruling (a)).
   const raw = nativeGateState(project, { root: f.root, env: { ...f.base, EPR_FOLLOW_SIBLING: '1' }, run, toolchain: '1.100.0', commit: 'HEAD' }).key;
-  assert.notDeepEqual(raw, before);
+  assert.deepEqual(raw, before);
+  assert.deepEqual(seen, [null, null, null]);
 });
 
 test('two HOME paths give the same key row; the environment differs in HOME alone', t => {
