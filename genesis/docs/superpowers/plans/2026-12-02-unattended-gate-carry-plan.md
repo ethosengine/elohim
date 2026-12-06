@@ -1166,3 +1166,78 @@ Smaller findings in the window:
 - `origin/self/on-demand-source-20261206`: its re-check against `origin/dev` and the replay at the join after trial 10.
 - An experience story for the team rung of the envelope station (below), under the story floor, owed by the orchestrator's 16:15Z note.
 - Waiting on the steward: the second `[edge:roll]` word; whether `GATE_CARRY_ADMIT` leaves `shadow`; a separate Jenkins job for rung 4, if he overrules the inline stage; the fast-forward of Shem's main checkout; a carry grant for the ThinkPad; acceptance of the ticked stations.
+
+## The envelope station
+
+A station opened on 2026-12-06 by the steward's direction. It is not one of the seven implementation steps above, and nothing in it is ticked.
+
+### The problem: reds that belong to a device
+
+On 2026-12-06 seven gate reds or key differences came from the host a gate ran on, not from the commit it judged. A read-only Opus pass mapped them against the code at dev `af0363ba14` (`genesis/local-dev/carry-1203/drafts/envelope-mapping.md` on Shem, untracked):
+
+| # | leak | the layer that let it through | what today's Task envelope would have done |
+|---|---|---|---|
+| 1 | the ThinkPad exports `EPR_FOLLOW_SIBLING=1`: two native keys for one commit | `gateChildEnv`, then the tree half's environment (`suite-run.mjs:330-335`) | nothing (it would prevent it only with `GATE_TASK` on for `orchestrator-tree`, off by default) |
+| 2 | the ThinkPad's AppArmor blocks `agentic-shift` | the host kernel | nothing; nothing detects it |
+| 3 | the device head `epr` behind dev | `TASK_ENV` passes `EPR_BIN`; PATH survives | nothing; the head is in the key, so a key difference, not a refusal |
+| 4 | a guest uid cannot read packs at mode 0600 | host uid and file modes | nothing; no uid is declared |
+| 5 | `PNPM_HOME` shadows a fixture's stub | `.husky/pre-push.bash:355-356` puts a device path first on PATH | nothing; closing the environment alone would not stop it |
+| 6 | a lint run on toolchain 1.99.0 where the gate pins 1.100.0 | outside any gate | nothing; a gate run pins or refuses |
+| 7 | a Jenkins runner key against a device key (node v24.23.0 against v24.21.0) | the runner's node version, which is in the key | records it only |
+
+The pieces of an envelope exist and are not joined. The `orchestrator` named half already runs under an environment allowlist with a view materialised from objects (`suite-run.mjs:111-133`). The carry watcher passes a closed allowlist (`held-tool-watch:3538-3597`). ark has a whole-tree mode that restores the input from a CID, refuses on an inventory difference and requires an explicit PATH and HOME (`elohim/ark/cli/src/task_native.rs:96-341`), and the gate does not use it (`gate-task.mjs:170,192` runs `--spec`/`--material` only). The ark envelope itself is resource numbers, "a declaration, not enforcement" (`elohim/ark/core/src/manifest.rs:133-152`), at isolation level `None`. `gateChildEnv` is a denylist over a copy of the ambient environment (`gate-runner.mjs:648-663`), and the F3b inventory says of itself that it is not a closed allow-list. In neither the key nor the envelope, the worse case, because two devices then hold the same key for different results: PATH tools other than `rustc` and `node`, `pnpm`, uid, umask and file modes, kernel security policy, reads by absolute path, and HOME dotfiles in the tree half.
+
+### The steward's direction
+
+The steward, in three messages on 2026-12-06, as the orchestrator's record of them quotes him:
+
+- On the day's device reds, the deeper fix is "our p2p compute envelopes, virtualization, like containers.. the runtime is packaged to drive consistency and clarity of gaps over the diversity of hardware".
+- Setting up Eclipse Che locally needed keycloak, openbao and cert-manager to run one workspace, and even then the RBAC to orchestrate containers from the devspace "assumes authority is centralized outside the devspace"; our envelopes, with EPR grants and the local-first and p2p-native approaches, should make those capabilities and their management "collaborative, distributed, intimately useful and fun, but pro-social over the p2p plane".
+- He is demonstrating a whole cluster locally to make the case to a team that could graduate the pattern into team-managed compute: "epr/epr-rea/eprfs should make that graduation to community an gradual reach curve of trust, care, and accountable collaboration.. hyperscale powers brought to p2p".
+
+### The orchestrator's reading: one primitive up a reach curve
+
+What follows is the orchestrator's reading of those words (its flow notes of about 16:10Z and 16:15Z), not the steward's. The envelope station is one primitive carried up a reach curve, never a different system for each scale. The primitive is three things: a declared envelope (what a run needs, by content), a grant (who may run it for whom, signed, expiring, bounded), and a verdict that is an attestation with its accounting.
+
+| rung | who takes part | what exists today | what does not |
+|---|---|---|---|
+| 1. one device | one device of one human | gates, the device key, the bin store; the first slice below, on a branch | an enforced envelope: isolation is `None` |
+| 2. a household | several devices of one human | the carry grant, live; trial 10 in flight under it | renewal that reaches a declared watcher (finding B above) |
+| 3. a sponsored runner | a CI runner as a service agent | `specs/2026-12-05-jenkins-sponsored-carry.md`, Draft: a runner is a service agent with its own key under an expiring steward grant naming sponsor, refs, gates and compute limits, and two runners under one sponsor are zero independent witnesses; rung 4's shadow stage, in review | an accepted design; the grade reading lists a sponsored runner's result apart and counts it zero |
+| 4. a team | a collective | nothing | the design. The grantor becomes a collective, so the grant needs a charter that says who may issue, bound and revoke it, and pooled team compute is a commons to be read through the commons design gate before any mechanism |
+| 5. a community | many collectives | nothing | the design; reach is earned rung by rung |
+
+What more trust buys at each rung is already written as a proposal in the graded policy (`specs/2026-11-24-verdict-is-an-attestation-on-an-artifact-design.md`, section 5): an own green, an admitted sibling's green, a carrier's green under grant, N independent executions.
+
+### Constraints, as ruled
+
+Ruled by the orchestrator at about 16:10Z and 16:15Z:
+
+- Authority for an envelope starts at the device and nests downward by grant. No step of declaring, starting, bounding or accounting an envelope may require an identity provider, a secret store, a certificate issuer or a cluster role that lives outside the devices taking part. This is already the sealed shape of the tevah design (`specs/2026-09-02-compute-envelope-tevah-design.md`): decision 3 (the parent role is sufficient; isolation and quota are drivers with a witnessed effective tier; an OCI runtime or podman as the primitive was rejected), decision 19 (guests fail closed below Enforced), and section 4 (a Che or lvi devspace is a guest sub-envelope under a `quota`, `ttl`, `bounded_by` triple). The carry grant is its first live instance: one device runs another device's gate under the steward's signed grant with no cluster in the path.
+- Each envelope slice must pass the local-first test: satisfiable by one device with nobody else present. A second device adds capacity and witness, never a precondition.
+- The envelope declaration and the grant check name a signer and a scope, and never assume the steward's own device or a single human. Accounting of the compute given is recorded as REA from the first rung, in-kind compute included.
+- An envelope failure may fall back only to an executor that satisfies the same contract and key; otherwise the gate says what to provision, or which admissible sibling verdict stands. It never silently becomes a weaker run.
+- The runtime contract is bound into gate evidence, because reuse is decided before a Task is prepared (`gate-runner.mjs:2192`). Per-run paths in the Task environment are templated, not keyed. Tools are named by bin-store CID where one exists; a version range is an admission rule, never proof that two verdicts are equivalent.
+- The plan carries this sentence, as ruled: "this slice enforces initial environment construction and input-integrity checks, tool versions describe observed executables, and same-uid execution at isolation None provides no filesystem, network or resource sandbox."
+
+### The first slice: the tree half's environment, closed
+
+The mapping proposed running the `orchestrator` named half through ark's whole-tree mode. Codex challenged it (`receipts/envelope-slice-challenge.md`, 16:07Z) with WRONG FIRST SLICE: it verified all five load-bearing claims of the mapping, but that slice catches none of the seven leaks outright, its source candidate omits the installed modules and repository metadata the builder needs, its temporary object store is deleted, and NOT RUN can strand a device. Ruled: the first slice is the tree half. The `orchestrator-tree` gate gets a declared, closed environment, constructed once and used identically for keying and for execution (`suite-run.mjs` `treeEnv` inherited the caller's environment at `:330`); what the tree half legitimately needs is declared by name; an undeclared variable is absent; a declared tool that is missing is a named refusal.
+
+As built on the local branch `feat/tree-env-closed`, five commits, oldest first:
+
+- `f19f739fc4` feat(gate): orchestrator-tree runs in a declared, closed envelope. The tree half's environment is declared by name in `suite-reads.json` `treeEnv` and constructed once by `suite-env.mjs`, which the named half's `namedEnv` now shares. `gateChildEnv` starts `orchestrator-tree` from it, so the gate's key, its run and its after-read see the same values; every other gate is unchanged. PATH is node's directory, a private directory with one link per declared tool, then `/usr/local/bin:/usr/bin:/bin`. Every undeclared variable is absent, mode switches included (`EPR_FOLLOW_SIBLING`, `PNPM_HOME`, `JENKINS_URL`, `XDG_*`). Path values never enter the key; HOME and the tool homes are keyed by presence only. An envelope that cannot be built prints one line, `envelope cannot be satisfied on this device: <what> (<cure>)`, and the gate is NOT RUN with exit 73: pre-push refuses the push and records nothing, and nothing falls back to the caller's environment. Its stated residual: HOME passes through, so dotfiles are reachable.
+- `dc5e71cd26` fix(gate): `suite-env.mjs` is gate governance, so a sibling verdict cannot judge a change to it; the E11 fixture declares its envelope.
+- `57e5c4ab79` fix(gate): an unset `EPR_BIN` stays unset, so `orchestrator-tree` tests its own `epr`. The first commit had filled it with the device head, which skipped the recipe's own build of the tree's `epr`. Ruled at 17:25Z, taking the building agent's finding in place of the orchestrator's earlier amendment: an unset `EPR_BIN` keys as tree-built, a set one keys by the identity of the file it names, and a set value that is not an executable file is NOT RUN with exit 73.
+- `bafe1da159` fix(gate): the native keying read never forwards `EPR_FOLLOW_SIBLING` (finding A above, ruling (a)). It re-keys every native-closure gate on devices whose shell exports the variable, onto the closure every other device and the carrier already key. Residual: every other variable still reaches that read.
+- `4f35b499a5` feat(gate): the tree run gets its own `TMPDIR` under `/var/tmp` (finding E above): one directory per run, `/var/tmp/gt-XXXXXX`, refused when any directory above it holds a `.git`, removed when the runner exits, unkeyed.
+
+Each commit moves a pin in `gate-bootstrap-inventory.json`. Of the seven leaks, Codex's challenge says the tree-half slice targets leak 1: an undeclared variable no longer reaches the tree half's key or run. [GAP: the branch's review verdict and gate runs; no receipt for `feat/tree-env-closed` is in the evidence.]
+
+### The next rung: whole-tree execution with a packaged runtime
+
+The orchestrator's ruling names the next rungs in order: whole-tree named execution with a packaged runtime, which needs a complete durable closure and an execution adapter; then enforced guest execution through the tevah driver (bubblewrap plus cgroups, rootless), which is where confinement of host access first becomes real. The first of those is a design lane on Ethosengine. It consumes the on-demand source plan, `genesis/docs/superpowers/plans/2026-12-06-on-demand-source-and-shared-builds-plan.md`, which is not on dev: it is on `origin/self/on-demand-source-20261206` (finding F above), whose commits specify the source, the carried gate and the cache proofs and require complete producer custody before lazy access.
+
+### The team rung is not designed here
+
+The team rung is not designed in this plan. Its grantor is a collective, and the charter that says who may issue, bound and revoke a team's grant, and how pooled compute is held in common, is the steward's and the team's to write. This plan records only the constraint above, that every slice's envelope declaration and grant check name a signer and a scope and assume neither the steward's own device nor a single human, so that rung can be reached without replacing what the device and household rungs build. An experience story for that rung is owed, under the story floor.
