@@ -6,10 +6,6 @@
 //! - Overall sync state
 //! - Data flow direction
 
-// TODO(elohim-hub-boundaries-design, row network/sync_state.rs): inter-blade sync within a
-// household; stays inside DwellingHub. Not wired yet: nothing registers a `ConnectedApp` or
-// drives its sync lifecycle, and nothing feeds per-collection status into `SyncProgress`.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -187,103 +183,6 @@ impl Default for SyncProgress {
             lag_secs: 0,
             collections: HashMap::new(),
         }
-    }
-}
-
-#[expect(
-    dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/sync_state.rs"
-)]
-impl SyncProgress {
-    /// Update collection sync status
-    pub fn update_collection(&mut self, name: &str, item_count: u64, position: u64, synced: bool) {
-        self.collections.insert(
-            name.to_string(),
-            CollectionSync {
-                name: name.to_string(),
-                item_count,
-                position,
-                synced,
-            },
-        );
-    }
-}
-
-#[expect(
-    dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/sync_state.rs"
-)]
-impl ConnectedApp {
-    /// Create a new connected app entry
-    pub fn new(app_id: String, device_type: DeviceType, owner_agent_key: String) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-
-        Self {
-            app_id,
-            device_type,
-            device_name: None,
-            owner_agent_key,
-            owner_name: None,
-            connection_status: ConnectionStatus::Connected,
-            sync_direction: SyncDirection::Idle,
-            last_sync: 0,
-            sync_position: 0,
-            is_syncing: false,
-            sync_progress: None,
-            first_seen: now,
-            platform: None,
-            app_version: None,
-        }
-    }
-
-    /// Mark app as disconnected
-    pub fn disconnect(&mut self) {
-        self.connection_status = ConnectionStatus::RecentlyDisconnected;
-        self.is_syncing = false;
-        self.sync_progress = None;
-        self.sync_direction = SyncDirection::Idle;
-    }
-
-    /// Start syncing
-    pub fn start_sync(&mut self, direction: SyncDirection, total_items: u64) {
-        self.is_syncing = true;
-        self.sync_direction = direction;
-        self.sync_progress = Some(SyncProgressInfo {
-            percent: 0,
-            items_synced: 0,
-            items_total: total_items,
-            bytes_transferred: 0,
-            eta_secs: None,
-            current_item: None,
-        });
-    }
-
-    /// Update sync progress
-    pub fn update_progress(&mut self, items_synced: u64, bytes: u64, current_item: Option<String>) {
-        if let Some(ref mut progress) = self.sync_progress {
-            progress.items_synced = items_synced;
-            progress.bytes_transferred = bytes;
-            progress.current_item = current_item;
-            if let Some(percent) = (items_synced * 100).checked_div(progress.items_total) {
-                progress.percent = percent as u8;
-            }
-        }
-    }
-
-    /// Complete sync
-    pub fn complete_sync(&mut self) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-
-        self.is_syncing = false;
-        self.sync_direction = SyncDirection::Idle;
-        self.last_sync = now;
-        self.sync_progress = None;
     }
 }
 
