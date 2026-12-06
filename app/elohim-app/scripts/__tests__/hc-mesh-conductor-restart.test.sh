@@ -36,7 +36,7 @@ cp /bin/bash "$bin_dir/holochain"
 cp /bin/bash "$bin_dir/holochain-8591d6c20248"
 cp /bin/bash "$bin_dir/holochain-25dd0"
 cp /bin/bash "$bin_dir/hc"
-cp "$(command -v tail)" "$bin_dir/awk"
+cp /bin/bash "$bin_dir/awk"
 
 start_shell_fixture() { # <exe> <cwd> <argv...>
   local exe="$1" cwd="$2"
@@ -87,13 +87,8 @@ argument_versioned_holochain=$started_pid
 bash -c 'exec -a "hc sandbox fixture run" sleep 300' >/dev/null 2>&1 &
 sleep_decoy=$!
 pids+=("$sleep_decoy")
-: > "$tmp/hc sandbox fixture run"
-(
-  cd "$LOCAL_DEV_DIR" || exit 1
-  exec "$bin_dir/awk" -f "$tmp/hc sandbox fixture run"
-) >/dev/null 2>&1 &
-awk_decoy=$!
-pids+=("$awk_decoy")
+start_shell_fixture "$bin_dir/awk" "$LOCAL_DEV_DIR" awk -f "$tmp/hc sandbox fixture run"
+awk_decoy=$started_pid
 
 # Allow every exec to settle before reading /proc and pgrep.
 for _ in {1..100}; do
