@@ -51,6 +51,6 @@ out="$(mesh_coordswap --not-reached 2>&1)"; rc=$?
 t "coordswap preflight refuses the orphan" \
   '[ "$rc" -ne 0 ] && [[ "$out" == *"REFUSING coordswap: state=orphaned-data-root"* ]]'
 t "refusal leaves the live process untouched and names remediation" \
-  'kill -0 "$fixture_pid" && [[ "$out" == *"hc-mesh.sh stop && ./hc-mesh.sh start"* ]]'
+  'kill -0 "$fixture_pid" && [[ "$out" == *"stop the orphaned process, restore the data root, then run ./hc-mesh.sh start"* ]]'
 
 exit "$fail"
