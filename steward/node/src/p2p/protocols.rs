@@ -3,6 +3,10 @@
 //! Implements the request-response codec for sync protocol messages.
 //! Wire format: 4-byte big-endian length prefix + MessagePack payload.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/p2p/*): Direction "secondary swarm for
+// cluster ops" (section "Two libp2p swarms": blade-to-blade within a household; pod consensus;
+// failover). The cluster protocol has an id only: no behaviour in `ElohimBehaviour`, no handler.
+
 use std::io;
 
 use futures::prelude::*;
@@ -10,20 +14,18 @@ use libp2p::request_response;
 
 use crate::sync::protocol::SyncMessage;
 
-/// Protocol identifiers
+/// Protocol identifier for the node's doc-sync protocol.
 ///
 /// Renamed from `/elohim/sync/1.0.0` to `/elohim/doc-sync/1.0.0` to avoid
 /// collision with elohim-storage's `/elohim/storage-sync/1.0.0` in the
-/// unified swarm.
+/// unified swarm. The shard protocol id belongs to elohim-storage's
+/// `ShardProtocol`, which the swarm negotiates directly.
 pub const DOC_SYNC_PROTOCOL: &str = "/elohim/doc-sync/1.0.0";
-#[allow(
+
+/// Protocol identifier for hub-internal cluster operations between blades.
+#[expect(
     dead_code,
-    reason = "protocol id kept beside its siblings; the swarm negotiates the shard protocol through elohim-storage's ShardProtocol"
-)]
-pub const SHARD_PROTOCOL: &str = "/elohim/shard/2.0.0";
-#[allow(
-    dead_code,
-    reason = "cluster protocol id is declared ahead of its behaviour"
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
 )]
 pub const CLUSTER_PROTOCOL: &str = "/elohim/cluster/1.0.0";
 

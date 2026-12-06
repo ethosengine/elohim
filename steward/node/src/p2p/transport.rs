@@ -7,6 +7,11 @@
 //! - Shared infrastructure: Kademlia (sled-backed), mDNS, Relay, DCUtR, AutoNAT, Identify
 //! - Optional: Bitswap block exchange
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/p2p/*): Direction "secondary swarm for
+// cluster ops" (section "Two libp2p swarms": blade-to-blade within a household; pod consensus;
+// failover). Outbound doc-sync is not wired: `run` has no `SwarmCommand` receiver, so
+// `send_sync_request` / `send_sync_response` have no caller and main.rs drops the receiver.
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,14 +31,11 @@ use super::protocols::{DocSyncProtocol, SyncCodec};
 use crate::config::{BitswapConfig as NodeBitswapConfig, P2PConfig};
 use crate::sync::protocol::SyncMessage;
 
-// Re-export storage protocol types for the event loop
+// Re-export storage protocol types composed into the unified behaviour
 pub use elohim_storage::p2p::kad_store::SledRecordStore;
-pub use elohim_storage::p2p::shard_protocol::{
-    ShardCodec, ShardProtocol, ShardRequest, ShardResponse,
-};
+pub use elohim_storage::p2p::shard_protocol::{ShardCodec, ShardProtocol};
 pub use elohim_storage::p2p::sync_protocol::{
     SyncCodec as StorageSyncCodec, SyncProtocol as StorageSyncProtocol,
-    SyncRequest as StorageSyncRequest, SyncResponse as StorageSyncResponse,
 };
 
 /// Combined libp2p behaviour for the unified Elohim node.
@@ -75,13 +77,8 @@ pub struct ElohimBehaviour {
 /// Events emitted by the swarm for the coordinator to process.
 #[derive(Debug)]
 pub enum SwarmEvent {
-    // --- Node events ---
-    /// A new peer was discovered (mDNS or Kademlia).
-    PeerDiscovered {
-        peer_id: PeerId,
-        #[allow(dead_code)]
-        addrs: Vec<Multiaddr>,
-    },
+    /// A new peer was discovered (mDNS); its address is already in Kademlia.
+    PeerDiscovered { peer_id: PeerId },
     /// A peer disconnected or expired.
     PeerExpired { peer_id: PeerId },
     /// Incoming doc-sync request from a peer.
@@ -93,47 +90,10 @@ pub enum SwarmEvent {
     /// Response received for an outbound doc-sync request.
     ResponseReceived {
         peer_id: PeerId,
-        #[allow(dead_code)]
-        request_id: request_response::OutboundRequestId,
         response: SyncMessage,
     },
     /// An outbound doc-sync request failed.
-    OutboundFailure {
-        peer_id: PeerId,
-        #[allow(dead_code)]
-        request_id: request_response::OutboundRequestId,
-        error: String,
-    },
-
-    // --- Storage events ---
-    /// Incoming shard request from a peer.
-    #[allow(dead_code)]
-    ShardRequest {
-        peer_id: PeerId,
-        request: ShardRequest,
-        channel: request_response::ResponseChannel<ShardResponse>,
-    },
-    /// Incoming storage-sync request from a peer.
-    #[allow(dead_code)]
-    StorageSyncRequest {
-        peer_id: PeerId,
-        request: StorageSyncRequest,
-        channel: request_response::ResponseChannel<StorageSyncResponse>,
-    },
-
-    // --- Bitswap events ---
-    /// Bitswap progress on a sync query.
-    #[allow(dead_code)]
-    BitswapProgress {
-        query_id: elohim_bitswap::QueryId,
-        missing: usize,
-    },
-    /// Bitswap query completed.
-    #[allow(dead_code)]
-    BitswapComplete {
-        query_id: elohim_bitswap::QueryId,
-        result: Result<(), String>,
-    },
+    OutboundFailure { peer_id: PeerId, error: String },
 }
 
 /// Wrapper around the libp2p Swarm with Elohim-specific helpers.
@@ -147,20 +107,16 @@ impl ElohimSwarm {
     pub fn local_peer_id(&self) -> &PeerId {
         &self.local_peer_id
     }
+}
 
-    /// Add a known peer to the Kademlia routing table.
-    #[allow(dead_code)]
-    pub fn add_peer(&mut self, peer_id: PeerId, addrs: Vec<Multiaddr>) {
-        for addr in addrs {
-            self.swarm
-                .behaviour_mut()
-                .kademlia
-                .add_address(&peer_id, addr);
-        }
-    }
-
+/// Outbound doc-sync sends: the executor for the coordinator's `SwarmCommand`s.
+/// Not yet driven: `ElohimSwarm::run` takes no command receiver.
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+)]
+impl ElohimSwarm {
     /// Send a doc-sync request to a peer.
-    #[allow(dead_code)]
     pub fn send_sync_request(
         &mut self,
         peer: PeerId,
@@ -173,7 +129,6 @@ impl ElohimSwarm {
     }
 
     /// Send a doc-sync response.
-    #[allow(dead_code)]
     pub fn send_sync_response(
         &mut self,
         channel: request_response::ResponseChannel<SyncMessage>,
@@ -184,7 +139,9 @@ impl ElohimSwarm {
             .doc_sync
             .send_response(channel, response)
     }
+}
 
+impl ElohimSwarm {
     /// Run the swarm event loop, forwarding events to the coordinator.
     pub async fn run(mut self, event_tx: mpsc::Sender<SwarmEvent>) {
         use libp2p::swarm::SwarmEvent as LibSwarmEvent;
@@ -204,13 +161,8 @@ impl ElohimSwarm {
                         self.swarm
                             .behaviour_mut()
                             .kademlia
-                            .add_address(&peer_id, addr.clone());
-                        let _ = event_tx
-                            .send(SwarmEvent::PeerDiscovered {
-                                peer_id,
-                                addrs: vec![addr],
-                            })
-                            .await;
+                            .add_address(&peer_id, addr);
+                        let _ = event_tx.send(SwarmEvent::PeerDiscovered { peer_id }).await;
                     }
                 }
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::Mdns(mdns::Event::Expired(
@@ -238,75 +190,46 @@ impl ElohimSwarm {
                             })
                             .await;
                     }
-                    request_response::Message::Response {
-                        request_id,
-                        response,
-                    } => {
+                    request_response::Message::Response { response, .. } => {
                         debug!(%peer, "Doc-sync response received");
                         let _ = event_tx
                             .send(SwarmEvent::ResponseReceived {
                                 peer_id: peer,
-                                request_id,
                                 response,
                             })
                             .await;
                     }
                 },
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::DocSync(
-                    request_response::Event::OutboundFailure {
-                        peer,
-                        request_id,
-                        error,
-                    },
+                    request_response::Event::OutboundFailure { peer, error, .. },
                 )) => {
                     warn!(%peer, ?error, "Outbound doc-sync request failed");
                     let _ = event_tx
                         .send(SwarmEvent::OutboundFailure {
                             peer_id: peer,
-                            request_id,
                             error: format!("{:?}", error),
                         })
                         .await;
                 }
 
-                // Shard protocol events (storage protocol)
+                // Shard and storage-sync requests are composed into this swarm
+                // but serviced by elohim-storage's own swarm; this node has no
+                // handler, so the response channel is dropped here.
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::ShardProtocol(
                     request_response::Event::Message {
                         peer,
-                        message:
-                            request_response::Message::Request {
-                                request, channel, ..
-                            },
+                        message: request_response::Message::Request { .. },
                     },
                 )) => {
                     debug!(%peer, "Incoming shard request");
-                    let _ = event_tx
-                        .send(SwarmEvent::ShardRequest {
-                            peer_id: peer,
-                            request,
-                            channel,
-                        })
-                        .await;
                 }
-
-                // Storage-sync events (storage protocol)
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::StorageSync(
                     request_response::Event::Message {
                         peer,
-                        message:
-                            request_response::Message::Request {
-                                request, channel, ..
-                            },
+                        message: request_response::Message::Request { .. },
                     },
                 )) => {
                     debug!(%peer, "Incoming storage-sync request");
-                    let _ = event_tx
-                        .send(SwarmEvent::StorageSyncRequest {
-                            peer_id: peer,
-                            request,
-                            channel,
-                        })
-                        .await;
                 }
 
                 // Bitswap events
@@ -314,20 +237,11 @@ impl ElohimSwarm {
                     elohim_bitswap::BitswapEvent::Progress(query_id, missing),
                 )) => {
                     debug!(%query_id, missing, "Bitswap progress");
-                    let _ = event_tx
-                        .send(SwarmEvent::BitswapProgress { query_id, missing })
-                        .await;
                 }
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::Bitswap(
                     elohim_bitswap::BitswapEvent::Complete(query_id, result),
                 )) => {
                     debug!(%query_id, ok = result.is_ok(), "Bitswap complete");
-                    let _ = event_tx
-                        .send(SwarmEvent::BitswapComplete {
-                            query_id,
-                            result: result.map_err(|e| e.to_string()),
-                        })
-                        .await;
                 }
 
                 // Identify events
