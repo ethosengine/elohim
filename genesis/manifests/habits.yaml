@@ -2555,10 +2555,10 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-11-26b (no status change; four follow-ups from the first real thin push after 6777ad140, arrival backlog row 106): a first hand-over to a new ref now skips cargo-lock and cargo-deny by its branch since origin/dev, as the attested question does (no origin/dev or no merge base runs them); a session epr without `flow reading` hands the readings to the device head once and one line says which wrote them; `just dev prep` says first that TMPDIR is inside a git repository and names an empty `.git` placeholder as one, removing nothing; the path-only fallback names the one-hop dependents it may be missing and selects none of them. Checks, run through the gate's own runner after prep at 419c08c99: `suite-run.mjs named` 1549 tests 0 failed, `suite-run.mjs tree` 702 tests 700 passed 2 skipped; no `just gate` and no push ran.
-    evidence-fingerprint: sha256:7d0e94036b60f004
-    evidence-bytes: 17394
-    evidence-entries: 17
+      DELTA 2026-12-06 (Edge image keys): the fleet-roll preflight compares the image builders’ committed material on a dev/main push with no Edge build. The four image warnings name changed inputs. The 52 fleet-roll cases passed, including the gate-entry change, changed digest recipe, unavailable material, CI-selected build and docs controls.
+    evidence-fingerprint: sha256:f4f6a1c0fdc7607e
+    evidence-bytes: 17737
+    evidence-entries: 18
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.

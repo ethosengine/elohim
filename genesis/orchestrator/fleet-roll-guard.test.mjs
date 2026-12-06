@@ -603,3 +603,46 @@ test('real manifests: a brit or rakia pin alone is a WARN about CI\'s checkout',
     assert.match(here[0].why, /a submodule whose manifest CI's checkout cannot see/, path);
   }
 });
+
+test('pushed image keys use each endpoint recipe, warn on hidden material drift and preserve Edge selection', async t => {
+  const { fleetRollRows } = await import('./gate-preflight.mjs');
+  const { dir, commit, write } = repo(t);
+  const manifest = 'elohim/holochain/build-manifest.json';
+  const script = 'scripts/ci/closure-input-digest.sh';
+  const definition = { pipeline: 'elohim-edge', jenkinsPath: 'edge/Jenkinsfile',
+    steps: { 'build-storage': { inputs: { sources: ['src/**'] } } } };
+  function judge(head, base, branch = 'dev') {
+    const ref = 'refs/heads/' + branch;
+    return fleetRollRows({ GATE_PUSH_TARGETS: ref, GATE_PUSH_REFS: [ref, head, base].join(' ') },
+      null, { root: dir, spawn: spawnIn });
+  }
+  const recipe = `set -eu
+test "$2" = --material
+echo "salt v2 step $1"
+echo "${manifest} $(git rev-parse HEAD:${manifest})"
+`;
+  const base = commit({ [manifest]: json(definition), [script]: recipe }, 'base');
+  const tip = commit({ [manifest]: json({ ...definition, gate: { projects: {} } }) }, 'gate entry');
+  write({ [script]: 'exit 77' });
+  const rows = judge(tip, base);
+  const noSandbox = rows.find(r => /spawnSync bwrap ENOENT|bwrap:.*(namespace|permitted|permissions)/i.test(r.why));
+  if (noSandbox) {
+    assert.ok(rows.every(r => r.level === 'WARN' && r.why.includes('unavailable')));
+    return t.skip(noSandbox.why);
+  }
+  assert.equal(rows.length, 4, JSON.stringify(rows));
+  for (const image of ['storage', 'doorway', 'doorway-app', 'agent-sdk']) {
+    assert.ok(rows.some(r => r.level === 'WARN' && r.why.startsWith('build-' + image + ' key moved ') && r.why.endsWith(manifest)));
+  }
+  // The working tree and any later commit are independent of both pushed objects.
+  const docs = commit({ [script]: recipe, 'docs/hello.md': 'hi' }, 'docs');
+  assert.deepEqual(judge(docs, tip, 'main'), []);
+  const selected = commit({ 'src/go.rs': 'fn main() {}', [manifest]: json(definition) }, 'build [edge:roll]');
+  assert.ok(judge(selected, docs).every(r => r.level === 'ok'));
+  const newRecipe = commit({ [script]: recipe.replace('salt v2', 'salt v3') }, 'change material salt');
+  assert.equal(judge(newRecipe, selected).filter(r => r.why.includes('key moved')).length, 4);
+  const missing = commit({ [script]: null }, 'reader unavailable');
+  const unavailable = judge(missing, newRecipe);
+  assert.equal(unavailable.length, 4);
+  assert.ok(unavailable.every(r => r.level === 'WARN' && r.why.includes('image key unavailable')));
+});
