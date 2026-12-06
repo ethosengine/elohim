@@ -1,0 +1,201 @@
+{
+  "selection": {
+    "miss": "bafyreicatlv4jqldac2ztawgylukdyxf2y3osezdmtroh7g47j3vyg3m54",
+    "project": "eprfs",
+    "closure": "40e34e9c35620a433276b12747d09c43d69b86f9383133f801cd162a432bb950",
+    "commit": "a930d891abbffeed329ab243d5935bc9e05ede9d",
+    "grant": "bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e"
+  },
+  "status": "proposed",
+  "servedStore": "/projects/elohim",
+  "reason": null,
+  "reasonCode": null,
+  "proposal": {
+    "intent": "bafyreibvcus7ypdkugdc4fmpmdlkcfbnwhcx2vmthxv7tl3wzqs4jftdyi",
+    "event": "bafyreicatlv4jqldac2ztawgylukdyxf2y3osezdmtroh7g47j3vyg3m54",
+    "announcer": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+    "change": "I215d304abeab07e641da2530a0d3c67fa0e0faef",
+    "commit": "a930d891abbffeed329ab243d5935bc9e05ede9d",
+    "gitRef": "refs/heads/self/carry-trial-7",
+    "project": "eprfs",
+    "closure": "40e34e9c35620a433276b12747d09c43d69b86f9383133f801cd162a432bb950",
+    "p90S": 1581,
+    "waitUntil": 1796525758,
+    "at": "1796520921.582"
+  },
+  "grant": {
+    "status": "verified",
+    "commitment": "bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e",
+    "clause": "bafyreigsixpndrmue6kn27w5sjfgnp66nptqyspkrvwrudfz4ebyo44iia",
+    "checks": [
+      {
+        "check": "commitment exists",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e"
+      },
+      {
+        "check": "commitment is carry-grant@1",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "carry-grant@1"
+      },
+      {
+        "check": "words clause is named",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "bafyreigsixpndrmue6kn27w5sjfgnp66nptqyspkrvwrudfz4ebyo44iia"
+      },
+      {
+        "check": "clause exists",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "Brit found the clause CID"
+      },
+      {
+        "check": "clause verifies",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "Brit verified the signed covenant note"
+      },
+      {
+        "check": "clause is grantsCarry",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "grantsCarry"
+      },
+      {
+        "check": "provider matches clause party",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "provider=human:matthew party=human:matthew"
+      },
+      {
+        "check": "clause session has an envelope on this device",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "envelope exists"
+      },
+      {
+        "check": "clause session was moored here as claude-code",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "runtime=claude-code"
+      },
+      {
+        "check": "clause runner matches commitment runner",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "commitment=did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB clause=did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB"
+      },
+      {
+        "check": "clause runner is this device",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "device=did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB runner=did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB"
+      },
+      {
+        "check": "projects match as sets",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "commitment={\"eprfs\"} clause={\"eprfs\"}"
+      },
+      {
+        "check": "refs match as sets",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "commitment={\"self/carry-trial-7\"} clause={\"self/carry-trial-7\"}"
+      },
+      {
+        "check": "validUntil matches",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "commitment=2026-12-06T11:00:00+00:00 clause=2026-12-06T11:00:00+00:00"
+      },
+      {
+        "check": "validity is at most 24 hours after validFrom",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "validFrom=2026-12-05T13:51:23.754048008+00:00 validUntil=2026-12-06T11:00:00+00:00"
+      },
+      {
+        "check": "grant has not expired",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "validUntil=2026-12-06T11:00:00+00:00"
+      },
+      {
+        "check": "no revokesClause names the grant clause",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "no verified revocation names the clause"
+      },
+      {
+        "check": "clause is signed by this device's brit key",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "agentId=1fc315045b0ca83bc916e6d2881838df4d86852607cf6d9ede4f65e778f69077 repositorySigner=1fc315045b0ca83bc916e6d2881838df4d86852607cf6d9ede4f65e778f69077"
+      },
+      {
+        "check": "clause payload has Brit grantsCarry shape",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "payload matches Brit grantsCarry shape"
+      },
+      {
+        "check": "clause refs exclude dev and main",
+        "passed": true,
+        "basis": "content",
+        "voids": true,
+        "detail": "no ref glob matches dev or main"
+      },
+      {
+        "check": "clause party has standing on this device",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "standing=human:matthew party=human:matthew"
+      },
+      {
+        "check": "no void names the Commitment",
+        "passed": true,
+        "basis": "content",
+        "voids": false,
+        "detail": "no grant void names the Commitment"
+      }
+    ],
+    "verifiedBound": {
+      "steward": "human:matthew",
+      "runner": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+      "projects": [
+        "eprfs"
+      ],
+      "refs": [
+        "self/carry-trial-7"
+      ],
+      "validFrom": "2026-12-05T13:51:23.754048008+00:00",
+      "validUntil": "2026-12-06T11:00:00+00:00"
+    }
+  },
+  "localIntegrationLanding": "unknown",
+  "refReachability": "unchecked-before-fetch"
+}
