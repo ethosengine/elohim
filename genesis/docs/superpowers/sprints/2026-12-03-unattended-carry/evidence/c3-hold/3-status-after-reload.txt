@@ -1,0 +1,4 @@
+device ark: running pid 2239290 incarnation 22 — manifest bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi current (head bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi)
+  peer: not ready pid - deaths-in-window 0
+  carry-watch: not ready pid - deaths-in-window 0
+  witnesses: 36 (ark witness ls --berth /projects/elohim/.eprfs/status/ark/device/berth.json)

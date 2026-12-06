@@ -1,0 +1,122 @@
+carried from this shell into process carry-watch's declared env: HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME (ark clears every other variable; declare --env KEY=VALUE to choose another value)
+{
+  "manifestCid": "bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi",
+  "supersedes": "bafyreia3cx67zc3n76ofnbdv2mmb76ktiflwpp4yecqwowtnceebso6fh4",
+  "follows": [
+    {
+      "channel": "bin:epr",
+      "mode": "apply"
+    },
+    {
+      "channel": "bin:brit",
+      "mode": "apply"
+    }
+  ],
+  "tools": {
+    "brit": {
+      "bins": [
+        "brit",
+        "brit-build-ref",
+        "brit-rebase-retained",
+        "brit-verify"
+      ],
+      "aliases": {
+        "rakia": "brit"
+      },
+      "candidateEnv": {
+        "brit": [
+          "BRIT_BIN"
+        ],
+        "brit-build-ref": [
+          "BRIT_BUILD_REF_BIN",
+          "BRIT_BUILD_REF"
+        ],
+        "brit-rebase-retained": [
+          "BRIT_REBASE_RETAINED_BIN"
+        ],
+        "brit-verify": [
+          "BRIT_VERIFY_BIN"
+        ]
+      },
+      "longRunning": [],
+      "source": {
+        "kind": "gitlink",
+        "path": "elohim/brit",
+        "publishedRef": [
+          "refs/heads/dev",
+          "refs/remotes/origin/dev"
+        ],
+        "repo": "ethosengine/brit",
+        "releasePrefix": "brit-build-",
+        "attestation": {
+          "provider": "github-checks",
+          "repo": "ethosengine/brit",
+          "check": "Tests pass"
+        }
+      }
+    },
+    "epr": {
+      "bins": [
+        "epr",
+        "bin-launch"
+      ],
+      "aliases": {},
+      "candidateEnv": {
+        "epr": [
+          "EPR_BIN"
+        ]
+      },
+      "longRunning": [
+        [
+          "peer",
+          "serve"
+        ]
+      ],
+      "source": {
+        "kind": "repository",
+        "manifest": "elohim/eprfs/Cargo.toml",
+        "publishedRef": [
+          "refs/heads/dev",
+          "refs/remotes/origin/dev"
+        ]
+      }
+    }
+  },
+  "processes": [
+    {
+      "name": "peer",
+      "channelId": "bin:epr",
+      "artifactCid": null,
+      "artifactSha256": null,
+      "argv": [
+        "{artifact}",
+        "peer",
+        "serve",
+        "--root",
+        "/projects/elohim",
+        "--handle",
+        "matthew",
+        "--listen",
+        "0.0.0.0:7777",
+        "--policy",
+        "/projects/elohim/genesis/local-dev/one-image/daemon/pool-policy.json"
+      ]
+    },
+    {
+      "name": "carry-watch",
+      "channelId": "bin:epr",
+      "artifactCid": null,
+      "artifactSha256": null,
+      "argv": [
+        "{artifact}",
+        "flow",
+        "carry",
+        "watch",
+        "--grant",
+        "bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e",
+        "--code-root",
+        "/projects/elohim/.worktrees/carry-root"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{"ark":"state","incarnation":22,"pid":null,"process":"carry-watch","state":"idle"}
+{"ark":"state","incarnation":22,"pid":null,"process":"carry-watch","state":"spawning"}
+{"ark":"state","incarnation":22,"pid":2240551,"process":"carry-watch","state":"live"}
+{"ark":"state","incarnation":22,"pid":null,"process":"carry-watch","state":"dead"}
+{"ark":"state","incarnation":22,"pid":null,"process":"carry-watch","state":"spawning"}
+{"ark":"state","incarnation":22,"pid":2263021,"process":"carry-watch","state":"live"}
