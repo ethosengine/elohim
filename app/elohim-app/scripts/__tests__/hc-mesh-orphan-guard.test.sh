@@ -4,16 +4,16 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
 
 tmp="$(mktemp -d)"
 fixture_pid=""
-cleanup() {
+hc_test_cleanup() {
   [[ "$fixture_pid" =~ ^[0-9]+$ ]] && kill "$fixture_pid" 2>/dev/null || true
   rm -rf "$tmp"
 }
-trap cleanup EXIT
 
 export MESH_DIR="$tmp/mesh"
 export MESH_PEERS=unit
@@ -51,6 +51,6 @@ out="$(mesh_coordswap --not-reached 2>&1)"; rc=$?
 t "coordswap preflight refuses the orphan" \
   '[ "$rc" -ne 0 ] && [[ "$out" == *"REFUSING coordswap: state=orphaned-data-root"* ]]'
 t "refusal leaves the live process untouched and names remediation" \
-  'kill -0 "$fixture_pid" && [[ "$out" == *"hc-mesh.sh stop && ./hc-mesh.sh start"* ]]'
+  'kill -0 "$fixture_pid" && [[ "$out" == *"stop the orphaned process, restore the data root, then run ./hc-mesh.sh start"* ]]'
 
 exit "$fail"

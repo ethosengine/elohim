@@ -3,9 +3,11 @@
 # identity — each "unmeasured" with a reason when it cannot be read. No mesh is touched.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+tmp="$(mktemp -d)"
+hc_test_cleanup() { rm -rf "$tmp"; }
 field() { python3 -c 'import json,sys;r=json.loads(open(sys.argv[1]).read().splitlines()[-1]);print(json.dumps(r.get(sys.argv[2])))' "$1" "$2"; }
 
 (
@@ -34,5 +36,5 @@ field() { python3 -c 'import json,sys;r=json.loads(open(sys.argv[1]).read().spli
     '[ "$(field "$out" source_commit)" = "\"unmeasured\"" ] && [ "$(field "$out" source_dirty)" = "\"unmeasured\"" ]'
   t "four records, one line each" '[ "$(wc -l < "$out")" -eq 4 ]'
   exit "$fail"
-) || fail=1
+) || hc_test_block_failed "recovery record source identity"
 exit "$fail"

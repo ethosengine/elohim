@@ -3,8 +3,9 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
 pid_running() {
   [ -r "/proc/$1/stat" ] && [ "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)" != Z ]
 }
@@ -12,7 +13,7 @@ pid_running() {
 tmp="$(mktemp -d)"
 recorded_pid="" port_pid="" stale_pid="" decoy_pid="" fault_pid=""
 fixture_pids=()
-cleanup() {
+hc_test_cleanup() {
   local pid
   for pid in "$recorded_pid" "$port_pid" "$stale_pid" "$decoy_pid" "$fault_pid" "${fixture_pids[@]}"; do
     [[ "$pid" =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null || true
@@ -20,7 +21,6 @@ cleanup() {
   wait 2>/dev/null || true
   rm -rf "$tmp"
 }
-trap cleanup EXIT
 
 export MESH_DIR="$tmp/mesh"
 export MESH_PEERS=unit
