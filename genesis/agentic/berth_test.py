@@ -4313,6 +4313,47 @@ class StewardClaimTest(unittest.TestCase):
         self.assertEqual(len([row for row in self.rows("release")
                              if "override withdrawn" in (row.get("reason") or "")]), 1)
 
+    def test_the_withdrawal_reclaim_stays_inside_the_claims_envelope_guard(self):
+        # Join 8 (2026-12-06, 20:56:47Z, 21:00:37Z, 21:04:27Z): each renew read the sibling as back,
+        # released the override generation and re-claimed through claim(), which took the session's
+        # envelope guard again. The real guard holds the lifecycle flock shared while `epr session
+        # prepare-berth` needs it exclusive, so the nested claim always failed "lock-timeout: store lock
+        # remained busy for 5s"; the hook retried as a fresh claim, wrote a new override from the new
+        # sighting, and the override moved out each time. A guard that refuses re-entry stands for it.
+        held = set()
+
+        @contextlib.contextmanager
+        def exclusive_once(session, store):
+            if session in held:
+                raise _NS["BerthUsage"]("epr session: REFUSED lock-timeout: store lock remained busy for 5s")
+            held.add(session)
+            try:
+                yield 1
+            finally:
+                held.discard(session)
+
+        override_at = NOW_MS + 120_000
+        self.views(view(), view(dev_integration=unconfirmed_a()),
+                   view(dev_integration=unconfirmed_a(override_at=override_at)))
+        self.assertFalse(self.claim(offline_ok=True, ttl_s=60)[0])
+        old_generation = self.berth.who("dev-integration")["claimed_at"]
+        self.clock[0] += 0.001
+        returned = unconfirmed_a(last_seen=NOW_MS - 1_000)
+        self.views(view(dev_integration=returned), view(dev_integration=returned),
+                   view(), view(dev_integration=returned))
+        with mock.patch.dict(Berth.moor.__globals__, {"envelope_guard": exclusive_once}):
+            ok, lease, reason, _ = self.claim(offline_ok=True, ttl_s=60)
+        # A sibling that is back but does not acknowledge refuses at once, naming it: no lock-timeout,
+        # no fresh override generation.
+        self.assertFalse(ok)
+        self.assertIsNone(lease)
+        self.assertTrue(reason.startswith(f"unconfirmed: {DEVICE_A}"), reason)
+        self.assertNotIn("lock-timeout", reason)
+        self.assertEqual(len(self.rows("override")), 1)
+        self.assertEqual([r["claimed_at"] for r in self.rows("release")
+                          if "override withdrawn" in (r.get("reason") or "")], [old_generation])
+        self.assertIsNone(self.berth.who("dev-integration"))
+
     def test_override_wait_with_this_devices_daemon_down_names_epr_peer_serve(self):
         override_at = NOW_MS + 120_000
         down = view(dev_integration=unconfirmed_a(), serving=False)

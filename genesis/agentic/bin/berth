@@ -3116,9 +3116,19 @@ class Berth:
                                   expected_claimed_at=lease.get("claimed_at"))
                     self._withdrawing = True
                     try:
-                        ok, reclaimed, reclaimed_reason = self.claim(
-                            resource, session, note=lease.get("note"), ttl_s=lease.get("ttl_s"),
-                            klass=lease.get("class"), offline_ok=False)
+                        # Still inside claim()'s envelope guard: re-claim through _claim_live, as
+                        # _release is used above. claim() would take the guard again, and the real
+                        # guard holds the lifecycle flock shared while `epr session prepare-berth`
+                        # needs it exclusive, so the nested claim always ended "lock-timeout" after
+                        # 5 s with the old generation already released (join 8, backlog row 224).
+                        self.override_wait = None
+                        refused = self.claim_preflight(resource, lease.get("ttl_s"), lease.get("class"), False)
+                        if refused:
+                            ok, reclaimed, reclaimed_reason = False, None, refused
+                        else:
+                            ok, reclaimed, reclaimed_reason = self._claim_live(
+                                resource, session, lease.get("note"), lease.get("ttl_s"), lease.get("class"),
+                                None, False, None, False)
                     finally:
                         self._withdrawing = False
                     if ok:
