@@ -1485,6 +1485,55 @@ pub(crate) fn carried_by(
     })
 }
 
+/// An admitted sibling's declined claim on a posted miss: a reading for the requester, who
+/// otherwise cannot tell a refused miss from an unseen one (ruling of 2026-12-06 on finding 2).
+/// N4 stands for decisions: no carry decision, claim, hold or wait reads these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiblingDecline {
+    /// The device that wrote the declined claim, as its claim names it.
+    pub device: String,
+    /// The decline itself, read as that device's claim says.
+    pub decline: Decline,
+}
+
+/// Admitted siblings' declined claims on the miss that event `miss` posted for `project` at
+/// `closure`, in the order they were written. This device's own and an unadmitted device's are
+/// never listed: the admission is the one [`live_carries`] reads.
+#[must_use]
+pub fn sibling_declines(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    miss: &str,
+    project: &str,
+    closure: &str,
+) -> Vec<SiblingDecline> {
+    let mut declines: Vec<(Option<u64>, SiblingDecline)> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Event(event) => claim_from_event(*cid, event, admits, me),
+            _ => None,
+        })
+        .filter(|claim| claim.miss == miss && claim.project == project && claim.closure == closure)
+        .filter_map(|claim| {
+            Some((
+                claim.dseq,
+                SiblingDecline {
+                    device: claim.carrier?,
+                    decline: Decline {
+                        grant: claim.grant?,
+                        reason: claim.declined?,
+                        at: claim.valid_until,
+                    },
+                },
+            ))
+        })
+        .collect();
+    declines
+        .sort_by(|(a, x), (b, y)| (a, &x.device, x.decline.at).cmp(&(b, &y.device, y.decline.at)));
+    declines.into_iter().map(|(_, decline)| decline).collect()
+}
+
 /// One of this device's declined claims on a posted miss (C1 cut, N4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decline {
