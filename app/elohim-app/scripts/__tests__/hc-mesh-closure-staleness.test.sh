@@ -131,6 +131,19 @@ chmod 0755 "$CARGO_HOME/bin/cargo"
 
 # shellcheck source=../hc-mesh.sh
 source "$here/../hc-mesh.sh" >/dev/null
+# The mtime fallback reads Git's tracked, unmodified source list. Give it a real
+# scratch checkout with one copied source file and explicitly ordered timestamps.
+src=elohim/elohim-storage/src/lib.rs
+repo="$tmp/repo"
+mkdir -p "$repo/elohim/elohim-storage/src"
+cp "$REPO_ROOT/$src" "$repo/$src"
+git -C "$repo" init -q --template=
+git -C "$repo" add -- "$src"
+git -C "$repo" -c core.hooksPath="$tmp/no-hooks" -c commit.gpgSign=false \
+  -c user.name=fixture -c user.email=fixture@localhost commit -qm fixture
+REPO_ROOT="$repo"
+touch -d @946684800 "$repo/$src"
+binary_epoch=946684801
 POOL="$tmp/pool"
 _storage_mesh="$POOL/elohim__elohim-storage/mesh-bin/elohim-storage"
 STORAGE_BIN="$_storage_mesh"
@@ -149,6 +162,7 @@ write_record() {
 }
 run_freshness() {
   local out rc
+  touch -d "@$binary_epoch" "$STORAGE_BIN" || return 1
   out="$(preflight_binary_freshness 2>&1)"; rc=$?
   printf '%s\n__RC__=%s\n' "$out" "$rc"
 }
@@ -237,7 +251,7 @@ t "explicit canonical-slot STORAGE_BIN keeps the mtime rule" '[[ "$out" == *"ok 
 # No projection = the old mtime rule, including its refusal of a binary older than tracked src.
 rm -f "$record"
 EPR_STUB_MODE=equal
-touch -d '2000-01-01T00:00:00Z' "$STORAGE_BIN"
+binary_epoch=946684799
 out="$(run_freshness)"
 t "no projection refuses an old binary under the announced mtime rule" '[[ "$out" == *"REFUSED elohim-storage binary is STALE"* ]] && [[ "$out" == *"(mtime rule: no derivation record)"* ]] && [[ "$out" == *"__RC__=1"* ]]'
 

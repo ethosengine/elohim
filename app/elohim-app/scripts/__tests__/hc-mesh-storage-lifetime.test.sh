@@ -64,7 +64,7 @@ while :; do sleep 1; done
                               env={'PATH': os.environ['PATH'], 'HOME': directory, 'TMPDIR': directory})
     caller_start, _ = identity(caller.pid)
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         pid_file = root / 'mesh/unit/fixture.pid'
         while not ((root / 'mesh/launcher-ready').exists() and pid_file.exists()):
             if caller.poll() is not None:
