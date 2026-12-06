@@ -1,0 +1,7 @@
+held-tool-watch carry: eprfs bafyreicatlv4jql… — acknowledged by 8c6bb834 (note #7823)
+held-tool-watch carry: eprfs bafyreicatlv4jql… — execution-root start check passed (E=dd16f2e33eb40a2a4a53ec5f22d4fd6116b919b5)
+held-tool-watch carry: eprfs bafyreicatlv4jql… — gate preflight WARN cargo-deny-bans: cargo-deny is not installed, so the deny.toml boundary is not checked on this device (CI still checks it)
+held-tool-watch carry: eprfs bafyreicatlv4jql… — declined yield: held by 8c6bb834-a88f-42c6-acb5-b043cb95a845
+held-tool-watch carry: eprfs bafyreiakdxxjqr4… — acknowledged by 8c6bb834 (note #7829)
+held-tool-watch carry: eprfs bafyreiakdxxjqr4… — execution-root start check passed (E=dd16f2e33eb40a2a4a53ec5f22d4fd6116b919b5)
+held-tool-watch carry: eprfs bafyreiakdxxjqr4… — gate preflight WARN cargo-deny-bans: cargo-deny is not installed, so the deny.toml boundary is not checked on this device (CI still checks it)

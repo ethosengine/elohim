@@ -1,0 +1,9 @@
+# The declaration, run 2026-12-05T23:38Z from the main checkout (PATH abbreviated: just 1.58.0 first,
+# then the device's pinned epr bin-store entry and the system paths; no other variable carried).
+epr device run epr --name carry-watch --restart transient \
+  --ready-line "held-tool-watch carry-watch: ready under grant" \
+  --env PATH=<just-1.58.0/bin>:<bin-store/epr/...>:...:/usr/bin:/bin \
+  --env RUSTUP_HOME=/opt/rust/rustup --env CARGO_HOME=/opt/rust/cargo \
+  -- flow carry watch --grant bafyreiel4kyl6b2soviocdbwg6xr34mrqnvg6go7qka6cfcy7uahp7y26e \
+     --code-root /projects/elohim/.worktrees/carry-root
+# then: epr device supervise   (reload to manifest bafyreibcob5g4lpc7xshl2zcq4mbp3yesiiz6mmwtlsjqvofj4sslg57hi)
