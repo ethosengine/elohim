@@ -4,19 +4,19 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
 fail=0
-t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 tmp="$(mktemp -d)"
 old_pid=""
-hc_test_cleanup() {
+cleanup() {
   local pid=""
   [ -s "$MESH_DIR/pids/storage-unit" ] && read -r pid _ < "$MESH_DIR/pids/storage-unit"
   [[ "$pid" =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null || true
   [[ "$old_pid" =~ ^[0-9]+$ ]] && kill "$old_pid" 2>/dev/null || true
   rm -rf "$tmp"
 }
+trap cleanup EXIT
 
 export MESH_DIR="$tmp/mesh"
 export MESH_PEERS=unit

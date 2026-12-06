@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
-tmp="$(mktemp -d)"
-hc_test_cleanup() { rm -rf "$tmp"; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export MESH_DIR="$tmp/mesh" MESH_PEERS=unit
 source "$here/../hc-mesh.sh" >/dev/null
-# Make SECONDS an ordinary fixture clock advanced only by the fake sleep.
-unset SECONDS
-SECONDS=0
 PEERS=(unit); http_port() { echo 18090; }; sleep() { SECONDS=$((SECONDS + 2)); }
 mock_body='{"headActionHash":"uhCkk-ready","record":"eA=="}'; mock_status=200
 curl() {
@@ -17,7 +12,7 @@ curl() {
   printf '%s' "$mock_body" > "$out"; printf '%s' "$mock_status"
 }
 fail=0
-check() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 check "strict structural response passes" 'wait_for_lamad_call_readiness 1 >/dev/null 2>&1'
 mock_body='{"error":"CellDisabled"}'; mock_status=503
 check "CellDisabled refuses at the shared deadline" '! wait_for_lamad_call_readiness 1 >/dev/null 2>&1'

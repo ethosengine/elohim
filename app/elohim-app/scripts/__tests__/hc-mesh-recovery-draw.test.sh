@@ -6,12 +6,10 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
 fail=0
-t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
-tmp="$(mktemp -d)"
-hc_test_cleanup() { rm -rf "$tmp"; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp "$here/../hc-mesh-recovery-matrix.sh" "$tmp/"
 mkdir -p "$tmp/bin"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"

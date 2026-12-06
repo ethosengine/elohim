@@ -3,16 +3,15 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
 fail=0
-t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
+t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 pid_running() {
   [ -r "/proc/$1/stat" ] && [ "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)" != Z ]
 }
 
 tmp="$(mktemp -d)"
 pids=()
-hc_test_cleanup() {
+cleanup() {
   local pid
   for pid in "${pids[@]}"; do
     kill "$pid" 2>/dev/null || true
@@ -22,6 +21,7 @@ hc_test_cleanup() {
   done
   rm -rf "$tmp"
 }
+trap cleanup EXIT
 
 export MESH_DIR="$tmp/mesh"
 export MESH_PEERS=unit
@@ -36,7 +36,7 @@ cp /bin/bash "$bin_dir/holochain"
 cp /bin/bash "$bin_dir/holochain-8591d6c20248"
 cp /bin/bash "$bin_dir/holochain-25dd0"
 cp /bin/bash "$bin_dir/hc"
-cp /bin/bash "$bin_dir/awk"
+cp "$(command -v tail)" "$bin_dir/awk"
 
 start_shell_fixture() { # <exe> <cwd> <argv...>
   local exe="$1" cwd="$2"
@@ -87,8 +87,13 @@ argument_versioned_holochain=$started_pid
 bash -c 'exec -a "hc sandbox fixture run" sleep 300' >/dev/null 2>&1 &
 sleep_decoy=$!
 pids+=("$sleep_decoy")
-start_shell_fixture "$bin_dir/awk" "$LOCAL_DEV_DIR" awk -f "$tmp/hc sandbox fixture run"
-awk_decoy=$started_pid
+: > "$tmp/hc sandbox fixture run"
+(
+  cd "$LOCAL_DEV_DIR" || exit 1
+  exec "$bin_dir/awk" -f "$tmp/hc sandbox fixture run"
+) >/dev/null 2>&1 &
+awk_decoy=$!
+pids+=("$awk_decoy")
 
 # Allow every exec to settle before reading /proc and pgrep.
 for _ in {1..100}; do

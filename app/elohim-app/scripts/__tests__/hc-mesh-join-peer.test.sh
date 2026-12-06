@@ -3,9 +3,8 @@
 # Source-mode fakes never launch a mesh or touch an incumbent data root.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$here/hc-test-report.sh"
 tmp="$(mktemp -d)"
-hc_test_cleanup() { rm -rf "$tmp"; }
+trap 'rm -rf "$tmp"' EXIT
 export MESH_DIR="$tmp/mesh"
 source "$here/../hc-mesh.sh" >/dev/null
 LOCAL_DEV_DIR="$tmp/local-dev"
@@ -33,9 +32,6 @@ start_storage_peer() {
   [ -f "$case_dir/admin-started" ] || return 1
   touch "$case_dir/storage-started"
 }
-# Make SECONDS an ordinary fixture clock advanced only by the fake sleep.
-unset SECONDS
-SECONDS=0
 # Advance the lifecycle's monotonic loop clock instead of waiting three minutes.
 sleep() { SECONDS=$((SECONDS + 181)); }
 ss() {
@@ -60,7 +56,6 @@ curl() {
 }
 fail=0
 for scenario in ready no-admin no-app no-health http-error; do
-  hc_test_scenario="late join: $scenario"
   case_dir="$tmp/$scenario"
   mkdir -p "$case_dir" "$LOCAL_DEV_DIR" "$PID_DIR" "$LOGDIR"
   rm -rf "$LOCAL_DEV_DIR/daniel"
