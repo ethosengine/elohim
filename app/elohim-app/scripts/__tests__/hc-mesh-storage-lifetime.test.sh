@@ -3,6 +3,8 @@
 # Exercise the actual helper with an owned executable, data root and session.
 set -eu
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
+hc_test_scenario="late join storage survives caller teardown"
 python3 - "$here/../hc-mesh.sh" <<'PY'
 import os
 import pathlib

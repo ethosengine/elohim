@@ -4,18 +4,18 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 repo_root="$(cd "$here/../../../.." && pwd)"
 mesh_script="$here/../hc-mesh.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
 
 tmp="$(mktemp -d)"
 live_pid=""
-cleanup() {
+hc_test_cleanup() {
   [[ "$live_pid" =~ ^[0-9]+$ ]] && kill "$live_pid" 2>/dev/null || true
   rm -rf "$tmp"
 }
-trap cleanup EXIT
 
 default_paths="$(env -u MESH_DIR -u MESH_RESET bash -c 'source "$1" >/dev/null; printf "%s|%s\n" "$MESH_DIR" "$LOCAL_DEV_DIR"' _ "$mesh_script")"
 default_root="${default_paths%%|*}"

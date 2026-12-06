@@ -2,15 +2,17 @@
 # Public epr/ark contracts only: no real store, build, or household mutation.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 export TMPDIR="${TMPDIR:-/var/tmp/lane-a}"
 mkdir -p "$TMPDIR"
 tmp="$(mktemp -d "$TMPDIR/hc-mesh-compatibility.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+hc_test_cleanup() { rm -rf "$tmp"; }
 fail=0
 count=0
 t() {
+  local hc_test_scenario="$1"
   count=$((count + 1))
-  if eval "$2"; then echo "ok $count - $1"; else echo "FAIL $count - $1: $out"; fail=1; fi
+  if eval "$2"; then echo "ok $count - $1"; else echo "FAIL $count - $1: $out" >&2; fail=1; fi
 }
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/epr" <<'STUB'

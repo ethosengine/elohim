@@ -3,10 +3,11 @@
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 fail=0
-t() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo "FAIL $1" >&2; fail=1; fi; }
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+hc_test_cleanup() { rm -rf "$tmp"; }
 export MESH_DIR="$tmp/mesh"
 export MESH_PEERS=matthew,jessica,james
 export MESH_CONDUCTOR_BASE_PORT=14444

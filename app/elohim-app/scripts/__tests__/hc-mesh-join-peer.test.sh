@@ -3,8 +3,9 @@
 # Source-mode fakes never launch a mesh or touch an incumbent data root.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/hc-test-report.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+hc_test_cleanup() { rm -rf "$tmp"; }
 export MESH_DIR="$tmp/mesh"
 source "$here/../hc-mesh.sh" >/dev/null
 LOCAL_DEV_DIR="$tmp/local-dev"
@@ -56,6 +57,7 @@ curl() {
 }
 fail=0
 for scenario in ready no-admin no-app no-health http-error; do
+  hc_test_scenario="late join: $scenario"
   case_dir="$tmp/$scenario"
   mkdir -p "$case_dir" "$LOCAL_DEV_DIR" "$PID_DIR" "$LOGDIR"
   rm -rf "$LOCAL_DEV_DIR/daniel"
@@ -68,18 +70,18 @@ for scenario in ready no-admin no-app no-health http-error; do
     if [ "$rc" -eq 0 ] && grep -q '^JOINED_PEER name=daniel ' "$case_dir/result.log"; then
       echo 'ok storage can attach the app interface after the admin interface is ready'
     else
-      echo 'FAIL storage-owned app interface never reached readiness'
-      cat "$case_dir/result.log"
+      echo 'FAIL storage-owned app interface never reached readiness' >&2
+      cat "$case_dir/result.log" >&2
       fail=1
     fi
   elif [ "$rc" -ne 0 ] && ! grep -q '^JOINED_PEER ' "$case_dir/result.log"; then
     echo "ok $scenario refuses a successful join receipt"
   else
-    echo "FAIL $scenario accepted an incomplete late joiner"
+    echo "FAIL $scenario accepted an incomplete late joiner" >&2
     fail=1
   fi
   if [ "$scenario" = no-admin ] && [ -f "$case_dir/storage-started" ]; then
-    echo 'FAIL storage launched without its admin prerequisite'
+    echo 'FAIL storage launched without its admin prerequisite' >&2
     fail=1
   fi
 done
