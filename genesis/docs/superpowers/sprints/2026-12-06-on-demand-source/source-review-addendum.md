@@ -1,0 +1,15 @@
+---
+id: on-demand-source-1r-review-addendum
+date: 2026-12-06
+status: proposed
+---
+
+# Acceptance probes for the remaining source-workspace stations
+
+The independent 1R review at `f8cfec168120` found three ways the later delivery proof could pass without demonstrating cold, authorized access. The 1D library slice provides a local read core. The following probes belong to the subsequent integration work. [Original build order](task-source-review-report.md)
+
+**Brit index and remount.** The Brit adapter needs to populate each index entry with stat data obtained from the mounted metadata. Establish which device, inode, timestamps and mode the installed index reader compares. Either reproduce those values through remount or demonstrate the supported minimal stat checks with a real remount. Run `brit status` on a clean fixture before and after remount. Record every leaf request at the storage boundary during each status call and require zero unrelated bodies. Preserve a gitlink as an opaque directory entry and require a clean status for it. After this probe, edit the same file differently in two workspaces. Require each diff to show only its own edit. Commit A and reopen it at the new revision. Its bytes must match A’s edit, while B retains its original head, index and uncommitted bytes. [Brit worktree index](../../../../../elohim/brit/gix/src/worktree/add.rs)
+
+**Peer metadata and standing.** The serving adapter needs a source request naming the pinned descriptor, view and path. The holder must resolve the path from that descriptor, verify each parallel metadata link against the corresponding v1 directory, and check an unexpired source-read grant for the authenticated recipient and view. Use a dedicated source serving scope. Grant recipient A only view A and recipient B only view B. Require each own-view request to succeed and each cross-view request to fail. Also test a request by raw CID, expiry after a warm fetch, and reuse of cached metadata across scopes. Each denied case must release zero metadata or body bytes. A steward must authorize live issuance before the two-device probe. [Peer admission](../../../../../elohim/eprfs/eprfs-peer/src/gate.rs) · [Tier requests](../../../../../elohim/eprfs/eprfs-peer/src/tier.rs)
+
+**Two-device witness.** Plan for Shem as producer and the enrolled ethosengine sibling as the cold worker. Its observed berth device identity on December 6 was `did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB`. At rehearsal time both operators must verify the current device identities and record their moored session IDs, descriptor CID, source-read grant and independent device heads. Start from an empty worker cache. The worker records the compiler invocation, output digest and storage reads. The producer records what it actually served. Join the two reports on descriptor, execution and recipient. Require different device identities, a matching eager output, and zero unrelated leaves. A skipped scenario, a single-host household report or a disconnected sibling leaves this probe open.

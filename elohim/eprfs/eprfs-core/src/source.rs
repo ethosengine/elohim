@@ -72,6 +72,17 @@ impl MountEntry {
     }
 }
 
+fn check_record_link(cid: &BlobCid) -> TreeResult<()> {
+    check_root_codec(cid)?;
+    let hash = cid.as_cid().hash();
+    if hash.code() != elohim_address::SHA2_256 || hash.size() != 32 {
+        return Err(TreeError::Invalid(
+            "source link must use the record profile".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn record<T: Serialize>(value: &T, limits: &TreeLimits) -> TreeResult<(BlobCid, Vec<u8>)> {
     let pair = BlobCid::encode_manifest(value).map_err(|e| TreeError::Invalid(e.to_string()))?;
     check_record_size(pair.1.len(), limits)?;
@@ -132,7 +143,11 @@ pub async fn seal_source<S: EprfsStorage + ?Sized>(
     let mut checked_leaves = HashSet::new();
     let mut pending = vec![(&tree.root, 0usize, false)];
     let mut budget = Budget::new(limits);
+    let mut queued_dirs = 1usize;
     while let Some((cid, depth, expanded)) = pending.pop() {
+        if !expanded {
+            queued_dirs -= 1;
+        }
         if built.contains_key(cid) {
             continue;
         }
@@ -149,9 +164,8 @@ pub async fn seal_source<S: EprfsStorage + ?Sized>(
             pending.push((cid, depth, true));
             for entry in &node.entries {
                 if let TreeEntryKind::Directory { tree: child } = &entry.kind {
-                    if pending.len() >= limits.max_pending_entries {
-                        return Err(TreeError::Budget("pending source directories"));
-                    }
+                    budget.push_pending(queued_dirs, 0)?;
+                    queued_dirs += 1;
                     pending.push((child.as_blob_cid(), depth + 1, false));
                 }
             }
@@ -243,7 +257,7 @@ pub struct Hydrator<'a, S: ?Sized> {
 
 impl<'a, S: EprfsStorage + ?Sized> Hydrator<'a, S> {
     pub async fn open(store: &'a S, cid: &BlobCid, limits: &'a TreeLimits) -> TreeResult<Self> {
-        check_root_codec(cid)?;
+        check_record_link(cid)?;
         let mut budget = Budget::new(limits);
         let bytes = fetch_checked(
             store,
@@ -254,9 +268,9 @@ impl<'a, S: EprfsStorage + ?Sized> Hydrator<'a, S> {
         .await?;
         budget.charge_fetched(bytes.len())?;
         let descriptor: SourceDescriptor = decode(&bytes, limits)?;
-        check_root_codec(descriptor.root.as_blob_cid())?;
-        check_root_codec(descriptor.metadata.as_blob_cid())?;
-        if BlobCid::compute(&bytes) != *cid || descriptor.version != VERSION {
+        check_record_link(descriptor.root.as_blob_cid())?;
+        check_record_link(descriptor.metadata.as_blob_cid())?;
+        if descriptor.version != VERSION {
             return Err(TreeError::Invalid(
                 "source descriptor profile or version".into(),
             ));
@@ -303,6 +317,7 @@ impl<'a, S: EprfsStorage + ?Sized> Hydrator<'a, S> {
         meta: &BlobLink,
         size: Option<u64>,
     ) -> TreeResult<Arc<Directory>> {
+        self.budget.check_depth(path.components().len())?;
         let cid = meta.as_blob_cid();
         let dir = if let Some(dir) = self.directories.get(cid) {
             self.stats.local_hits += 1;
@@ -310,13 +325,15 @@ impl<'a, S: EprfsStorage + ?Sized> Hydrator<'a, S> {
         } else {
             let bytes = self.fetch(path, cid).await?;
             let mount: MountMetadata = decode(&bytes, self.budget.limits())?;
-            if BlobCid::compute(&bytes) != *cid
-                || mount.version != VERSION
-                || mount.directory != *tree
-            {
+            if mount.version != VERSION || mount.directory != *tree {
                 return Err(TreeError::Invalid(
                     "mount metadata does not bind this directory".into(),
                 ));
+            }
+            for row in &mount.entries {
+                if let MountEntry::Directory { metadata, .. } = row {
+                    check_record_link(metadata.as_blob_cid())?;
+                }
             }
             self.stats.bytes += bytes.len() as u64;
             let (node, tree_len) = fetch_node(
@@ -364,7 +381,8 @@ impl<'a, S: EprfsStorage + ?Sized> Hydrator<'a, S> {
     }
 
     async fn resolve(&mut self, path: &TreePath) -> TreeResult<(SourceStat, Option<BlobLink>)> {
-        self.budget.check_depth(path.components().len())?;
+        self.budget
+            .check_depth(path.components().len().saturating_sub(1))?;
         path.components()
             .iter()
             .try_fold(0, |len, name| self.budget.child_path_bytes(len, name.len()))?;

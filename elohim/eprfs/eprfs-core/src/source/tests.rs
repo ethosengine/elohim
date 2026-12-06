@@ -178,3 +178,93 @@ async fn corrupt_metadata_wrong_leaf_length_and_missing_body_are_distinct() {
         matches!(corrupt.lstat(&path(b"file")).await, Err(TreeError::Integrity(cid)) if &cid == meta_cid)
     );
 }
+
+#[tokio::test]
+async fn zero_directory_depth_allows_root_files_without_opening_child_directories() {
+    let mut store = CountingStorage::new();
+    let leaf = store.put_leaf(b"flat");
+    let child = store.put_tree(vec![]);
+    let root = store.put_tree(vec![
+        file(b"file", &leaf),
+        TreeEntry {
+            name: b"child".to_vec(),
+            kind: TreeEntryKind::Directory {
+                tree: child.clone().into(),
+            },
+        },
+    ]);
+    let descriptor = seal(&store, &root).await;
+    store.reset();
+    let limits = TreeLimits {
+        max_depth: 0,
+        ..TreeLimits::default()
+    };
+    let mut view = Hydrator::open(&store, &descriptor, &limits).await.unwrap();
+    assert_eq!(view.list(&TreePath::root()).await.unwrap().len(), 2);
+    assert_eq!(view.lstat(&path(b"file")).await.unwrap().logical_bytes, 4);
+    assert_eq!(view.read(&path(b"file")).await.unwrap().as_ref(), b"flat");
+    assert!(matches!(
+        view.list(&path(b"child")).await,
+        Err(TreeError::Budget("tree depth"))
+    ));
+    assert!(!store.fetched().contains(&child));
+}
+
+#[tokio::test]
+async fn producer_depth_frames_do_not_consume_pending_directory_capacity() {
+    let mut store = CountingStorage::new();
+    let leaf = store.put_leaf(b"deep");
+    let mut root = store.put_tree(vec![file(b"file", &leaf)]);
+    for _ in 0..8 {
+        root = store.put_tree(vec![TreeEntry {
+            name: b"child".to_vec(),
+            kind: TreeEntryKind::Directory { tree: root.into() },
+        }]);
+    }
+    let limits = TreeLimits {
+        max_pending_entries: 1,
+        ..TreeLimits::default()
+    };
+    let verified = load_verified_tree(&store, &root, FetchPolicy::LocalOnly, &limits)
+        .await
+        .unwrap();
+    seal_source(&store, &verified, identity(), &limits)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_raw_child_metadata_link_is_refused_before_reading_the_body() {
+    let mut store = CountingStorage::new();
+    let body = store.put_leaf(b"unrelated body");
+    let child = store.put_tree(vec![]);
+    let root = store.put_tree(vec![TreeEntry {
+        name: b"child".to_vec(),
+        kind: TreeEntryKind::Directory { tree: child.into() },
+    }]);
+    let limits = TreeLimits::default();
+    let mount = MountMetadata {
+        version: VERSION,
+        directory: root.clone().into(),
+        logical_bytes: 0,
+        entries: vec![MountEntry::Directory {
+            bytes: 0,
+            metadata: body.clone().into(),
+        }],
+    };
+    let metadata = persist(&store, &mount, &limits).await.unwrap();
+    let descriptor = SourceDescriptor {
+        version: VERSION,
+        identity: identity(),
+        root: root.into(),
+        metadata: metadata.into(),
+    };
+    let cid = persist(&store, &descriptor, &limits).await.unwrap();
+    store.reset();
+    let mut view = Hydrator::open(&store, &cid, &limits).await.unwrap();
+    assert!(matches!(
+        view.list(&path(b"child")).await,
+        Err(TreeError::Invalid(_))
+    ));
+    assert!(!store.fetched().contains(&body));
+}
