@@ -1,75 +1,67 @@
-// Compare the image builder's own canonical material at both ends of a push.
-// The program and every file it opens belong to the endpoint being measured.
-import { createHash } from 'node:crypto';
+// Finding 7: a gate-only edit can move an image key without dispatching its build.
+// Read material paths from the clean pushed checkout and OIDs from each endpoint.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { git, gitEnv } from './suite-inventory.mjs';
 
-const images = ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk'];
 const program = 'scripts/ci/closure-input-digest.sh';
+const images = ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk'];
 const warning = why => ({ check: 'edge-image-key', level: 'WARN', why, cure: '' });
 
-function run(command, args, options) {
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 1024 * 1024, ...options });
-  if (result.error || result.status !== 0) {
-    throw new Error(result.error?.message || result.stderr.trim().split('\n').at(-1) || `${command} exited ${result.status}`);
+function objectIndex(revision, options) {
+  const entries = git(['ls-tree', '-rtz', '--full-tree', revision], options);
+  const index = new Map();
+  for (const entry of entries.split('\0')) {
+    if (!entry) continue;
+    const tab = entry.indexOf('\t');
+    const [, type, oid] = entry.slice(0, tab).split(' ');
+    index.set(entry.slice(tab + 1), { type, oid });
   }
-  return result.stdout;
+  return index;
 }
 
-function materials(view, objects, revision) {
-  const env = { PATH: process.env.PATH, HOME: view, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: objects, GIT_LFS_SKIP_SMUDGE: '1' };
-  run('git', ['-c', 'core.hooksPath=/dev/null', 'reset', '--quiet', '--hard', revision], { cwd: view, env });
-
-  // A pushed program must have neither the push credentials nor write access to the object store.
-  const mounts = [];
-  for (const dir of ['/usr', '/bin', '/lib', '/lib64', '/etc/alternatives', '/nix/store', '/run/current-system/sw']) {
-    if (existsSync(dir)) mounts.push('--ro-bind', realpathSync(dir), dir);
+function objectAt(index, path) {
+  if (index.has(path)) return index.get(path).oid;
+  const parts = path.split('/');
+  while (parts.length > 1) {
+    parts.pop();
+    const entry = index.get(parts.join('/'));
+    if (entry?.type === 'commit') return entry.oid;
   }
-  const args = ['--unshare-all', '--die-with-parent', '--new-session', '--clearenv', ...mounts,
-    '--ro-bind', process.execPath, '/tools/node', '--ro-bind', objects, '/objects', '--ro-bind', view, '/checkout',
-    '--tmpfs', '/tmp', '--proc', '/proc', '--dev', '/dev', '--chdir', '/checkout',
-    '--setenv', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', '/objects', '--setenv', 'GIT_OPTIONAL_LOCKS', '0',
-    '--setenv', 'PATH', '/tools:/usr/bin:/bin:/run/current-system/sw/bin', '--setenv', 'HOME', '/tmp'];
-  return images.map(image => {
-    try {
-      const bytes = run('bwrap', [...args, 'bash', program, image, '--material'], { env: { PATH: process.env.PATH } });
-      if (!bytes.trim()) throw new Error('empty material');
-      return { bytes, key: createHash('sha256').update(bytes).digest('hex') };
-    } catch (error) {
-      return { error: `${revision.slice(0, 12)}: ${error.message}` };
-    }
+  return null;
+}
+
+function materialPaths(image, options) {
+  const result = spawnSync('bash', [program, image, '--material'], { ...options, timeout: 30000, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(image + ': ' + (result.error?.message || result.stderr.trim().split('\n').at(-1) || 'reader failed'));
+  const [salt, ...entries] = result.stdout.trimEnd().split('\n');
+  if (!salt.startsWith('salt ') || !entries.length) throw new Error(image + ': missing material');
+  return entries.map(line => {
+    const parts = /^(.+) ([a-f\d]{40}|[a-f\d]{64})$/.exec(line);
+    if (!parts) throw new Error(image + ': unrecognized material entry ' + JSON.stringify(line));
+    return parts[1];
   });
 }
 
-export function imageKeyWarnings({ root, base, head, changed, target }) {
-  let view;
+export function imageKeyWarnings({ root, base, head, target }) {
+  const options = { cwd: root, env: gitEnv() };
   try {
-    const objects = resolve(root, run('git', ['-C', root, 'rev-parse', '--git-path', 'objects'], {
-      env: { PATH: process.env.PATH },
-    }).trim());
-    view = mkdtempSync(join(tmpdir(), 'edge-image-keys-'));
-    run('git', ['init', '--quiet', '--template=', view], { env: { PATH: process.env.PATH } });
-    const before = materials(view, objects, base);
-    const after = materials(view, objects, head);
-    return images.flatMap((image, i) => {
-      const a = before[i], b = after[i];
-      if (a.error || b.error) return [warning(`${image} on ${target}: image key unavailable (${[a.error, b.error].filter(Boolean).join(', ')})`)];
-      if (a.key === b.key) return [];
-      const oldLines = new Set(a.bytes.trimEnd().split('\n'));
-      const newLines = new Set(b.bytes.trimEnd().split('\n'));
-      const moved = [...new Set([...oldLines, ...newLines])].filter(line => !oldLines.has(line) || !newLines.has(line));
-      const paths = changed.filter(path => moved.some(line => {
-        const source = line.split(' ')[0];
-        return source === path || path.startsWith(source + '/') || source.startsWith(path + '/');
-      }));
-      return [warning(`${image} key moved ${a.key.slice(0, 12)} → ${b.key.slice(0, 12)} on ${target} with no Edge build selected; ${paths.length ? 'changed inputs: ' + paths.join(', ') : 'changed material: ' + moved.join(', ')}`)];
-    });
+    if (git(['rev-parse', 'HEAD'], options).trim() !== head) throw new Error('worktree HEAD differs from the pushed head');
+    if (git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none'], options)) {
+      throw new Error('the pushed checkout has working tree or index changes');
+    }
+    const before = objectIndex(base, options);
+    const after = objectIndex(head, options);
+    const rows = [];
+    for (const image of images) {
+      const differing = materialPaths(image, options).filter(path => {
+        const current = objectAt(after, path);
+        if (!current) throw new Error(image + ': no committed object for material ' + path);
+        return current !== objectAt(before, path);
+      });
+      if (differing.length) rows.push(warning(`${image} key moves on ${target} with no Edge build selected; changed material: ${differing.join(', ')}`));
+    }
+    return rows;
   } catch (error) {
-    return [warning(`image keys unavailable for ${target}: ${error.message}`)];
-  } finally {
-    if (view) rmSync(view, { recursive: true, force: true });
+    return [warning(`Edge image keys not examined for ${target}: ${error.message}`)];
   }
 }

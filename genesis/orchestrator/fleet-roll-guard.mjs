@@ -449,7 +449,7 @@ export function evaluatePaths({ root = MODULE_ROOT, sha, base, changed, target, 
     if ((!selection.selects || selection.deployAsk) &&
         (tree.manifests.some(m => m.path === './elohim/holochain/build-manifest.json') ||
          changed.includes('elohim/holochain/build-manifest.json'))) {
-      rows.push(...imageKeyWarnings({ root, base, head: sha, changed, target }));
+      rows.push(...imageKeyWarnings({ root, base, head: sha, target }));
     }
   }
   const note = policyNote({ mode: policy.mode, why: policy.why, source: policy.source });

@@ -140,7 +140,7 @@
     },
     "genesis/orchestrator/fleet-roll-guard.mjs": {
       "mode": "100644",
-      "sha256": "41072a81fb5563cfed3e5ad1d7b979d2e66ab496efe49449d4777f7482dcd89d",
+      "sha256": "6324030513819f4012665712197b7eb4896895ff0166d64f6c06ae04c466b425",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-attest.mjs": {
@@ -170,7 +170,7 @@
     },
     "genesis/orchestrator/gate-edge-image-keys.mjs": {
       "mode": "100644",
-      "sha256": "e7afa02dc7a24f2aa7bf769597a79ed5008aefb7ff7d7ad2b6e7022b00b3e01e",
+      "sha256": "828d349083e2d57b21056cefd011456452289428699c0071dcb2130050975178",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-evidence.mjs": {

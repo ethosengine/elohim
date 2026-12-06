@@ -2555,9 +2555,9 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-06 (Edge image keys): the fleet-roll preflight compares the image builders’ committed material on a dev/main push with no Edge build. The four image warnings name changed inputs. The 52 fleet-roll cases passed, including the gate-entry change, changed digest recipe, unavailable material, CI-selected build and docs controls.
-    evidence-fingerprint: sha256:f4f6a1c0fdc7607e
-    evidence-bytes: 17737
+      DELTA 2026-12-06 (Edge image keys): the fleet-roll preflight reads the clean pushed head’s image material and compares those objects against the destination, including enclosing gitlinks. The four image warnings name changed inputs. The 52 fleet-roll cases passed, including the gate-entry change, changed digest recipe, unavailable material, CI-selected build and docs controls.
+    evidence-fingerprint: sha256:c6b975e606b00b22
+    evidence-bytes: 17777
     evidence-entries: 18
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
