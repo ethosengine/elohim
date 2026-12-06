@@ -332,7 +332,7 @@ test('the tree runner reports missing fixture tools before starting scenarios', 
   });
   assert.equal(run.status, 1);
   assert.match(run.stdout, /\[suite\] tree: REFUSED:/);
-  for (const tool of ['awk', 'python3', 'pgrep', 'setsid']) assert.ok(run.stdout.includes('`' + tool + ' '), run.stdout);
+  for (const tool of ['awk', 'python3', 'setsid', 'head', 'stat', 'git', 'tail']) assert.ok(run.stdout.includes('`' + tool + ' '), run.stdout);
   assert.ok(suite.treeTools.some(argv => argv.some(arg => arg.includes('MONGOD_BIN=/bin/false'))));
   assert.doesNotMatch(run.stdout, /tree: (red|green)/);
 });

@@ -28,7 +28,7 @@ def alive(pid, started):
 with tempfile.TemporaryDirectory(prefix='mesh-storage-lifetime-') as directory:
     root = pathlib.Path(directory)
     fake = root / 'owned-storage'
-    fake.write_text('''#!/usr/bin/env python3
+    fake.write_text('#!' + sys.executable + '''
 import os, pathlib, time
 marker = pathlib.Path(os.environ['STORAGE_DIR']) / 'fixture.pid'
 marker.with_suffix('.tmp').write_text(str(os.getpid()))
@@ -38,23 +38,30 @@ while True: time.sleep(1)
     fake.chmod(0o755)
     runner = root / 'caller.sh'
     runner.write_text('''#!/usr/bin/env bash
-set -eu
+set -euo pipefail
 export MESH_DIR="$1/mesh" MESH_PEERS=unit MONGOD_BIN=/bin/false
+export MESH_FORK_BIN_DIRS="$1/fork" MESH_TOOLS_DIR="$1/tools" MESH_RELAY_BIN="$1/relay"
+export STORAGE_BIN="$1/owned-storage" DOORWAY_BIN="$1/doorway" BEACON_BIN="$1/beacon"
+export ARK_BIN="$1/./ark" DBTOOL_BIN="$1/dbtool" HOLOCHAIN_BIN="$1/conductor" HC_BIN_DIR="$1/tools"
 source "$2" >/dev/null
-STORAGE_BIN="$1/owned-storage"
+[[ "$MESH_CONDUCTOR_PIN12" =~ ^[0-9a-f]{12}$ && "$ARK_BIN" == "$1/ark" ]]
 LOCAL_DEV_DIR="$1/local-dev"
 mkdir -p "$LOGDIR" "$LOCAL_DEV_DIR"
 curl() { return 1; }
 sandbox_agent_key() { echo fixture-agent; }
 runtime_config_path_for() { echo "$MESH_DIR/runtime-config.toml"; }
 start_storage_peer unit 0
+# start_storage_peer treats a missing record as advisory. This fixture must
+# prove the launch actually recorded its own child before killing the caller.
+[[ -s "$PID_DIR/storage-unit" && -s "$MESH_DIR/storage-restart/unit.environ" ]]
 touch "$MESH_DIR/launcher-ready"
 while :; do sleep 1; done
 ''')
     child = None
     child_start = None
     caller = subprocess.Popen(['setsid', 'bash', str(runner), str(root), sys.argv[1]],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              env={'PATH': os.environ['PATH'], 'HOME': directory, 'TMPDIR': directory})
     caller_start, _ = identity(caller.pid)
     try:
         deadline = time.monotonic() + 10
@@ -85,6 +92,13 @@ while :; do sleep 1; done
         if caller.poll() is None and alive(caller.pid, caller_start):
             caller.terminate()
             caller.wait(timeout=5)
+        if child is None and pid_file.exists():
+            child = int(pid_file.read_text())
+            try:
+                child_start, _ = identity(child)
+            except FileNotFoundError:
+                child = None
         if child is not None and alive(child, child_start):
-            os.kill(child, signal.SIGTERM)
+            if str(fake).encode() in pathlib.Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0'):
+                os.kill(child, signal.SIGTERM)
 PY
