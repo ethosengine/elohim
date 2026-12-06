@@ -1884,10 +1884,10 @@ habits:
       - "just gate eprfs-ts: build, typecheck, rail R-T1 purity lint and the TypeScript half of the shared tree/tier vectors, registered by elohim/eprfs/eprfs-ts/build-manifest.json"
       - "just gate storage-client-ts: built package exports, HttpTier and placement contracts, including the plain Node ESM public-package consumer smoke"
     evidence: >
-      DELTA 2026-10-21 (H1, Codex integration): still red and inactive. The view-spine and level-batch contracts, uniform private/unknown root refusals with zero reads, storage error/absence distinction and TypeScript public-package tier contracts now pass on final sources: eprfs 1,326 tests, storage 5,728 (59 existing ignored), eprfs-ts 27 and storage-client-ts 131 plus Node consumer; the app gate also passes 4,717 tests and the standalone worker typecheck. No live materialization or runtime adoption is claimed; per-object reach inclusion and release/licensing decisions remain open. Evidence: genesis/docs/superpowers/plans/task-placement-integration-report.md and its durable gate receipts; the earlier intermittent eprfs attribution failure is retained there without claiming a fix.
-    evidence-fingerprint: sha256:b488930e2f3a05ec
-    evidence-bytes: 4257
-    evidence-entries: 7
+      DELTA 2026-12-06 (1D local library, 2edae97aa4). A counting store observed five metadata records and zero file bodies for list and lstat of 2,500 files, then precisely the source, include symlink and header. Five focused regressions and the EPRFS gate passed on Shem (1,443 s). The mount and two-device build remain open.
+    evidence-fingerprint: sha256:87d804f7d6f5262b
+    evidence-bytes: 4580
+    evidence-entries: 8
     refs:
       - genesis/docs/superpowers/specs/2026-10-20-what-every-app-inherits-placement-contract-design.md
       - genesis/docs/superpowers/specs/2026-10-20-placement-contract-interfaces-design.md
