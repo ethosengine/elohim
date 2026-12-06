@@ -2,7 +2,7 @@ import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcH
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -3409,23 +3409,23 @@ test('grade shadow: a green this run recorded is counted from its re-read record
 });
 
 test('an observation is red when unreadable; a fixture store is ignored; a declared read is not red', t => {
-  // Finding 6 (fourth round, 2026-12-06): fail closed, count only this device's store.
+  // Finding 6 (rounds four and five, 2026-12-06): fail closed, count only this device's store,
+  // resolved once before the recipe.
   const project = { name: 'fixture', dir: 'fixture', run: { kind: 'just', recipe: 'gate' } };
   const dir = mkdtempSync(join(tmpdir(), 'epr-observe-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const own = join(dir, 'store');
   mkdirSync(own);
-  const env = { EPR_STORE: own };
-  const ask = (observed, material = JSON.stringify({})) => eprObservationRed(project, observed, {
-    material, root: dir, commit: 'abc', spawn: () => ({ status: 1, stdout: '', stderr: '' }), env });
+  const ask = (reads, material = JSON.stringify({})) => eprObservationRed(project, { reads, own }, {
+    material, root: dir, commit: 'abc', spawn: () => ({ status: 1, stdout: '', stderr: '' }), env: {} });
   const read = store => ({ argv1: '/v/x_test.py', cwd: '/v', store });
-  assert.equal(ask({ reads: [] }), null, 'no read');
-  assert.match(ask({ unreadable: 'the record holds a malformed line' }), /observation unreadable .*malformed/);
-  assert.equal(ask({ reads: [read(join(dir, 'fixture-store'))] }), null, 'a fixture store a test named is ignored');
-  assert.match(ask({ reads: [read(own)] }), /x_test\.py.*without declaring it: add "gate-reads: device-epr-head"/);
-  assert.match(ask({ reads: [read(null)] }), /without declaring it/, 'a read whose store is unknown counts');
-  assert.equal(ask({ reads: [read(own)] }, JSON.stringify({ deviceEpr: { readers: ['recipe:gate'], head: { cid: 'b' } } })), null);
-  assert.match(ask({ reads: [read(own)] }, undefined), /without declaring it/, 'no material: the commit declares nothing here');
+  assert.equal(ask([]), null, 'no read');
+  assert.match(eprObservationRed(project, { unreadable: 'the record holds a malformed line' }, {}), /observation unreadable .*malformed/);
+  assert.equal(ask([read(join(dir, 'fixture-store'))]), null, 'a fixture store a test named is ignored');
+  assert.match(ask([read(own)]), /x_test\.py.*without declaring it: add "gate-reads: device-epr-head"/);
+  assert.match(ask([read('unresolved:no launcher')]), /without declaring it/, 'a read whose store did not resolve counts');
+  assert.equal(ask([read(own)], JSON.stringify({ deviceEpr: { readers: ['recipe:gate'], head: { cid: 'b' } } })), null);
+  assert.match(ask([read(own)], undefined), /without declaring it/, 'no material: the commit declares nothing here');
 });
 
 test('an observation record that goes missing, or holds any malformed line, is unreadable; good lines are read', () => {
@@ -3435,13 +3435,19 @@ test('an observation record that goes missing, or holds any malformed line, is u
   const bad = eprObservation();
   writeFileSync(bad.path, `${JSON.stringify({ argv1: 'a', cwd: '/', store: null })}\nnot json\n`);
   assert.match(bad.collect().unreadable, /malformed/, 'one bad line never drops to no read');
+  for (const typed of [{ store: 42, argv1: 'x', cwd: '/' }, { store: '', argv1: 'x', cwd: '/' },
+    { store: '/s', argv1: null, cwd: '/' }, { store: '/s', argv1: 'x', cwd: 7 }]) {
+    const one = eprObservation();
+    writeFileSync(one.path, `${JSON.stringify(typed)}\n`);
+    assert.match(one.collect().unreadable, /malformed/, JSON.stringify(typed));
+  }
   const good = eprObservation();
   writeFileSync(good.path, `${JSON.stringify({ argv1: 'a', cwd: '/', store: '/s' })}\n`);
-  assert.deepEqual(good.collect(), { reads: [{ argv1: 'a', cwd: '/', store: '/s' }] });
+  assert.deepEqual(good.collect().reads, [{ argv1: 'a', cwd: '/', store: '/s' }]);
   assert.equal(existsSync(dirname(good.path)), false, 'collected records are removed');
 });
 
-function eprReadingRun(t, { task = false, declared = false } = {}) {
+function eprReadingRun(t, { task = false, declared = false, storeOverride = false, arkReadsElsewhere = false } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-epr-observed-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = resolve(root, 'brit');
@@ -3453,7 +3459,11 @@ function eprReadingRun(t, { task = false, declared = false } = {}) {
   const project = { name: 'fixture', dir: 'fixture', steps: ['build'],
     manifestPath: 'build-manifest.json', run: { kind: 'just', recipe: 'gate' } };
   let output = '', puts = 0, recipeRuns = 0, viaArk = 0;
-  const readInto = path => appendFileSync(path, `${JSON.stringify({ argv1: '/v/reads_head_test.py', cwd: root, store: null })}\n`);
+  // A read resolves the store its env names, as device-epr.mjs does; with none, it did not resolve.
+  const storeIn = env => (env.EPR_STORE ? realpathSync(env.EPR_STORE) : 'unresolved:no store in this fixture');
+  const readInto = (path, env) => appendFileSync(path, `${JSON.stringify({ argv1: '/v/reads_head_test.py', cwd: root, store: storeIn(env) })}\n`);
+  const fixtureStore = resolve(root, 'fixture-store');
+  mkdirSync(fixtureStore);
   const findEnv = (value, key) => {
     if (!value || typeof value !== 'object') return null;
     if (typeof value[key] === 'string') return value[key];
@@ -3467,7 +3477,10 @@ function eprReadingRun(t, { task = false, declared = false } = {}) {
       // A fake ark: the Task child sees only the declared env, and reads the head in it.
       const request = JSON.parse(readFileSync(join(dirname(args[args.indexOf('--spec') + 1]), 'request.json'), 'utf8'));
       const path = findEnv(request, 'GATE_DEVICE_EPR_READS');
-      if (path) readInto(path);
+      const declaredStore = findEnv(request, 'EPR_STORE');
+      const elsewhere = resolve(root, 'elsewhere-store');
+      if (arkReadsElsewhere) mkdirSync(elsewhere, { recursive: true });
+      if (path) readInto(path, arkReadsElsewhere ? { EPR_STORE: elsewhere } : declaredStore ? { EPR_STORE: declaredStore } : {});
       recipeRuns++;
       viaArk++;
       appendFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'answered', value: { hit: false } })}\n`);
@@ -3475,7 +3488,7 @@ function eprReadingRun(t, { task = false, declared = false } = {}) {
     }
     if (command === 'bash' && String(args[0]).endsWith('run-local-gate.sh')) {
       recipeRuns++;
-      if (options.env?.GATE_DEVICE_EPR_READS) readInto(options.env.GATE_DEVICE_EPR_READS);
+      if (options.env?.GATE_DEVICE_EPR_READS) readInto(options.env.GATE_DEVICE_EPR_READS, options.env);
       return { status: 0, stdout: '', stderr: '' };
     }
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
@@ -3490,7 +3503,7 @@ function eprReadingRun(t, { task = false, declared = false } = {}) {
   };
   const status = runProject(project, false, false, { root, spawn,
     env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_TASK: task ? 'on' : 'off',
-      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...(storeOverride ? { EPR_STORE: fixtureStore } : {}) },
     write: line => { output += line; }, warn: line => { output += line; } });
   return { status, output, puts, recipeRuns, viaArk };
 }
@@ -3514,4 +3527,33 @@ test('a recipe whose gate declares the read is green', t => {
   const run = eprReadingRun(t, { declared: true });
   assert.equal(run.status, 0, run.output);
   assert.doesNotMatch(run.output, /RED: read this device/);
+});
+
+test('a Task that resolves a store override the runner also resolves is counted, and red', t => {
+  // Round five (b): the store variables reach the Task, and the runner's own store is resolved
+  // once from the env the recipe is handed, so the Task's read matches it.
+  const run = eprReadingRun(t, { task: true, storeOverride: true });
+  assert.equal(run.viaArk, 1, run.output);
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /RED: read this device's head epr/);
+  // The runner's own store is the override, not unknown: a read of any other store is ignored.
+  const other = eprReadingRun(t, { task: true, storeOverride: true, arkReadsElsewhere: true });
+  assert.equal(other.viaArk, 1, other.output);
+  assert.equal(other.status, 0, other.output);
+});
+
+test('an observation record path ark cannot carry never starts a Task: the gate runs direct, observed', t => {
+  // Round five (a): braces are ark template syntax, so such a path would be dropped from the Task env.
+  const braced = mkdtempSync(join(tmpdir(), 'tmp-{braced}-'));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = braced;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
+    rmSync(braced, { recursive: true, force: true });
+  });
+  const run = eprReadingRun(t, { task: true });
+  assert.match(run.output, /gate-task: GATE_DEVICE_EPR_READS would not reach the Task child .* ran direct/);
+  assert.equal(run.viaArk, 0, 'no Task started');
+  assert.equal(run.recipeRuns, 1);
+  assert.equal(run.status, 1, 'the direct run was observed: its read is red');
 });
