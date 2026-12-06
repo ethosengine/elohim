@@ -91,19 +91,30 @@ initialization_app_identities > "$tmp/after"
 cmp "$tmp/before" "$tmp/after"
 # Exercise malformed raw-API tuple, missing DNA, and mismatched cell agent.
 hc() { cat "$tmp/cli-app.json"; }
-for cell in '["uhC0k-test","uhCAk-test"]' '{"agent_pub_key":"uhCAk-test"}' '{"dna_hash":"uhC0k-test","agent_pub_key":"uhCAk-other"}'; do
-  printf '[{"installed_app_id":"elohim","status":{"type":"enabled"},"agent_pub_key":"uhCAk-test","cell_info":{"role":[{"type":"provisioned","value":{"cell_id":%s}}]}}]' "$cell" > "$tmp/cli-app.json"
-  refuses initialization_app_identities
-done
+identity_refuses() {
+  local reason="$1" output rc=0
+  output="$(initialization_app_identities 2>&1)" || rc=$?
+  if [[ "$rc" != 1 || "$output" != *"AssertionError: $reason" ]]; then
+    printf 'FAIL %s: expected identity refusal "%s", got exit %s: %s\n' "$scenario" "$reason" "$rc" "$output" >&2
+    exit 1
+  fi
+}
+invalid_cell() {
+  printf '[{"installed_app_id":"elohim","status":{"type":"enabled"},"agent_pub_key":"uhCAk-test","cell_info":{"role":[{"type":"provisioned","value":{"cell_id":%s}}]}}]' "$1" > "$tmp/cli-app.json"
+  identity_refuses "$2"
+}
+invalid_cell '["uhC0k-test","uhCAk-test"]' 'expected hc client CellIdJson object'
+invalid_cell '{"agent_pub_key":"uhCAk-test"}' 'missing DNA hash'
+invalid_cell '{"dna_hash":"uhC0k-test","agent_pub_key":"uhCAk-other"}' 'cell agent differs from app agent'
 printf '%s' '[{"installed_app_id":"elohim","status":{"type":"enabled"},"agent_pub_key":"uhCAk-test","cell_info":{"role":[{"type":"provisioned","value":{"cell_id":{"dna_hash":"uhC0k-changed","agent_pub_key":"uhCAk-test"}}}]}}]' > "$tmp/cli-app.json"
 initialization_app_identities > "$tmp/dna-drift"
 refuses cmp -s "$tmp/before" "$tmp/dna-drift"
 hc() { printf '%s' '[{"installed_app_id":"elohim","status":{"type":"enabled"},"agent_pub_key":"uhCAk-test","cell_info":{}}]'; }
-refuses initialization_app_identities
+identity_refuses 'missing installed cells'
 hc() { printf '%s' '[{"installed_app_id":"elohim","status":{"type":"disabled"}}]'; }
-refuses initialization_app_identities
+identity_refuses 'steward app must be enabled'
 hc() { printf '%s' '[]'; }
-refuses initialization_app_identities
+identity_refuses 'expected exactly one installed steward app'
 echo 'ok installed app/cell/agent checks reject missing and disabled apps'
 scenario='completion requires durable storage and unchanged identities; completed state resumes normally'
 # Completion must compare identities and refuse until durable storage exists.
