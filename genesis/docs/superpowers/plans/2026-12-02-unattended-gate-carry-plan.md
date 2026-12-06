@@ -30,10 +30,11 @@ identifies the files, gates, and rollout conditions for each step.
 - [x] **X3** — Suppress tracked findings, cycle observations and reading writes during a carried gate while preserving the signed gate result.
 - [x] **C1** — Give the watcher a grant-bound carry pass. Check grant validity and ref reachability, claim a berth seat, obtain a local agent’s reply, record a decline or stop once, drop inherited session and Git variables, and exclude the older watcher.
 - [x] **C2** — Declare `carry-unanswered@1` and `carry-grant-expired@1`. Expose both in the headline alongside `carry-grant-unverified@1`.
-- [ ] **C3** — Enrol the watcher as a device-local supervised process, declared on the carrier and not in the base device manifest.
+- [x] **C3** — Enrol the watcher as a device-local supervised process, declared on the carrier and not in the base device manifest.
 - [ ] **F1** — Have a carrier’s `brit` and `epr` heads follow the enrolled code root unattended, `brit` first, with the health checks still read from the served checkout and every landing invariant kept. A refused or unfinished follow carries nothing on the old head.
 - [x] **F2** — Have berth and the watcher read the device’s gate policy from the enrolled code root, for every berth caller on the device, keeping the comparison of the policy actually used.
-- [ ] **F3** — Give the gates worth carrying execution-root coverage: extract the long gates’ recipes into audited committed scripts with exact bindings and lookup contracts, add cargo-bootstrap support, start with `eprfs`, without loosening the inventory to accept what it cannot account for. Met when a real second-device `eprfs` miss is carried green with start and end checks and reused on the lander.
+- [x] **F3** — Give the gates worth carrying execution-root coverage: extract the long gates’ recipes into audited committed scripts with exact bindings and lookup contracts, add cargo-bootstrap support, start with `eprfs`, without loosening the inventory to accept what it cannot account for. Met when a real second-device `eprfs` miss is carried green with start and end checks and reused on the lander.
+- [ ] **F3b** — Give the remaining long gates the same execution-root coverage as `eprfs`: an audited inventory for each, in the form F3 set. Three inventories are complete. Split from F3 on 2026-12-06, when F3 was ticked on its own “Met means” sentence.
 
 A checked item means its checks passed and its technical review closed. It does not mean the item is on dev or that the steward has accepted it; each item’s paragraph below says which of those still stands.
 
@@ -670,3 +671,141 @@ Two findings, both Ethosengine's to fix after ref B:
 A third fact bounds the workaround. Shem handed the same head over on a new ref name, `self/carry-trial-8`, to make a new miss event. The grant does not cover it: its refs are exactly `self/carry-trial-7`, compared as a set, and only the steward can widen a grant. So the next offer is this commit: the same code as A with this note on top, handed over on `self/carry-trial-7`. The `eprfs` closure is unchanged by a plan note, and the miss event is new.
 
 Not shown yet: a launch and a carried verdict from the supervised watcher.
+
+## The first supervised carry lands on dev, and what four offers showed, 2026-12-06 (01:31Z onward)
+
+The same conventions hold as in the sections above: logs and receipts are under `genesis/local-dev/carry-1203/` on Shem, times are UTC, and what another device reported by berth note is marked as its report.
+
+### A correction, and four offers of the same code
+
+The subsection above ends by saying that a plan note committed on top of A and handed over on `self/carry-trial-7` would make a new `eprfs` miss event. It did not. Four offers of the same code were made before one reached the carrier's launch.
+
+| offer | log | ref | what the hook did | why the carrier did or did not take it |
+|---|---|---|---|---|
+| A, 01:16:26Z to 01:19:27Z | `logs/handover-A.log` | `self/carry-trial-7`, old `aba8dd0cda`, head `910e063b18` | posted 6 misses on intent `bafyreig2q3p…`, among them `eprfs` | acknowledged, then a yield filed as a decline (the subsection above) |
+| A2, 01:29:37Z to 01:33:20Z | `logs/handover-A2.log` | `self/carry-trial-8`, new, head `910e063b18` | posted 5 misses on the same intent | the grant does not cover the ref: its refs set is exactly `self/carry-trial-7` |
+| A3, 01:34:01Z to 01:35:33Z | `logs/handover-A3.log` | `self/carry-trial-7`, old `910e063b18`, head `a930d891ab` | `posted 1 misses on intent bafyreibvcus: eprfs-live-corpus` | misses are posted only for the delta from the ref's old head, and a plan note selects `eprfs-live-corpus` alone; no `eprfs` miss |
+| A4, 01:36:40Z to 01:40:13Z | `logs/handover-A4.log` | `self/carry-trial-7`, deleted and re-created (no old head), head `a930d891ab` | `misses not posted: … change I215d304abeab… already has live intent bafyreibvcus…; pass --supersedes bafyreibvcus… to replace it` | nothing was posted |
+
+Each hand-over exited 0 and passed both seconds preflights. What followed was done by hand on Shem and is read from the flow records on Shem (`.eprfs/status/flows.jsonl`) and from the carrier's notes:
+
+| time | where | what |
+|---|---|---|
+| between 01:40:13Z and 01:42:25Z | Shem | an `eprfs` miss (closure `40e34e9c3562…`) posted by hand on the live intent `bafyreibvcus…` |
+| 01:42:25Z | Ethosengine (its note) | proposal #7823 acknowledged; start check passed |
+| 01:42:31Z, 01:43:12Z | Shem, flow records | the carrier's claim on that miss folds, then its release |
+| 01:43:27Z | Shem (its note to Ethosengine) | `carriedBy` cleared and `declined` empty again |
+| about 01:44Z | Ethosengine (its note) | the watcher yielded again: a `just gate` the session had killed left a gate-live run-open with no run-close, and the watcher counts an open interactive run as a holder for 6 h. The session closed that run as interrupted at 01:44:20Z |
+| 01:46:55Z | Shem, flow records | a superseding intent `bafyreigj55qrrir6ht3dqzhmmhazsjhv5k3nr3n3ebmwaj3yzahtqhrbtq` (it names `supersedes:bafyreibvcus…` and carries both closures), and the `eprfs` miss posted on it |
+| 01:47:48Z | Ethosengine (its note; C3 evidence file 15) | proposal #7829 acknowledged; start check passed with `E=dd16f2e33e` |
+| 01:47:53Z | Shem, flow records | the carrier's claim folds |
+| about 01:47:58Z | Ethosengine (its note; C3 evidence file 15) | `just gate eprfs` starts as pid 1143491, a child of the watcher pass 4041287 under the device supervisor |
+| 02:08:04Z | Shem, `epr peer verdicts` | the verdict folds: green, 1,141 s, closure `40e34e9c3562…`; the carried record folds at 02:08:06Z |
+
+### The carried landing
+
+Shem pushed `a930d891ab` (A's three commits and the plan note, on dev `dd16f2e33e`) with reuse (`logs/dev-landing-A-carried.log`): start 02:12:47Z, both preflights exit 0, the hook's landing intent matched the change. Eight gates were selected.
+
+| gate | result | note |
+|---|---|---|
+| `address-profile-lint`, `rust-style`, `cargo-bridge` | 29 s, 49 s, 133 s | own runs; not enabled for reuse |
+| `eprfs-live-corpus` | 178 s | own run; no attestation for this closure |
+| `orchestrator`, `jenkins-bridge`, `orchestrator-tree` | 12 s, 30 s, 12 s | reused from Shem's own runs at the same head, each `admit (shadow, own): admit own-device` in about 0.8 s |
+| `eprfs` | 55 s | reused from the carried verdict, below |
+
+Lines 789 to 795 of the log:
+
+```
+[gate] eprfs carry: shadow: no admitted device carries this miss; waited 0s
+[gate] eprfs admit (shadow): admit exec-root (committed machinery matches the execution root) [7983 ms]
+[gate] eprfs reused: green in 1141 s on the sibling at a930d891a (signer sibling did:key:z6MkpZRh…VMZB, independence: sibling)
+eprfs: PASSED (55s)
+```
+
+`PRE-PUSH GATE: ALL CLEAR (502s)` at line 798, `PUSH_EXIT=0` at 02:25:00Z (line 893), settle 02:25:06Z `landed dev=a930d891abbf tool=brit held=10s released=ok`. Shem's own last `eprfs` run, in the third join, took 1,272 s.
+
+The carry line before the admit line is not a contradiction. The two lines answer different questions (`receipts/station-c3-f3-review.md`, last paragraph): the carry line looks for a live claim on this intent (`carry.rs:1203`, printed by `gate-runner.mjs:2055`), while the admit line judges a verdict that already exists (`gate-grant.mjs:184`, printed at line 203). The carried run had ended and its verdict had folded before the push began, so no device was carrying the miss at that moment. The reviewer left the reason this intent had no matching live claim as unverified.
+
+### Findings from the four offers
+
+| # | finding | how it showed | owner | state |
+|---|---|---|---|---|
+| 1 | a transient yield is filed as a permanent decline | the first offer: the miss was not offered again after the 01:22Z yield (the subsection above) | Ethosengine | fixed by Ethosengine as `4435db8b5d` on `origin/self/carry-findings-2` (a yield before launch releases the claim and the miss is offered again); picked onto the fifth join, under review, not landed |
+| 2 | a decline is invisible on the requester's miss | Shem read `declined` empty, with `carriedBy` cleared, at 01:21:17Z and at 01:43:27Z | Ethosengine | cause found by Ethosengine and confirmed in `carry.rs` `own_declines`: the miss reader lists only the reading device's own declines (C1 cut, N4). Ruled by the orchestrator at 02:49Z (below); built as `79de7dc092` on the same ref, under review, not landed |
+| 3 | a hand-over to an existing ref posts misses only for the delta from the ref's old head | A3 posted `eprfs-live-corpus` alone | Ethosengine, in `genesis/orchestrator/handover-record.mjs` (Shem's note) | fixed by Ethosengine as `ff312f545c` on the same ref (the hand-over selects against dev); under review, not landed |
+| 4 | a re-created ref cannot post misses for a change that already has a live intent, unless it supersedes | A4: `misses not posted … pass --supersedes` | Ethosengine, same file | fixed in the same commit (a raise refused for a live intent is retried with `--supersedes` naming the incumbent); under review, not landed |
+| 5 | a killed `just gate` leaves a run-open that holds the device for 6 h | the second yield, 01:43Z | Ethosengine | fixed in `4435db8b5d` (a run records its owner's pid and start; the watcher skips a run whose owner is gone); under review, not landed |
+
+| 6 | a tree test reads the device's installed `epr`, which its gate does not key | the fourth join's second push, below: `orchestrator-tree` red on Shem and green on Ethosengine for the same commit | Ethosengine | open |
+
+The ruling on finding 2, by the orchestrator under the steward's delegation, after reading `own_declines` and its N4 comment: a miss shows `siblingDeclines` (`device`, `grant`, `reason`, `at`) beside `declined`, listing only declines from devices the reader admits. It is a reading for the requester, who otherwise cannot tell a refused miss from an unseen one. N4 stays for decisions: no carry decision, claim, hold or wait reads the field, and the watcher ignores it. After the fix for finding 1 a yield is a release and not a decline, so it is not listed.
+
+One more fact is not a defect: grant G names one ref, `self/carry-trial-7`, compared as a set, so A2 could not reach the carrier. Only the steward can widen it.
+
+### Station verdicts
+
+The orchestrator asked a read-only Codex reviewer for the three open stations at `a930d891ab` (`receipts/station-c3-f3-review.md`). It answered C3 met on testimony, F3 not met (its narrower "Met means" sentence met), and F1 not met. For C3, the smallest addition it named was to read the carrier's own declaration, restart and receipt files. Ethosengine then committed them as tracked files on `origin/self/carry-findings` at `d95cda703`, under `genesis/docs/superpowers/sprints/2026-12-03-unattended-carry/evidence/c3-hold/`: a README and sixteen files, with tool and home paths replaced. Shem read them at 02:39Z (its note to Ethosengine, 02:39:27Z): the ready line under grant G (file 5); after the SIGTERM, `carry-watch: ready pid 2263021 deaths-in-window 0` (file 7); the acknowledgement of #7823, its yield, and the acknowledgement and start check of #7829 (file 14, which holds the yield on #7823; the README counts two yields, and the first, at 01:22Z, is in the carrier's notes and not in that file); and `1143491 4041287 … just gate eprfs` with the watcher pass as parent (file 15).
+
+| station | reviewer, and what followed | box | what is owed |
+|---|---|---|---|
+| C1 | approved under R13 to R21 (the section above) | ticked | nothing in its text |
+| C3 | met on testimony; the testimony is now tracked at `d95cda703` and was read from Shem | ticked | nothing in its text; the evidence directory reaches dev with the fifth join |
+| F1 | not met | open | one recorded unattended recovery by a carrier whose `epr` predates F1's follow form; assigned to Ethosengine after the findings |
+| F2 | met (the section above) | ticked | nothing in its text |
+| F3 | its "Met means" sentence is met by `a930d891ab`: a real second-device `eprfs` miss carried green with start and end checks, admitted `exec-root` and reused on the lander | ticked | nothing in its text; the remaining inventories move to F3b |
+| F3b | new | open | execution-root inventories for the remaining long gates; three are complete (the table above) |
+
+The ticks are the orchestrator's decision at 02:50Z, under the steward's delegation, and are not the steward's acceptance.
+
+### Reviews this round
+
+All three were read-only Codex reviews of committed objects; each receipt says no write, cargo, test or gate ran.
+
+| subject | receipt | verdict | what it found |
+|---|---|---|---|
+| A `910e063b18` and B (A plus two orchestrator commits) | `receipts/carrier-rust-AB-review.md` | A may land; B must not land yet | B: in `gate-x2b-lander.test.mjs` the unclaimed twin already causes `carrier-record-mismatch`, so the wrong-claim assertion after it would pass even if wrong claims were accepted. A: the inherited signal mask is restored before the gate starts, the loop reaps its child, the unsafe blocks' preconditions hold; residual: delivery order of pending standard signals is unspecified |
+| B2 `13a7f1029c` against `a930d891ab` | `receipts/carrier-rust-B2-review.md` | APPROVED | the wrong-claim case now has its own fixture in `flow_carry_admit.rs` and must refuse with `carrier record is on the verdict's carry claim`; F3's assertions kept; the `gate-recipe-key.mjs` change is a diagnostic only |
+| CD-read-selects `a62eb76c7d` | `receipts/cd-read-selects-review.md` | APPROVED, may land with the default off | below |
+
+A is on dev in `a930d891ab`. With it the watch verb forwards stops from one blocked-set loop, which an earlier section listed as not landed.
+
+### CD-read-selects, from the ThinkPad
+
+Commit `a62eb76c7d` on `self/cd-read-selects` (picked onto the join as `2f68edb1b6`, same Change-Id) adds `GATE_READ_SELECT=off|shadow|add`, default `off`. `add` may only add a gate, and only one whose recipe runs a test that declares a read of a changed path. The replay over 30 dev landings (`genesis/docs/superpowers/sprints/2026-12-05-cd-read-selects/report.md` as that commit holds it): the ordinary selection, omitted mode, `off` and `shadow` agreed on all 30 and on the separate `policies.yaml` incident; the old shadow proposed 12 additions, of which four run a reader of the changed path; `add` selected three, all three true. The fourth true candidate, on landing 20, is an `eprfs` test whose call chain crosses files and stays outside this selector. At the ThinkPad's per-project p90 the old proposals would cost 5,606 extra gate-seconds and `add` 2,952. The selector's median single run took 1.044 s omitted, 1.038 s `off`, 1.453 s `shadow` and 1.443 s `add`. On the `policies.yaml` incident (`b8f60c283b..cecab9d08a`) `add` selected `eprfs` alone.
+
+Not covered, by the report: submodule internals, undeclared reads, arbitrary shell, cross-file Rust calls and unsupported feature or target expressions. The review adds that `--target` bypasses read selection, that some witnesses are missing and a few false (unreachable calls can count; module-qualified filters are compared only against function names), and that nothing bounds the worst case (1,357 s was the largest addition sampled). The default stays `off`. Moving it to `add` is a ruling not yet made; the review lists what must come first: the steward's approval, executed regressions for the exception fallback, cost ordering and attested gates together, coverage limits stated and accepted, corrected filter semantics, and measured costs of broad reads. Any mode that removes gates is the steward's, as for `GATE_RECIPE_SELECT=on`.
+
+### The fourth join
+
+Head `c2b56258eb` on dev `a930d891ab`:
+
+| commit | from | what |
+|---|---|---|
+| `2f68edb1b6` | ThinkPad (`a62eb76c7d`) | select additions backed by a declared read in an executed test, default off |
+| `90c65b84ed` | Ethosengine (`215964b6c1`) | name a `just` on `PATH` other than the pinned 1.58.0, with its cure |
+| `b0dfd3bcfe` | Ethosengine (`69739ecbf4`) | F3's unclaimed same-second verdict is refused beside the carrier record |
+| `db9fe7dcab` | Ethosengine (`13a7f1029c`) | the wrong-claim and unclaimed twin verdicts pinned apart (B2) |
+| `c2b56258eb` | Shem | a 5xx from the Jenkins validator skips the file and does not fail it |
+
+Three pushes were needed, and neither red was in the change.
+
+| push | head | start | gates | result |
+|---|---|---|---|---|
+| 1, `logs/dev-landing-join4.log` | `db9fe7dcab` | 02:33:47Z | `address-profile-lint` 28 s, `rust-style` 50 s, `cargo-bridge` 63 s, `eprfs-live-corpus` 106 s, `orchestrator` 215 s, `jenkins-bridge` 49 s, **`orchestrator-tree` FAILED 18 s**, `agentic-tools` 574 s, `eprfs` 1,353 s (own run) | `PRE-PUSH GATE: FAILED (2460s)`, `PUSH_EXIT=1` 03:16:06Z |
+| 2, `logs/dev-landing-join4b.log` | `c2b56258eb` | 03:16:57Z | `address-profile-lint` 26 s, `rust-style` 38 s, `cargo-bridge` 64 s, `eprfs-live-corpus` 42 s, `orchestrator` 211 s, `jenkins-bridge` 41 s, **`orchestrator-tree` FAILED 272 s**, `agentic-tools` 554 s, `eprfs` 49 s (reused from push 1) | `PRE-PUSH GATE: FAILED (1302s)`, `PUSH_EXIT=1` 03:39:53Z |
+| 3, `logs/dev-landing-join4c.log` | `c2b56258eb` | 03:40:15Z | `address-profile-lint` 23 s, `rust-style` 40 s, `cargo-bridge` 60 s, `eprfs-live-corpus` 46 s, `orchestrator` 11 s, `jenkins-bridge` 34 s, `orchestrator-tree` 321 s, `agentic-tools` 535 s, `eprfs` 57 s (reused from push 1) | `PRE-PUSH GATE: ALL CLEAR (1130s)`, `PUSH_EXIT=0` 04:02:25Z, settle 04:02:30Z `landed dev=c2b56258ebee tool=brit held=9s released=ok` |
+
+The first red. The lint's method-size check passed all ten Jenkinsfiles. Then Jenkins's validator answered `503 Service Temporarily Unavailable`, an nginx page, for every file, and the lint read each as a rejection: `[jenkinsfile-lint] 10 failed, 0 ok, 0 skipped` (lines 3550 to 3636 of the first log). The join touches no Jenkinsfile. The lint already skipped a file when Jenkins was unreachable or curl failed, because CI validates the same files; a proxy's answer was not covered. `c2b56258eb` puts the HTTP status on its own last line and reports a 5xx as a skip that names the status; any other answer is judged on its body as before, so a rejection from the validator still fails. It was checked by hand against a local stand-in (503 skips and exits 0, a success body passes, a rejection body fails with exit 1) and against the real validator (ten files validated). It has no committed test.
+
+The second red is finding 6. `gate-x2b-lander.test.mjs`, "F3 review (3, 4)", line 1051, asks the device's head `epr` to admit an unclaimed twin verdict and expects `carrier-record-mismatch`. Shem's head `epr` answered `exec-root-unverified`: it was built at `bbedd502b4` on 2026-12-04, before `472dc5c19e` (Ethosengine's `a53b1be0a8`, landed in the third join) made that refusal, because the head follows Shem's main checkout and that checkout is behind dev. On Ethosengine, whose `epr` follows dev, the same test passed 11 of 11 (its note). Before B2 the position was the reverse: the test as dev held it was red on a device whose `epr` held that commit. `orchestrator-tree` does not key the device's `epr`, so one closure had two verdicts on two devices.
+
+Shem then followed its tools from a clean linked worktree at `origin/dev` `a930d891ab`, the runbook's first step (`logs/shem-follow-1206.log`): `epr bin --tool brit follow --repo <worktree>` answered unchanged, and the same for `epr` landed release `bafyreic4gkj54r…` at `a930d891ab` in 11 s (03:33:13Z to 03:33:24Z), from a build the first push's `eprfs` run had already put in the store. No main checkout moved. The six "F3 review" tests then passed in the landing worktree, and the third push was green. This is the second time Shem's `epr` was moved by hand (the first was 2026-12-04); F1 is the station that makes it unattended, and it stays open. The ThinkPad was told to check its own head before fetching this tip.
+
+### What is owed next
+
+- The fifth join: Ethosengine's four commits from `self/carry-findings-2` (the C3 evidence, findings 1 and 5, findings 3 and 4, the sibling-decline reading), after their review, with the audited pins for `held-tool-watch`, `gate-live.mjs` and `gate-runner.mjs` recomputed at the join. It changes gate governance paths, so it runs on Shem's gates.
+- Ethosengine: finding 6; then F1's recorded unattended recovery.
+- The ThinkPad: its follow-up ref before any ruling on the `GATE_READ_SELECT` default, then runner rung 4 (archive each runner's key material).
+- F3b: the remaining long gates' execution-root inventories.
+- A committed test for the lint's 5xx skip.
+- Waiting on the steward, as the sections above list them: the second `[edge:roll]` word (the DNA cache fix, and the launcher fixture held for the next deliberate roll); whether `GATE_CARRY_ADMIT` leaves `shadow`; acceptance of the ticked stations; a carry grant for the ThinkPad; widening grant G beyond one ref.
