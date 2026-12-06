@@ -23,7 +23,7 @@
       "PATH is node's directory, a private directory with one link per name in tools (to the file it resolves to on the caller's PATH), then /usr/local/bin:/usr/bin:/bin.",
       "A tool that cannot work through a link is named in toolDirs with its reason; its own directory then goes on PATH. None does today.",
       "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73).",
-      "EPR_BIN is constructed: the caller's EPR_BIN, else this device's head epr. The key names that epr once: 'head' when it is the head the key's device-epr row names, else its release CID or its bytes' sha256.",
+      "EPR_BIN: the caller's, when it names an executable file (else a refusal); the key names it once: 'head' when it is the head the key's device-epr row names, else its release CID or its bytes' sha256. Unset, it stays unset: the recipe builds this tree's epr (keyed as 'tree-built', its identity being the tree and toolchain the key already holds).",
       "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No path value enters the key.",
       "fixed: set to this value on every device. runner: the gate machinery's own names, handed to the launcher (run-local-gate.sh, just) and its non-node recipes, never to a node test.",
       "launcher: what run-local-gate.sh and the recipe set from the manifest, handed on to the tests.",

@@ -447,31 +447,42 @@ test("orchestrator gate supplies its declared native epr instead of a PATH launc
   try {
     // Stand in only for build and suite execution: exercise the actual typed
     // executor and recipe, including slot export and absence of EPR_BIN.
+    // The gate runs in its declared envelope (suite-env.mjs), which passes no undeclared variable, so
+    // the stand-ins name their record files themselves rather than reading them from the caller's env.
+    const record = { metadata: join(scratch, "metadata-dir"), build: join(scratch, "build"), selected: join(scratch, "selected") };
     for (const [name, body] of Object.entries({
-      cargo: `if [ "$1" = metadata ]; then pwd > "$M_METADATA_DIR"; printf '{"packages":[{"name":"elohim-epr-cli"}]}\n'; else printf '%s\n' "$*" > "$M_BUILD_ARGS"; fi`,
-      pnpm: 'printf "%s\\n" "$EPR_BIN" > "$M_SELECTED_EPR"',
+      cargo: `if [ "$1" = metadata ]; then pwd > '${record.metadata}'; printf '{"packages":[{"name":"elohim-epr-cli"}]}\n'; else printf '%s\n' "$*" > '${record.build}'; fi`,
+      pnpm: `printf "%s\\n" "$EPR_BIN" > '${record.selected}'`,
       epr: 'echo "PATH launcher must not run" >&2; exit 99',
     })) {
       writeFileSync(join(scratch, name), `#!/bin/sh\n${body}\n`);
       chmodSync(join(scratch, name), 0o755);
     }
     const env = { ...process.env, PATH: `${scratch}:${process.env.PATH}`, EPR_BIN: "",
-      GATE_CARGO_ENV: "{}", CARGO_TARGET_POOL_ROOT: join(scratch, "pool"), POOL_PARENT_REPO: fileURLToPath(ROOT),
-      M_METADATA_DIR: join(scratch, "metadata-dir"), M_BUILD_ARGS: join(scratch, "build"), M_SELECTED_EPR: join(scratch, "selected") };
+      GATE_CARGO_ENV: "{}", CARGO_TARGET_POOL_ROOT: join(scratch, "pool"), POOL_PARENT_REPO: fileURLToPath(ROOT) };
     const invoke = () => runProject({ name: "orchestrator-tree", dir: "genesis/orchestrator", ...project }, false, false, {
       root: fileURLToPath(ROOT), env, recipe: "test-suite-tree",
     });
     assert.equal(invoke(), 0);
-    const selected = readFileSync(env.M_SELECTED_EPR, "utf8").trim();
+    const selected = readFileSync(record.selected, "utf8").trim();
     assert.ok(selected.startsWith(env.CARGO_TARGET_POOL_ROOT + "/"));
     assert.ok(selected.endsWith("/elohim__eprfs/dev/debug/epr"));
-    assert.equal(readFileSync(env.M_METADATA_DIR, "utf8").trim(), fileURLToPath(new URL("elohim/eprfs", ROOT)));
-    assert.match(readFileSync(env.M_BUILD_ARGS, "utf8"), /build .*--locked -p elohim-epr-cli --bin epr/);
-    env.EPR_BIN = "/explicit/lane/epr";
-    rmSync(env.M_BUILD_ARGS);
+    assert.equal(readFileSync(record.metadata, "utf8").trim(), fileURLToPath(new URL("elohim/eprfs", ROOT)));
+    assert.match(readFileSync(record.build, "utf8"), /build .*--locked -p elohim-epr-cli --bin epr/);
+    // An explicit lane epr is used as named, and nothing is rebuilt.
+    env.EPR_BIN = join(scratch, "lane-epr");
+    writeFileSync(env.EPR_BIN, "#!/bin/sh\nexit 0\n");
+    chmodSync(env.EPR_BIN, 0o755);
+    rmSync(record.build);
     assert.equal(invoke(), 0);
-    assert.equal(readFileSync(env.M_SELECTED_EPR, "utf8").trim(), env.EPR_BIN);
+    assert.equal(readFileSync(record.selected, "utf8").trim(), env.EPR_BIN);
     assert.ok(!readdirSync(scratch).includes("build"), "explicit lane does not rebuild");
+    // An EPR_BIN that names no executable file is NOT RUN (73): neither built nor run in its place.
+    env.EPR_BIN = "/explicit/lane/epr";
+    rmSync(record.selected);
+    assert.equal(invoke(), 73);
+    assert.ok(!readdirSync(scratch).includes("selected"), "no suite ran");
+    assert.ok(!readdirSync(scratch).includes("build"), "nothing was built in its place");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

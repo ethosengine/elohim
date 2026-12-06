@@ -120,12 +120,19 @@ test('a missing declared tool is one refusal line naming it and its cure, and bu
   assert.doesNotMatch(built.refused, /\/projects|\/home\//);
 });
 
-test('an epr that cannot be named refuses; EPR_BIN, when set, is the epr that runs', t => {
+test('EPR_BIN, when set, is the epr that runs and must be a file; unset, it stays unset for the recipe to build', t => {
   const f = fixture(t);
-  const noHead = treeEnvelope({ PATH: f.base.PATH, HOME: f.base.HOME, EPR_STORE: join(f.root, 'no-store') }, f.decl);
-  assert.match(noHead.refused, /^envelope cannot be satisfied on this device: no epr to run: EPR_BIN is unset .*\(run: epr device arrive, or set EPR_BIN to an epr file\)$/);
-  assert.match(treeEnvelope({ ...f.base, EPR_BIN: 'relative/epr' }, f.decl).refused, /EPR_BIN=relative\/epr is not an absolute path/);
-  assert.equal(treeEnvelope(f.base, f.decl).env.EPR_BIN, join(f.store, HEAD_CID, 'epr'));
+  // Unset: no epr is put in its place (not the device head), so the recipe builds this tree's epr.
+  const unset = treeEnvelope(f.base, f.decl);
+  assert.equal(unset.refused, null);
+  assert.equal(Object.hasOwn(unset.env, 'EPR_BIN'), false);
+  assert.equal(envelopeRow(f.decl, unset.env, { deviceEprHead: HEAD_CID }).epr, 'tree-built');
+  assert.equal(Object.hasOwn(treeEnvelope({ ...f.base, EPR_BIN: '' }, f.decl).env, 'EPR_BIN'), false);
+  // Set to something that is not an executable file: one refusal line naming the cure.
+  for (const bad of ['relative/epr', join(f.root, 'no-such-epr'), f.root]) {
+    assert.match(treeEnvelope({ ...f.base, EPR_BIN: bad }, f.decl).refused,
+      /^envelope cannot be satisfied on this device: EPR_BIN=.* is not an absolute path to an executable file \(unset EPR_BIN so the gate builds this tree's epr, or point it at an epr file, then rerun: just gate orchestrator-tree\)$/);
+  }
   const own = join(f.root, 'lane-epr');
   writeFileSync(own, '#!/bin/sh\necho lane\n', { mode: 0o755 });
   assert.equal(treeEnvelope({ ...f.base, EPR_BIN: own }, f.decl).env.EPR_BIN, own);
@@ -159,7 +166,7 @@ test('the epr identity is keyed once: the head by its CID whatever path names it
   const id = eprIdentity(lane, env, { hash });
   assert.match(id.sha256, /^[0-9a-f]{64}$/);
   // The key row says 'head' when the device-epr row already names that head, so it is one field.
-  const headEnv = treeEnvelope(f.base, f.decl).env;
+  const headEnv = { ...treeEnvelope(f.base, f.decl).env, EPR_BIN: headPath };
   assert.equal(envelopeRow(f.decl, headEnv, { deviceEprHead: HEAD_CID }).epr, 'head');
   assert.equal(envelopeRow(f.decl, { ...headEnv, EPR_BIN: copy }, { deviceEprHead: HEAD_CID }).epr, 'head');
   assert.deepEqual(envelopeRow(f.decl, { ...headEnv, EPR_BIN: lane }, { deviceEprHead: HEAD_CID }).epr, id);
@@ -187,7 +194,11 @@ test('the tests stage reuses the gate stage\'s tool directory and values; the ga
   assert.equal(gate.env.GATE_LIVE_RUN, '/run/live.jsonl', 'the runner names reach the launcher');
   assert.equal(gate.env.CARGO_TARGET_POOL_ROOT, '/pool');
   // What the launcher, just and pnpm add on the way, then the tests stage.
-  const reached = { ...gate.env, CARGO_TARGET_DIR: '/slot', npm_lifecycle_event: 'test:tree', NODE_TEST_CONTEXT: 'child',
+  // The recipe builds this tree's epr into the slot and hands it on as EPR_BIN.
+  const built = join(f.root, 'slot-epr');
+  writeFileSync(built, '#!/bin/sh\n', { mode: 0o755 });
+  assert.equal(Object.hasOwn(gate.env, 'EPR_BIN'), false);
+  const reached = { ...gate.env, EPR_BIN: built, CARGO_TARGET_DIR: '/slot', npm_lifecycle_event: 'test:tree', NODE_TEST_CONTEXT: 'child',
     PATH: `/work/node_modules/.bin:${gate.env.PATH}`, GATE_DEVICE_EPR_READS: '/run/reads' };
   const tests = treeEnvelope(reached, f.decl, { stage: 'tests' });
   assert.equal(tests.toolDir, gate.toolDir, 'one tool directory: the gate\'s');
@@ -197,7 +208,7 @@ test('the tests stage reuses the gate stage\'s tool directory and values; the ga
   }
   assert.equal(tests.env.CARGO_TARGET_DIR, '/slot');
   assert.equal(tests.env.GATE_DEVICE_EPR_READS, '/run/reads');
-  assert.equal(tests.env.EPR_BIN, gate.env.EPR_BIN);
+  assert.equal(tests.env.EPR_BIN, built, 'the tests run the epr the recipe built');
   // Building it again from its own output changes nothing.
   assert.deepEqual(treeEnvelope(tests.env, f.decl, { stage: 'tests' }).env, tests.env);
 });
