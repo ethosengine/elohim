@@ -2655,6 +2655,26 @@ def _cargo_holder(repo, runner, own=None):
     return None
 
 
+def _run_owner_gone(owner):
+    """Whether a gate-live run's recorded owner process is gone: no process has its pid, or the
+    one that has it started at another time (the pid was reused). A run with no owner recorded
+    (opened before owners were) is never read as gone."""
+    if not isinstance(owner, dict):
+        return False
+    pid, start = owner.get("pid"), owner.get("start")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or not isinstance(start, str):
+        return False
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            stat = f.read()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    fields = stat[stat.rfind(")") + 2:].split()
+    return len(fields) <= 19 or fields[19] != start or fields[0] == "Z"
+
+
 def _interactive_gate_holder(repo, now=None):
     """The holder of a non-stale open `just gate` run, never a carrier's own gate-live run."""
     runs = os.path.join(main_checkout(repo), ".eprfs", "status", "gate-live", "runs")
@@ -2677,6 +2697,8 @@ def _interactive_gate_holder(repo, now=None):
         candidate = opened.get("candidate")
         if not isinstance(candidate, dict) or candidate.get("target") != "just gate":
             continue
+        if _run_owner_gone(opened.get("owner")):
+            continue  # its process died unable to close it (SIGKILL, OOM): it holds nothing
         holder = opened.get("session")
         return holder if isinstance(holder, str) and holder else os.path.splitext(name)[0]
     return None
@@ -5103,7 +5125,12 @@ class CarryWatch:
             return self.decline(miss, kind, "at the launch boundary")
         holder = self.foreign_holder()
         if holder:
-            return self.decline(miss, "yield", f"held by {holder}")
+            # A yield is for now, not for good (finding 1, 2026-12-06): no declined claim is
+            # written, so the miss stays eligible and the next pass offers it again; the granted
+            # claim is released by the pass's cleanup, as for a yield while the gate runs.
+            self.say(carry_line(miss, f"yielded before launch: held by {holder}; "
+                                      f"claim released, offered again on a later pass"))
+            return "skipped"
         # P16: the gate, under the grant and the claim. The trusted checkout is replaced next pass.
         # From here a signal stops the gate the normal way instead of unwinding the pass (W7).
         self.protected = True

@@ -96,6 +96,7 @@ test('exports only the public run-log functions', () => {
     'readRun',
     'requestStop',
     'resolveSession',
+    'selfOwner',
     'sendNote',
     'stopCounts',
     'stopNowRequest',
@@ -110,6 +111,20 @@ test('exports only the public run-log functions', () => {
 const RED = { kind: 'failure', project: 'storage', class: 'test', test: 'adds', excerpt: 'test adds ... FAILED' };
 const GREEN_VERDICT = { kind: 'gate-verdict', project: 'ark', verdict: { exit: 0, seconds: 3 } };
 const RED_VERDICT = { kind: 'gate-verdict', project: 'storage', verdict: { exit: 101, seconds: 9, failure_class: 'code' } };
+
+test('a run records the process that owns it, so a killed run can be told from a running one', (t) => {
+  // Finding 5 (2026-12-06): a `just gate` killed by SIGKILL never closed its run, and the carry
+  // watcher yielded to it for six hours. The owner lets a reader see its process is gone.
+  const root = fixture(t);
+  const owner = live.selfOwner();
+  assert.equal(owner.pid, process.pid);
+  assert.match(owner.start, /^\d+$/);
+  const { path } = open(root, { owner });
+  const [opened] = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(opened.owner, owner);
+  const { path: bare } = open(root);
+  assert.equal(JSON.parse(readFileSync(bare, 'utf8').trim()).owner, undefined, 'no owner unless given');
+});
 
 test('unseen replays a running run on first look, then only what is new', (t) => {
   const root = fixture(t);

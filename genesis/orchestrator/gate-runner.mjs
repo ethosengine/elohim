@@ -40,7 +40,7 @@ import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
 import { declaredReadSelection, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
 import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
-import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, stopRequested } from './gate-live.mjs';
+import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
@@ -2786,7 +2786,7 @@ if (isMain) {
   if (gateRecordingEnabled(process.env) && !process.env.GATE_LIVE_RUN) {
     try {
       const head = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() || null;
-      ownRun = openRun({ root: ROOT, sha: head, target: 'just gate', session: resolveSession() }).path;
+      ownRun = openRun({ root: ROOT, sha: head, target: 'just gate', session: resolveSession(), owner: selfOwner() }).path;
       process.env.GATE_LIVE_RUN = ownRun;
       // A signal or an uncaught error still closes the run this process opened, never leaving it open.
       const interrupted = code => () => { closeRun(ownRun, 'interrupted'); process.exit(code); };
