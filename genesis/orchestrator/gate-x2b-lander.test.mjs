@@ -721,10 +721,10 @@ function f3ExecRoot(fx, files = {}) {
 }
 
 /** The stage a carried eprfs gate in C writes: its native key read from C at the carried commit. */
-function f3NativeStage(f, epr, closure, success) {
+function f3NativeStage(f, env, closure, success) {
   const project = f3Registry(X2B_CHECKOUT).get('eprfs');
   const nativeKey = f3NativeKey(project, {
-    root: X2B_CHECKOUT, env: { ...X2B_BASE_ENV, EPR_BIN: epr }, toolchain: F3_TOOLCHAIN, commit: F3_HEAD,
+    root: X2B_CHECKOUT, env, toolchain: F3_TOOLCHAIN, commit: F3_HEAD,
   });
   assert.ok(nativeKey, 'the eprfs closure is clean at this checkout\'s HEAD (commit or stash closure edits first)');
   assert.equal(writeCarryStage(f.stage, {
@@ -743,7 +743,7 @@ f3EprTest('F3 review (1): a native gate carried in C, with E elsewhere, publishe
       const e = f3ExecRoot(f.fx);
       const env = { ...f.env, ...F3_DEVICE_ENV, EPR_BIN: head.path };
       const closure = 'c3'.repeat(32);
-      f3NativeStage(f, head.path, closure, success);
+      f3NativeStage(f, env, closure, success);
       // The check reads the checkout it is named: E's HEAD is not the carried commit, so naming E
       // as the tested source (the behaviour the review found) records nothing.
       const wrong = f3Spawn(process.execPath, [f3Join(e, 'genesis/orchestrator/gate-runner.mjs'), '--publish-carried', f.stage,
@@ -1014,8 +1014,11 @@ exec "${epr.path}" "$@"
   return { fx, e, env, run, grant: grant.commitment, device, stage: f3Join(fx, 'stage', 'verdict.json') };
 }
 
-f3EprTest('F3 review (3, 4): the carrier record states the settlement\'s end, which the real writer and admission accept', (t, epr) => {
+// The device can opt into peer-first source material. Both ends of a carried stage
+// must evaluate the same fixture-selected mode, even when the host exports another.
+function checkCarrierRecord(t, epr, peerFirst) {
   const d = f3Device(t, epr);
+  if (peerFirst) d.env.EPR_FOLLOW_SIBLING = '1';
   const closure = 'c4'.repeat(32);
   const execRoot = x2bGit(d.e, ['rev-parse', 'HEAD']);
   const tree = x2bGit(X2B_CHECKOUT, ['rev-parse', `${F3_HEAD}^{tree}`], { env: X2B_BASE_ENV });
@@ -1025,7 +1028,7 @@ f3EprTest('F3 review (3, 4): the carrier record states the settlement\'s end, wh
     '--miss', `eprfs=${closure}`, '--wait-until', String(Math.floor(Date.now() / 1000) + 3600), '--root', d.e, '--json']).event;
   const claim = d.run(['flow', 'intend', '--carry', intent, '--project', 'eprfs', '--closure', closure, '--miss', miss,
     '--valid-for', '900', '--grant', d.grant, '--exec-root', execRoot, '--json', '--root', d.e]).commitment;
-  f3NativeStage({ stage: d.stage }, epr.path, closure, true);
+  f3NativeStage(d, d.env, closure, true);
   // The carrier's own order (held-tool-watch _carried_gate): the gate's exit, the settlement, then
   // the record, stamped with the settlement's end.
   const program = `import json, runpy, sys, time
@@ -1088,4 +1091,10 @@ print(json.dumps({"settled": settled, "gateExit": gate_exit, "settledAt": settle
     '--commit', F3_HEAD, '--own', '--json', '--root', d.e], { cwd: d.e, env: d.env, encoding: 'utf8' }).stdout);
   assert.equal(unclaimed.reason, 'carrier-record-mismatch', JSON.stringify(unclaimed));
   assert.ok(unclaimed.checks.some(check => /carry claim/.test(check)), JSON.stringify(unclaimed));
-});
+}
+
+for (const peerFirst of [false, true]) {
+  const mode = peerFirst ? 'peer-first' : 'default';
+  f3EprTest(`F3 review (3, 4): the carrier record states the settlement's end, which the real writer and admission accept (${mode})`,
+    (t, epr) => checkCarrierRecord(t, epr, peerFirst));
+}
