@@ -27,6 +27,22 @@ if [ "${1-}" = merge-base ]; then
   [ "${ORACLE_CASE-}" = off-dev ] && exit 1
   exit 0
 fi
+if [ "${1-}" = -C ] && [ "${2-}" = vendor/fork ]; then
+  shift 2
+  case "$*" in
+    'rev-parse HEAD') echo "${SUBMODULE_HEAD:-${PIN:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}";;
+    'status --porcelain --untracked-files=no --ignore-submodules=untracked')
+      case "${SUBMODULE_STATE:-clean}" in
+        clean|untracked) ;;
+        staged) echo 'M  tracked.rs' ;;
+        unstaged) echo ' M tracked.rs' ;;
+        unreadable) exit 1 ;;
+        *) exit 98 ;;
+      esac ;;
+    *) exit 98 ;;
+  esac
+  exit 0
+fi
 if [ "${1-}" = status ]; then
   [ "${DIRTY-}" = 1 ] && echo ' M source/value'
   if [ -n "${HEAD_DIR-}" ]; then
@@ -208,6 +224,33 @@ printf 'declared\n' > "$T/repo/declared/value"
 cd "$T/repo"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 key() { bash scripts/ci/closure-input-digest.sh "$1"; }
+# Check the refusal exit, the named cause, and that stdout is safe to consume.
+refused_key() {
+    if key build-storage > "$T/refused.out" 2> "$T/refused.err"; then fail "accepted $1"; else
+        [ "$?" = 1 ] || fail "wrong exit for $1"
+    fi
+    [ ! -s "$T/refused.out" ] && grep -Fq "$1" "$T/refused.err" || fail "missing refusal for $1: $(cat "$T/refused.err")"
+}
+mv scripts/ci/nested.sh "$T/nested-saved"
+refused_key 'missing referenced shell helper: scripts/ci/nested.sh'
+mv "$T/nested-saved" scripts/ci/nested.sh
+cp scripts/ci/nested.sh "$T/nested-saved"
+for ref in 'bash "$CI/missing.sh"' 'source "${SCRIPT_DIR}/missing.sh"' 'bash missing.sh' './missing.sh'; do
+    printf '%s\n' "$ref" > scripts/ci/nested.sh
+    refused_key 'missing referenced shell helper: scripts/ci/missing.sh'
+done
+mkdir -p genesis/orchestrator
+printf 'true\n' > genesis/orchestrator/outside.sh
+printf 'bash genesis/orchestrator/outside.sh\n' > scripts/ci/nested.sh
+cp elohim/holochain/build-manifest.json "$T/with-no-outside-helper"
+node -e 'const fs = require("node:fs"), file = "elohim/holochain/build-manifest.json", m = JSON.parse(fs.readFileSync(file));
+  m.steps["cargo-build-storage"].inputs.buildProcess = ["genesis/orchestrator/outside.sh"]; fs.writeFileSync(file, JSON.stringify(m));'
+bash scripts/ci/closure-input-digest.sh build-storage --sources > "$T/outside-sources" || fail 'an outside helper was taken for a missing CI script'
+grep -Fxq genesis/orchestrator/outside.sh "$T/outside-sources" || fail 'lost the declared outside helper'
+if grep -Fxq 'scripts/ci/outside.sh' "$T/outside-sources"; then fail 'invented a scripts/ci path for an outside helper'; fi
+mv "$T/with-no-outside-helper" elohim/holochain/build-manifest.json
+cp "$T/nested-saved" scripts/ci/nested.sh
+echo 'PASS: missing local shell helpers refuse by name without a key'
 for step in build-storage build-doorway; do
     baseline="$(key "$step")"
     [ "$baseline" = "$(key "$step")" ] || fail 'identical inputs changed key'
@@ -350,7 +393,17 @@ echo 'PASS: the manifest is keyed from its HEAD bytes, and a workspace edit to i
 [ "$(key build-storage)" = "$(bash scripts/ci/storage-input-digest.sh)" ] || fail 'wrapper differs'
 # Uncloned path inside a gitlink resolves to the superproject pin.
 printf 'COPY vendor/fork/schema/ /schema\n' >> elohim/elohim-storage/Dockerfile
-key build-storage > /dev/null
+fork_key="$(key build-storage)"
+mkdir -p vendor/fork
+touch vendor/fork/.git
+[ "$(key build-storage)" = "$fork_key" ] || fail 'clean initialized fork differs from its pin'
+[ "$(SUBMODULE_STATE=untracked key build-storage)" = "$fork_key" ] || fail 'untracked-only fork changes the key'
+for state in staged unstaged; do
+    SUBMODULE_STATE="$state" refused_key 'tracked inputs modified in submodule vendor/fork'
+done
+SUBMODULE_STATE=unreadable refused_key 'cannot read tracked status of submodule vendor/fork'
+SUBMODULE_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refused_key 'submodule vendor/fork checked out at bbbbb'
+echo 'PASS: pinned submodule ignores untracked files and refuses staged, unstaged or unreadable tracked state'
 printf 'COPY absent-file /missing\n' >> elohim/elohim-storage/Dockerfile
 if key build-storage > "$T/missing-out" 2>/dev/null; then fail 'unresolved COPY accepted'; fi
 [ ! -s "$T/missing-out" ] || fail 'unresolved COPY printed a key'
