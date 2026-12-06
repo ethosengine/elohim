@@ -6,6 +6,10 @@
 //! - Overall sync state
 //! - Data flow direction
 
+// TODO(elohim-hub-boundaries-design, row network/sync_state.rs): inter-blade sync within a
+// household; stays inside DwellingHub. Not wired yet: nothing registers a `ConnectedApp` or
+// drives its sync lifecycle, and nothing feeds per-collection status into `SyncProgress`.
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -186,22 +190,11 @@ impl Default for SyncProgress {
     }
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/sync_state.rs"
+)]
 impl SyncProgress {
-    /// Check if node is fully synced
-    pub fn is_synced(&self) -> bool {
-        matches!(self.state, SyncState::Synced)
-    }
-
-    /// Get sync percentage (for initial sync)
-    pub fn sync_percent(&self) -> Option<u8> {
-        match &self.state {
-            SyncState::InitialSync { progress_percent } => Some(*progress_percent),
-            SyncState::Synced => Some(100),
-            _ => None,
-        }
-    }
-
     /// Update collection sync status
     pub fn update_collection(&mut self, name: &str, item_count: u64, position: u64, synced: bool) {
         self.collections.insert(
@@ -216,7 +209,10 @@ impl SyncProgress {
     }
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/sync_state.rs"
+)]
 impl ConnectedApp {
     /// Create a new connected app entry
     pub fn new(app_id: String, device_type: DeviceType, owner_agent_key: String) -> Self {

@@ -7,6 +7,11 @@
 //! 4. Receive cluster membership
 //! 5. Maintain heartbeat
 
+// TODO(elohim-hub-boundaries-design, row network/registration.rs): how a node joins a hub;
+// becomes the `Hub::register_participant()` flow. Not wired yet: nothing constructs
+// `NetworkRegistration` or calls the doorway bootstrap client, doorway serves no
+// `/api/nodes/register` route, and the node key and hardware probes are placeholders.
+
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
@@ -31,7 +36,6 @@ pub enum RegistrationStatus {
 }
 
 /// Registration request sent to doorway
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistrationRequest {
     /// Node's unique ID
@@ -51,7 +55,6 @@ pub struct RegistrationRequest {
 }
 
 /// Hardware information for capacity planning
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareInfo {
     pub cpu_cores: usize,
@@ -62,7 +65,6 @@ pub struct HardwareInfo {
 }
 
 /// Registration response from doorway
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistrationResponse {
     /// Whether registration succeeded
@@ -80,7 +82,6 @@ pub struct RegistrationResponse {
 }
 
 /// Information about a doorway
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DoorwayInfo {
     pub url: String,
@@ -90,7 +91,10 @@ pub struct DoorwayInfo {
 }
 
 /// Network registration service
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 pub struct NetworkRegistration {
     node_id: String,
     hostname: String,
@@ -98,7 +102,10 @@ pub struct NetworkRegistration {
     doorways: Vec<RegisteredDoorway>,
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 impl NetworkRegistration {
     pub fn new(node_id: String, hostname: String) -> Self {
         Self {
@@ -276,7 +283,10 @@ impl NetworkRegistration {
 }
 
 /// Heartbeat request
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 #[derive(Debug, Serialize)]
 struct HeartbeatRequest {
     node_id: String,
@@ -286,7 +296,10 @@ struct HeartbeatRequest {
 }
 
 /// Registration errors
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum RegistrationError {
     #[error("No doorway configured")]
@@ -308,7 +321,10 @@ pub enum RegistrationError {
     KeyGeneration,
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,7 +332,10 @@ fn now() -> u64 {
         .as_secs()
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -327,7 +346,10 @@ fn now_ms() -> u64 {
 // ---------- Doorway Bootstrap Client ----------
 
 /// Peer info returned from bootstrap discovery.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 #[derive(Debug, Clone)]
 pub struct BootstrapPeerInfo {
     pub agent: Vec<u8>,
@@ -342,7 +364,10 @@ pub struct BootstrapPeerInfo {
 ///
 /// Uses `rmpv` manual encoding to match doorway's expected binary format
 /// (string-keyed maps, not struct serialization).
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 pub async fn bootstrap_put(
     doorway_url: &str,
     space: &[u8; 36],
@@ -425,7 +450,10 @@ pub async fn bootstrap_put(
 ///
 /// Sends `POST /bootstrap/random` with a MessagePack query and parses the
 /// response array of `SignedAgentInfo` envelopes.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 pub async fn bootstrap_random(
     doorway_url: &str,
     space: &[u8; 36],
@@ -496,7 +524,10 @@ pub async fn bootstrap_random(
 }
 
 /// Get the current server timestamp from doorway bootstrap.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 pub async fn bootstrap_now(doorway_url: &str) -> Result<u64, RegistrationError> {
     let client = reqwest::Client::new();
     let response = client
@@ -532,7 +563,10 @@ pub async fn bootstrap_now(doorway_url: &str) -> Result<u64, RegistrationError> 
 }
 
 /// Parse a SignedAgentInfo MessagePack value into BootstrapPeerInfo.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/registration.rs"
+)]
 fn parse_signed_agent_info(value: &rmpv::Value) -> Option<BootstrapPeerInfo> {
     let map = value.as_map()?;
 

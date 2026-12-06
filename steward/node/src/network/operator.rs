@@ -6,6 +6,10 @@
 //! - Sees this node in their imagodei/shefa dashboard
 //! - Controls what data syncs to this node
 
+// TODO(elohim-hub-boundaries-design, row network/operator.rs): operator identity +
+// permissions; becomes part of `OperatorSurface`. Not wired yet: no join-key flow creates
+// an `Operator`, and no dashboard or pod action checks `can` or records an action.
+
 use serde::{Deserialize, Serialize};
 
 /// Operator who manages this node
@@ -87,7 +91,10 @@ impl Default for OperatorPermissions {
     }
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+)]
 impl OperatorPermissions {
     /// Full permissions for owner
     pub fn owner() -> Self {
@@ -142,7 +149,10 @@ impl OperatorPermissions {
     }
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+)]
 impl Operator {
     /// Create owner operator from join key data
     pub fn from_join_key(agent_pub_key: String, display_name: Option<String>) -> Self {
@@ -181,7 +191,10 @@ impl Operator {
     }
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row network/operator.rs"
+)]
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

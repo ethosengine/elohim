@@ -157,28 +157,4 @@ impl NetworkMembership {
             RegistrationStatus::Registered | RegistrationStatus::Active
         )
     }
-
-    /// Get primary doorway URL
-    #[allow(dead_code)]
-    pub fn primary_doorway(&self) -> Option<&str> {
-        self.doorways
-            .iter()
-            .find(|d| d.is_primary)
-            .map(|d| d.url.as_str())
-    }
-
-    /// Get connected doorway count
-    #[allow(dead_code)]
-    pub fn connected_doorway_count(&self) -> usize {
-        self.doorways
-            .iter()
-            .filter(|d| d.status == DoorwayStatus::Connected)
-            .count()
-    }
-
-    /// Get count of actively syncing apps
-    #[allow(dead_code)]
-    pub fn syncing_app_count(&self) -> usize {
-        self.connected_apps.iter().filter(|a| a.is_syncing).count()
-    }
 }
