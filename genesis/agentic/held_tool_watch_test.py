@@ -3609,12 +3609,19 @@ class CarryWatchTest(CarryWatchFixture):
         watcher yielded to it for six hours. A run whose recorded owner is gone holds nothing; one
         with no owner recorded, or whose owner runs, still does."""
         runs = self.repo / ".eprfs/status/gate-live/runs"
-        gone = {"pid": 2 ** 22 + 7, "start": "1"}
+        namespace, boot = W["_own_pid_identity"]()
+        here = {"pidNamespace": namespace, "bootId": boot}
+        gone = {"pid": 2 ** 22 + 7, "start": "1", **here}
         with open("/proc/self/stat") as f:
             stat = f.read()
-        alive = {"pid": os.getpid(), "start": stat[stat.rfind(")") + 2:].split()[19]}
+        alive = {"pid": os.getpid(), "start": stat[stat.rfind(")") + 2:].split()[19], **here}
+        # Review P1 (2026-12-06): a pid is judged only in the namespace and boot it was read in.
+        elsewhere = {**gone, "pidNamespace": "pid:[1]"}
+        earlier_boot = {**gone, "bootId": "00000000-0000-0000-0000-000000000000"}
+        unnamed = {"pid": 2 ** 22 + 7, "start": "1"}
         for owner, held in ((gone, None), (alive, "interactive-agent"), (None, "interactive-agent"),
-                            ({"pid": os.getpid(), "start": "1"}, None)):
+                            ({**alive, "start": "1"}, None), (elsewhere, "interactive-agent"),
+                            (earlier_boot, "interactive-agent"), (unnamed, "interactive-agent")):
             with self.subTest(owner=owner):
                 shutil.rmtree(runs, ignore_errors=True)
                 path = self.open_live_run("just gate", "interactive-agent")
