@@ -3,6 +3,11 @@
 //! Implements consensus gathering for actions that require
 //! N-of-M independent agent evaluations.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no peer pod is
+// ever registered, peers' responses are never received or evaluated, and nothing reads an
+// outcome's payload.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +20,6 @@ use super::models::*;
 const CONSENSUS_TIMEOUT_SECS: u64 = 30;
 
 /// Consensus manager handles gathering approvals for risky actions
-#[allow(dead_code)]
 pub struct ConsensusManager {
     node_id: String,
     /// Pending consensus requests
@@ -42,8 +46,11 @@ impl ConsensusManager {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Register a peer agent
-    #[allow(dead_code)]
     pub async fn register_peer(&self, peer: PeerPodInfo) {
         let mut peers = self.peer_agents.write().await;
 
@@ -55,8 +62,11 @@ impl ConsensusManager {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Remove a peer agent
-    #[allow(dead_code)]
     pub async fn unregister_peer(&self, peer_id: &str) {
         let mut peers = self.peer_agents.write().await;
         peers.retain(|p| p.peer_id != peer_id);
@@ -67,8 +77,11 @@ impl ConsensusManager {
         self.peer_agents.read().await.clone()
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Check if we have enough peers for consensus
-    #[allow(dead_code)]
     pub async fn can_reach_consensus(&self, required: u8) -> bool {
         let peers = self.peer_agents.read().await;
         peers.len() >= required as usize
@@ -163,8 +176,11 @@ impl ConsensusManager {
         Ok(outcome)
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Receive a consensus response from a peer
-    #[allow(dead_code)]
     pub async fn receive_response(&self, response: ConsensusResponse) -> Result<(), String> {
         let mut pending_map = self.pending.write().await;
 
@@ -241,10 +257,16 @@ impl ConsensusManager {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        )
+    )]
     /// Evaluate a consensus request from another agent
     ///
     /// This is where the local agent (or LLM) decides whether to approve.
-    #[allow(dead_code)]
     pub async fn evaluate_request(&self, request: &ConsensusRequest) -> ConsensusResponse {
         // In the future, this would:
         // 1. Check local state and observations
@@ -263,8 +285,14 @@ impl ConsensusManager {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        )
+    )]
     /// Simple rule-based evaluation of an action
-    #[allow(dead_code)]
     fn evaluate_action(&self, action: &Action, context: &ClusterContext) -> (bool, String, f32) {
         // Evaluate based on action type and context
         match &action.kind {
@@ -337,8 +365,11 @@ impl ConsensusManager {
     }
 }
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 /// Outcome of a consensus request
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum ConsensusOutcome {
     /// Action approved with sufficient votes
@@ -362,17 +393,6 @@ pub enum ConsensusOutcome {
 impl ConsensusOutcome {
     pub fn is_approved(&self) -> bool {
         matches!(self, ConsensusOutcome::Approved { .. })
-    }
-
-    #[allow(dead_code)]
-    pub fn is_final(&self) -> bool {
-        matches!(
-            self,
-            ConsensusOutcome::Approved { .. }
-                | ConsensusOutcome::Rejected { .. }
-                | ConsensusOutcome::Timeout { .. }
-                | ConsensusOutcome::InsufficientPeers { .. }
-        )
     }
 }
 

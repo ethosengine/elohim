@@ -3,6 +3,10 @@
 //! Evaluates rules against current state and generates actions.
 //! LLM integration is stubbed for future implementation.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: the stubbed LLM
+// evaluation has no backend and no caller.
+
 use std::collections::HashMap;
 use tracing::{debug, info};
 
@@ -10,8 +14,6 @@ use super::models::*;
 
 /// Decider makes decisions based on rules and observations
 pub struct Decider {
-    #[allow(dead_code)]
-    node_id: String,
     /// Active rules
     rules: Vec<Rule>,
     /// Last trigger times for cooldown tracking
@@ -19,9 +21,8 @@ pub struct Decider {
 }
 
 impl Decider {
-    pub fn new(node_id: String) -> Self {
+    pub fn new() -> Self {
         Self {
-            node_id,
             rules: default_rules(),
             last_triggered: HashMap::new(),
         }
@@ -43,12 +44,6 @@ impl Decider {
     /// Get active rules
     pub fn rules(&self) -> &[Rule] {
         &self.rules
-    }
-
-    /// Add a rule
-    #[allow(dead_code)]
-    pub fn add_rule(&mut self, rule: Rule) {
-        self.rules.push(rule);
     }
 
     /// Evaluate rules and return actions to take
@@ -150,7 +145,7 @@ impl Decider {
                     ServiceState::Degraded => false, // Would need more info
                 }
             }
-            Condition::ConditionActive { condition: _ } => {
+            Condition::Active { condition: _ } => {
                 // Would check node conditions
                 false
             }
@@ -238,13 +233,16 @@ impl Decider {
     // LLM INTEGRATION (STUBBED)
     // =========================================================================
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Request LLM evaluation for a complex decision
     ///
     /// This is stubbed - in the future, this would:
     /// 1. Connect to local llama.cpp or remote Claude API
     /// 2. Send the context and observations
     /// 3. Get back a structured decision
-    #[allow(dead_code)]
     pub async fn request_llm_evaluation(
         &self,
         _context: &ClusterContext,
@@ -263,16 +261,22 @@ impl Decider {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Check if LLM inference is available
-    #[allow(dead_code)]
     pub fn has_llm(&self) -> bool {
         // Stubbed - would check if llama.cpp or API is configured
         false
     }
 }
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 /// Result of an LLM evaluation request
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct LlmEvaluationResult {
     /// Whether LLM was available
@@ -311,7 +315,6 @@ fn default_rules() -> Vec<Rule> {
             },
             priority: 80,
             cooldown_secs: 300, // 5 minutes
-            last_triggered: None,
         },
         // High CPU rule
         Rule {
@@ -332,7 +335,6 @@ fn default_rules() -> Vec<Rule> {
             },
             priority: 70,
             cooldown_secs: 60,
-            last_triggered: None,
         },
         // Memory pressure rule
         Rule {
@@ -352,7 +354,6 @@ fn default_rules() -> Vec<Rule> {
             },
             priority: 85,
             cooldown_secs: 120,
-            last_triggered: None,
         },
         // Service restart rule
         Rule {
@@ -373,7 +374,6 @@ fn default_rules() -> Vec<Rule> {
             },
             priority: 90,
             cooldown_secs: 180, // 3 minutes
-            last_triggered: None,
         },
     ]
 }
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn test_evaluate_metric_above() {
-        let mut decider = Decider::new("test".to_string());
+        let mut decider = Decider::new();
 
         let metrics = SystemMetricsData {
             cpu_percent: 95.0,
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn test_rule_cooldown() {
-        let mut decider = Decider::new("test".to_string());
+        let mut decider = Decider::new();
 
         let metrics = SystemMetricsData {
             cpu_percent: 95.0,

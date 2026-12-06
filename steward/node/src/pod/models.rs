@@ -2,6 +2,10 @@
 //!
 //! Core types for observations, actions, consensus, and agent communication.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no cache-stats
+// observation is collected (`CacheStatsData`).
+
 use serde::{Deserialize, Serialize};
 
 /// Unique identifier for an action
@@ -11,11 +15,9 @@ pub type ActionId = String;
 pub type AgentId = String;
 
 /// Unique identifier for a peer node
-#[allow(dead_code)]
 pub type PeerId = String;
 
 /// Unique identifier for a request
-#[allow(dead_code)]
 pub type RequestId = String;
 
 //=============================================================================
@@ -81,8 +83,11 @@ pub struct ConditionChangeData {
     pub reason: String,
 }
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 /// Cache statistics
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheStatsData {
     pub hits: u64,
@@ -377,14 +382,9 @@ pub struct Rule {
     pub priority: u8,
     /// Minimum seconds between rule activations
     pub cooldown_secs: u64,
-    /// Last time this rule was triggered
-    #[serde(skip)]
-    #[allow(dead_code)]
-    pub last_triggered: Option<u64>,
 }
 
 /// Conditions for rule evaluation
-#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Condition {
@@ -397,8 +397,9 @@ pub enum Condition {
         service: String,
         state: ServiceState,
     },
-    /// Node condition active
-    ConditionActive { condition: String },
+    /// Node condition active (wire tag kept as `condition_active`)
+    #[serde(rename = "condition_active")]
+    Active { condition: String },
     /// Multiple conditions (all must be true)
     And { conditions: Vec<Condition> },
     /// Multiple conditions (any must be true)
@@ -584,18 +585,6 @@ impl Default for PodStatus {
             last_decision_at: None,
             active_rules: 0,
             mode: PodMode::Disabled,
-        }
-    }
-}
-
-impl Rule {
-    /// Check if the rule is on cooldown
-    #[allow(dead_code)]
-    pub fn on_cooldown(&self, now: u64) -> bool {
-        if let Some(last) = self.last_triggered {
-            now < last + self.cooldown_secs
-        } else {
-            false
         }
     }
 }

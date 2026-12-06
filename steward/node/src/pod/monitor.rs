@@ -3,6 +3,10 @@
 //! Collects system metrics, conditions, and events into observations
 //! that the pod can analyze and act upon.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: peer observations
+// and anomalies are never recorded, and no peer asks for observations since a time.
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -70,8 +74,11 @@ impl Monitor {
         new_observations
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Get observations since a given timestamp
-    #[allow(dead_code)]
     pub async fn get_observations_since(&self, since: u64) -> Vec<Observation> {
         let obs = self.observations.read().await;
         obs.iter()
@@ -213,8 +220,14 @@ impl Monitor {
         Observation::new(&self.node_id, ObservationKind::ServiceHealth, data)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        )
+    )]
     /// Record an external observation (from peer or user)
-    #[allow(dead_code)]
     pub async fn record(&self, observation: Observation) {
         let mut obs = self.observations.write().await;
         obs.push_back(observation);
@@ -223,8 +236,11 @@ impl Monitor {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Record an anomaly
-    #[allow(dead_code)]
     pub async fn record_anomaly(
         &self,
         anomaly_type: AnomalyType,

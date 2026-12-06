@@ -2,24 +2,49 @@
 //!
 //! Defines the protocol for inter-pod communication.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no libp2p
+// behaviour carries `/elohim/agent/1.0.0`, so no pod message is framed, sent or received.
+
 use serde::{Deserialize, Serialize};
 
 use super::models::*;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Protocol version
-#[allow(dead_code)]
 pub const PROTOCOL_VERSION: &str = "1.0.0";
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 /// Protocol ID for libp2p
-#[allow(dead_code)]
 pub const PROTOCOL_ID: &str = "/elohim/agent/1.0.0";
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Maximum message size in bytes
-#[allow(dead_code)]
 pub const MAX_MESSAGE_SIZE: usize = 1024 * 1024; // 1MB
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Wire message for pod-to-pod communication
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WireMessage {
     /// Protocol version
@@ -36,7 +61,10 @@ pub struct WireMessage {
     pub payload: AgentMessage,
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 impl WireMessage {
     pub fn new(sender: impl Into<String>, payload: AgentMessage) -> Self {
         let now = std::time::SystemTime::now()
@@ -90,8 +118,14 @@ impl WireMessage {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Message envelope for framing on the wire
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageFrame {
     /// Length of the message in bytes
@@ -102,7 +136,13 @@ pub struct MessageFrame {
     pub data: Vec<u8>,
 }
 
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 impl MessageFrame {
     pub fn new(message: &WireMessage) -> Result<Self, String> {
         let data = message.to_bytes()?;
@@ -136,11 +176,20 @@ impl MessageFrame {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Utility for creating common messages
-#[allow(dead_code)]
 pub struct MessageBuilder;
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 impl MessageBuilder {
     /// Create a ping message
     pub fn ping(sender: &str) -> WireMessage {

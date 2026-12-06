@@ -3,6 +3,11 @@
 //! These types define the contract between request admission and response.
 //! Training-wheels: single-node admission with correct shapes for mesh routing.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: dequeue
+// processing and mesh routing never read the queued requester, capability, enqueue time,
+// `max_concurrent` or `node_id`.
+
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -65,24 +70,42 @@ pub enum RequestPriority {
 
 /// Configuration for the admission controller.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // Training-wheels: max_concurrent and node_id used when mesh routing is wired
 pub struct AdmissionConfig {
     pub budget_limit: u32,
     pub max_queue_depth: u32,
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub max_concurrent: u32,
     pub capabilities: Vec<String>,
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub node_id: String,
 }
 
 /// Queued request entry.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // Training-wheels: fields used when dequeue processing is wired
 pub struct QueuedRequest {
     pub request_id: String,
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub requester_id: String,
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub capability: String,
     pub priority: RequestPriority,
     pub commitment_id: String,
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub enqueued_at: String,
 }
 

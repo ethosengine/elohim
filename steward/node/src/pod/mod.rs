@@ -28,10 +28,13 @@
 //! - **Debug & Diagnostics**: Log levels, heap dumps, bug reports
 //! - **Health Recovery**: Restart services, failover, quarantine
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus). Not wired yet: nothing sets `setup_complete` or calls `stop`,
+// and `max_actions_per_hour` is accepted from config but no rate limit enforces it.
+
 pub mod actions;
 pub mod admission;
 pub mod analyzer;
-#[allow(dead_code)] // Training-wheels: types used when gossipsub broadcast is wired
 pub mod capacity;
 pub mod cli;
 pub mod compute_rea;
@@ -66,7 +69,10 @@ pub struct PodConfig {
     /// Path to rules file
     pub rules_file: Option<String>,
     /// Maximum actions per hour
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub max_actions_per_hour: u32,
     /// Dry run mode (don't execute actions)
     pub dry_run: bool,
@@ -106,8 +112,8 @@ impl Pod {
             config,
             monitor: Monitor::new(node_id.clone()),
             analyzer: Analyzer::new(node_id.clone()),
-            decider: Decider::new(node_id.clone()),
-            executor: Executor::new(node_id.clone()),
+            decider: Decider::new(),
+            executor: Executor::new(),
             consensus: ConsensusManager::new(node_id.clone()),
             status: Arc::new(RwLock::new(PodStatus::default())),
             shutdown_tx: None,
@@ -131,7 +137,10 @@ impl Pod {
     }
 
     /// Set setup complete flag
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub fn set_setup_complete(&mut self, complete: bool) {
         self.setup_complete = complete;
     }
@@ -204,7 +213,10 @@ impl Pod {
     }
 
     /// Stop the pod
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     pub async fn stop(&self) {
         if let Some(tx) = &self.shutdown_tx {
             let _ = tx.send(()).await;
@@ -424,7 +436,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pod_status() {
-        let mut pod = Pod::new(
+        let pod = Pod::new(
             "test-node".to_string(),
             PodConfig {
                 enabled: false, // Don't start the loop

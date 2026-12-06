@@ -3,6 +3,10 @@
 //! Analyzes observations to detect patterns, trends, and anomalies
 //! that may require action.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: the pod tick
+// never asks for pattern detection (`analyze_patterns`, `get_trend`).
+
 use std::collections::HashMap;
 
 use super::models::*;
@@ -234,8 +238,14 @@ impl Analyzer {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        )
+    )]
     /// Get trend direction for a metric (-1 = decreasing, 0 = stable, 1 = increasing)
-    #[allow(dead_code)]
     pub fn get_trend(&self, name: &str) -> Option<i8> {
         let history = self.metric_history.get(name)?;
 
@@ -260,8 +270,11 @@ impl Analyzer {
         })
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Analyze patterns across multiple observations
-    #[allow(dead_code)]
     pub fn analyze_patterns(&self, observations: &[Observation]) -> Vec<String> {
         let mut patterns = Vec::new();
 

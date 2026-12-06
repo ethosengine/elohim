@@ -3,6 +3,10 @@
 //! Manages the action queue and executes actions with proper error handling,
 //! logging, and result tracking.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: nothing approves,
+// rejects or cancels a queued action after consensus or by the operator.
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,8 +21,6 @@ const MAX_QUEUE_SIZE: usize = 100;
 
 /// Action executor with priority queue
 pub struct Executor {
-    #[allow(dead_code)]
-    node_id: String,
     /// Pending actions by priority
     queue: Arc<RwLock<VecDeque<Action>>>,
     /// Action history (completed/failed)
@@ -78,9 +80,8 @@ impl Default for ActionHandlers {
 }
 
 impl Executor {
-    pub fn new(node_id: String) -> Self {
+    pub fn new() -> Self {
         Self {
-            node_id,
             queue: Arc::new(RwLock::new(VecDeque::with_capacity(MAX_QUEUE_SIZE))),
             history: Arc::new(RwLock::new(VecDeque::with_capacity(100))),
             in_progress: Arc::new(RwLock::new(HashMap::new())),
@@ -128,44 +129,17 @@ impl Executor {
         *self.executed_count.read().await
     }
 
-    /// Get action by ID
-    #[allow(dead_code)]
-    pub async fn get_action(&self, id: &str) -> Option<Action> {
-        // Check queue
-        {
-            let queue = self.queue.read().await;
-            if let Some(action) = queue.iter().find(|a| a.id == id) {
-                return Some(action.clone());
-            }
-        }
-
-        // Check in progress
-        {
-            let in_progress = self.in_progress.read().await;
-            if let Some(action) = in_progress.get(id) {
-                return Some(action.clone());
-            }
-        }
-
-        // Check history
-        {
-            let history = self.history.read().await;
-            if let Some(action) = history.iter().find(|a| a.id == id) {
-                return Some(action.clone());
-            }
-        }
-
-        None
-    }
-
     /// Get recent actions from history
     pub async fn get_history(&self, count: usize) -> Vec<Action> {
         let history = self.history.read().await;
         history.iter().rev().take(count).cloned().collect()
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Mark an action as approved (after consensus)
-    #[allow(dead_code)]
     pub async fn approve(&self, id: &str) -> Result<(), String> {
         let mut queue = self.queue.write().await;
 
@@ -182,8 +156,11 @@ impl Executor {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Reject an action (after consensus failure)
-    #[allow(dead_code)]
     pub async fn reject(&self, id: &str, reason: &str) -> Result<(), String> {
         let mut queue = self.queue.write().await;
 
@@ -207,8 +184,11 @@ impl Executor {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )]
     /// Cancel a pending action
-    #[allow(dead_code)]
     pub async fn cancel(&self, id: &str) -> Result<(), String> {
         let mut queue = self.queue.write().await;
 
@@ -365,7 +345,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_queue_action() {
-        let executor = Executor::new("test-node".to_string());
+        let executor = Executor::new();
 
         let action = Action::new(
             ActionKind::SetLogLevel,
@@ -380,7 +360,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_action() {
-        let executor = Executor::new("test-node".to_string());
+        let executor = Executor::new();
 
         let action = Action::new(
             ActionKind::SetLogLevel,

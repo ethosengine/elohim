@@ -3,15 +3,38 @@
 //! Nodes periodically broadcast their available compute capacity.
 //! Training-wheels: broadcast only, no neighbor table consumption yet.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
+// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no gossipsub
+// behaviour broadcasts the capacity announcement (hub-enablement-dial-readiness-2026-06-21.md
+// row B1, "gossip announce un-wired").
+
 use elohim_storage::identity::DeliveryCapabilities;
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Gossipsub topic for compute capacity announcements.
 pub const CAPACITY_TOPIC: &str = "/elohim/compute/capacity/1.0.0";
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+)]
 /// Broadcast interval in seconds.
 pub const CAPACITY_BROADCAST_INTERVAL_SECS: u64 = 30;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Build a capacity announcement from current node state.
 ///
 /// This constructs the announcement that would be published to the
@@ -56,6 +79,13 @@ pub fn build_announcement(
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// Build a capacity announcement with delivery capabilities merged in.
 ///
 /// This is the preferred constructor when the node has delivery infrastructure
@@ -106,6 +136,13 @@ pub fn build_announcement_with_delivery(
     }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 /// A node's compute capacity announcement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +157,13 @@ pub struct CapacityAnnouncement {
     pub ready: bool,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    )
+)]
 impl CapacityAnnouncement {
     /// Encode to MessagePack bytes (4-byte BE length prefix + msgpack).
     pub fn encode(&self) -> Result<Vec<u8>, rmp_serde::encode::Error> {
