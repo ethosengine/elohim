@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { matchInputs } from './gate-inputs.mjs';
 import { walkGraph } from './graph-walker.mjs';
 
 // The ordinary case is the gate's own crate. These recipes compile a different
@@ -43,14 +43,33 @@ function namedTargets(root, name) {
 // Cargo itself resolves implicit tests/foo.rs and tests/foo/main.rs, explicit
 // paths, autotests=false, and workspace members (including out-of-tree members).
 // Metadata neither builds the crate nor consults the network or dependency cache.
-function cargoInventory(root) {
+function cargoInventory(root, timeoutMs) {
   const cache = new Map();
   return dir => {
     const manifest = resolve(root, dir, 'Cargo.toml');
     if (!cache.has(manifest)) {
-      cache.set(manifest, JSON.parse(execFileSync('cargo', [
-        'metadata', '--locked', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', manifest,
-      ], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })));
+      const path = relative(root, manifest);
+      const args = ['metadata', '--locked', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', path];
+      const result = spawnSync('cargo', args, {
+        cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL',
+      });
+      const fail = (reason, cure) => { throw new Error(`cannot examine ${path}: ${reason} (${cure})`); };
+      if (result.error?.code === 'ENOENT') fail('cargo is unavailable', 'install Cargo and put it on PATH');
+      if (result.error?.code === 'ETIMEDOUT') fail(`cargo metadata timed out after ${timeoutMs} ms`, `try cargo ${args.join(' ')}`);
+      if (result.error || result.status !== 0) {
+        const detail = result.stderr?.trim().split(/\r?\n/).filter(Boolean).at(-1)?.trim();
+        fail(detail || result.error?.code || `cargo exited ${result.status ?? result.signal}`, `run cargo ${args.join(' ')} and resolve the error`);
+      }
+      let metadata;
+      try {
+        metadata = JSON.parse(result.stdout);
+      } catch {
+        fail('cargo metadata returned invalid JSON', `run cargo ${args.join(' ')} and inspect its output`);
+      }
+      if (![metadata?.packages, metadata?.workspace_members, metadata?.workspace_default_members].every(Array.isArray)) {
+        fail('cargo metadata omitted workspace members or packages', 'use the pinned Cargo toolchain');
+      }
+      cache.set(manifest, metadata);
     }
     return cache.get(manifest);
   };
@@ -63,15 +82,25 @@ const workspaceGates = new Set(['eprfs', 'eprfs-live-corpus', 'memory-ceremony']
 function testPaths(root, owner, dir, inventory) {
   const names = namedTargets(root, owner);
   const found = new Set();
-  const paths = [];
+  const paths = new Set();
   for (const directory of packageDirs[owner] || [dir]) {
     const metadata = inventory(directory);
     const members = workspaceGates.has(owner) ? metadata.workspace_members : metadata.workspace_default_members;
     for (const pkg of metadata.packages.filter(pkg => members.includes(pkg.id))) {
+      // A package-wide gate owns the entire tests tree, including helpers that
+      // Cargo metadata omits. Named recipes additionally own their named roots.
+      const tests = resolve(dirname(pkg.manifest_path), 'tests');
+      if (!names && existsSync(tests)) {
+        for (const entry of readdirSync(tests, { recursive: true, withFileTypes: true })) {
+          if (!entry.isDirectory() && entry.name.endsWith('.rs')) {
+            paths.add(relative(root, resolve(entry.parentPath, entry.name)));
+          }
+        }
+      }
       for (const target of pkg.targets) {
         if (!target.kind.includes('test') || (names && !names.has(target.name))) continue;
         found.add(target.name);
-        paths.push(relative(root, target.src_path));
+        paths.add(relative(root, target.src_path));
       }
     }
   }
@@ -81,31 +110,32 @@ function testPaths(root, owner, dir, inventory) {
   return paths;
 }
 
-export function findUnselectedTests(root, manifests, exception) {
-  const inventory = cargoInventory(root);
+export function findUnselectedTests(root, manifests, exceptions = [], { timeoutMs = 15_000 } = {}) {
+  const inventory = cargoInventory(root, timeoutMs);
   const gaps = [];
-  const pending = [];
+  const pendingCounts = new Map();
   let checked = 0;
-  // Expire the exact owner/path exceptions as soon as the reviewed Edge manifest changes.
-  const edge = manifests.find(manifest => manifest.path === exception?.manifest);
-  const beforeRoll = edge && createHash('sha256').update(JSON.stringify(edge.content)).digest('hex') === exception.before;
   for (const manifest of manifests) {
     // A gate borrows steps only from its own manifest. Use the ordinary graph
     // walk there for each path, so upstream propagation cannot stand in for ownership.
     const selected = new Map();
     for (const [owner, project] of Object.entries(manifest.content.gate?.projects || {})) {
       if (!project.run.cargo) continue;
+      const awaitingRoll = exceptions.filter(e => e.owner === owner && !project.inputs?.sources?.includes(e.input));
       for (const path of testPaths(root, owner, project.dir, inventory)) {
         checked++;
         if (!selected.has(path)) selected.set(path, walkGraph([manifest], [path]).projects.map(p => p.name));
         if (selected.get(path).includes(owner)) continue;
-        if (beforeRoll && exception.targets[owner]?.includes(path)) {
-          pending.push({ owner, path, ref: exception.ref });
+        const declaration = awaitingRoll.find(e => matchInputs({ sources: [e.input] }, [path], { includeGovernance: true }).length);
+        if (declaration) {
+          pendingCounts.set(declaration, (pendingCounts.get(declaration) || 0) + 1);
         } else {
           gaps.push({ owner, path });
         }
       }
     }
   }
-  return { checked, gaps, pending };
+  const pending = [...pendingCounts].map(([declaration, count]) => ({ ...declaration, count }));
+  const stale = exceptions.filter(declaration => !pendingCounts.has(declaration));
+  return { checked, gaps, pending, stale };
 }
