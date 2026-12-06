@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 # Fault fixtures exercise the real admission/reservation and CLI JSON parser.
 # No mesh process is launched and no live identity is accessed.
-set -eu
+set -eEu
+# Every scenario names itself before it runs; a failing command or an early exit
+# reports the scenario, the line and the command on stderr (a bare set -e exit is silent).
+scenario='setup'
+failed_at=''
+trap 'failed_at="line $LINENO: $BASH_COMMAND"' ERR
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+on_exit() {
+  rc=$?
+  [ "$rc" -eq 0 ] || echo "FAIL $scenario: exit $rc, last failing ${failed_at:-command not recorded}" >&2
+  rm -rf "$tmp"
+}
+trap on_exit EXIT
 # This fixture supplies its own archive state and never starts a Mongo daemon.
 export MESH_DIR="$tmp/mesh" MESH_PEERS=unit MESH_RESET=0 MONGOD_BIN=""
 source "$here/../hc-mesh.sh" >/dev/null
@@ -18,10 +28,12 @@ live_pids_in_registry() { :; }
 mesh_ports_busy() { return 1; }
 assert_no_live_peer_processes() { return 0; }
 ss() { return 1; }
-refuses() { if "$@" >/dev/null 2>&1; then echo "FAIL expected refusal: $*"; exit 1; fi; }
+refuses() { if "$@" >/dev/null 2>&1; then echo "FAIL $scenario: expected refusal, but succeeded: $*" >&2; exit 1; fi; }
+scenario='mode inquiry is read-only'
 [ "$(household_start_mode)" = continue-initialization ]
 [ ! -e "$MESH_DIR/initialization-continuation" ]
 echo 'ok mode inquiry is read-only'
+scenario='wrong hash, partial storage, witnesses and live ports refuse'
 old="$MESH_CONTINUE_INITIALIZATION_LOG_SHA256"
 export MESH_CONTINUE_INITIALIZATION_LOG_SHA256="$(printf wrong | sha256sum | cut -d' ' -f1)"
 refuses household_start_mode
@@ -48,6 +60,7 @@ mesh_ports_busy() { return 0; }
 refuses household_start_mode
 mesh_ports_busy() { return 1; }
 echo 'ok wrong hash, partial storage, witnesses and live ports refuse'
+scenario='retained log survives truncation; consumed or interrupted attempt cannot replay'
 reserve_initialization_continuation
 cmp "$LOGDIR/start.log" "$MESH_DIR/initialization-continuation/start.log"
 : > "$LOGDIR/start.log"
@@ -59,6 +72,7 @@ refuses household_start_mode
 unset MESH_INITIALIZATION_INVOCATION
 refuses household_start_mode
 echo 'ok retained log survives truncation; consumed or interrupted attempt cannot replay'
+scenario='installed app/cell/agent checks reject missing and disabled apps'
 # JSON shape is the pinned hc client app_info_to_base64_json contract:
 # AppStatus and CellInfo use serde type/value tagged enums; the CLI converts
 # native tuple CellId into {dna_hash,agent_pub_key} (hc_client calls.rs:625).
@@ -91,6 +105,7 @@ refuses initialization_app_identities
 hc() { printf '%s' '[]'; }
 refuses initialization_app_identities
 echo 'ok installed app/cell/agent checks reject missing and disabled apps'
+scenario='completion requires durable storage and unchanged identities; completed state resumes normally'
 # Completion must compare identities and refuse until durable storage exists.
 cp "$tmp/before" "$MESH_DIR/initialization-continuation/apps-before.jsonl"
 initialization_app_identities() { cat "$tmp/after"; }
@@ -106,6 +121,7 @@ finish_initialization_continuation
 [ "$(cat "$MESH_DIR/initialization-continuation/complete")" = "$old" ]
 [ "$(household_start_mode)" = resume ]
 echo 'ok completion requires durable storage and unchanged identities; completed state resumes normally'
+scenario='healthy services wait for valid retained completion proof, including without opt-in; refusal remains fatal'
 # Healthy sockets cannot race the detached identity comparison/seal.
 MONGOD_BIN="" MESH_DOORWAYS_EFFECTIVE=0 MESH_PORTAL=0
 curl() { return 0; }
@@ -124,9 +140,14 @@ printf 'changed retained evidence\n' >> "$MESH_DIR/initialization-continuation/s
 refuses wait_all --timeout 0
 refuses household_start_mode
 echo 'ok healthy services wait for valid retained completion proof, including without opt-in; refusal remains fatal'
+scenario='readiness can exceed 60s; requests share deadline and late success cannot pass'
 # Advance the shell clock rather than sleeping; exercise the actual observer.
 # Multiple peers charge their curl time against ONE deadline.
 PEERS=(one two three)
+# SECONDS is also the real clock: a wall-clock second ticking under load added to the
+# fake time and broke the exact `-eq 7` / `-eq 5` bounds without a word. Unsetting it
+# makes it a plain variable, so only the fake curl and sleep advance it.
+unset SECONDS
 SECONDS=0
 curl_calls=0
 curl() {
@@ -152,6 +173,7 @@ curl() { SECONDS=$((SECONDS + $4)); return 0; }
 refuses storage_ready_within 5
 [ "$SECONDS" -eq 5 ]
 echo 'ok readiness can exceed 60s; requests share deadline and late success cannot pass'
+scenario='reviewed second attempt preserves original evidence, refuses drift/replay, and requires both seals'
 # The second attempt pins only observed hash/size/absence inventory. Fixtures
 # hold synthetic credentials, never a real key or live conductor connection.
 unset MESH_CONTINUE_INITIALIZATION_STATE_SHA256 MESH_CONTINUE_INITIALIZATION_LOG_SHA256
@@ -252,6 +274,7 @@ printf changed-by-later-authorized-operation > "${credential_file[0]}"
 printf '{"later":"closure"}' > "$MESH_DIR/matthew/closed-chain-fence/closed-cells.json"
 unset MESH_CONTINUE_INITIALIZATION_STATE_SHA256 MESH_CONTINUE_INITIALIZATION_LOG_SHA256
 initialization_continuation_ready
+scenario='a sealed completion restores its lost empty consumed markers; anything else at that path still refuses'
 # A volume that drops empty directories (adam, edge #1787) loses both consumed markers but
 # keeps their seals: the ready check restores exactly those empty markers and still proves.
 rmdir "$MESH_DIR/initialization-continuation/consumed" "$MESH_DIR/initialization-continuation/resume-existing/consumed"
@@ -268,10 +291,12 @@ refuses initialization_continuation_ready
 rm "$MESH_DIR/initialization-continuation/resume-existing/consumed"
 mkdir "$MESH_DIR/initialization-continuation/resume-existing/consumed"
 echo 'ok a sealed completion restores its lost empty consumed markers; anything else at that path still refuses'
+scenario='reviewed second attempt preserves original evidence, refuses drift/replay, and requires both seals'
 rm "$MESH_DIR/initialization-continuation/resume-existing/complete"
 refuses initialization_continuation_ready
 echo 'ok reviewed second attempt preserves original evidence, refuses drift/replay, and requires both seals'
 
+scenario='bounded reads, historical proof, prelaunch backups, and post-preflight refusal'
 # Read bound is applied before loading private bytes.
 python3 - "$MESH_DIR/initialization-continuation/apps-before.jsonl" <<'PYBOUND'
 import pathlib,sys
