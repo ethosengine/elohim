@@ -338,6 +338,11 @@ export function treeEnv(base = process.env) {
 
 function runTree(suite, { spawn = spawnSync } = {}) {
   const env = treeEnv();
+  const missing = missingTools(suite.treeTools, env);
+  if (missing.length) {
+    process.stdout.write(`[suite] tree: REFUSED: ${missing.join('; ')}\n`);
+    return 1;
+  }
   const started = process.hrtime.bigint();
   const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn });
   process.stdout.write(`[suite] tree: ${status === 0 ? 'green' : `red (${status})`} in ${seconds(started)} s\n`);
