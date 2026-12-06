@@ -1,9 +1,12 @@
 //! Sync coordinator — orchestrates sync across peers using the engine + swarm.
 //!
-//! Handles incoming sync/doc requests, periodic outbound sync with known peers,
-//! and applies replication policy based on reach levels.
+//! Handles incoming sync/doc requests and periodic outbound sync with known peers.
 
-use std::collections::HashMap;
+// TODO(elohim-hub-boundaries-design, row steward/node/src/p2p/*): `SwarmCommand` is the
+// coordinator's half of the secondary swarm's doc-sync; nothing consumes it yet (main.rs drops
+// the receiver and `ElohimSwarm::run` takes none), so responses and periodic requests go nowhere.
+
+use std::collections::{hash_map::Entry, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,34 +14,29 @@ use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, error, info, warn};
 
 use crate::p2p::transport::SwarmEvent;
-use crate::storage::reach::Reach;
 use crate::sync::merge::SyncEngine;
 use crate::sync::protocol::SyncMessage;
 
-/// Tracks sync state for a known peer.
+/// Tracks sync state for a known peer (keyed by peer id in `SyncCoordinator::peers`).
 struct PeerSyncState {
-    #[allow(dead_code)]
-    peer_id: String,
     last_position: u64,
-    #[allow(dead_code)]
-    trust_level: Reach,
     last_sync_time: u64,
 }
 
 /// Commands sent from the coordinator to the swarm task.
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+)]
 pub enum SwarmCommand {
     /// Send a sync request to a peer.
     SendRequest {
-        #[allow(dead_code)]
         peer_id: libp2p::PeerId,
-        #[allow(dead_code)]
         request: SyncMessage,
     },
     /// Send a response on a channel.
     SendResponse {
-        #[allow(dead_code)]
         channel: libp2p::request_response::ResponseChannel<SyncMessage>,
-        #[allow(dead_code)]
         response: SyncMessage,
     },
 }
@@ -89,17 +87,12 @@ impl SyncCoordinator {
         match event {
             SwarmEvent::PeerDiscovered { peer_id, .. } => {
                 let peer_str = peer_id.to_string();
-                if !self.peers.contains_key(&peer_str) {
+                if let Entry::Vacant(entry) = self.peers.entry(peer_str) {
                     info!(%peer_id, "New peer discovered, adding to sync list");
-                    self.peers.insert(
-                        peer_str.clone(),
-                        PeerSyncState {
-                            peer_id: peer_str,
-                            last_position: 0,
-                            trust_level: Reach::Local, // Default for mDNS-discovered peers
-                            last_sync_time: 0,
-                        },
-                    );
+                    entry.insert(PeerSyncState {
+                        last_position: 0,
+                        last_sync_time: 0,
+                    });
                 }
             }
 
@@ -127,15 +120,9 @@ impl SyncCoordinator {
                 self.handle_response(&peer_id.to_string(), response).await;
             }
 
-            SwarmEvent::OutboundFailure { peer_id, error, .. } => {
+            SwarmEvent::OutboundFailure { peer_id, error } => {
                 warn!(%peer_id, %error, "Sync request failed");
             }
-
-            // Storage and Bitswap events — handled by dedicated handlers (not the doc-sync coordinator)
-            SwarmEvent::ShardRequest { .. }
-            | SwarmEvent::StorageSyncRequest { .. }
-            | SwarmEvent::BitswapProgress { .. }
-            | SwarmEvent::BitswapComplete { .. } => {}
         }
     }
 

@@ -1,17 +1,13 @@
 //! Stream position tracking for sync
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 /// Sync state for a peer relationship
 #[derive(Debug, Clone)]
 pub struct SyncState {
     /// My position in my stream (monotonically increasing)
     pub local_position: u64,
-
-    /// Last known position of each peer
-    #[allow(dead_code)]
-    pub peer_positions: HashMap<String, u64>,
 
     /// Pending events to send
     pub outbox: VecDeque<SyncEvent>,
@@ -62,7 +58,6 @@ impl SyncState {
     pub fn new() -> Self {
         Self {
             local_position: 0,
-            peer_positions: HashMap::new(),
             outbox: VecDeque::new(),
             recent_events: VecDeque::new(),
             max_recent: 1000,

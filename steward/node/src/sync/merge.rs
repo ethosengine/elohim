@@ -148,7 +148,10 @@ impl SyncEngine {
     }
 
     /// Record a local change and produce a SyncEvent.
-    #[allow(dead_code)]
+    ///
+    /// Test-only: no node path records a local change today; only
+    /// `apply_remote_changes` advances the stream.
+    #[cfg(test)]
     pub fn record_local_change(&mut self, doc_id: String, change_hash: String) -> SyncEvent {
         self.state.record_local(doc_id, change_hash)
     }
@@ -181,7 +184,7 @@ mod tests {
     #[test]
     fn test_create_save_load_document() {
         let dir = TempDir::new().unwrap();
-        let mut engine = SyncEngine::new(dir.path()).unwrap();
+        let engine = SyncEngine::new(dir.path()).unwrap();
 
         // Create and save a document
         let mut doc = AutoCommit::new();
