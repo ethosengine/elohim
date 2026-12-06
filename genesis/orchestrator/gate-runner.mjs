@@ -1507,13 +1507,21 @@ function keyReading(evidence) {
  * (DEVICE_EPR_READS_ENV); `collect` reads it once and removes it. A record that is missing,
  * unreadable or holds any malformed line is `unreadable`, never no read.
  */
-export function eprObservation() {
+export function eprObservation({ env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'gate-epr-reads-'));
   const path = join(dir, 'reads.jsonl');
   writeFileSync(path, '');
+  // The store the recipe's reads are compared against, resolved once before the recipe, from the env
+  // the recipe is handed (its own overrides included); null when it cannot be resolved.
+  let own = null;
+  try {
+    const { [DEVICE_EPR_READS_ENV]: _record, ...plain } = env;
+    own = realpathSync(storeOf(plain));
+  } catch { /* every read counts */ }
   let collected = null;
   return {
     path,
+    own,
     collect() {
       if (collected) return collected;
       let text;
@@ -1528,13 +1536,14 @@ export function eprObservation() {
       for (const line of text.split('\n').filter(Boolean)) {
         let read;
         try { read = JSON.parse(line); } catch { read = null; }
-        if (!read || typeof read !== 'object' || !('store' in read) || !('argv1' in read)) {
+        const text = value => typeof value === 'string' && value.length > 0;
+        if (!read || typeof read !== 'object' || !text(read.store) || !text(read.argv1) || typeof read.cwd !== 'string') {
           collected = { unreadable: 'the record holds a malformed line' };
           return collected;
         }
         reads.push(read);
       }
-      collected = { reads };
+      collected = { reads, own };
       return collected;
     },
   };
@@ -1549,12 +1558,9 @@ export function eprObservationRed(project, observed, { material, root, commit, s
   if (observed.unreadable) {
     return `device-epr observation unreadable (${observed.unreadable}): this gate cannot tell whether it read the head, so it is red`;
   }
-  let own = null;
-  try {
-    const { [DEVICE_EPR_READS_ENV]: _record, ...plain } = env || {};
-    own = realpathSync(storeOf(plain));
-  } catch { /* no own store: every read counts */ }
-  const counted = observed.reads.filter(read => own === null || read.store === null || read.store === own);
+  // `own` was resolved once, before the recipe ran (eprObservation).
+  const own = observed.own ?? null;
+  const counted = observed.reads.filter(read => own === null || read.store === own || read.store.startsWith('unresolved:'));
   if (counted.length === 0) return null;
   let declared = null;
   try { declared = Boolean(JSON.parse(material).deviceEpr); } catch { /* read from the commit below */ }
@@ -1807,7 +1813,7 @@ export function runProject(project, printOnly, namesOnly, {
     write(`\n[gate] ${project.name} (${project.dir}) — recipe ${recipe}\n`);
     const slotAttempt = newSlotWaitAttempt();
     const recipeEnv = gateRunEnv(slotAttempt.path);
-    const observed = eprObservation();
+    const observed = eprObservation({ env: recipeEnv });
     recipeEnv[DEVICE_EPR_READS_ENV] = observed.path;
     const ran = gateSpawn(project, 'bash', [resolve(root, 'genesis/orchestrator/run-local-gate.sh'), ...slotAttempt.argv], {
       cwd: root,
@@ -1895,9 +1901,10 @@ export function runProject(project, printOnly, namesOnly, {
   if (project.run.cargo && project.name !== 'rust-style') {
     const styleArgs = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--scope', project.dir];
     if (env.GATE_COMMIT) styleArgs.push('--head', env.GATE_COMMIT);
-    const styleObserved = eprObservation();
+    const styleEnv = gateChildEnv(project, env, root);
+    const styleObserved = eprObservation({ env: styleEnv });
     const { result: styleRun, tapped: styleTapped } = gateSpawn(project, 'bash', styleArgs, {
-      cwd: root, stdio: 'inherit', env: { ...gateChildEnv(project, env, root), [DEVICE_EPR_READS_ENV]: styleObserved.path },
+      cwd: root, stdio: 'inherit', env: { ...styleEnv, [DEVICE_EPR_READS_ENV]: styleObserved.path },
     }, { spawn, env, tap });
     const styleRed = eprObservationRed(project, styleObserved.collect(), { material: null, root, commit: env.GATE_COMMIT || 'HEAD', spawn, env });
     if (styleRed) write(`[gate] ${project.name} rust-style RED: ${styleRed}\n`);
@@ -2433,7 +2440,7 @@ export function runProject(project, printOnly, namesOnly, {
   if (slotAttempt.path) childEnv.GATE_SLOT_WAIT_RESULT = slotAttempt.path;
   else delete childEnv.GATE_SLOT_WAIT_RESULT;
   // Finding 6: the recipe's reads of the device head epr are observed, set before the Task is built.
-  const eprObserved = eprObservation();
+  const eprObserved = eprObservation({ env: childEnv });
   childEnv[DEVICE_EPR_READS_ENV] = eprObserved.path;
   let task = null;
   if (taskOn) {
@@ -2448,6 +2455,10 @@ export function runProject(project, printOnly, namesOnly, {
     } else if (suiteNamed && task.dropped.some(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV)) {
       // A Task whose child would not receive the result path or the expectation could never be read.
       write(`gate-task: ${task.dropped.filter(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
+      task = null;
+    } else if (task.dropped.includes(DEVICE_EPR_READS_ENV)) {
+      // Finding 6: a Task whose child would not receive the observation record would go unobserved.
+      write(`gate-task: ${DEVICE_EPR_READS_ENV} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
       task = null;
     } else if (task.dropped.length > 0) {
       write(`gate-task: not passed to the Task child (braces are ark template syntax): ${task.dropped.join(' ')}\n`);

@@ -326,7 +326,8 @@ else if (at('signer') >= 0) fs.writeFileSync(1, JSON.stringify({ agentId: 'ab'.r
   // A test in the named suite gives device acts a fixture store (finding 6): no device read happens.
   const store = resolve(scratchDir, 'fixture-bin-store');
   mkdirSync(resolve(store, 'epr', 'bafyreifixturehead'), { recursive: true });
-  writeFileSync(resolve(store, 'epr', 'bafyreifixturehead', 'epr'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // The fixture head IS the logging epr, so resolver calls still reach the spy read below.
+  writeFileSync(resolve(store, 'epr', 'bafyreifixturehead', 'epr'), readFileSync(epr, 'utf8'), { mode: 0o755 });
   writeFileSync(resolve(store, 'epr', 'current.json'), JSON.stringify({ cid: 'bafyreifixturehead' }));
   const env = {
     ...nodeCliEnv(),

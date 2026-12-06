@@ -81,9 +81,15 @@ export function storeOf(env) {
 function recordRead(env) {
   const path = env?.[DEVICE_EPR_READS_ENV];
   if (!path) return;
-  let store = null;
-  try { store = storeOf(env); } catch { /* recorded as null: the runner counts it */ }
-  if (store) { try { store = realpathSync(store); } catch { /* the unresolved path stands */ } }
+  // Always a non-empty string: the store the read resolves (real path when it exists), or
+  // `unresolved:<why>`, which the runner counts as a read of its own store.
+  let store;
+  try {
+    store = storeOf(env);
+    try { store = realpathSync(store); } catch { /* the unresolved path stands */ }
+  } catch (error) {
+    store = `unresolved:${String(error?.message || error).split('\n')[0] || 'unknown'}`;
+  }
   appendFileSync(path, `${JSON.stringify({ argv1: process.argv[1] || null, cwd: process.cwd(), store })}\n`);
 }
 
