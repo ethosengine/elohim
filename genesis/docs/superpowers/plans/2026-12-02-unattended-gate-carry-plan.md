@@ -1129,7 +1129,7 @@ Round 2, six commits from `cd0ff4424b` to `41495aa447`. Restored: `RejectRequest
 
 Codex round 2 (`receipts/node-dead-code-review2.md`, 17:25): CHANGES REQUESTED on P2 only. Both P1s are resolved, and the forwarding blocks and coordinator arm are byte-identical to dev except the corrected comment. No new runtime or input change in the further removals. Of 45 kept items audited, 35 are supported and 10 are stretches (supported and stretched: p2p 2 and 4, network 8 and 6, pod 8 and 0, sync 1 and 0, dashboard 12 and 0, storage 4 and 0), and the 41 non-storage reasons still claim "in progress", which a cited future-work description does not establish. Keep both consensus items. Stale at `41495aa447`: `steward/node/seam-registry.yaml:45,59,84` and `steward/node/CLAUDE.md` lines 60, 64, 72, 73, 90 and 94. Ruled at 17:52Z: a reason says "planned, not started" with its row unless the document records work under way, and six uncovered registration helpers are removed.
 
-The final state, local branch `chore/node-dead-code` at `d346464749` (the orchestrator's 18:18Z note): 39 suppressions kept, 33 worded "planned, not started" and 6 worded "kept", none "in progress", because no cited document records work under way; the six unreachable registration helpers removed; lint, fmt, tests, the `steward-node` gate and the style gate exit 0. Codex round 3 on `41495aa447..d346464749` (`receipts/node-dead-code-review3.md`, 18:20): CHANGES REQUESTED on one P2, a documentation claim (`steward/node/seam-registry.yaml:84` says `is_approved()` is untested directly, where `consensus.rs:288` asserts it). No P1: the six removed items were unreachable on dev, with no runtime, wire or accepted-input change; 39 reasons checked, none still wrong. `ff602fdf17` (docs(node): seam-registry: is_approved is covered on the Approved case) follows it on the branch. [GAP: the crate's style debt as a count at `d346464749`; the note records only that the style gate exits 0.]
+The final state, local branch `chore/node-dead-code` at `d346464749` (the orchestrator's 18:18Z note): 39 suppressions kept, 33 worded "planned, not started" and 6 worded "kept", none "in progress", because no cited document records work under way; the six unreachable registration helpers removed; lint, fmt, tests, the `steward-node` gate and the style gate exit 0. Codex round 3 on `41495aa447..d346464749` (`receipts/node-dead-code-review3.md`, 18:20): CHANGES REQUESTED on one P2, a documentation claim (`steward/node/seam-registry.yaml:84` says `is_approved()` is untested directly, where `consensus.rs:288` asserts it). No P1: the six removed items were unreachable on dev, with no runtime, wire or accepted-input change; 39 reasons checked, none still wrong. `ff602fdf17` (docs(node): seam-registry: is_approved is covered on the Approved case) follows it on the branch. The branch was rebased onto `67ad9b340b` and its head before the join was `0964e895b7`; it landed on dev in join 8 (`cbad1bf0ea`, below). Every rust-style run in the four join-8 landing logs prints `[rust-style] steward/node: debt 109 -> 0, strict files 0, touched`, against the baseline `67ad9b340b`.
 
 The orchestrator's observation on the rule itself: RS-GOV-04 counts a suppression with a reason as paid, which rewards explaining dead code over removing it. A rule change in `genesis/orchestrator/rust-style` is owed after this cleanup shows the cost.
 
@@ -1267,7 +1267,11 @@ Codex also found the source read not mode-independent beyond `EPR_FOLLOW_SIBLING
 
 Ruled by the orchestrator at 17:52Z, all four P1s adopted. The envelope check runs before deferral and before any verdict line, and on a carrier an unsatisfied envelope is a decline, not a recorded veto. The Task path hands a declared project the identical environment, or is refused for it. No wildcard of caller gate switches reaches the tests stage. Declared tools enter the key by bin-store CID or reported version. No cross-run hash cache in shared temp, and the sweep removes only directories whose recorded owner process is dead.
 
-The slice's stated residuals, as ruled: system tool bytes, the home directory and store contents stay outside the key, and the home directory and the system tool directories (`/usr/local/bin:/usr/bin:/bin`) stay reachable from the run; the run is the same user as the caller, at isolation None, with no sandbox. A private home is the next slice. [GAP: the rework of `feat/tree-env-closed` to the 17:52Z ruling, and its gate runs.]
+The slice's stated residuals, as ruled: system tool bytes, the home directory and store contents stay outside the key, and the home directory and the system tool directories (`/usr/local/bin:/usr/bin:/bin`) stay reachable from the run; the run is the same user as the caller, at isolation None, with no sandbox. A private home is the next slice.
+
+The final state. The rework went in three more commits: `40dd146874` (the tree envelope refuses first, keys its tools, names its passed variables and owns its temp), `65597cc4af` (a late envelope refusal is NOT RUN, tools key by a declared version token, the sweep needs proof) and `d0c6ddec9a` (the renderer's stand-in tools answer `--version` as the real tools do). Codex round 2 on `40dd146874` (`receipts/tree-env-review2.md`) held three narrower P1s: late refusals becoming verdicts, volatile version keys, and the sweep removing a live owner's directory after an unreadable process state. Round 3 on `40dd146874..d0c6ddec9a` (`receipts/tree-env-review3.md`): APPROVED, MAY LAND, no blocking items; a returned 73 becomes no green, reuse or CI deferral; all 81 pins and modes match the committed bytes; two P2s (backlog row 227). Shem's flow store holds green verdicts for both gates at `d0c6ddec9a`: `orchestrator` 189 s (observed 20:19:48Z) and 219 s (20:29:27Z), `orchestrator-tree` 302 s (20:25:08Z) and 326 s (20:35:14Z). The ref is published as `origin/self/tree-env-closed` and rides the gate-machinery join; it is not on dev.
+
+Stated residuals at `d0c6ddec9a`, from its commits and the review: the home directory and the system tool directories stay reachable, and system tool bytes and store contents stay outside the key; the run is the caller's user at isolation None, with no sandbox; a tool enters the key only as a declared version token, and a tool with no pattern, no match or no plain token refuses as NOT RUN; candidate code of a declared project that exits 73 turns its own red into a carrier's decline, which publishes nothing, and the lander runs the gate itself; a sweep keeps any directory whose owner's process state it cannot read.
 
 ### The next rung: whole-tree execution with a packaged runtime
 
@@ -1276,3 +1280,89 @@ The orchestrator's ruling names the next rungs in order: whole-tree named execut
 ### The team rung is not designed here
 
 The team rung is not designed in this plan. Its grantor is a collective, and the charter that says who may issue, bound and revoke a team's grant, and how pooled compute is held in common, is the steward's and the team's to write. This plan records only the constraint above, that every slice's envelope declaration and grant check name a signer and a scope and assume neither the steward's own device nor a single human, so that rung can be reached without replacing what the device and household rungs build. An experience story for that rung is owed, under the story floor.
+
+## Join 8, the landing lane and the closing rulings, 2026-12-06 (18:22Z to 21:31Z)
+
+Sources: the flow notes on this gap from 18:22Z onward, the receipts under `genesis/local-dev/carry-1203/receipts/`, the four landing logs `genesis/local-dev/carry-1203/logs/land-join8{,b,c,d}.log`, and `.git/landing/settle.log`. Where a note and a log differ, the log's figure is written here.
+
+### The roll batch on a second device
+
+At 18:22Z the orchestrator recorded Ethosengine's own runs (not under the carry grant) on `origin/self/roll-f3b-edge` `b9100cd4e1`: `just gate doorway` exit 0 in 401 s, and `just gate elohim-storage` exit 0 in 2,767 s against a p90 of 1,800 s, with only ts-rs serde-parse warnings. No device-specific red. These are the full `doorway` and `elohim-storage` gates at that head that the Codex review of the batch had listed as missing. The child ref for the digest script's two defects and the warning reader's join moves the head, so both gates are owed again on it (below).
+
+### Join 8: what it carried, and four attempts
+
+Join 8 is dev `cbad1bf0ea0ad01ee6f498feee9c1ceb3cf527c4`, 33 commits on `67ad9b340b`: the `steward/node` lint cleanup, the previous docs round, the on-demand source plan's docs, the berth note-limit fix (`e2e4b0d3f7`, fix(berth): surface note limits and bound busy-store retries) and its re-pin (`cbad1bf0ea`). Each attempt pushed from `.worktrees/carry-integration` with brit and selected nine gates: `cargo-coverage`, `address-profile-lint`, `rust-style`, `eprfs-live-corpus`, `orchestrator`, `agentic-shift`, `orchestrator-tree`, `agentic-tools` and `steward-node`.
+
+| Attempt | Log | Start | Head | Gates | Outcome | End |
+|---|---|---|---|---|---|---|
+| 1 | `land-join8.log` | 18:40:44Z | `e2e4b0d3f7` (32 commits) | seven green, `steward-node` an own run of 1,390 s; `orchestrator-tree` red (244 s) and `agentic-tools` red (556 s); `PRE-PUSH GATE: FAILED (3017s)` | refused by the hook | `PUSH_EXIT=1` 19:35:15Z |
+| 2 | `land-join8b.log` | 19:40:24Z | `cbad1bf0ea` | `ALL CLEAR (1880s)`: `orchestrator-tree` 418 s, `agentic-tools` 642 s; `steward-node` (53 s) and `eprfs-live-corpus` (57 s) reused from Shem's own greens at `e2e4b0d3f` | lane refused after a 698 s wait | `PUSH_EXIT=1` 20:28:12Z; settle `refused claim rc=3` 20:28:11Z |
+| 3 | `land-join8c.log` | 20:29:39Z | `cbad1bf0ea` | `ALL CLEAR (1118s)`: `orchestrator` (13 s), `orchestrator-tree` (12 s), `steward-node` and `eprfs-live-corpus` reused from Shem's own greens; `agentic-shift` 358 s, `agentic-tools` 553 s | lane refused after a 693 s wait | `PUSH_EXIT=1` 21:05:01Z; settle `refused claim rc=3` 21:05:01Z |
+| 4 | `land-join8d.log` | 21:08:05Z | `cbad1bf0ea` | `ALL CLEAR (1134s)`, the same four reused; `agentic-shift` 345 s, `agentic-tools` 584 s | lane claimed in 9 s; landed | `PUSH_EXIT=0` 21:30:59Z; settle 21:31:04Z `landed dev=cbad1bf0ea0a tool=brit held=10s released=ok` |
+
+The landing log carries 34 `[pre-push]` lines. From the first start to the landing took 2 h 50 min.
+
+Attempt 1 was red from one cause, as the orchestrator read it (note of 19:35Z): the note-limit fix edits two audited bootstrap programs, `.claude/hooks/_observation.py` and `genesis/agentic/bin/berth`, and did not move their sha256 pins in `gate-bootstrap-inventory.json`, so every coverage test named them unaudited. Its review had approved the change without running those two gates. The orchestrator audited the delta (no new import, read or subprocess), re-pinned in `cbad1bf0ea` (chore(gate): re-pin the two berth programs the note-limit fix edits) and started again at 19:40Z.
+
+What each attempt cost, from the logs: attempt 1, 3,017 s of gates and 54 min 31 s of wall clock; attempt 2, 1,880 s of gates and a 698 s wait, 47 min 48 s; attempt 3, 1,118 s of gates and a 693 s wait, 35 min 22 s; attempt 4, 1,134 s of gates, 22 min 54 s. The orchestrator put the first three attempts at about 100 minutes of Shem, which is their gate time (3,017 + 1,880 + 1,118 s = 6,015 s). Five of the nine gates are not enabled for reuse and ran again each time: `cargo-coverage`, `address-profile-lint`, `rust-style`, `agentic-shift` and `agentic-tools`, 991 s together in attempt 3 and 1,001 s in attempt 4.
+
+### The missed carry
+
+Attempt 1 posted a `steward-node` miss. The orchestrator's note of 19:35Z: the carrier's proposal passed 22 of 22 grant checks but was declined as unanswered, because the carrier deferred its acknowledgement 12 minutes to finish its own gates and the window is 120 s (`ACK_WINDOW_S = 120`, `genesis/agentic/bin/held-tool-watch:3563` at dev). The lander printed `[carry] shadow: nothing carried: steward-node: second-seat: builds with an undeclared number of jobs, not 1 (operator)` and, at the gate, `steward-node carry: shadow: no admitted device carries this miss; waited 0s`. Shem ran `steward-node` itself, green in 1,390 s, and attempts 2 to 4 reused that green. A busy carrier has no way to say "later", and the lander learns of the decline only by running the gate (backlog row 225).
+
+### The landing lane
+
+Attempts 2 and 3 passed every gate and were refused at Phase L. Attempt 2's log: `dev-integration: REFUSED — unconfirmed: did:key:z6MkgHjuD5WZ3JFJFv51NZwN61LYaDowFfm3REjiqSuYxMbu — override effective at 2026-12-06T20:24:45Z`, then `waiting 498s`, then `the store lock was busy on renew; retrying (1 of 3)` three times, then `REFUSED: the override did not take effect within 698s (one silent sibling is covered; two are not). Nothing was pushed.` Attempt 3 is the same with the override effective at 21:03:56Z, a 633 s wait and a refusal at 693 s. The device named is the ThinkPad.
+
+The rule as built, as the orchestrator read it (note of 21:08Z; `genesis/agentic/bin/berth` `_settle_steward`; `pool-policy.json` `berth.channel` `confirm_wait_s` 10, `max_skew_s` 30, `fence_margin_s` 30; ttl 600 s): a claim is effective only when every admitted device acknowledges it within 10 s, and the offline override takes effect only ttl plus skew plus margin, 660 s, after the device was last seen. A device that is alive and exchanges every one to two minutes satisfies neither, and each sighting moves the override out. The refusal then says that two silent siblings are not covered, when there was one sibling, alive and slow.
+
+Measurements:
+
+- A probe claim from this session at 21:07Z: REFUSED, unconfirmed; the ThinkPad's head stayed at seq 52861 for 121 s while it acknowledged Shem 129308 against a claim at 129321.
+- In attempt 3, the ThinkPad reported folding Shem past the claim's seq at 20:56:24Z, and the read-only check still never read effective. Why is not established.
+- The cause, confirmed (the orchestrator's note of 21:31Z): the ThinkPad's peer log read `steward gossip is reachable but mute`, and its heads folded only by the recovery path, about every 180 s. Its own diagnosis, as it reported it: lines 847 and 848 of its `steward-peer.stderr.log`; recovery sweeps every 30 s, a head stale after 90 s and three rejoins before a direct probe, a cadence of about 180 s, outside the 10 s confirmation window.
+- At 21:07Z the orchestrator asked the ThinkPad to take its peer daemon down so that it would be plainly silent for 660 s before the claim. The ThinkPad answered that the daemon is shared with other local sessions and asked the steward. At the steward's request it restarted its peer daemon at about 21:21Z and kept it online. A probe claim at 21:24Z confirmed in 12 s, and attempt 4 claimed the lane in 9 s.
+
+Still open: why ordinary gossip went mute on that device; why the 20:56:24Z fold did not make the claim effective; and the lane itself (backlog row 224).
+
+### The closing rulings on the five gate-machinery refs
+
+The rounds in the window, each ruled by the orchestrator:
+
+- Rung 4, round 5 (`origin/self/jenkins-gate-key-shadow` `bdcdd58a0c`, `receipts/rung4-review5.md`, CHANGES REQUESTED, two P1s). Ruled at 19:58Z: cleanup moves inside the shell under its operating-system timer; the stage catches its own Jenkins timeout and ends as success, and rethrows any other interruption so a user abort still aborts; the collector gets a real 60 s deadline of its own; the readers start in one new session, and at the deadline every process of that session is killed, found from `/proc`. Stated residuals: a descendant that starts its own session, and the archive step, which runs on the Jenkins controller outside any timer the stage owns. The ThinkPad also ran a second two-runner key control at `bdcdd58a0`: the collector in 31.18 s, `eprfs` and `orchestrator` byte-identical against an independent reader.
+- Cargo coverage round 5 (`origin/self/cargo-test-selection` `5371decb71`) and shell round 4 (`origin/self/hc-shell-diagnostics` `320d163535`), both CHANGES REQUESTED (`receipts/cargo-test-selection-review5.md`, `receipts/hc-shell-diagnostics-review4.md`). Ruled at 20:07Z. Cargo: list the tree of HEAD, not the index; a path at HEAD missing or of another type on disk fails by name, as does a tracked symlink that is a Cargo manifest or under `tests`; bounds raised to 10 s for the listing, 30 s per cargo call and 300 s for the whole, and a deadline exit names what it did not examine. Shell: every `*.test.sh` under the examined roots from the tree of HEAD; the three gated tests that still depended on load or wall-clock time are made independent or leave the gate; each manual exemption says when it is run; absolute executable paths are scanned and each exception declared; a failed tool probe returns 73, not 1.
+- The closing rule, the orchestrator's, set at 20:07Z for both: the next review checks that delta only, and a new finding that is not a pass with an uncovered tracked source, or a verdict that depends on host state or time, goes to the backlog instead of another round.
+- Rung 4, round 6 (`084a0de7f6`, `receipts/rung4-review6.md`, three P1s). Ruled at 20:24Z. Foreign-timeout swallowing: not taken, because Jenkins marks an interruption non-actual only in the callback of the timeout whose node it names, so an outer timeout reaches the catch still actual and propagates; that holds while the body has no timeout step of its own, and a test asserts it. Recycled-group signalling: taken, narrowly (the leader's start time recorded at spawn; a process at that number with another start time is not signalled; with the leader gone, only groups the `/proc` scan finds in that session; the rescan bounded at 20 passes or 2 s). Readers surviving a collector blocked in synchronous I/O: a stated residual, because the orchestrator agent is a per-build Kubernetes pod.
+
+At 20:43Z the orchestrator closed the five refs:
+
+| Ref | Head | Verdict | Receipt |
+|---|---|---|---|
+| `test/read-select-followup` | `543030cd60` | Codex APPROVED, no blocking items | `read-select-followup-review4.md` |
+| `origin/self/cargo-test-selection` | `0e239b4629` | Codex APPROVED, no blocking items | `cargo-test-selection-review6.md` |
+| `feat/tree-env-closed`, published as `origin/self/tree-env-closed` | `d0c6ddec9a` | Codex APPROVED, no blocking items | `tree-env-review3.md` |
+| `origin/self/hc-shell-diagnostics` | `f9ecd43799` | approved by the orchestrator's ruling over one remaining Codex item: the two `caller.wait(timeout=5)` calls at `hc-mesh-storage-lifetime.test.sh:86` and `:94` are raised to 60 at the join | `hc-shell-diagnostics-review5.md` (every closing item met) |
+| `origin/self/jenkins-gate-key-shadow` | `aa3f736ee1` | approved by the orchestrator's ruling over one remaining Codex item: the gap between the same-pass check and the group signal at `run-key-reader.mjs:46` cannot be closed without a process file descriptor, and is accepted as a stated residual; the stage is a shadow on a per-build pod | `rung4-review7.md` |
+
+The P2s went to the backlog, not held (backlog row 227): the byte cap in the read selector can under-count on a buffered producer; the Cargo check compares paths, not committed bytes, and an early exit lacks the full list of what it did not examine; the envelope's `epr` version pattern is unanchored, and a version probe has no forced kill after its 10 s timeout; the reader's rescan bound is reached silently.
+
+The reconcile rule for the join, the orchestrator's: the shell tests' system tools are reached through the system directories the envelope's PATH ends with, as a stated unkeyed residual, and are not added to the envelope's tool list.
+
+The join is being assembled on Ethosengine, the quiet device, as `origin/self/gate-machinery-join`, and will be landed from Shem. That ref was not on origin when this was written.
+
+### The roll child, held
+
+`origin/self/roll-edge-digest-readiness` = `5de1f552b8`, on the held `b9100cd4e1`, carries three commits: `a8b31c7481` (fix(ci): refuse missing image helpers and dirty pinned submodules), `e4a171a593` (Bring the approved Edge image warning onto the held rollout for combined verification) and `5de1f552b8` (Read Edge inputs through the reviewed digest source-list interface). As the ThinkPad reported it in household notes: the named and tree `orchestrator` gates, `address-profile-lint` and `genesis` green; 26 digest tests and 53 fleet-guard tests passed; staged and unstaged dirt in a real submodule refuses; the four `--sources` lists are byte-identical to the held base, and for each image the only differing material line is the digest script; the dev preflight refused for the missing roll word (exit 3). Owed: `doorway` and `elohim-storage` at this head, queued on Ethosengine because the ThinkPad's build pool was 88% full with 20 GiB free and its warm `elohim-storage` slot alone occupies 21 GiB, so a new cold build there could not fit; then device and CI key parity, and the reconciliation of live conductor pins and hApp stamps. The child stays held with the batch.
+
+### Findings
+
+- **H. A ref that edits an inventoried bootstrap program must move its pin and run the inventory test before review.** Join 8's first attempt (above). Backlog row 226.
+- **I. The landing lane cannot be claimed while an admitted sibling exchanges slowly**, and the refusal names the wrong cause. Backlog row 224.
+- **J. A busy carrier cannot defer its acknowledgement.** Backlog row 225.
+- **K. A third test race in the orchestrator tree** (the ThinkPad, checked by the orchestrator against dev at 19:50Z): `genesis/orchestrator/gate-stop.test.mjs:116` waits only for the grandchild's pid file, and line 117 then reads the leader's and the child's, which their writers may not have written yet (ENOENT on the ThinkPad under load). The cure, waiting for all three files, rides the gate-machinery join. Added to backlog row 223.
+
+### What is owed next
+
+- `origin/self/gate-machinery-join` assembled on Ethosengine, then landed from Shem.
+- The roll child's `doorway` and `elohim-storage` gates on Ethosengine; the batch stays held.
+- Backlog rows 224 to 227.
