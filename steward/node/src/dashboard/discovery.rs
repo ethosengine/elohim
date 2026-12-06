@@ -17,24 +17,24 @@ use tokio::sync::mpsc;
 /// mDNS service types we announce and listen for
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub const ELOHIM_NODE_SERVICE: &str = "_elohim-node._tcp.local.";
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub const ELOHIM_APP_SERVICE: &str = "_elohim-app._tcp.local.";
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub const ELOHIM_DOORWAY_SERVICE: &str = "_elohim-doorway._tcp.local.";
 
 /// Discovery event sent when peers are found
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone)]
 pub enum DiscoveryEvent {
@@ -52,7 +52,7 @@ pub enum DiscoveryEvent {
 /// Discovery service configuration
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone)]
 pub struct DiscoveryConfig {
@@ -71,7 +71,7 @@ pub struct DiscoveryConfig {
 /// Discovery service handle
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub struct DiscoveryService {
     config: DiscoveryConfig,
@@ -81,7 +81,7 @@ pub struct DiscoveryService {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 impl DiscoveryService {
     pub fn new(config: DiscoveryConfig, event_tx: mpsc::Sender<DiscoveryEvent>) -> Self {
@@ -166,7 +166,7 @@ impl DiscoveryService {
 /// Operator keys sent during pairing
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone)]
 pub struct OperatorKeys {
@@ -179,7 +179,7 @@ pub struct OperatorKeys {
 /// Network information sent during pairing
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone)]
 pub struct NetworkInfo {
@@ -194,7 +194,7 @@ pub struct NetworkInfo {
 /// Message types for pairing protocol
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum PairingMessage {

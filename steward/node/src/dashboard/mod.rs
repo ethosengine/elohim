@@ -49,7 +49,7 @@ pub struct DiscoveredPeer {
 /// Type of discovered peer
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone, serde::Serialize)]
 pub enum PeerType {
@@ -74,7 +74,7 @@ pub struct PairingRequest {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+    reason = "planned, not started: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 #[derive(Debug, Clone, serde::Serialize)]
 pub enum PairingStatus {
