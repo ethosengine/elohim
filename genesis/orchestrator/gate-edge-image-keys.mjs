@@ -1,20 +1,20 @@
-// Finding 7: raw object changes are a conservative proxy for image key changes.
-// Once the builder excludes gate run.kind and run.recipe, edits confined to those
-// fields can still warn because the manifest's raw object ID moved.
+// Finding 7: compare raw object IDs for the clean pushed head's image inputs.
+// A removed optional input can disappear from the head list and go unreported.
+// A manifest edit confined to run.kind/run.recipe can warn even when the
+// builder projects those fields out of its image key.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, gitEnv } from './suite-inventory.mjs';
 
 const program = 'scripts/ci/closure-input-digest.sh';
-// Repository programs this reader executes. Its inline Node reads the other
-// shell scripts as text. fleet-roll-guard.test pins the reader reviewed here.
-const readerPrograms = [program];
+export const reviewedDigestSha256 = '2d7a789a138d059b1566fc697f9e21d26e0953a74d41c274230cd3bfc66636de';
 const images = ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk'];
 const here = fileURLToPath(import.meta.url);
 const warning = why => ({ check: 'edge-image-key', level: 'WARN', why, cure: '' });
+const skipped = (target, reason) => [warning(`Edge image keys not examined for ${target}: ${reason}`)];
 
 function objectIndex(revision, options) {
   const entries = git(['ls-tree', '-rtz', '--full-tree', revision], options);
@@ -39,8 +39,8 @@ function objectAt(index, path) {
   return null;
 }
 
-function materialPaths(image, helper, options) {
-  const result = spawnSync('bash', [helper, image, '--material'], { ...options, encoding: 'utf8' });
+function materialPaths(image, script, options) {
+  const result = spawnSync('bash', ['-s', '--', image, '--material'], { ...options, input: script, encoding: 'utf8' });
   if (result.status !== 0) throw new Error('material reader refused');
   const [salt, ...entries] = result.stdout.trimEnd().split('\n');
   if (!salt.startsWith('salt ') || !entries.length) throw new Error('unsupported material');
@@ -51,64 +51,63 @@ function materialPaths(image, helper, options) {
   });
 }
 
-function compare({ root, base, head, target, scratch }) {
-  const tip = { cwd: root, env: { ...gitEnv(), TMPDIR: scratch } };
-  const skipped = reason => [warning(`Edge image keys not examined for ${target}: ${reason}`)];
-  try {
-    if (git(['rev-parse', 'HEAD'], tip).trim() !== head) return skipped('worktree HEAD differs from the pushed head');
-    if (git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none'], tip)) {
-      return skipped('the pushed checkout has working tree or index changes');
-    }
-    const before = objectIndex(base, tip);
-    const after = objectIndex(head, tip);
-    if (readerPrograms.some(path => !after.has(path) || objectAt(before, path) !== objectAt(after, path))) {
-      return skipped('a matching base material reader is unavailable');
-    }
-    // A private index and worktree at base, backed by the same local objects.
-    // No attached worktree, user Git configuration, checkout hook or network fetch.
-    const original = { cwd: join(scratch, 'base'), env: { ...tip.env, GIT_ALTERNATE_OBJECT_DIRECTORIES:
-      resolve(root, git(['rev-parse', '--git-path', 'objects'], tip).trim()) } };
-    mkdirSync(original.cwd);
-    git(['init', '--quiet', '--template='], original);
-    git(['-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', base], original);
-    const rows = [];
-    const helper = join(root, program);
-    for (const image of images) {
-      const paths = new Set([...materialPaths(image, helper, tip), ...materialPaths(image, helper, original)]);
-      const differing = [...paths].filter(path => objectAt(after, path) !== objectAt(before, path));
-      if (differing.length) rows.push(warning(`${image} key moves on ${target} with no Edge build selected; changed material: ${differing.join(', ')}`));
-    }
-    return rows;
-  } catch {
-    return skipped('material or object read failed');
+function compare({ root, base, head, target, changed }) {
+  const options = { cwd: root, env: gitEnv() };
+  if (git(['rev-parse', 'HEAD'], options).trim() !== head) return skipped(target, 'worktree HEAD differs from the pushed head');
+  if (git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none'], options)) {
+    return skipped(target, 'the pushed checkout has working tree or index changes');
   }
+  const helper = join(root, program);
+  const bytes = readFileSync(helper);
+  if (createHash('sha256').update(bytes).digest('hex') !== reviewedDigestSha256) return skipped(target, 'unrecognized digest reader');
+  // This reviewed version has no source-list CLI. Invoke its own closure_sources
+  // with its normal argument setup, before the per-input OID and dirt checks.
+  const script = bytes.toString('utf8');
+  const end = script.indexOf('\n# Object id of <path> in HEAD');
+  if (end < 0) return skipped(target, 'unrecognized digest reader');
+  const listSources = script.slice(0, end) + '\nclosure_sources\n';
+  let before, after;
+  const rows = [];
+  for (const image of images) {
+    const sources = spawnSync('bash', ['-s', '--', image], { ...options, encoding: 'utf8', input: listSources });
+    if (sources.status !== 0 || !sources.stdout.trim()) throw new Error('source list unavailable');
+    const matches = sources.stdout.trimEnd().split('\n').some(source => changed.some(path =>
+      path === source || path.startsWith(source + '/') || source.startsWith(path + '/')));
+    if (!matches) continue;
+    before ??= objectIndex(base, options);
+    after ??= objectIndex(head, options);
+    const paths = materialPaths(image, script, options);
+    const differing = paths.filter(path => objectAt(after, path) !== objectAt(before, path));
+    if (differing.length) rows.push(warning(`${image} key moves on ${target} with no Edge build selected; changed material: ${differing.join(', ')}`));
+  }
+  return rows;
 }
 
-export function imageKeyWarnings({ root, base, head, target }) {
-  const skipped = reason => [warning(`Edge image keys not examined for ${target}: ${reason}`)];
-  let scratch;
+export function imageKeyWarnings(request) {
   try {
-    scratch = mkdtempSync(join(tmpdir(), 'edge-image-keys-'));
-    const request = JSON.stringify({ root, base, head, target, scratch });
-    // The worker leads its process group. It writes a result file; descendants
-    // cannot hold a pipe to this process open after the worker is killed.
-    const result = spawnSync(process.execPath, [here, '--compare', request], {
-      env: gitEnv(), detached: true, stdio: 'ignore', timeout: 30_000, killSignal: 'SIGKILL',
+    // Only the worker writes to this pipe. Every subprocess it runs gets its
+    // own stdio and stays in the worker's group for cleanup at the deadline.
+    const result = spawnSync(process.execPath, [here, '--compare'], {
+      env: gitEnv(), detached: true, input: JSON.stringify(request), encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1024 * 1024, timeout: 30_000, killSignal: 'SIGKILL',
     });
     if (result.pid > 0) {
       try { process.kill(-result.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
     }
-    if (result.error?.code === 'ETIMEDOUT') return skipped('whole-check deadline exceeded');
-    if (result.status !== 0) return skipped('material or object read failed');
-    return JSON.parse(readFileSync(join(scratch, 'result.json'), 'utf8'));
+    if (result.error?.code === 'ETIMEDOUT') return skipped(request.target, 'whole-check deadline exceeded');
+    if (result.error || result.status !== 0) throw new Error('worker failed');
+    const rows = JSON.parse(result.stdout);
+    if (!Array.isArray(rows) || rows.length > images.length || rows.some(r => r.check !== 'edge-image-key' || r.level !== 'WARN' || typeof r.why !== 'string')) throw new Error('invalid worker output');
+    return rows;
   } catch {
-    return skipped('material or object read failed');
-  } finally {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    return skipped(request.target, 'material or object read failed');
   }
 }
 
 if (process.argv[2] === '--compare' && resolve(process.argv[1]) === here) {
-  const request = JSON.parse(process.argv[3]);
-  writeFileSync(join(request.scratch, 'result.json'), JSON.stringify(compare(request)));
+  try {
+    process.stdout.write(JSON.stringify(compare(JSON.parse(readFileSync(0, 'utf8')))));
+  } catch {
+    process.exitCode = 1;
+  }
 }

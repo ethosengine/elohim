@@ -83,10 +83,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { imageKeyWarnings } from './gate-edge-image-keys.mjs';
 import { walkGraph } from './graph-walker.mjs';
 import { discoverManifests } from './manifest-utils.mjs';
 import { parseRunClassTag, runClassRank } from './pipeline-registry.mjs';
+
+// An unavailable advisory reader must not change the fleet declaration verdict.
+let imageKeyWarnings;
+try { ({ imageKeyWarnings } = await import('./gate-edge-image-keys.mjs')); } catch { /* reported on use */ }
 
 /** The checkout this module sits in; ambient GATE_ROOT never redirects the check. */
 export const MODULE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -449,7 +452,11 @@ export function evaluatePaths({ root = MODULE_ROOT, sha, base, changed, target, 
     if ((!selection.selects || selection.deployAsk) &&
         (tree.manifests.some(m => m.path === './elohim/holochain/build-manifest.json') ||
          changed.includes('elohim/holochain/build-manifest.json'))) {
-      rows.push(...imageKeyWarnings({ root, base, head: sha, target }));
+      try {
+        rows.push(...imageKeyWarnings({ root, base, head: sha, target, changed }));
+      } catch {
+        rows.push(row('edge-image-key', 'WARN', `Edge image keys not examined for ${target}: advisory reader unavailable`));
+      }
     }
   }
   const note = policyNote({ mode: policy.mode, why: policy.why, source: policy.source });
