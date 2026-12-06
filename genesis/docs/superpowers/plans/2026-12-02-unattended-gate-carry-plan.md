@@ -647,3 +647,26 @@ The hook printed `[carry] shadow: nothing carried: eprfs: second-seat: builds wi
 - a carry grant for the ThinkPad, which holds none;
 - the two delta-review residuals, the just-version cure line and the watch-verb rewrite, which Ethosengine reports done on a local branch and which are not handed over;
 - a launch and a carried verdict from the supervised watcher after a restart.
+
+### The first supervised launch attempt: a yield filed as a decline, 2026-12-06 (01:19Z to 01:31Z)
+
+After the join landed, Ethosengine split its next follow-ups in two because one of them changes gate machinery, which its watcher declines by rule: ref A (`self/carrier-rust-A`, `910e063b18`, three commits under `elohim/eprfs/epr-cli/src/flow/carry/` and its tests) and ref B (A plus two orchestrator commits). A read-only Codex review (`receipts/carrier-rust-AB-review.md`) said A may land and held B on one test.
+
+Shem handed A over on `refs/heads/self/carry-trial-7` so the supervised watcher would be offered a candidate it can launch: `PUSH_EXIT=0` at 01:19:27Z, six misses posted, among them `eprfs` at closure `40e34e9c3562…` (`logs/handover-A.log`). What followed, from Shem's reading of its own miss and from the carrier's notes:
+
+| time | where | what |
+|---|---|---|
+| 01:20:14Z | Ethosengine (its note) | the session checked and acknowledged the proposal; the watcher passed its execution-root start check |
+| 01:20:33Z | Shem, `epr peer intents --misses --json` | the miss shows `carriedBy` Ethosengine, until 02:39:24Z |
+| 01:21:17Z | Shem, same reading | `carriedBy` is empty again; `declined` is empty |
+| 01:22Z | Ethosengine (its note) | the watcher yielded: that device's own interactive `eprfs` gate held it; the session stopped that gate |
+| 01:29Z | Ethosengine (its note 7820) | the miss was not offered again: a yield goes through the decline path, which writes a declined claim and a local ledger row keyed by event, project, closure and grant, and that row excludes the miss for that grant from then on |
+
+Two findings, both Ethosengine's to fix after ref B:
+
+1. A transient yield is filed as a permanent decline. A watcher that steps aside for the device's own work should release its claim and leave the miss eligible on its next pass.
+2. Neither the yield nor the decline is visible on the requester's miss. Shem saw a claim appear and vanish, with `declined` empty, and learned the cause only by note.
+
+A third fact bounds the workaround. Shem handed the same head over on a new ref name, `self/carry-trial-8`, to make a new miss event. The grant does not cover it: its refs are exactly `self/carry-trial-7`, compared as a set, and only the steward can widen a grant. So the next offer is this commit: the same code as A with this note on top, handed over on `self/carry-trial-7`. The `eprfs` closure is unchanged by a plan note, and the miss event is new.
+
+Not shown yet: a launch and a carried verdict from the supervised watcher.
