@@ -200,7 +200,7 @@
     },
     "genesis/orchestrator/gate-input-audit.mjs": {
       "mode": "100644",
-      "sha256": "9cd54c0e75afb6e4c15ef8215a9dd295fb8af06fab1ab106be137b19244054be",
+      "sha256": "614edac1b5913da09a4c42d68dbc42d5ba4effa540e63d5864819edb85ed8763",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-inputs.mjs": {
@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
       "mode": "100644",
-      "sha256": "23e060d654eec0afad8ba2977f83b923ba87600d2c4eb242dc23d8e898246460",
+      "sha256": "88ac932ffae0af477db9ab0816c47165548b9a846042a0f81bf891982bce6ad0",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
