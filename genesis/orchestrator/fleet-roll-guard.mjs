@@ -83,6 +83,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { imageKeyWarnings } from './gate-edge-image-keys.mjs';
 import { walkGraph } from './graph-walker.mjs';
 import { discoverManifests } from './manifest-utils.mjs';
 import { parseRunClassTag, runClassRank } from './pipeline-registry.mjs';
@@ -436,13 +437,21 @@ function pinRows({ tree, changed }) {
  * The rows for `changed` judged against the build graph at commit `sha` (git objects). Used for
  * every pushed ref, and directly by the real-manifest probes.
  */
-export function evaluatePaths({ root = MODULE_ROOT, sha, changed, target, tip = '', declaredBy = null, historyCut = null, spawn = spawnSync, policy = { mode: 'refuse', why: null } }) {
+export function evaluatePaths({ root = MODULE_ROOT, sha, base, changed, target, tip = '', declaredBy = null, historyCut = null, spawn = spawnSync, policy = { mode: 'refuse', why: null } }) {
   if (policy.mode === 'off') return [];
   const tree = loadTree(spawn, root, sha);
   const walked = tree.errors.length ? { pipelines: [], meta: {}, errors: tree.errors } : walkGraph(tree.manifests, changed, { ci: true, readFile: tree.readFile });
   const args = { target, tip, declaredBy, historyCut, mode: policy.mode, policyWhy: policy.why, policySource: policy.source };
   const rows = evaluateRef({ walked, ...args });
   if (walked.errors?.length) return rows;
+  if (base && isDeploying(target) && changed.length) {
+    const selection = predict(walked, tip);
+    if ((!selection.selects || selection.deployAsk) &&
+        (tree.manifests.some(m => m.path === './elohim/holochain/build-manifest.json') ||
+         changed.includes('elohim/holochain/build-manifest.json'))) {
+      rows.push(...imageKeyWarnings({ root, base, head: sha, changed, target }));
+    }
+  }
   const note = policyNote({ mode: policy.mode, why: policy.why, source: policy.source });
   return [...rows, ...pinRows({ tree, changed }).map(r => ({ ...r, why: `${r.why}${note}` }))];
 }
@@ -506,7 +515,7 @@ function judgeRef({ ref, spawn, root, remoteName }) {
     const tip = git(spawn, root, ['log', '-1', '--no-show-signature', '--format=%B', ref.local]);
     const declaredBy = git(spawn, root, ['log', '--no-show-signature', '-i', '--fixed-strings', `--grep=${ROLL_TAG}`, '-1', '--format=%H', `${base}..${ref.local}`]).trim() || null;
     const historyCut = declaredBy ? null : shallowCut(spawn, root, base, ref.local, remoteName);
-    return evaluatePaths({ root, sha: ref.local, changed, target, tip, declaredBy, historyCut, spawn, policy });
+    return evaluatePaths({ root, sha: ref.local, base, changed, target, tip, declaredBy, historyCut, spawn, policy });
   } catch (error) {
     if (error instanceof Indeterminate) {
       return [row(CHECK, policy.mode === 'warn' || !deploying ? 'WARN' : 'REFUSED',
