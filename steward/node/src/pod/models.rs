@@ -1,10 +1,6 @@
 //! Pod models - shared types for cluster orchestration
 //!
-//! Core types for observations, actions, consensus, and agent communication.
-
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no cache-stats
-// observation is collected (`CacheStatsData`).
+//! Core types for observations, actions, rules and consensus.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,12 +9,6 @@ pub type ActionId = String;
 
 /// Unique identifier for an agent in the network
 pub type AgentId = String;
-
-/// Unique identifier for a peer node
-pub type PeerId = String;
-
-/// Unique identifier for a request
-pub type RequestId = String;
 
 //=============================================================================
 // OBSERVATIONS
@@ -81,20 +71,6 @@ pub struct ConditionChangeData {
     pub previous: bool,
     pub current: bool,
     pub reason: String,
-}
-
-#[expect(
-    dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-)]
-/// Cache statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CacheStatsData {
-    pub hits: u64,
-    pub misses: u64,
-    pub hit_rate: f32,
-    pub size_bytes: u64,
-    pub entry_count: usize,
 }
 
 /// Anomaly detection data
@@ -289,52 +265,6 @@ pub struct ResourceSummary {
 //=============================================================================
 // AGENT PROTOCOL
 //=============================================================================
-
-/// Messages for inter-agent P2P communication
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AgentMessage {
-    // Observations (always shared)
-    ShareObservation(Observation),
-    RequestObservations {
-        since: u64,
-    },
-    ObservationBatch {
-        observations: Vec<Observation>,
-    },
-
-    // Inference requests (LLM - stubbed)
-    RequestInference {
-        prompt: String,
-        context: ClusterContext,
-        response_to: PeerId,
-    },
-    InferenceResult {
-        request_id: RequestId,
-        response: String,
-        model_used: String,
-    },
-
-    // Consensus for risky actions
-    ConsensusRequest(Box<ConsensusRequest>),
-    ConsensusResponse(ConsensusResponse),
-
-    // Capability discovery
-    AdvertiseCapabilities {
-        has_local_inference: bool,
-        inference_model: Option<String>,
-        available_compute: ComputeCapability,
-    },
-
-    // Heartbeat / liveness
-    Ping {
-        timestamp: u64,
-    },
-    Pong {
-        timestamp: u64,
-        node_id: String,
-    },
-}
 
 /// Compute capabilities of a node (for agent placement)
 #[derive(Debug, Clone, Serialize, Deserialize)]

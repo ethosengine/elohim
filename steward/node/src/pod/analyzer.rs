@@ -3,10 +3,6 @@
 //! Analyzes observations to detect patterns, trends, and anomalies
 //! that may require action.
 
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: the pod tick
-// never asks for pattern detection (`analyze_patterns`, `get_trend`).
-
 use std::collections::HashMap;
 
 use super::models::*;
@@ -237,75 +233,6 @@ impl Analyzer {
             }
         }
     }
-
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-        )
-    )]
-    /// Get trend direction for a metric (-1 = decreasing, 0 = stable, 1 = increasing)
-    pub fn get_trend(&self, name: &str) -> Option<i8> {
-        let history = self.metric_history.get(name)?;
-
-        if history.len() < 5 {
-            return None;
-        }
-
-        // Compare first half to second half average
-        let mid = history.len() / 2;
-        let first_half: f64 = history[..mid].iter().sum::<f64>() / mid as f64;
-        let second_half: f64 = history[mid..].iter().sum::<f64>() / (history.len() - mid) as f64;
-
-        let diff = second_half - first_half;
-        let threshold = first_half * 0.1; // 10% change threshold
-
-        Some(if diff > threshold {
-            1
-        } else if diff < -threshold {
-            -1
-        } else {
-            0
-        })
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Analyze patterns across multiple observations
-    pub fn analyze_patterns(&self, observations: &[Observation]) -> Vec<String> {
-        let mut patterns = Vec::new();
-
-        // Count observation types
-        let mut type_counts: HashMap<ObservationKind, usize> = HashMap::new();
-        for obs in observations {
-            *type_counts.entry(obs.kind.clone()).or_insert(0) += 1;
-        }
-
-        // Detect unusual patterns
-        if let Some(&anomaly_count) = type_counts.get(&ObservationKind::Anomaly) {
-            if anomaly_count > 5 {
-                patterns.push(format!(
-                    "High anomaly rate: {} anomalies in observation window",
-                    anomaly_count
-                ));
-            }
-        }
-
-        // Check for metric trends
-        for (name, trend) in [
-            ("cpu", self.get_trend("cpu")),
-            ("memory", self.get_trend("memory")),
-        ] {
-            if let Some(1) = trend {
-                patterns.push(format!("{} usage is trending upward", name));
-            }
-        }
-
-        patterns
-    }
 }
 
 #[cfg(test)]
@@ -326,28 +253,5 @@ mod tests {
 
         // Should detect spike for abnormal value
         assert!(analyzer.detect_spike("test", 100.0).is_some());
-    }
-
-    #[test]
-    fn test_get_trend() {
-        let mut analyzer = Analyzer::new("test".to_string());
-
-        // Record increasing values
-        for i in 0..10 {
-            analyzer.record_metric("increasing", i as f64 * 10.0);
-        }
-        assert_eq!(analyzer.get_trend("increasing"), Some(1));
-
-        // Record decreasing values
-        for i in (0..10).rev() {
-            analyzer.record_metric("decreasing", i as f64 * 10.0);
-        }
-        assert_eq!(analyzer.get_trend("decreasing"), Some(-1));
-
-        // Record stable values
-        for _ in 0..10 {
-            analyzer.record_metric("stable", 50.0);
-        }
-        assert_eq!(analyzer.get_trend("stable"), Some(0));
     }
 }

@@ -28,10 +28,6 @@
 //! - **Debug & Diagnostics**: Log levels, heap dumps, bug reports
 //! - **Health Recovery**: Restart services, failover, quarantine
 
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus). Not wired yet: nothing sets `setup_complete` or calls `stop`,
-// and `max_actions_per_hour` is accepted from config but no rate limit enforces it.
-
 pub mod actions;
 pub mod admission;
 pub mod analyzer;
@@ -43,12 +39,11 @@ pub mod decider;
 pub mod executor;
 pub mod models;
 pub mod monitor;
-pub mod protocol;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::RwLock;
 use tokio::time::interval;
 use tracing::{debug, error, info, warn};
 
@@ -68,12 +63,6 @@ pub struct PodConfig {
     pub decision_interval_secs: u64,
     /// Path to rules file
     pub rules_file: Option<String>,
-    /// Maximum actions per hour
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub max_actions_per_hour: u32,
     /// Dry run mode (don't execute actions)
     pub dry_run: bool,
 }
@@ -84,7 +73,6 @@ impl Default for PodConfig {
             enabled: true,
             decision_interval_secs: 10,
             rules_file: None,
-            max_actions_per_hour: 20,
             dry_run: false,
         }
     }
@@ -100,7 +88,6 @@ pub struct Pod {
     executor: Executor,
     consensus: ConsensusManager,
     status: Arc<RwLock<PodStatus>>,
-    shutdown_tx: Option<mpsc::Sender<()>>,
     setup_complete: bool,
 }
 
@@ -116,7 +103,6 @@ impl Pod {
             executor: Executor::new(),
             consensus: ConsensusManager::new(node_id.clone()),
             status: Arc::new(RwLock::new(PodStatus::default())),
-            shutdown_tx: None,
             setup_complete: false,
         }
     }
@@ -136,15 +122,6 @@ impl Pod {
         self.decider.load_rules(path)
     }
 
-    /// Set setup complete flag
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub fn set_setup_complete(&mut self, complete: bool) {
-        self.setup_complete = complete;
-    }
-
     /// Start the pod orchestration loop
     pub async fn start(&mut self) -> Result<(), String> {
         if !self.config.enabled {
@@ -158,9 +135,6 @@ impl Pod {
                 warn!(path = %path, error = %e, "Failed to load rules file, using defaults");
             }
         }
-
-        let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
-        self.shutdown_tx = Some(shutdown_tx);
 
         // Update status
         {
@@ -188,38 +162,12 @@ impl Pod {
         // Main loop
         let mut tick = interval(Duration::from_secs(self.config.decision_interval_secs));
 
+        // Runs until the process exits: nothing stops the pod from inside the node.
         loop {
-            tokio::select! {
-                _ = tick.tick() => {
-                    if let Err(e) = self.tick().await {
-                        error!(error = %e, "Pod tick failed");
-                    }
-                }
-                _ = shutdown_rx.recv() => {
-                    info!("Pod shutting down");
-                    break;
-                }
+            tick.tick().await;
+            if let Err(e) = self.tick().await {
+                error!(error = %e, "Pod tick failed");
             }
-        }
-
-        // Update status
-        {
-            let mut status = self.status.write().await;
-            status.active = false;
-            status.mode = PodMode::Disabled;
-        }
-
-        Ok(())
-    }
-
-    /// Stop the pod
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub async fn stop(&self) {
-        if let Some(tx) = &self.shutdown_tx {
-            let _ = tx.send(()).await;
         }
     }
 

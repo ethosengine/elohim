@@ -3,15 +3,11 @@
 //! Manages the action queue and executes actions with proper error handling,
 //! logging, and result tracking.
 
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: nothing approves,
-// rejects or cancels a queued action after consensus or by the operator.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::RwLock;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 use super::actions;
 use super::models::*;
@@ -133,83 +129,6 @@ impl Executor {
     pub async fn get_history(&self, count: usize) -> Vec<Action> {
         let history = self.history.read().await;
         history.iter().rev().take(count).cloned().collect()
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Mark an action as approved (after consensus)
-    pub async fn approve(&self, id: &str) -> Result<(), String> {
-        let mut queue = self.queue.write().await;
-
-        if let Some(action) = queue.iter_mut().find(|a| a.id == id) {
-            if matches!(action.status, ActionStatus::PendingConsensus) {
-                action.status = ActionStatus::Queued;
-                info!(action_id = %id, "Action approved for execution");
-                Ok(())
-            } else {
-                Err(format!("Action {} is not pending consensus", id))
-            }
-        } else {
-            Err(format!("Action {} not found in queue", id))
-        }
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Reject an action (after consensus failure)
-    pub async fn reject(&self, id: &str, reason: &str) -> Result<(), String> {
-        let mut queue = self.queue.write().await;
-
-        if let Some(pos) = queue.iter().position(|a| a.id == id) {
-            let mut action = queue.remove(pos).unwrap();
-            action.status = ActionStatus::Rejected;
-            action.result = Some(ActionResult {
-                success: false,
-                message: format!("Rejected: {}", reason),
-                duration_ms: 0,
-                details: None,
-            });
-
-            let mut history = self.history.write().await;
-            history.push_back(action);
-
-            warn!(action_id = %id, reason, "Action rejected");
-            Ok(())
-        } else {
-            Err(format!("Action {} not found in queue", id))
-        }
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Cancel a pending action
-    pub async fn cancel(&self, id: &str) -> Result<(), String> {
-        let mut queue = self.queue.write().await;
-
-        if let Some(pos) = queue.iter().position(|a| a.id == id) {
-            let mut action = queue.remove(pos).unwrap();
-            action.status = ActionStatus::Cancelled;
-            action.result = Some(ActionResult {
-                success: false,
-                message: "Cancelled by operator".to_string(),
-                duration_ms: 0,
-                details: None,
-            });
-
-            let mut history = self.history.write().await;
-            history.push_back(action);
-
-            info!(action_id = %id, "Action cancelled");
-            Ok(())
-        } else {
-            Err(format!("Action {} not found in queue", id))
-        }
     }
 
     /// Execute the next queued action

@@ -4,9 +4,9 @@
 //! N-of-M independent agent evaluations.
 
 // TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no peer pod is
-// ever registered, peers' responses are never received or evaluated, and nothing reads an
-// outcome's payload.
+// (pod monitor / consensus). Not wired yet: no peer's response is ever received
+// (`receive_response` has no caller), and an outcome's payload is read only by the Debug log of
+// a refused action in `Pod::tick`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -46,45 +46,9 @@ impl ConsensusManager {
         }
     }
 
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Register a peer agent
-    pub async fn register_peer(&self, peer: PeerPodInfo) {
-        let mut peers = self.peer_agents.write().await;
-
-        // Update or add
-        if let Some(existing) = peers.iter_mut().find(|p| p.peer_id == peer.peer_id) {
-            *existing = peer;
-        } else {
-            peers.push(peer);
-        }
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Remove a peer agent
-    pub async fn unregister_peer(&self, peer_id: &str) {
-        let mut peers = self.peer_agents.write().await;
-        peers.retain(|p| p.peer_id != peer_id);
-    }
-
     /// Get peer agents
     pub async fn peer_agents(&self) -> Vec<PeerPodInfo> {
         self.peer_agents.read().await.clone()
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Check if we have enough peers for consensus
-    pub async fn can_reach_consensus(&self, required: u8) -> bool {
-        let peers = self.peer_agents.read().await;
-        peers.len() >= required as usize
     }
 
     /// Start a consensus request for an action
@@ -256,113 +220,6 @@ impl ConsensusManager {
             })
         }
     }
-
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-        )
-    )]
-    /// Evaluate a consensus request from another agent
-    ///
-    /// This is where the local agent (or LLM) decides whether to approve.
-    pub async fn evaluate_request(&self, request: &ConsensusRequest) -> ConsensusResponse {
-        // In the future, this would:
-        // 1. Check local state and observations
-        // 2. Optionally consult local LLM
-        // 3. Apply policy rules
-
-        // For now, use simple heuristics
-        let (approved, reasoning, confidence) =
-            self.evaluate_action(&request.action, &request.context);
-
-        ConsensusResponse {
-            evaluator: self.node_id.clone(),
-            approved,
-            reasoning,
-            confidence,
-        }
-    }
-
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-        )
-    )]
-    /// Simple rule-based evaluation of an action
-    fn evaluate_action(&self, action: &Action, context: &ClusterContext) -> (bool, String, f32) {
-        // Evaluate based on action type and context
-        match &action.kind {
-            ActionKind::QuarantineNode => {
-                // Be cautious about quarantining
-                if context.healthy_nodes < 3 {
-                    (
-                        false,
-                        "Cluster too small to quarantine a node safely".to_string(),
-                        0.9,
-                    )
-                } else {
-                    (
-                        true,
-                        "Cluster has enough redundancy for quarantine".to_string(),
-                        0.7,
-                    )
-                }
-            }
-            ActionKind::EvictBlob => {
-                // Check if we have enough replicas
-                (
-                    true,
-                    "Blob eviction generally safe with proper replica check".to_string(),
-                    0.8,
-                )
-            }
-            ActionKind::FailoverService => {
-                // Failover is risky but often necessary
-                if context.healthy_nodes > 1 {
-                    (
-                        true,
-                        "Healthy nodes available for failover".to_string(),
-                        0.75,
-                    )
-                } else {
-                    (
-                        false,
-                        "No healthy nodes available for failover".to_string(),
-                        0.95,
-                    )
-                }
-            }
-            ActionKind::RebalanceStorage => {
-                // Generally safe with dry_run
-                let is_dry_run = action
-                    .params
-                    .get("dry_run")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-
-                if is_dry_run {
-                    (true, "Dry run rebalance is safe".to_string(), 0.95)
-                } else {
-                    (true, "Rebalance operation approved".to_string(), 0.7)
-                }
-            }
-            _ => {
-                // Default: approve safe actions, be cautious about others
-                match &action.risk {
-                    ActionRisk::Safe => (true, "Safe action approved".to_string(), 0.9),
-                    ActionRisk::Risky { .. } => (
-                        true,
-                        "Risky action approved with standard checks".to_string(),
-                        0.6,
-                    ),
-                }
-            }
-        }
-    }
 }
 
 #[expect(
@@ -429,50 +286,5 @@ mod tests {
 
         let outcome = manager.request_consensus(action, context).await.unwrap();
         assert!(outcome.is_approved());
-    }
-
-    #[tokio::test]
-    async fn test_evaluate_request() {
-        let manager = ConsensusManager::new("test-node".to_string());
-
-        let action = Action::new(
-            ActionKind::RebalanceStorage,
-            "Test rebalance",
-            serde_json::json!({"dry_run": true}),
-        )
-        .with_risk(ActionRisk::Risky {
-            required_approvals: 2,
-            total_evaluators: 3,
-        });
-
-        let context = ClusterContext {
-            cluster_name: "test".to_string(),
-            node_count: 3,
-            healthy_nodes: 3,
-            recent_observations: vec![],
-            resource_summary: ResourceSummary {
-                avg_cpu_percent: 50.0,
-                avg_memory_percent: 50.0,
-                avg_disk_percent: 50.0,
-                total_storage_bytes: 0,
-                used_storage_bytes: 0,
-                total_blob_count: 0,
-                connected_clients: 0,
-            },
-            active_issues: vec![],
-        };
-
-        let request = ConsensusRequest {
-            action,
-            context,
-            proposing_agent: "other-node".to_string(),
-            deadline: 0,
-        };
-
-        let response = manager.evaluate_request(&request).await;
-
-        // Dry run rebalance should be approved
-        assert!(response.approved);
-        assert!(response.confidence > 0.5);
     }
 }

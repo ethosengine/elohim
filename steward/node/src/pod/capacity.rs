@@ -3,10 +3,8 @@
 //! Nodes periodically broadcast their available compute capacity.
 //! Training-wheels: broadcast only, no neighbor table consumption yet.
 
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: no gossipsub
-// behaviour broadcasts the capacity announcement (hub-enablement-dial-readiness-2026-06-21.md
-// row B1, "gossip announce un-wired").
+// TODO(hub-enablement-dial-readiness-2026-06-21, row B1): gossip the sysinfo capacity probe.
+// Not wired yet: no gossipsub behaviour broadcasts this announcement on `CAPACITY_TOPIC`.
 
 use elohim_storage::identity::DeliveryCapabilities;
 use serde::{Deserialize, Serialize};
@@ -15,7 +13,7 @@ use serde::{Deserialize, Serialize};
     not(test),
     expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Gossipsub topic for compute capacity announcements.
@@ -23,7 +21,7 @@ pub const CAPACITY_TOPIC: &str = "/elohim/compute/capacity/1.0.0";
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
 )]
 /// Broadcast interval in seconds.
 pub const CAPACITY_BROADCAST_INTERVAL_SECS: u64 = 30;
@@ -32,7 +30,7 @@ pub const CAPACITY_BROADCAST_INTERVAL_SECS: u64 = 30;
     not(test),
     expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Build a capacity announcement from current node state.
@@ -83,7 +81,7 @@ pub fn build_announcement(
     not(test),
     expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Build a capacity announcement with delivery capabilities merged in.
@@ -140,7 +138,7 @@ pub fn build_announcement_with_delivery(
     not(test),
     expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// A node's compute capacity announcement.
@@ -161,7 +159,7 @@ pub struct CapacityAnnouncement {
     not(test),
     expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 impl CapacityAnnouncement {

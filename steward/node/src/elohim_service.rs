@@ -136,12 +136,9 @@ pub async fn handle_invoke(
 
     // 1. Evaluate admission
     let priority: RequestPriority = request.priority.into();
-    let decision = state.admission.evaluate(
-        &request.request_id,
-        &request.requester_id,
-        &request.capability,
-        priority,
-    );
+    let decision = state
+        .admission
+        .evaluate(&request.request_id, &request.capability, priority);
 
     match decision {
         AdmissionDecision::Accepted { commitment_id, .. } => {
@@ -466,9 +463,7 @@ pub async fn initialize_agent_service(
     let admission_config = AdmissionConfig {
         budget_limit: config.budget_limit,
         max_queue_depth: config.max_queue_depth,
-        max_concurrent: config.max_concurrent,
         capabilities: capability_strings,
-        node_id: config.node_id.clone(),
     };
 
     let admission = Arc::new(AdmissionController::new(admission_config));

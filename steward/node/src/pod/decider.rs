@@ -1,11 +1,6 @@
 //! Decider - Rule engine and decision making
 //!
 //! Evaluates rules against current state and generates actions.
-//! LLM integration is stubbed for future implementation.
-
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: the stubbed LLM
-// evaluation has no backend and no caller.
 
 use std::collections::HashMap;
 use tracing::{debug, info};
@@ -228,67 +223,6 @@ impl Decider {
             _ => None,
         }
     }
-
-    // =========================================================================
-    // LLM INTEGRATION (STUBBED)
-    // =========================================================================
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Request LLM evaluation for a complex decision
-    ///
-    /// This is stubbed - in the future, this would:
-    /// 1. Connect to local llama.cpp or remote Claude API
-    /// 2. Send the context and observations
-    /// 3. Get back a structured decision
-    pub async fn request_llm_evaluation(
-        &self,
-        _context: &ClusterContext,
-        _observations: &[Observation],
-        question: &str,
-    ) -> LlmEvaluationResult {
-        info!(question, "LLM evaluation requested (stubbed)");
-
-        // Stubbed response - in the future would call actual LLM
-        LlmEvaluationResult {
-            available: false,
-            response: None,
-            reasoning: Some("LLM integration not yet implemented".to_string()),
-            confidence: 0.0,
-            model: None,
-        }
-    }
-
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    /// Check if LLM inference is available
-    pub fn has_llm(&self) -> bool {
-        // Stubbed - would check if llama.cpp or API is configured
-        false
-    }
-}
-
-#[expect(
-    dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-)]
-/// Result of an LLM evaluation request
-#[derive(Debug, Clone)]
-pub struct LlmEvaluationResult {
-    /// Whether LLM was available
-    pub available: bool,
-    /// The LLM's response
-    pub response: Option<String>,
-    /// Reasoning behind the response
-    pub reasoning: Option<String>,
-    /// Confidence score (0.0-1.0)
-    pub confidence: f32,
-    /// Model used
-    pub model: Option<String>,
 }
 
 /// Create default rules

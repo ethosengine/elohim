@@ -110,7 +110,6 @@ async fn main() -> anyhow::Result<()> {
             enabled: config.pod.enabled,
             decision_interval_secs: config.pod.decision_interval_secs,
             rules_file: config.pod.rules_file.clone(),
-            max_actions_per_hour: config.pod.max_actions_per_hour,
             dry_run: config.pod.dry_run,
         };
 
@@ -138,7 +137,6 @@ async fn main() -> anyhow::Result<()> {
         enabled: config.pod.enabled,
         decision_interval_secs: config.pod.decision_interval_secs,
         rules_file: config.pod.rules_file.clone(),
-        max_actions_per_hour: config.pod.max_actions_per_hour,
         dry_run: config.pod.dry_run,
     };
     let pod = Arc::new(RwLock::new(Pod::new(config.node.id.clone(), pod_config)));

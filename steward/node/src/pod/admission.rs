@@ -3,11 +3,6 @@
 //! These types define the contract between request admission and response.
 //! Training-wheels: single-node admission with correct shapes for mesh routing.
 
-// TODO(elohim-hub-boundaries-design, row steward/node/src/pod/*): stays inside DwellingHub
-// (pod monitor / consensus, blade-to-blade on the hub-internal swarm). Not wired yet: dequeue
-// processing and mesh routing never read the queued requester, capability, enqueue time,
-// `max_concurrent` or `node_id`.
-
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -73,40 +68,15 @@ pub enum RequestPriority {
 pub struct AdmissionConfig {
     pub budget_limit: u32,
     pub max_queue_depth: u32,
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub max_concurrent: u32,
     pub capabilities: Vec<String>,
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub node_id: String,
 }
 
 /// Queued request entry.
 #[derive(Debug, Clone)]
 pub struct QueuedRequest {
     pub request_id: String,
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub requester_id: String,
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub capability: String,
     pub priority: RequestPriority,
     pub commitment_id: String,
-    #[expect(
-        dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
-    )]
-    pub enqueued_at: String,
 }
 
 /// Admission controller — evaluates, queues, and tracks compute requests.
@@ -131,7 +101,6 @@ impl AdmissionController {
     pub fn evaluate(
         &self,
         request_id: &str,
-        requester_id: &str,
         capability: &str,
         priority: RequestPriority,
     ) -> AdmissionDecision {
@@ -165,11 +134,8 @@ impl AdmissionController {
 
         queue.push(QueuedRequest {
             request_id: request_id.into(),
-            requester_id: requester_id.into(),
-            capability: capability.into(),
             priority,
             commitment_id: commitment_id.clone(),
-            enqueued_at: chrono::Utc::now().to_rfc3339(),
         });
 
         // Sort by priority (urgent first), then find actual position post-sort
@@ -302,16 +268,9 @@ mod tests {
         let controller = AdmissionController::new(AdmissionConfig {
             budget_limit: 100,
             max_queue_depth: 10,
-            max_concurrent: 5,
             capabilities: vec!["path-recommendation".into()],
-            node_id: "node-test".into(),
         });
-        let decision = controller.evaluate(
-            "req-1",
-            "user-1",
-            "path-recommendation",
-            RequestPriority::Normal,
-        );
+        let decision = controller.evaluate("req-1", "path-recommendation", RequestPriority::Normal);
         assert!(matches!(decision, AdmissionDecision::Accepted { .. }));
     }
 
@@ -320,16 +279,9 @@ mod tests {
         let controller = AdmissionController::new(AdmissionConfig {
             budget_limit: 0,
             max_queue_depth: 10,
-            max_concurrent: 5,
             capabilities: vec!["path-recommendation".into()],
-            node_id: "node-test".into(),
         });
-        let decision = controller.evaluate(
-            "req-1",
-            "user-1",
-            "path-recommendation",
-            RequestPriority::Normal,
-        );
+        let decision = controller.evaluate("req-1", "path-recommendation", RequestPriority::Normal);
         match decision {
             AdmissionDecision::Deferred {
                 reason, mesh_hints, ..
@@ -346,16 +298,9 @@ mod tests {
         let controller = AdmissionController::new(AdmissionConfig {
             budget_limit: 100,
             max_queue_depth: 10,
-            max_concurrent: 5,
             capabilities: vec!["path-recommendation".into()],
-            node_id: "node-test".into(),
         });
-        let decision = controller.evaluate(
-            "req-1",
-            "user-1",
-            "unknown-capability",
-            RequestPriority::Normal,
-        );
+        let decision = controller.evaluate("req-1", "unknown-capability", RequestPriority::Normal);
         assert!(matches!(decision, AdmissionDecision::Declined { .. }));
     }
 
@@ -364,28 +309,11 @@ mod tests {
         let controller = AdmissionController::new(AdmissionConfig {
             budget_limit: 100,
             max_queue_depth: 2,
-            max_concurrent: 5,
             capabilities: vec!["path-recommendation".into()],
-            node_id: "node-test".into(),
         });
-        controller.evaluate(
-            "req-1",
-            "user-1",
-            "path-recommendation",
-            RequestPriority::Normal,
-        );
-        controller.evaluate(
-            "req-2",
-            "user-2",
-            "path-recommendation",
-            RequestPriority::Normal,
-        );
-        let decision = controller.evaluate(
-            "req-3",
-            "user-3",
-            "path-recommendation",
-            RequestPriority::Normal,
-        );
+        controller.evaluate("req-1", "path-recommendation", RequestPriority::Normal);
+        controller.evaluate("req-2", "path-recommendation", RequestPriority::Normal);
+        let decision = controller.evaluate("req-3", "path-recommendation", RequestPriority::Normal);
         match decision {
             AdmissionDecision::Deferred { reason, .. } => {
                 assert_eq!(reason, DeferReason::QueueFull);
@@ -399,9 +327,7 @@ mod tests {
         let controller = AdmissionController::new(AdmissionConfig {
             budget_limit: 10,
             max_queue_depth: 10,
-            max_concurrent: 5,
             capabilities: vec!["path-recommendation".into()],
-            node_id: "node-test".into(),
         });
         assert_eq!(controller.budget_remaining(), 10);
         controller.record_usage(3);
