@@ -11,8 +11,8 @@ use elohim_epr_rea::{
 };
 
 use super::{
-    append_carry_records, carried_by, decide, live_carries, own_declines, CarryDecision,
-    CarryQuery, CarryRole, LanderBounds,
+    append_carry_records, carried_by, decide, live_carries, own_declines, sibling_declines,
+    CarryDecision, CarryQuery, CarryRole, LanderBounds,
 };
 use crate::flow::intend::INTENT_TAG;
 use crate::flow::misses::{self, Landing, OpenMiss, SettledBy};
@@ -946,6 +946,33 @@ fn an_older_reader_sees_a_declined_claim_lapsed() {
     assert_eq!(listed[0].grant, cid("grant").to_string());
     assert_eq!(listed[0].at, 1_000);
     assert!(own_declines(&current, &miss, PROJECT, CLOSURE).is_empty());
+}
+
+#[test]
+fn an_admitted_sibling_decline_is_listed_for_the_requester_and_no_other() {
+    // Finding 2 (2026-12-06): a carrier's decline never showed on the requester's miss, so a
+    // refused miss read as an unseen one. The requester A lists B's decline, naming B.
+    let miss = misses().0.to_string();
+    let records = vec![
+        misses(),
+        declined(Some(B), 1_000, true),
+        declined(Some(C), 1_100, true),
+        declined(None, 1_200, true),
+    ];
+    let listed = sibling_declines(&records, &admits, Some(A), &miss, PROJECT, CLOSURE);
+    assert_eq!(listed.len(), 1, "only the admitted sibling's: {listed:?}");
+    assert_eq!(listed[0].device, B);
+    assert_eq!(listed[0].decline.reason, "unanswered");
+    assert_eq!(listed[0].decline.grant, cid("grant").to_string());
+    assert_eq!(listed[0].decline.at, 1_000);
+    // B's own reading of its decline is its `declined`, never a sibling's.
+    let own_view = vec![misses(), declined(None, 1_000, true)];
+    assert!(sibling_declines(&own_view, &admits, Some(B), &miss, PROJECT, CLOSURE).is_empty());
+    // A claim that is not a decline is a carry, never listed here.
+    let carried = vec![misses(), declined(Some(B), 1_000, false)];
+    assert!(sibling_declines(&carried, &admits, Some(A), &miss, PROJECT, CLOSURE).is_empty());
+    // N4 stands for decisions: the listed decline holds nothing.
+    assert!(live_carries(&records, &admits, Some(A), 1_000).is_empty());
 }
 
 // C3 review findings 1 and 2: how `carry watch` passes signals on to its watcher, tested on the
