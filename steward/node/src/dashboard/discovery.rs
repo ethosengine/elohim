@@ -3,27 +3,39 @@
 //! Discovers other Elohim peers (nodes, apps, doorways) on the local network
 //! using mDNS and broadcasts notifications when new peers are found.
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/dashboard/*): becomes
+// `DwellingHub::operator_surface()`'s router. Not wired yet: nothing constructs
+// `DiscoveryService`, so the dashboard's discovery and pairing routes read an
+// always-empty peer list; the mDNS announce/scan, the pairing request/accept
+// exchange and the `PairingMessage` wire are all unconnected.
+
 use super::DiscoveredPeer;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use tokio::sync::mpsc;
 
 /// mDNS service types we announce and listen for
-#[allow(
+#[expect(
     dead_code,
-    reason = "no caller references this mDNS service-type constant yet"
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub const ELOHIM_NODE_SERVICE: &str = "_elohim-node._tcp.local.";
-#[allow(
+#[expect(
     dead_code,
-    reason = "no caller references this mDNS service-type constant yet"
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
 )]
 pub const ELOHIM_APP_SERVICE: &str = "_elohim-app._tcp.local.";
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 pub const ELOHIM_DOORWAY_SERVICE: &str = "_elohim-doorway._tcp.local.";
 
 /// Discovery event sent when peers are found
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone)]
 pub enum DiscoveryEvent {
     /// New peer discovered
@@ -38,7 +50,10 @@ pub enum DiscoveryEvent {
 }
 
 /// Discovery service configuration
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone)]
 pub struct DiscoveryConfig {
     /// Enable mDNS discovery
@@ -54,14 +69,20 @@ pub struct DiscoveryConfig {
 }
 
 /// Discovery service handle
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 pub struct DiscoveryService {
     config: DiscoveryConfig,
     event_tx: mpsc::Sender<DiscoveryEvent>,
     discovered: HashMap<String, DiscoveredPeer>,
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 impl DiscoveryService {
     pub fn new(config: DiscoveryConfig, event_tx: mpsc::Sender<DiscoveryEvent>) -> Self {
         Self {
@@ -98,11 +119,6 @@ impl DiscoveryService {
         // 2. ARP scan for MAC addresses
         // 3. Check libp2p peer discovery
 
-        self.discovered.values().cloned().collect()
-    }
-
-    /// Get currently discovered peers
-    pub fn get_discovered_peers(&self) -> Vec<DiscoveredPeer> {
         self.discovered.values().cloned().collect()
     }
 
@@ -148,7 +164,10 @@ impl DiscoveryService {
 }
 
 /// Operator keys sent during pairing
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone)]
 pub struct OperatorKeys {
     /// Operator's agent public key
@@ -158,7 +177,10 @@ pub struct OperatorKeys {
 }
 
 /// Network information sent during pairing
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone)]
 pub struct NetworkInfo {
     /// Cluster name to join
@@ -170,7 +192,10 @@ pub struct NetworkInfo {
 }
 
 /// Message types for pairing protocol
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum PairingMessage {
     /// Initial discovery announcement

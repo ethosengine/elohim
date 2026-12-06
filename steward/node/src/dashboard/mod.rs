@@ -6,6 +6,11 @@
 //! - Setup wizard (join network or become doorway)
 //! - Cluster health overview
 
+// TODO(elohim-hub-boundaries-design, row steward/node/src/dashboard/*): becomes
+// `DwellingHub::operator_surface()`'s router. Not wired yet: nothing populates
+// `discovered_peers` or `pairing_requests`, so `PeerType` and the `Pending` /
+// `Expired` pairing states are never produced (the static UI already reads them).
+
 pub mod discovery;
 pub mod metrics;
 pub mod routes;
@@ -42,7 +47,10 @@ pub struct DiscoveredPeer {
 }
 
 /// Type of discovered peer
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone, serde::Serialize)]
 pub enum PeerType {
     /// elohim-node (always-on node)
@@ -64,8 +72,11 @@ pub struct PairingRequest {
     pub status: PairingStatus,
 }
 
+#[expect(
+    dead_code,
+    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/dashboard/*"
+)]
 #[derive(Debug, Clone, serde::Serialize)]
-#[allow(dead_code)]
 pub enum PairingStatus {
     Pending,
     Approved,

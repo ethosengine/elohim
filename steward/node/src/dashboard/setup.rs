@@ -6,17 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Setup mode selection
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "mode")]
-pub enum SetupMode {
-    /// Join an existing Elohim network
-    JoinNetwork(JoinNetworkConfig),
-    /// Become a doorway (bootstrap) node
-    BecomeDoorway(DoorwayConfig),
-}
-
 /// Configuration for joining an existing network
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JoinNetworkConfig {
