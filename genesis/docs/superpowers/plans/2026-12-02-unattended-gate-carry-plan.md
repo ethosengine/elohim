@@ -809,3 +809,98 @@ Shem then followed its tools from a clean linked worktree at `origin/dev` `a930d
 - F3b: the remaining long gates' execution-root inventories.
 - A committed test for the lint's 5xx skip.
 - Waiting on the steward, as the sections above list them: the second `[edge:roll]` word (the DNA cache fix, and the launcher fixture held for the next deliberate roll); whether `GATE_CARRY_ADMIT` leaves `shadow`; acceptance of the ticked stations; a carry grant for the ThinkPad; widening grant G beyond one ref.
+
+## The fifth join, a carry with no hand act, and three rulings on finding 6, 2026-12-06 (04:15Z to 06:50Z)
+
+The conventions of the section above hold: logs and receipts are under `genesis/local-dev/carry-1203/` on Shem, times are UTC, and what another device reported by berth note is marked as its report.
+
+### The fifth join
+
+Head `dfc2027424` on dev `5c3536bd9a`: six commits picked from Ethosengine's `origin/self/carry-findings-3` (`2070aa11cc`), in the same order and with the same Change-Ids.
+
+| commit | from | what |
+|---|---|---|
+| `e2cc302586` | Ethosengine (`17be9e69b8`) | the C3 hold evidence as tracked files under `sprints/2026-12-03-unattended-carry/evidence/c3-hold/`, with tool, home and scratch paths replaced |
+| `391703b1a9` | Ethosengine (`39db483010`) | findings 1 and 5: a pre-launch yield writes no declined claim, the pass's cleanup releases the granted claim and the next pass offers the miss again; a gate-live run records its owner (pid and kernel start time) and the watcher skips an open run whose owner is gone |
+| `433eca95dc` | Ethosengine (`6309a48322`) | findings 3 and 4: a hand-over selects its gates from its merge base with `origin/dev`, not from the ref's old head; a raise refused for a live intent is retried once with `--supersedes` naming exactly that incumbent, and any other refusal posts nothing |
+| `c99a3c42ac` | Ethosengine (`8e310026c9`) | finding 2, as ruled: the open-miss reading gains `siblingDeclines`, listing only declines from devices the reader admits; no carry decision reads it |
+| `25741375b2` | Ethosengine (`7934ffad08`) | re-pins the audited bytes of `held-tool-watch`, `gate-live.mjs` and `gate-runner.mjs` in the bootstrap inventory |
+| `dfc2027424` | Ethosengine (`2070aa11cc`) | the review's P1: a run also records its owner's pid namespace and boot id, and the watcher calls the owner gone only when both equal its own; another namespace or boot, an owner that names neither, or a short stat holds |
+
+Two read-only Codex reviews ran. The first (`receipts/carry-findings-review.md`) returned CHANGES REQUESTED on one P1: the watcher read a missing `/proc` entry, a short stat or other start ticks as the owner's death, while the run recorded no namespace identity, so a live gate in another pid namespace or behind a hidden `/proc` could lose its hold. Its P3s on the other findings stand as residuals: repeated offer, acknowledgement and yield cycles have no attempt cap and are bounded by the grant and the wait expiry; the hand-over reads the local `origin/dev` without fetching, so a stale one can over-select; the finding 4 retry parses the refusal's exact prose and fails closed when it changes. The recheck (`receipts/carry-findings-recheck.md`) returned APPROVED, MAY LAND, and confirmed 75 inventory pins with zero hash mismatches at `25741375b2` and at `dfc2027424`. It leaves one P3: under `hidepid` a missing `/proc` entry still reads as gone, and the smallest guard it named is `os.kill(pid, 0)` on that path. It names the cases with no test: a short stat, an unreadable reader identity, EACCES and other errors, an invalid pid or start, a zombie, and the `hidepid` case.
+
+The join changes gate governance paths, so Shem ran every selected gate itself (`logs/dev-landing-join5.log`). The carry shadow printed `nothing carried: eprfs: second-seat: builds with 6 jobs, not 1 (operator)` (line 39).
+
+| gate | result | note |
+|---|---|---|
+| `address-profile-lint`, `rust-style`, `cargo-bridge` | 31 s, 43 s, 113 s | own runs; not enabled for reuse |
+| `eprfs-live-corpus`, `orchestrator`, `jenkins-bridge` | 175 s, 200 s, 94 s | own runs; no attestation for these closures |
+| `orchestrator-tree`, `agentic-tools` | 411 s, 547 s | own runs |
+| `eprfs` | 1,278 s | own run |
+
+Start 04:22:12Z, both preflights exit 0, `PRE-PUSH GATE: ALL CLEAR (2895s)` at line 10014, `PUSH_EXIT=0` at 05:12:37Z, settle 05:12:42Z `landed dev=dfc202742460 tool=brit held=10s released=ok`. The C3 evidence directory is on dev from this head.
+
+### Shem's `epr` follows the new tip
+
+At 05:14:14Z Shem ran the runbook's follow from the clean worktree `docs-batch6`, at `dfc2027424` (`logs/shem-follow-1206b.log`). The `brit` follow answered `unchanged`, because the landed head is that checkout's HEAD (`BRIT_FOLLOW_EXIT=0` 05:14:15Z). The `epr` follow installed release `bafyreicnqees6zb4…`, whose source is the join's own pre-push gate run (`ingestedAt` 05:10:39Z, `treeClean: true`), landed at 05:14:27Z, `EPR_FOLLOW_EXIT=0`: 12 s after the `brit` follow ended. No main checkout moved. The record keeps one earlier refusal at 05:12:02Z, `unpublished`, because `origin/dev` still read `5c3536bd9a` before the push settled. This was again a hand step on the lander; F1 is the station that removes it on a carrier. Ethosengine reported its carrier ready under grant G at the same tip: code root at `dfc2027424`, `epr` head built at `dfc2027424`, and the watcher restarted under the supervisor at 05:14:06Z (its note).
+
+### The second carried landing, and the first with no hand act
+
+Candidate `9912757673` on dev `dfc2027424`: one test-only commit, `test(carry): a sibling's decline changes no carry decision`, adding `a_sibling_decline_changes_no_carry_decision` to `elohim/eprfs/epr-cli/src/flow/carry/tests.rs`. It pins the ruling on finding 2: adding an admitted sibling's decline to the fold leaves the carrier and lander decisions, `live_carries` and `carried_by` as they were, while `sibling_declines` lists it.
+
+| time | where | what |
+|---|---|---|
+| 05:40:21Z to 05:43:30Z | Shem, `logs/handover-trial9.log` | hand-over on the existing ref `self/carry-trial-7`, old `a930d891ab`; both preflights exit 0; `posted 6 misses on intent bafyreig7nwh: address-profile-lint, cargo-bridge, jenkins-bridge, eprfs-live-corpus, orchestrator-tree, eprfs`; no supersede; `PUSH_EXIT=0` |
+| 05:43:58Z | Shem, `logs/trial9-watch.log` | all six misses read `carriedBy=[] declined=[] sibling=[]` |
+| by 05:45:08Z | Shem, same log | the `eprfs` miss shows `carriedBy` Ethosengine, until 06:57:16Z |
+| 06:04:45Z | Shem, same log | the verdict folds: green, 1,120 s, commit `9912757673`, closure `7f3f639f0e2a…` |
+
+Shem pushed `9912757673` to dev with reuse (`logs/dev-landing-trial9.log`): start 06:05:21Z, both preflights exit 0, the landing intent matched the pushed head. Eight gates were selected, the same eight the hand-over named. Seven ran on Shem: `address-profile-lint` 31 s, `rust-style` 45 s, `cargo-bridge` 58 s, `jenkins-bridge` 50 s, `eprfs-live-corpus` 115 s, `orchestrator` 214 s (not reused: `changed since attested commit and selects this gate`), `orchestrator-tree` 333 s. Grant G names one project, `eprfs`, so no other miss could be carried, and `rust-style` and `orchestrator` had no miss posted. Lines 4829 to 4838:
+
+```
+[gate] eprfs carry: shadow: no admitted device carries this miss; waited 0s
+[gate] eprfs admit (shadow): admit exec-root (committed machinery matches the execution root) [8469 ms]
+[gate] eprfs reused: green in 1120 s on the sibling at 991275767 (signer sibling did:key:z6MkpZRh…VMZB, independence: sibling)
+eprfs: PASSED (55s)
+  PRE-PUSH GATE: ALL CLEAR (906s)
+```
+
+`PUSH_EXIT=0` at 06:23:19Z, settle 06:23:27Z `landed dev=9912757673af tool=brit held=12s released=ok`. The carrier's own acknowledgement, start check and launch times for this miss are not in Shem's record: Shem read the claim and the verdict, and no berth note reports the steps between them.
+
+| | first supervised carry (`a930d891ab`) | this carry (`9912757673`) |
+|---|---|---|
+| offers before a launch | four (A to A4) | one |
+| hand acts | an `eprfs` miss posted by hand, a superseding intent posted by hand, and on the carrier a gate stopped and a run-open closed by its session | none recorded on Shem; the orchestrator's note records none on either device |
+| end of the first hand-over to the folded verdict | 01:19:27Z to 02:08:04Z, 48 min 37 s | 05:43:30Z to 06:04:45Z, 21 min 15 s |
+| carried `eprfs` | 1,141 s | 1,120 s |
+| admit line on the lander | 7,983 ms | 8,469 ms |
+| `eprfs` on the lander | 55 s | 55 s |
+| other gates on the lander | four own runs, three reused from Shem's own runs at the same head | seven own runs; Shem held no verdict for this head |
+| `ALL CLEAR` | 502 s | 906 s |
+
+Of the six findings this trial exercised one, finding 3. The hand-over to an existing ref posted six misses, `eprfs` among them, and named the same eight gates as the dev landing, without `agentic-tools`, which the old-head range `a930d891ab..9912757673` selects through its `held-tool-watch` changes; so the selection was against dev. The `eprfs` miss alone does not tell the two rules apart, because that range also changes `eprfs`. Not exercised: a yield that is offered again (finding 1), a sibling decline visible on the requester's miss (finding 2), a hook-made superseding intent (finding 4; the raise was not refused), and a killed run releasing the device (finding 5). Finding 6 is below.
+
+### Finding 6: three rulings and two holds
+
+Finding 6 is that a tree test reads the device's installed `epr`, which `orchestrator-tree` does not key, so one closure was red on Shem and green on Ethosengine in the fourth join. Ethosengine offered (a) key `orchestrator-tree` on the device head `epr` CID, or (b) have the JS assert only a refusal and leave the reason code to the Rust test, and recommended (a) (its note #7842). The orchestrator ruled three times under the steward's delegation, each recorded as a flow note on gap #5.
+
+| ruling | time | after | what it set | what it replaced |
+|---|---|---|---|---|
+| first | 04:28Z | Ethosengine's two options | (a), assertion kept: the F3 review tests check the pair that runs at a landing, the tree JS with the device `epr`; the device head `epr` CID joins the key of every gate whose tests read it, those gates found by the read-set audit and not hand-listed; an unreadable head keys a distinct value; a failing device-`epr` test prints the head commit and the cure; a Rust rule lands before the JS assertion, after heads follow. Batched with the `hidepid` guard in one ref, so the re-key is paid once | (b) |
+| second | 05:20Z | Codex held `origin/self/carry-owner-p3` `30bc7a50f7` (`receipts/carry-owner-p3-review.md`) | a reader declares the read with a marker, in its test file or in the recipe that passes the device head to its tests, as `gate-reads` works; the audit keys a gate from markers; a rail test fails when a file resolves the real device head without the marker; a failed scan must not make non-readers such as `eprfs` head-dependent | readers found by the audit (an import regex) |
+| third | 06:48Z | Codex held `origin/self/carry-owner-p3-b` `0d72ba47ad` (`receipts/carry-owner-p3b-review.md`) | the marker stays the source of the key; the rail becomes an observation: the gate runner gives each recipe an environment variable naming a run-directory file, `deviceHead` and `resolveDeviceEpr` append a line when called with it, and a recorded read by a project without the marker turns that gate red with a cure line; the exemption marker and the file scan are removed; `gate-reuse-coverage` holds that a project declaring the marker is not enrolled for reuse unless its key carries the device-`epr` row. Accepted residual: a test that locates the bin-store without `device-epr.mjs` | the rail as a file scan with an exemption marker |
+
+The first hold found that the audit classified readers by `.test.mjs` imports alone: it missed `agentic-tools`, whose recipe passes the device head to Python tests, and added a row to the named `orchestrator` through tests that use fixture stores. It also found two P2s: the bare string `unreadable` could collide with a readable store entry, and the cure line missed subtest failures. The `hidepid` guard on that ref (`2713742fc8`, a hidden owner is asked of the kernel before it is called gone) passed. The second hold found the tagged head, the cure lines and an empty owner start closed by inspection, and two P1s: the rail is a grep that namespace, dynamic and relative imports, indirect helpers, quoted recipe calls, Python and shell tests and unchecked exemptions evade; and `agentic-tools` gains no key, because it declares inputs but no steps and the key is refused before the marker is read, so only `orchestrator-tree` gains a usable head-dependent key. The orchestrator checked that on the ref: `agentic-tools` sits in `pool-policy.json` `gate_reuse.withheld` ("a new gate held out of reuse until its cost and reds have been seen on a few pushes") and has no step fingerprint, so no verdict of it stands in for a run today. Neither ref is on dev.
+
+These rulings are the orchestrator's decisions under the steward's delegation and are not the steward's acceptance.
+
+### What is owed next
+
+- Finding 6: Ethosengine's ref reworked to the third ruling, one ref on dev `9912757673` with the `hidepid` guard; its review; then its join, which re-keys the gates that declare the marker.
+- A trial into a busy carrier, to exercise finding 1 (a yield offered again) and finding 2 (the decline listed on the requester's miss).
+- The recheck's missing tests for the owner check (short stat, unreadable reader identity, EACCES, invalid pid or start, zombie, `hidepid`).
+- Ethosengine: F1's recorded unattended recovery.
+- F3b: the remaining long gates' execution-root inventories.
+- The Jenkinsfile lint's test, written and not landed (branch `test/lint-5xx`, `1a17d35b56` and `b368e57954` on Shem): four cases, a 503 skipped, a pass, a rejection red, an unreachable Jenkins. Writing it showed the reachability probe never fired, because its fallback appended `000` to the `000` curl had printed, so each file waited out its own timeout; `b368e57954` makes the fallback assign. It joins with the finding 6 ref.
+- The ThinkPad: its CD-read-selects follow-up ref before any ruling on the `GATE_READ_SELECT` default, then runner rung 4 (archive each runner's key material).
+- Waiting on the steward, as the sections above list them: the second `[edge:roll]` word (the DNA cache fix, and the launcher fixture held for the next deliberate roll); whether `GATE_CARRY_ADMIT` leaves `shadow`; acceptance of the ticked stations; a carry grant for the ThinkPad; widening grant G beyond one ref. Grant G expires at 2026-12-06T11:00:00Z.
