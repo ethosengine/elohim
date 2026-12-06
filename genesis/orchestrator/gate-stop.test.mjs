@@ -113,8 +113,9 @@ describe('stop --now ends the running gate', () => {
     const dir = scratch(t, 'gate-stop-term-');
     const { path: run } = openRun({ root: dir, sha: 'a'.repeat(40), target: 'test' });
     const { done } = startTap(run, fakeGate(dir));
-    assert.ok(await waitFor(() => existsSync(resolve(dir, 'grandchild'))), 'the fake gate started its tree');
-    const pids = ['leader', 'child', 'grandchild'].map(name => readPid(resolve(dir, name)));
+    const names = ['leader', 'child', 'grandchild'];
+    assert.ok(await waitFor(() => names.every(name => existsSync(resolve(dir, name)))), 'the fake gate started its tree');
+    const pids = names.map(name => readPid(resolve(dir, name)));
     assert.ok(pids.every(alive), 'all three run before the stop');
 
     const asked = Date.now();
@@ -788,8 +789,9 @@ describe('Ctrl-C still reaches the detached gate', () => {
     ].join('\n'), { mode: 0o755 });
     const { path: run } = openRun({ root: dir, sha: '3'.repeat(40), target: 'test' });
     const { child, done } = startTap(run, script);
-    assert.ok(await waitFor(() => existsSync(resolve(dir, 'grandchild'))));
-    const pids = ['leader', 'child', 'grandchild'].map(name => readPid(resolve(dir, name)));
+    const names = ['leader', 'child', 'grandchild'];
+    assert.ok(await waitFor(() => names.every(name => existsSync(resolve(dir, name)))));
+    const pids = names.map(name => readPid(resolve(dir, name)));
     await waitFor(() => { try { return readFileSync(`/proc/${pids[2]}/cmdline`, 'utf8').startsWith('sleep'); } catch { return false; } });
     child.kill('SIGINT');
     const result = await done;
