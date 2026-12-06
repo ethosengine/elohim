@@ -248,7 +248,7 @@ export function declaredReadSelection({ root, manifests, registry, changed, sele
               if ((d.project && d.project !== project.name) || !changed.some(p => readCovers(d.path, p))) continue;
               let reason = null;
               try {
-                reason = execution(project, crate, file, (leg, features) => testReading(parsed, d.use, leg, features));
+                reason = execution(project, crate, file, (leg, features, modulePath) => testReading(parsed, d.use, leg, features, modulePath));
               } catch (error) { unavailable.push(project.name + ': ' + error.message); }
               match(project.name, d.path, file + ':' + d.line, reason);
             }
@@ -365,7 +365,9 @@ function attributes(ts, item) {
 
 // A direct local call chain from an enabled #[test] to the observed read. Unsupported
 // cfg expressions, duplicate function names and calls across modules confer no witness.
-function testReading(parsed, use, leg, features) {
+// A recipe's test filter and --skip are matched as libtest matches them: a substring of the
+// test's full path in its target (modulePath, then each enclosing inline module, then the name).
+function testReading(parsed, use, leg, features, modulePath = []) {
   const { ts } = parsed;
   if (use == null || ts.some((t, i) => t.text === '#' && ts[i + 1]?.text === '!' &&
       ts[i + 3]?.text.startsWith('cfg'))) return null;
@@ -381,6 +383,9 @@ function testReading(parsed, use, leg, features) {
     if (!attributes(ts, m - 2).every(valid)) return null;
   }
   const local = fns.filter(fn => moduleAt(fn.start) === scope);
+  const inline = [];
+  for (let m = scope; m >= 0; m = moduleAt(m - 2)) inline.unshift(ts[m - 1].text);
+  const testPath = name => [...modulePath, ...inline, name].join('::');
   const queue = [{ fn: owner, tail: owner.name }];
   const seen = new Set();
   for (let i = 0; i < queue.length; i++) {
@@ -390,8 +395,8 @@ function testReading(parsed, use, leg, features) {
     const attrs = attributes(ts, fn.start);
     if (!attrs.every(valid) || ts.slice(fn.body, fn.end).some((t, n) =>
       t.text === '#' && ts[fn.body + n + 2]?.text.startsWith('cfg'))) continue;
-    if (attrs.includes('test') && (!leg.skip || !fn.name.includes(leg.skip)) &&
-        (!leg.filter || fn.name.includes(leg.filter))) return tail;
+    if (attrs.includes('test') && (!leg.skip || !testPath(fn.name).includes(leg.skip)) &&
+        (!leg.filter || testPath(fn.name).includes(leg.filter))) return tail;
     for (const caller of local) {
       if (ts.slice(caller.body + 1, caller.end).some((t, n) => {
         const j = caller.body + 1 + n;

@@ -63,7 +63,7 @@ function parseLeg(cwd, args) {
     const flag = words.shift();
     if (flag === '--') {
       if (words.length === 2 && words[0] === '--skip') leg.skip = words[1];
-      else if (words.length === 1 && /^\w+$/.test(words[0])) leg.filter = words[0];
+      else if (words.length === 1 && /^\w+(?:::\w+)*(?:::)?$/.test(words[0])) leg.filter = words[0];
       else return null;
       break;
     }
@@ -113,6 +113,9 @@ export function recipeReader(root, read, hasModule) {
       for (const target of pkg.targets) {
         if (!target.test || (leg.kind && !target.kind.includes(leg.kind)) || (leg.target && leg.target !== target.name) ||
             (target['required-features'] || []).some(f => !enabled.has(f))) continue;
+        // libtest matches a filter or --skip against the test's path inside its target:
+        // a sibling module's tests are named <module>::…, the target root's carry no prefix.
+        let modulePath = [];
         if (target.src_path !== resolve(root, file)) {
           // A literal sibling module of an executed crate root. Attributes/path overrides,
           // nested modules and ambiguous imports need a fuller Rust resolver.
@@ -120,8 +123,9 @@ export function recipeReader(root, read, hasModule) {
           const entry = read(posix.relative(root, target.src_path));
           const name = basename(file, '.rs');
           if (!hasModule(entry, name)) continue;
+          modulePath = [name];
         }
-        const test = testWitness(leg, enabled);
+        const test = testWitness(leg, enabled, modulePath);
         if (test) return project.run.recipe + ' in ' + leg.cwd + ' / ' + pkg.name + ' / ' + target.kind[0] + ' ' + target.name + ' / ' + test;
       }
     }

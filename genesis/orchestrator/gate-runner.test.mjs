@@ -296,6 +296,69 @@ test('read-select falls back whole, keeps attested gates, and --order cost chang
   }
 });
 
+// A recipe's `cargo test -- <filter>` and `-- --skip <s>` are matched as libtest matches them: a
+// substring of the test's path inside its target, `<sibling module>::<inline modules>::<fn>`. A
+// read is recipe-verified only when an enabled #[test] reaching it survives that filter and skip.
+test('read-select matches a module-qualified test filter and skip against the test path', t => {
+  const root = mkdtempSync(resolve(tmpdir(), 'read-select-filter-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => {
+    mkdirSync(dirname(resolve(root, path)), { recursive: true });
+    writeFileSync(resolve(root, path), text);
+  };
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  put('build-manifest.json', JSON.stringify({
+    pipeline: 'fixture', steps: { check: { depends: [], inputs: { sources: ['rust/**'] } } },
+    gate: { projects: { eprfs: { dir: 'rust', steps: ['check'], run: { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'rust' } } } } },
+  }));
+  put('rust/Cargo.toml', '[package]\nname="fixture"\nversion="1.0.0"\n');
+  // The crate root reads .claude/inline.json from tests::reads_inline; its sibling module walk.rs
+  // reads .claude/walk.json from walk::reads_walk (no inline module there).
+  put('rust/src/lib.rs', `mod walk;
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn reads_inline() {
+    // gate-reads(eprfs): .claude/inline.json
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/inline.json")).unwrap();
+  }
+}
+`);
+  put('rust/src/walk.rs', `#[test]
+fn reads_walk() {
+  // gate-reads(eprfs): .claude/walk.json
+  std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/walk.json")).unwrap();
+}
+`);
+  const added = (recipe, path) => {
+    put('justfile', `gate:\n    cd rust && cargo test --lib ${recipe}\n`);
+    const r = spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), '--read-select-only'], {
+      encoding: 'utf8', input: path + '\n',
+      env: { ...process.env, GATE_ROOT: root, GATE_READ_SELECT: 'add', GATE_ORACLE: 'path', GATE_INPUTS: 'off' },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.split('\n').filter(Boolean);
+  };
+  for (const [recipe, inline, walk] of [
+    ['', ['eprfs'], ['eprfs']],
+    // A filter naming a module: its tests run, though no function name contains it.
+    ['-- tests', ['eprfs'], []],
+    ['-- walk', [], ['eprfs']],
+    // Module-qualified filters, as libtest prints test names.
+    ['-- tests::reads_inline', ['eprfs'], []],
+    ['-- walk::reads_walk', [], ['eprfs']],
+    ['-- walk::', [], ['eprfs']],
+    ['-- other::reads_inline', [], []],
+    // A skip naming a module removes its tests, though no function name contains it.
+    ['-- --skip tests', [], ['eprfs']],
+    ['-- --skip walk::', ['eprfs'], []],
+    ['-- --skip tests::reads_inline', [], ['eprfs']],
+  ]) {
+    assert.deepEqual(added(recipe, '.claude/inline.json'), inline, `inline read under \`cargo test --lib ${recipe}\``);
+    assert.deepEqual(added(recipe, '.claude/walk.json'), walk, `walk read under \`cargo test --lib ${recipe}\``);
+  }
+});
+
 function readShadowKeyFixture(t, changed) {
   const root = mkdtempSync(resolve(tmpdir(), 'read-shadow-key-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
