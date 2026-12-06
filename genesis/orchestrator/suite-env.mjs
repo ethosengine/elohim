@@ -8,8 +8,9 @@
 //     to the file it resolves to, then /usr/local/bin:/usr/bin:/bin. A tool's neighbours in its own
 //     directory are not on PATH.
 //   - The declared `pass` variables are copied when the caller has them, the `fixed` ones set.
-//   - EPR_BIN is constructed: the caller's EPR_BIN, else this device's head epr. It is the epr the run
-//     executes, and the key names its identity once (envelopeRow).
+//   - EPR_BIN is the caller's, when it names an executable file, and the key names that file's identity
+//     once (envelopeRow). Unset, it stays unset: the recipe builds this tree's epr, which the tree
+//     key already covers.
 //   - Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING among them). A
 //     fixture that needs one sets it itself.
 // A declared tool that does not resolve, or an epr that cannot be named, is a refusal: one line
@@ -211,24 +212,20 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   for (const [name] of Object.entries(decl.pass)) if (base[name]) carry[name] = base[name];
   if (missing.length) return refuse(missing);
   const toolDir = toolDirFor(links, base[TREE_ENV_MARKER] || null);
-  const path = constructEnv({ execPath, toolDirs: [toolDir, ...exceptionDirs] }).PATH;
-  // The epr the run executes: the caller's EPR_BIN, else this device's head.
-  let epr = (base.EPR_BIN || '').trim();
+  // The epr the run executes. When the caller names one, it is that file, and it must be one. When
+  // EPR_BIN is unset it stays unset: the recipe (justfile test-suite-tree) builds this tree's epr into
+  // the gate's cargo slot and runs the tests against that, so the epr under test is a derivation of the
+  // keyed source, never the device's head.
+  const epr = (base.EPR_BIN || '').trim();
   if (epr) {
     try {
       if (!isAbsolute(epr) || !statSync(epr).isFile()) throw new Error();
       accessSync(epr, constants.X_OK);
     } catch {
-      return refuse([`EPR_BIN=${epr} is not an absolute path to an executable file (unset EPR_BIN or point it at an epr file, then rerun: just gate orchestrator-tree)`]);
+      return refuse([`EPR_BIN=${epr} is not an absolute path to an executable file (unset EPR_BIN so the gate builds this tree's epr, or point it at an epr file, then rerun: just gate orchestrator-tree)`]);
     }
-  } else {
-    try {
-      epr = deviceHead({ env: headEnv({ ...carry, PATH: path }) }).path;
-    } catch (error) {
-      return refuse([`no epr to run: EPR_BIN is unset and this device's head epr cannot be read (${String(error?.message || error).split('\n')[0]}) (run: epr device arrive, or set EPR_BIN to an epr file)`]);
-    }
+    carry.EPR_BIN = epr;
   }
-  carry.EPR_BIN = epr;
   if (stage === 'gate') {
     copyNamed(base, decl.runner, carry);
     carry[TREE_ENV_MARKER] = toolDir;
@@ -318,18 +315,19 @@ export function eprIdentity(path, env, { hash = fileSha256 } = {}) {
 
 /**
  * The key's envelope row: what of the environment the verdict depends on, with no device path in it.
- * `epr` is 'head' when the epr that runs is the head the key's device-epr row already names (one fact,
- * one field), else its identity. Device paths (HOME, the tool directory, the homes) never enter it.
+ * `epr` is 'tree-built' when no EPR_BIN is given (the recipe builds this tree's epr), 'head' when the
+ * given epr is the head the key's device-epr row already names (one fact, one field), else its identity. Device paths (HOME, the tool directory, the homes) never enter it.
  */
 export function envelopeRow(decl, env, { deviceEprHead = null, identity = eprIdentity } = {}) {
-  const epr = identity(env.EPR_BIN, env);
+  // No EPR_BIN: the recipe builds this tree's epr, whose identity is the tree and toolchain the key holds.
+  const epr = env.EPR_BIN ? identity(env.EPR_BIN, env) : 'tree-built';
   return {
     node: process.version,
     tools: [...decl.tools].sort(),
     toolDirs: Object.keys(decl.toolDirs).sort(),
     fixed: decl.fixed,
     present: Object.entries(decl.pass).filter(([name, how]) => how === 'presence' && env[name]).map(([name]) => name).sort(),
-    epr: epr.head && epr.head === deviceEprHead ? 'head' : epr,
+    epr: epr?.head && epr.head === deviceEprHead ? 'head' : epr,
   };
 }
 
