@@ -2358,7 +2358,25 @@ import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1:3] == ["session", "prepare-berth"]:
     # Match preparation's filesystem contract; ownership is covered by native fixtures.
-    os.makedirs(os.path.join(os.path.dirname(os.environ["ELOHIM_DEVICE_KEY_FILE"]), "sessions"), exist_ok=True)
+    sessions = os.path.join(os.path.dirname(os.environ["ELOHIM_DEVICE_KEY_FILE"]), "sessions")
+    os.makedirs(sessions, exist_ok=True)
+    if os.environ.get("STUB_EXCLUSIVE_LOCK") == "1":
+        # Native preparation's exclusive side: the same flock(2) on <sessions>/.lock that
+        # device-runtime's files::Lock::acquire takes (LOCK_EX, polled non-blocking within a patience).
+        import fcntl, time
+        patience = float(os.environ.get("STUB_LOCK_PATIENCE_S", "5"))
+        with open(os.path.join(sessions, ".lock"), "a") as lock:
+            end = time.monotonic() + patience
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        sys.stderr.write(f"epr session: REFUSED lock-timeout: store lock remained busy for {patience:g}s\n")
+                        sys.exit(1)
+                    time.sleep(0.05)
+            fcntl.flock(lock, fcntl.LOCK_UN)
 if sys.argv[1:3] == ["peer", "status"] and os.path.exists(os.path.join(here, "status.jsonl")):
     # `peer status --json`: the next line of status.jsonl per call (the last one repeats).
     with open(os.path.join(here, "status-calls.log"), "a") as f:
@@ -2367,7 +2385,10 @@ if sys.argv[1:3] == ["peer", "status"] and os.path.exists(os.path.join(here, "st
         n = sum(1 for _ in f)
     with open(os.path.join(here, "status.jsonl")) as f:
         rows = [line for line in f.read().splitlines() if line.strip()]
-    print(rows[min(n, len(rows)) - 1])
+    row = rows[min(n, len(rows)) - 1]
+    if row == "FAIL":
+        sys.exit(1)  # a status read that does not answer
+    print(row)
     sys.exit(0)
 if sys.argv[1:3] != ["peer", "leases"]:
     sys.exit(0)
@@ -4354,6 +4375,35 @@ class StewardClaimTest(unittest.TestCase):
                           if "override withdrawn" in (r.get("reason") or "")], [old_generation])
         self.assertIsNone(self.berth.who("dev-integration"))
 
+    def test_the_withdrawal_reclaim_holds_up_under_the_real_lifecycle_flock(self):
+        # The same scenario under the REAL envelope_guard: berth takes flock(LOCK_SH) on
+        # <device>/sessions/.lock for the whole claim, and the stand-in epr's prepare-berth takes
+        # flock(LOCK_EX) on that file, as native preparation does. At 8b2cfe0199 the nested claim() ran
+        # prepare-berth under berth's own shared lock and timed out; the in-guard re-claim never does.
+        real_guard = _NS["envelope_guard"]
+        self.assertIsNot(real_guard, Berth.moor.__globals__["envelope_guard"], "setUp stubs the guard")
+        env = {"EPR_BIN": str(self.epr), "STUB_EXCLUSIVE_LOCK": "1", "STUB_LOCK_PATIENCE_S": "1"}
+        override_at = NOW_MS + 120_000
+        self.views(view(), view(dev_integration=unconfirmed_a()),
+                   view(dev_integration=unconfirmed_a(override_at=override_at)))
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.dict(Berth.moor.__globals__, {"envelope_guard": real_guard}):
+            self.assertFalse(self.claim(offline_ok=True, ttl_s=60)[0])
+            old_generation = self.berth.who("dev-integration")["claimed_at"]
+            self.clock[0] += 0.001
+            returned = unconfirmed_a(last_seen=NOW_MS - 1_000)
+            self.views(view(dev_integration=returned), view(dev_integration=returned),
+                       view(), view(dev_integration=returned))
+            ok, lease, reason, _ = self.claim(offline_ok=True, ttl_s=60)
+        self.assertTrue((self.key.parent / "sessions" / ".lock").exists(), "the real guard took its flock")
+        self.assertFalse(ok)
+        self.assertIsNone(lease)
+        self.assertNotIn("lock-timeout", reason)
+        self.assertTrue(reason.startswith(f"unconfirmed: {DEVICE_A}"), reason)
+        self.assertEqual([r["claimed_at"] for r in self.rows("release")
+                          if "override withdrawn" in (r.get("reason") or "")], [old_generation])
+        self.assertEqual(len(self.rows("override")), 1)
+
     def test_override_wait_with_this_devices_daemon_down_names_epr_peer_serve(self):
         override_at = NOW_MS + 120_000
         down = view(dev_integration=unconfirmed_a(), serving=False)
@@ -4386,18 +4436,66 @@ class StewardClaimTest(unittest.TestCase):
     def status(self, *rows):
         # The module stubs the status reader out; these tests read the stand-in epr's status.jsonl.
         self.berth._read_peer_status = _read_peer_status.__get__(self.berth, Berth)
-        (self.bin / "status.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        (self.bin / "status.jsonl").write_text(
+            "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows))
         try:
             (self.bin / "status-calls.log").unlink()
         except FileNotFoundError:
             pass
 
+    def files(self):
+        """Every file and directory under the test root but the stand-in epr's own logs: name, size and
+        mtime. The lane probe must leave all of it as it found it (review of 901af069a3, item 1)."""
+        root = Path(self.directory.name)
+        out = {}
+        for path in sorted(root.rglob("*")):
+            rel = path.relative_to(root)
+            if rel.parts[0] == "bin":
+                continue
+            st = path.lstat()
+            out[str(rel)] = (path.is_dir(), st.st_size, st.st_mtime_ns)
+        return out
+
     def ready(self, **kw):
+        before = self.files()
         state, lines = self.berth.claim_ready("dev-integration", ttl_s=600, **kw)
+        self.assertEqual(self.files(), before, "the lane probe touches no file")
         written = [r for r in self.rows() if r["kind"] not in ("moor",)]
         self.assertEqual(written, [], "the lane probe writes no berth record")
         self.assertIsNone(self.berth.who("dev-integration"), "the lane probe takes no lease")
         return state, lines
+
+    def test_lane_probe_leaves_the_remembered_channel_store_alone(self):
+        # peer_leases() remembers the channel store (writes, replaces or deletes `channel-store`); the
+        # probe reads with remember=False, so a remembered store survives a view naming another store
+        # and a view of a workspace that is not a device.
+        self.views(view_with_a())
+        self.berth.peer_leases()
+        cache = Path(self.berth.dir) / "channel-store"
+        self.assertEqual(cache.read_text(), CHANNEL_STORE + "\n")
+        moved = view_with_a()
+        moved["store"] = "/elsewhere"
+        for answer in (moved, not_a_device(), {**view_with_a(), "standing": "revoked", "why": "gone"}):
+            self.views(answer)
+            self.status(peer_status())
+            self.ready()
+            self.assertEqual(cache.read_text(), CHANNEL_STORE + "\n")
+
+    def test_lane_probe_does_not_refuse_on_a_status_read_that_failed_later(self):
+        # The first read says slow; every later read fails. The old ages and acknowledgements are not
+        # current, so the sibling is "could not read", never a refusal.
+        self.views(view_with_a())
+        self.status(peer_status(acked=1, age=5), "FAIL")
+        state, lines = self.ready()
+        self.assertEqual(state, "continue", lines)
+        self.assertEqual(lines, [f"dev-integration: could not read {DEVICE_A} again from `epr peer status` "
+                                 "within the probe; it is not judged here, and the claim after the gates "
+                                 "decides"])
+
+    def test_lane_probe_judges_the_newest_read_after_a_failed_one(self):
+        self.views(view_with_a())
+        self.status(peer_status(acked=1, age=5), "FAIL", peer_status(acked=50, age=1))
+        self.assertEqual(self.ready(), ("ready", []))
 
     def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
         self.views(view_with_a())
@@ -4473,7 +4571,21 @@ class StewardClaimTest(unittest.TestCase):
             code = main(["berth", "claim", "dev-integration", "--ready", "--ttl", "600"])
         self.assertEqual(code, 3, err.getvalue())
         self.assertIn("would not be confirmed now", out.getvalue())
+        # The hook refuses only on exit 3 with this exact last line, byte for byte.
+        self.assertEqual(out.getvalue().splitlines()[-1], "lane-ready@1 verdict=cannot resource=dev-integration")
         self.assertEqual(self.berth.who("dev-integration"), None)
+
+    def test_claim_ready_cli_prints_no_verdict_line_unless_it_judged_cannot(self):
+        main = _NS["main"]
+        for st in (peer_status(), peer_status(acked=1, age=200)):
+            self.views(view_with_a())
+            self.status(st)
+            out = io.StringIO()
+            with mock.patch.dict(main.__globals__, {"Berth": lambda **_: self.berth}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = main(["berth", "claim", "dev-integration", "--ready", "--ttl", "600"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("lane-ready@1", out.getvalue())
 
     def test_unconfirmed_age_reads_seconds_minutes_then_hours(self):
         fmt = _NS["steward_reason"]

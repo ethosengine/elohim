@@ -406,6 +406,9 @@ PEER_TIMEOUT_S = 10
 # `claim --ready`: the whole read-only lane probe ends within this, re-reading peer status this often.
 LANE_READY_BOUND_S = 15
 LANE_READY_POLL_S = 2.0
+# Printed on stdout as the last line of a `claim --ready` that judged `cannot` (exit 3), followed by the
+# resource; the pre-push hook refuses only on exit 3 WITH this exact line, never on exit 3 alone.
+LANE_READY_MARKER = "lane-ready@1 verdict=cannot resource="
 # Every read one `status --json` spawns, together: its reader (`epr`'s BERTH_TIMEOUT) waits 5 s for
 # the whole answer, so the reads start at once and what has not answered by this is abandoned.
 # Residuals, accepted (carry-1203 re-check): local file reads (moorings, notes, journals, the channel
@@ -2690,10 +2693,11 @@ class Berth:
         return (f"berth: {resource} is steward-scoped but this workspace is not one of its steward's devices "
                 f"(run: just status device); {doing} locally only")
 
-    def peer_leases(self, timeout=PEER_TIMEOUT_S):
+    def peer_leases(self, timeout=PEER_TIMEOUT_S, remember=True):
         """(view, error): `epr peer leases --json` — this device's standing, its channel store and the
         steward lease view. An error whenever the view could not be computed: an unreadable view is
-        never a free resource. Remembers the channel store, where steward records are written."""
+        never a free resource. Remembers the channel store, where steward records are written, unless
+        `remember` is False: a probe that must touch no file (`claim --ready`) reads and keeps nothing."""
         self._channel_read = True
         view, err = self._read_peer_leases(timeout)
         self.channel_error = err
@@ -2701,7 +2705,9 @@ class Berth:
         self.channel_standing = view.get("standing") if view else None
         store = view.get("store") if view and view.get("standing") == "device" else None
         self.channel_root = store if isinstance(store, str) and store else None
-        if self.channel_root:
+        if not remember:
+            pass
+        elif self.channel_root:
             self._remember_channel(self.channel_root)
         elif self.channel_standing in ("not_a_device", "revoked"):
             self._remember_channel(None)
@@ -2865,7 +2871,7 @@ class Berth:
             return "unreadable", [f"{name}: lane not judged — pool-policy {self.policy_error}"]
         if not self.steward_scoped(resource):
             raise BerthUsage("--ready is only for a steward-scoped resource")
-        view, err = self.peer_leases(timeout=left())
+        view, err = self.peer_leases(timeout=left(), remember=False)
         if err:
             return "unreadable", [f"{name}: lane not judged — {err}"]
         standing = view.get("standing")
@@ -2911,20 +2917,31 @@ class Berth:
             return [did for did in sorted(others)
                     if not (type(acked[did]) is int and acked[did] >= own)]
 
+        # A sibling whose row a later status read did not return is not judged on the older read: a
+        # recovered sibling must never be refused on an age or acknowledgement no longer current.
+        unread = set()
         window_end = min(deadline, started + self.confirm_wait_s + 2)
         while pending() and self.now() + POLL_S <= window_end:
             self.sleep(min(LANE_READY_POLL_S, max(0.0, window_end - self.now())))
-            again = rows(self._read_peer_status(timeout=left()))
+            status = self._read_peer_status(timeout=left())
+            again = rows(status) if isinstance(status, dict) else None
             for did in pending():
-                row = again.get(did) or {}
-                if type(row.get("acked")) is int:
-                    acked[did] = row["acked"]
-                if type(row.get("foldedAgeS")) is int:
-                    ages[did] = row["foldedAgeS"]
-                    heads[did] = row.get("seq")
+                row = (again or {}).get(did)
+                if not isinstance(row, dict):
+                    unread.add(did)
+                    acked[did] = ages[did] = heads[did] = None
+                    continue
+                unread.discard(did)
+                acked[did] = row.get("acked") if type(row.get("acked")) is int else None
+                ages[did] = row.get("foldedAgeS") if type(row.get("foldedAgeS")) is int else None
+                heads[did] = row.get("seq")
         probed_s = max(0, round(self.now() - started))
         slow, silent = [], []
         for did in pending():
+            if did in unread:
+                lines.append(f"{name}: could not read {did} again from `epr peer status` within the "
+                             "probe; it is not judged here, and the claim after the gates decides")
+                continue
             age = ages.get(did)
             if type(age) is not int:
                 info = others.get(did) if isinstance(others.get(did), dict) else {}
@@ -4907,6 +4924,9 @@ def _main(argv):
             return 2
         try:
             state, lines = Berth(read_only=True).claim_ready(rest[0], ttl_s=int(ttl) if ttl else None)
+            if state == "cannot":
+                # The one line the pre-push hook refuses on, with exit 3; nothing else berth prints.
+                lines = lines + [LANE_READY_MARKER + rest[0]]
         except BerthUsage as e:
             print(f"berth: {e}", file=sys.stderr)
             return 2
