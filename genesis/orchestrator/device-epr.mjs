@@ -68,20 +68,32 @@ function launcherPath(env) {
  */
 export const DEVICE_EPR_READS_ENV = 'GATE_DEVICE_EPR_READS';
 
+/** The store a resolution in `env` reads: the device's, or a fixture's a test named. */
+export function storeOf(env) {
+  return env.EPR_STORE || (env.BIN_STORE && join(env.BIN_STORE, 'epr')) || join(dirname(dirname(launcherPath(env))), 'epr');
+}
+
+/**
+ * Appends this read to the runner's record when `env` carries one. The line names the store the read
+ * resolves (real path when it exists), so the runner counts only reads of its own device store and a
+ * fixture store is ignored. A record that cannot be written throws: an unobserved read must not pass.
+ */
 function recordRead(env) {
   const path = env?.[DEVICE_EPR_READS_ENV];
   if (!path) return;
-  try {
-    appendFileSync(path, `${JSON.stringify({ argv1: process.argv[1] || null, cwd: process.cwd() })}\n`);
-  } catch { /* an unwritable record changes no resolution */ }
+  let store = null;
+  try { store = storeOf(env); } catch { /* recorded as null: the runner counts it */ }
+  if (store) { try { store = realpathSync(store); } catch { /* the unresolved path stands */ } }
+  appendFileSync(path, `${JSON.stringify({ argv1: process.argv[1] || null, cwd: process.cwd(), store })}\n`);
 }
 
 export function deviceHead({ env = process.env } = {}) {
   recordRead(env);
-  let store = env.EPR_STORE || (env.BIN_STORE && join(env.BIN_STORE, 'epr'));
-  if (!store) {
-    store = join(dirname(dirname(launcherPath(env))), 'epr');
-  }
+  return headOf(env);
+}
+
+function headOf(env) {
+  const store = storeOf(env);
   const root = realpathSync(store);
   const pointer = join(root, 'current.json');
   let named;
@@ -104,8 +116,9 @@ export function deviceHead({ env = process.env } = {}) {
  * the head is unreadable; then the command is `env.EPR_BIN || 'epr'` and `why` is the one line.
  */
 export function resolveDeviceEpr({ env = process.env } = {}) {
+  recordRead(env); // outside the catch: a record that cannot be written is never a fallback
   try {
-    return { command: deviceHead({ env }).path, source: 'head', why: null };
+    return { command: headOf(env).path, source: 'head', why: null };
   } catch (error) {
     return {
       command: env.EPR_BIN || 'epr', source: 'path',

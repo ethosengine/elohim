@@ -42,6 +42,8 @@ export const TASK_ENV = [
   'GATE_SUITE_EXPECT',
   // The fresh directory one attempt of the named half writes its result to (per run).
   'GATE_SUITE_RESULT',
+  // The file the runner observes reads of the device head epr in (finding 6, per run).
+  'GATE_DEVICE_EPR_READS',
 ];
 
 /** How many Task directories are kept under .eprfs/status/ark/tasks. */
