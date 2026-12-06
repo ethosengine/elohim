@@ -1490,7 +1490,7 @@ fn a_verdict_naming_no_carry_claim_at_another_second_is_not_admitted() {
         checks(&answer),
         [
             "carrier record's builtAt is the verdict's observedAt",
-            "carrier record is on the verdict's carry claim"
+            UNCLAIMED
         ]
     );
 
@@ -1504,10 +1504,7 @@ fn a_verdict_naming_no_carry_claim_at_another_second_is_not_admitted() {
     append(f.root(), [verdict(Some(&grant), Some(&at), None)]);
     let answer = f.admit(&["--own"]);
     assert_reason(&answer, false, "carrier-record-mismatch");
-    assert_eq!(
-        checks(&answer),
-        ["carrier record is on the verdict's carry claim"]
-    );
+    assert_eq!(checks(&answer), [UNCLAIMED]);
 }
 
 #[test]
@@ -1532,10 +1529,15 @@ fn an_ordinary_rerun_beside_a_carried_run_of_the_same_closure_is_answered() {
         checks(&answer),
         [
             "carrier record's builtAt is the verdict's observedAt",
-            "carrier record is on the verdict's carry claim"
+            UNCLAIMED
         ]
     );
 }
+
+/// The check an unclaimed verdict beside a carrier record fails (ruled 2026-12-06: kept refused).
+const UNCLAIMED: &str =
+    "the verdict names its carry claim (it names none, and a carrier record for \
+                         this closure exists, so it is not admitted as an ordinary run either)";
 
 #[test]
 fn carry_record_refuses_an_unknown_not_published_word() {

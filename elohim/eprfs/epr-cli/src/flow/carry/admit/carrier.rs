@@ -742,8 +742,18 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
         // every record here comes from a granted claim (it names this grant). So a verdict that
         // names no claim pairs with none: at another second it could otherwise borrow a clean
         // record's agreement (Codex follow-up on rev 3).
-        if carry.as_deref() != Some(record.carry.to_string().as_str()) {
-            differs.push("carrier record is on the verdict's carry claim".to_string());
+        match carry.as_deref() {
+            // Ruled 2026-12-06: kept refused; admitting it as the device's own would let a carried
+            // run drop its claim to escape the carrier checks. The text names that cause.
+            None => differs.push(
+                "the verdict names its carry claim (it names none, and a carrier record for this \
+                 closure exists, so it is not admitted as an ordinary run either)"
+                    .to_string(),
+            ),
+            Some(carry) if carry != record.carry.to_string() => {
+                differs.push("carrier record is on the verdict's carry claim".to_string());
+            }
+            Some(_) => {}
         }
         if differs.is_empty() {
             agreeing.push(*record);

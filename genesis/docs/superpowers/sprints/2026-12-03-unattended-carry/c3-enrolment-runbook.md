@@ -259,3 +259,13 @@ start-up error is being counted, can cost one false or one missed abnormal count
 directory that fails twice in a row, on removing the record and on restoring the count, raises
 the count on each start until the watcher stops and names both files. A hard kill is recognised by
 the record it leaves; that was tested by leaving the record, not by killing a process.
+
+The orchestrator ruled on 2026-12-06, under the steward's delegation, that a verdict naming no
+carry claim stays refused when a carrier record exists for the same device, project, closure and
+commit. Admitting it as the device's own would let a carried run drop its claim to escape the
+carrier checks. The refusal is `carrier-record-mismatch`, with the check `the verdict names its
+carry claim (it names none, and a carrier record for this closure exists, so it is not admitted
+as an ordinary run either)`. So on a carrier, an ordinary gate run of a closure it has already
+carried is not reused as its own. Under `GATE_CARRY_ADMIT=on-own`, which enforces the answer for
+this device's own greens, the gate runs that closure again. This costs one rerun, rarely, and
+fails closed.
