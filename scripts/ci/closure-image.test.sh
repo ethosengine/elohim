@@ -27,7 +27,15 @@ if [ "${1-}" = merge-base ]; then
   [ "${ORACLE_CASE-}" = off-dev ] && exit 1
   exit 0
 fi
-if [ "${1-}" = status ]; then [ "${DIRTY-}" = 1 ] && echo ' M source/value'; exit 0; fi
+if [ "${1-}" = status ]; then
+  [ "${DIRTY-}" = 1 ] && echo ' M source/value'
+  if [ -n "${HEAD_DIR-}" ]; then
+    (cd "$HEAD_DIR" && find . -type f | sed 's#^\./##' | sort) | while IFS= read -r f; do
+      cmp -s "$HEAD_DIR/$f" "$f" || echo " M $f"
+    done
+  fi
+  exit 0
+fi
 p=''
 for a in "$@"; do case "$a" in HEAD:*) p="${a#HEAD:}"; break ;; esac; done
 # The bytes the object id is a sha1 of: a file's content as hex; a directory's sorted entries,
@@ -54,7 +62,9 @@ if [ "${1-}" = rev-parse ]; then
   exit 0
 fi
 if [ "${1-}" = cat-file ]; then
-  [ "${2-}" = blob ] && [ -n "$p" ] && [ -f "$p" ] || exit 1
+  [ "${2-}" = blob ] && [ -n "$p" ] || exit 1
+  if [ -n "${HEAD_DIR-}" ] && [ -f "$HEAD_DIR/$p" ]; then cat "$HEAD_DIR/$p"; exit 0; fi
+  [ -f "$p" ] || exit 1
   cat "$p"
   exit 0
 fi
@@ -296,7 +306,8 @@ moved="$(keys)"
 for s in "${IMAGES[@]}"; do [ "$(key_of "$base_keys" "$s")" != "$(key_of "$moved" "$s")" ] || fail "a Jenkinsfile edit left the $s key unchanged"; done
 cp "$T/saved" elohim/holochain/Jenkinsfile
 echo 'PASS: a Jenkinsfile edit moves all four image keys'
-for broken in '{"steps":' '[]' '{"steps":{},"gate":{"projects":[]}}' '{"steps":{},"gate":{"projects":{"doorway":{"run":"just"}}}}'; do
+for broken in '{"steps":' '[]' '{"steps":{},"gate":{"projects":[]}}' '{"steps":{},"gate":{"projects":{"doorway":{"run":"just"}}}}' \
+    '{"steps":{},"steps":{}}' '{"steps":{},"gate":{"projects":{"doorway":{"run":{"kind":"just","kind":"root-just"}}}}}'; do
     printf '%s' "$broken" > "$MANIFEST"
     for s in "${IMAGES[@]}"; do
         if key "$s" > "$T/broken-out" 2> "$T/broken-err"; then fail "manifest '$broken' accepted for $s"; fi
@@ -305,27 +316,37 @@ for broken in '{"steps":' '[]' '{"steps":{},"gate":{"projects":[]}}' '{"steps":{
 done
 cp "$T/manifest-saved" "$MANIFEST"
 grep -q 'unparseable elohim/holochain/build-manifest.json' "$T/broken-err" || grep -q 'run entry that is not an object' "$T/broken-err" || fail 'refusal did not name the manifest'
-echo 'PASS: an unparseable manifest, or a gate project shape it cannot account for, refuses every image key'
-# Guard (lexical): a closure script or Jenkinsfile helper that reads a run kind or recipe refuses.
+grep -q 'duplicate key "kind"' "$T/broken-err" || fail "a duplicate key was not named: $(cat "$T/broken-err")"
+echo 'PASS: an unparseable manifest, a duplicate key, or a gate project shape it cannot account for, refuses every image key'
+# The script holds no lexical guard: storage-build-inputs.test.mjs fails a landing whose closure reads
+# a run kind or recipe from the manifest. Here a harmless edit that spells those tokens keys as any edit.
 cp scripts/ci/nested.sh "$T/saved"
-for read in 'node -e "console.log(m.gate.projects.doorway.run.kind)"' 'jq -r ".gate.projects.doorway.run.recipe" m.json' \
-    'node -e "x.run?.kind"' "node -e 'x[\"run\"][\"recipe\"]'"; do
-    printf '%s\n' "$read" > scripts/ci/nested.sh
-    if key build-storage > "$T/guard-out" 2> "$T/guard-err"; then fail "closure script reading a dispatch leaf accepted: $read"; fi
-    grep -q 'dispatch leaf' "$T/guard-err" || fail "guard refusal not named: $(cat "$T/guard-err")"
+for benign in 'true # run.kind' 'echo "run.recipe"' 'node -e "/* m.gate.projects.doorway.run.kind */ 1"' 'node -e "other.run.kind"'; do
+    printf '%s\n' "$benign" > scripts/ci/nested.sh
+    moved="$(key build-storage)" || fail "a harmless closure script edit failed the key: $benign"
+    [ "$moved" != "$(key_of "$base_keys" build-storage)" ] || fail "a closure script edit left the key unchanged: $benign"
 done
-printf '# reads .run.kind only in a comment\nrun.kindness=1\n' > scripts/ci/nested.sh
-key build-storage > /dev/null || fail 'a comment or a longer name tripped the dispatch-leaf guard'
 cp "$T/saved" scripts/ci/nested.sh
-cp elohim/holochain/Jenkinsfile "$T/saved"
-printf 'def runDoorwayAppStageBody() {\n    echo manifest.gate.projects.doorway.run.recipe\n}\n' > "$T/helper"
-node -e 'const fs = require("node:fs"); const p = process.argv[1];
-  fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(/def runDoorwayAppStageBody\(\) \{\n[^}]*\}\n/, fs.readFileSync(process.argv[2], "utf8")));' \
-    elohim/holochain/Jenkinsfile "$T/helper"
-if key build-doorway-app > /dev/null 2>&1; then fail 'Jenkinsfile helper reading a dispatch leaf accepted'; fi
-cp "$T/saved" elohim/holochain/Jenkinsfile
 [ "$base_keys" = "$(keys)" ] || fail 'fixture not restored'
-echo 'PASS: guard (lexical) refuses a closure script or Jenkinsfile helper that reads run kind or recipe'
+echo 'PASS: a closure script that spells run.kind or run.recipe keys like any edit and never fails the key'
+# HEAD and the working tree apart: the stub answers HEAD reads from HEAD_DIR and reports a working
+# file that differs from it as modified, as the real status does.
+mkdir -p "$T/head/elohim/holochain"
+cp "$MANIFEST" "$T/head/$MANIFEST"
+[ "$base_keys" = "$(HEAD_DIR="$T/head" keys)" ] || fail 'a HEAD equal to the working tree changed a key'
+edit_manifest 'm.gate.projects["elohim-storage"].run.cargo.env.CARGO_BUILD_JOBS = "2";'
+if HEAD_DIR="$T/head" key build-storage > "$T/dirty-manifest-out" 2> "$T/dirty-manifest-err"; then fail 'a manifest edited in the workspace was accepted'; fi
+[ ! -s "$T/dirty-manifest-out" ] || fail 'a manifest edited in the workspace printed a key'
+grep -q "modified in the workspace.*$MANIFEST" "$T/dirty-manifest-err" || fail "dirty manifest refusal not named: $(cat "$T/dirty-manifest-err")"
+edited="$(key build-storage)"
+cp "$MANIFEST" "$T/head/$MANIFEST"
+cp "$T/manifest-saved" "$MANIFEST"
+if HEAD_DIR="$T/head" key build-storage > /dev/null 2>&1; then fail 'a working manifest behind HEAD was accepted'; fi
+cp "$T/head/$MANIFEST" "$MANIFEST"
+[ "$edited" = "$(HEAD_DIR="$T/head" key build-storage)" ] || fail 'the key did not follow the HEAD manifest bytes'
+cp "$T/manifest-saved" "$MANIFEST"
+rm -rf "$T/head"
+echo 'PASS: the manifest is keyed from its HEAD bytes, and a workspace edit to it refuses'
 [ "$(key build-storage)" = "$(bash scripts/ci/storage-input-digest.sh)" ] || fail 'wrapper differs'
 # Uncloned path inside a gitlink resolves to the superproject pin.
 printf 'COPY vendor/fork/schema/ /schema\n' >> elohim/elohim-storage/Dockerfile

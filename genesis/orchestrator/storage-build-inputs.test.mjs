@@ -26,6 +26,7 @@ import { walkGraph } from './graph-walker.mjs';
 import { CONTINUATION, COPY_LINE, FROM_FLAG, VALUED_FLAG, dockerfileStages } from './dockerfile-copies.mjs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -257,6 +258,144 @@ test('closure images: derivation, fail-closed oracle and nerdctl config-label bu
     cwd: root, encoding: 'utf8', timeout: 600000,
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+// ---------------------------------------------------------------- image keys leave out run kind and recipe
+//
+// closure-input-digest.sh keys elohim/holochain/build-manifest.json into every image without each gate
+// project's run.kind and run.recipe (how a device dispatches its local gate). That is sound only while
+// nothing an image build runs reads those two leaves from the manifest. This guard is a test, not a
+// refusal in the script: a red here blocks a landing, where it is cheap and visible, and never fails an
+// Edge build.
+//
+// What it reads: every file the four closures enumerate (`--sources`) that is a script (.sh, .bash,
+// .js, .mjs, .cjs, .py, .groovy) or the Edge Jenkinsfile (whole, a superset of the helpers the digest
+// follows). Comments are stripped, quote-aware (# for shell and Python; // and /* */ for JS and Groovy).
+// Only a file that names the manifest (build-manifest.json, a *BUILD_MANIFEST variable, or a
+// gate.projects chain) is judged, and in it, a read is: a chain from `projects` through any key to
+// run.kind or run.recipe (dot, optional chaining or bracket literal keys, so a jq path counts too); a
+// line holding both `projects` and `.run.kind` / `.run.recipe` (a jq pipeline); or kind/recipe read off
+// a name bound, by const/let/var or for-of, from an expression naming `projects`, the manifest, or
+// another such name. Strings are not stripped, because jq and `node -e` programs live in them.
+//
+// Residuals, lexical by construction: a destructuring (`const { kind } = run`) or a computed key
+// (`run[leaf]`) is not seen; a string that spells out the whole chain counts as a read; a JS comment
+// inside a shell-quoted `node -e` program is not stripped; and a source inside a directory input is not
+// scanned (only file inputs are), because this suite's view holds only the reads suite-reads.json
+// declares for this file, and declaring every directory input would key the orchestrator gate on them.
+
+const SCRIPT = /\.(?:sh|bash|[cm]?js|py|groovy)$/;
+const LEAF = String.raw`(?:\??\.(?:kind|recipe)\b|\??\.?\[\s*['"](?:kind|recipe)['"]\s*\])`;
+const RUN = String.raw`(?:\??\.run\b|\??\.?\[\s*['"]run['"]\s*\])`;
+const KEY = String.raw`(?:\??\.[\w$-]+|\??\.?\[\s*(?:'[^']*'|"[^"]*"|[\w$]+)\s*\])`;
+
+function stripComments(text, language) {
+  let out = '', quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      out += c;
+      if (c === '\\' && quote !== "'") out += text[++i] ?? '';
+      else if (c === quote) quote = null;
+      continue;
+    }
+    const hash = language !== 'c' && c === '#' && (i === 0 || /\s/.test(text[i - 1]));
+    const line = language === 'c' && c === '/' && text[i + 1] === '/';
+    if (hash || line) { while (i < text.length && text[i] !== '\n') i++; out += '\n'; continue; }
+    if (language === 'c' && c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 1;
+      out += ' ';
+      continue;
+    }
+    if (c === "'" || c === '"' || (language === 'c' && c === '`')) quote = c;
+    out += c;
+  }
+  return out;
+}
+
+/** The manifest reads of run.kind or run.recipe in one file's text, as `line: text` rows. */
+export function manifestDispatchReads(path, text) {
+  const language = /\.(?:sh|bash|py)$/.test(path) ? 'hash' : 'c';
+  const code = stripComments(text, language);
+  if (!/build-manifest\.json|BUILD_MANIFEST|\bgate\??\.projects\b/.test(code)) return [];
+  const bound = new Set(), runBound = new Set();
+  const bindings = [...code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]*)/g),
+    ...code.matchAll(/for\s*\(\s*(?:const|let|var)\s+(?:\[\s*[\w$]*\s*,\s*)?([A-Za-z_$][\w$]*)\s*\]?\s+of\s+([^\n]*)/g)];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [, name, expr] of bindings) {
+      if (bound.has(name)) continue;
+      if (/projects|build-manifest|BUILD_MANIFEST/.test(expr) || [...bound].some(b => new RegExp(String.raw`(?<![\w$.])${b.replace(/\$/g, '\\$')}\b`).test(expr))) {
+        bound.add(name);
+        if (new RegExp(`${RUN}\\s*$`).test(expr.trim())) runBound.add(name);
+        grew = true;
+      }
+    }
+  }
+  const patterns = [new RegExp(String.raw`projects(?:['"]\s*\])?\s*${KEY}\s*${RUN}\s*${LEAF}`)];
+  for (const name of bound) {
+    const id = String.raw`(?<![\w$.])${name.replace(/\$/g, '\\$')}`;
+    patterns.push(new RegExp(String.raw`${id}\s*${RUN}\s*${LEAF}`));
+    if (runBound.has(name)) patterns.push(new RegExp(String.raw`${id}\s*${LEAF}`));
+  }
+  const rows = [];
+  code.split('\n').forEach((line, index) => {
+    const jq = /\bprojects\b/.test(line) && /\.run\.(?:kind|recipe)\b/.test(line);
+    if (jq || patterns.some(p => p.test(line))) rows.push(`${path}:${index + 1}: ${line.trim()}`);
+  });
+  return rows;
+}
+
+test('the dispatch-leaf guard: manifest reads of run kind or recipe fail, benign spellings pass', () => {
+  const sh = body => `#!/usr/bin/env bash\nM=elohim/holochain/build-manifest.json\n${body}\n`;
+  const mjs = body => `import { readFileSync } from 'node:fs';\nconst m = JSON.parse(readFileSync('elohim/holochain/build-manifest.json', 'utf8'));\n${body}\n`;
+  const fail = [
+    ['direct.sh', sh(`node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).gate.projects.doorway.run.kind)' "$M"`)],
+    ['jq.sh', sh(`jq -r '.gate.projects["elohim-storage"].run.recipe' "$M"`)],
+    ['jq-pipe.sh', sh(`jq -r '.gate.projects | to_entries[] | .value.run.kind' "$M"`)],
+    ['chain.mjs', mjs('const project = m.gate.projects.doorway;\nconsole.log(project.run.recipe);')],
+    ['optional.mjs', mjs('console.log(m.gate?.projects?.doorway?.run?.kind);')],
+    ['bracket.mjs', mjs("console.log(m.gate.projects['doorway']['run']['kind']);")],
+    ['run-bound.mjs', mjs('for (const [name, p] of Object.entries(m.gate.projects)) { const run = p.run; console.log(run.kind); }')],
+    ['storage.py', '#!/usr/bin/env python3\nimport json\nm = json.load(open("elohim/holochain/build-manifest.json"))\nprint(m["gate"]["projects"]["elohim-storage"]["run"]["recipe"])\n'],
+  ];
+  for (const [path, text] of fail) assert.notDeepEqual(manifestDispatchReads(path, text), [], `${path} should be a read`);
+  const pass = [
+    ['trailing.sh', sh('true # run.kind\ntrue # gate.projects.doorway.run.kind')],
+    ['quoted.sh', sh('echo "run.recipe"\nprintf %s \'run.kind\'')],
+    ['block.mjs', mjs('/* m.gate.projects.doorway.run.kind */\n// m.gate.projects.doorway.run.recipe\nconsole.log(m.steps);')],
+    ['other.mjs', mjs('const other = { run: { kind: 1 } };\nconsole.log(other.run.kind, other.run.recipe);')],
+    ['cargo.sh', sh(`node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).gate?.projects?.["elohim-storage"]?.run?.cargo?.env?.CARGO_BUILD_JOBS)' "$M"`)],
+    ['unrelated.mjs', 'const project = load();\nconsole.log(project.run.kind);\n'],
+  ];
+  for (const [path, text] of pass) assert.deepEqual(manifestDispatchReads(path, text), [], `${path} should pass`);
+});
+
+test('no script, Python source or Jenkinsfile helper in an image closure reads run kind or recipe from the manifest', t => {
+  // The suite's view is a copy, not a repository: answer the one git read --sources makes (the
+  // manifest at HEAD) from the copied bytes, which are the committed bytes the gate keys.
+  const bin = mkdtempSync(join(tmpdir(), 'closure-guard-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, 'git'), '#!/usr/bin/env bash\n[ "$1" = cat-file ] && [ "$2" = blob ] && [ "${3#HEAD:}" != "$3" ] || exit 1\nexec cat "${3#HEAD:}"\n', { mode: 0o755 });
+  const files = new Set();
+  for (const step of ['build-storage', 'build-doorway', 'build-doorway-app', 'build-agent-sdk']) {
+    const listed = spawnSync('bash', ['scripts/ci/closure-input-digest.sh', step, '--sources'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(listed.status, 0, `${step} --sources: ${listed.stderr}`);
+    for (const path of listed.stdout.split('\n').filter(Boolean)) {
+      if (SCRIPT.test(path) || path === 'elohim/holochain/Jenkinsfile') files.add(path);
+    }
+  }
+  assert.ok(files.has('scripts/ci/storage-quality-gate.sh'), 'the storage quality gate is in the closure');
+  const reads = [];
+  for (const path of [...files].sort()) {
+    assert.ok(existsSync(join(root, path)), `${path} is in an image closure but not in this suite's view: declare it in suite-reads.json`);
+    const text = readFileSync(join(root, path), 'utf8');
+    reads.push(...manifestDispatchReads(path === 'elohim/holochain/Jenkinsfile' ? 'Jenkinsfile.groovy' : path, text));
+  }
+  assert.deepEqual(reads, [], 'image keys leave out gate run kind and recipe; key them again or remove these reads');
 });
 
 test('every rollout restart in the edge Jenkinsfile is earned by a pod-inputs fingerprint change', () => {

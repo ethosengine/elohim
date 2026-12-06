@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# closure-input-digest.sh <build-storage|build-doorway|build-doorway-app|build-agent-sdk> [--material]
-# Run at repo root. stdout: sha256:<hex>, or its canonical material list.
+# closure-input-digest.sh <build-storage|build-doorway|build-doorway-app|build-agent-sdk> [--material|--sources]
+# Run at repo root. stdout: sha256:<hex>, or its canonical material list, or
+# (--sources, for tests) the closure paths it enumerated, before any dirty check.
 # Exit 0: complete clean closure; exit 1: cannot judge (no key); exit 2: usage.
 # HEAD oids describe tracked inputs; dirty inputs refuse. Untracked generated
 # outputs and mutable base tags retain the existing digest's accepted gap.
@@ -13,9 +14,9 @@ case "$STEP" in
     build-doorway) DOCKERFILE=doorway/doorway-service/Dockerfile ;;
     build-doorway-app) DOCKERFILE=doorway/doorway-app/Dockerfile ;;
     build-agent-sdk) DOCKERFILE=elohim/elohim-agent/elohim-agent-sdk/Dockerfile ;;
-    *) echo 'usage: closure-input-digest.sh <build-storage|build-doorway|build-doorway-app|build-agent-sdk> [--material]' >&2; exit 2 ;;
+    *) echo 'usage: closure-input-digest.sh <build-storage|build-doorway|build-doorway-app|build-agent-sdk> [--material|--sources]' >&2; exit 2 ;;
 esac
-[ "$#" -le 2 ] && { [ "$#" -eq 1 ] || [ "$2" = --material ]; } || exit 2
+[ "$#" -le 2 ] && { [ "$#" -eq 1 ] || [ "$2" = --material ] || [ "$2" = --sources ]; } || exit 2
 die() { echo "closure-input-digest: $*" >&2; exit 1; }
 
 # Node is a builder dependency; deploy consumes the key saved in build.env.
@@ -33,8 +34,8 @@ const manifest = process.argv[4], manifestBytes = process.argv[5], projectionOut
 // The manifest's part of an image key is the canonical JSON (keys sorted, no
 // whitespace) of its HEAD object with exactly two leaves removed from every
 // gate project: the kind and the recipe of its run entry. They say how a device
-// dispatches its local gate, and no image build reads them (the guard below
-// refuses a closure script that does). Everything else stays, gate cargo env
+// dispatches its local gate, and no image build reads them (closure-image.test.sh
+// fails on a closure script that does). Everything else stays, gate cargo env
 // included, so a new field is keyed until a ruling lets it out.
 const DISPATCH_LEAVES = ['kind', 'recipe'];
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -43,11 +44,37 @@ function canonical(v) {
   if (plain(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
   return JSON.stringify(v);
 }
+// JSON.parse keeps the last of two equal keys in one object, so a duplicate
+// would key bytes other than the ones a reader of the first sees: refuse it.
+// The text has already parsed, so a string token is the only thing to skip over.
+function duplicateKey(text) {
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], top = stack[stack.length - 1];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (top && top.expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        if (top.keys.has(key)) return key;
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      i = j;
+    } else if (c === '{') stack.push({ keys: new Set(), expectKey: true });
+    else if (c === '[') stack.push(null);
+    else if (c === '}' || c === ']') stack.pop();
+    else if (c === ',' && top) top.expectKey = true;
+  }
+  return null;
+}
 let parsed, projected;
 try {
   const text = fs.readFileSync(manifestBytes, 'utf8');
   parsed = JSON.parse(text);
   projected = JSON.parse(text);
+  const duplicate = duplicateKey(text);
+  if (duplicate !== null) throw Error(`duplicate key ${JSON.stringify(duplicate)}`);
 } catch (error) { throw Error(`unparseable ${manifest} at HEAD: ${error.message}`); }
 if (!plain(projected)) throw Error(`${manifest} is not a JSON object`);
 if (plain(projected.gate) && projected.gate.projects !== undefined) {
@@ -60,15 +87,6 @@ if (plain(projected.gate) && projected.gate.projects !== undefined) {
   }
 }
 fs.writeFileSync(projectionOut, createHash('sha256').update(canonical(projected)).digest('hex'));
-// Lexical: a closure script or Jenkinsfile helper that reads a gate project's
-// run kind or recipe would make the projection drop an input it uses. Comment
-// lines are skipped; a destructuring or computed read is not seen.
-const DISPATCH_READ = /\brun['"]?\s*\]?\s*(?:\?\.|\.)\s*(?:kind|recipe)\b|\brun['"]?\s*\]?\s*(?:\?\.)?\[\s*['"](?:kind|recipe)['"]/;
-const uncommented = text => text.replace(/^\s*(?:#|\/\/).*$/gm, '');
-function guard(path, text) {
-  if (DISPATCH_READ.test(uncommented(text)))
-    throw Error(`${path} reads a gate project's dispatch leaf (run kind or recipe), which image keys leave out`);
-}
 const jenkins = 'elohim/holochain/Jenkinsfile';
 const doorwayApp = step === 'build-doorway-app';
 const agentSdk = step === 'build-agent-sdk';
@@ -122,7 +140,6 @@ while (helpers.length) {
   seenHelpers.add(name);
   const body = defs.get(name);
   if (!body) throw Error(`missing recipe helper ${name}`);
-  guard(`${jenkins} ${name}`, body);
   recipeTexts.push(body);
   for (const call of body.matchAll(/\b(\w+)\(/g)) if (defs.has(call[1])) helpers.push(call[1]);
 }
@@ -139,13 +156,8 @@ while (pending.length) {
   const path = pending.pop();
   if (seen.has(path)) continue;
   seen.add(path);
-  const text = fs.readFileSync(path, 'utf8');
-  guard(path, text);
-  references(text);
+  references(fs.readFileSync(path, 'utf8'));
 }
-for (const path of sources)
-  if (/\.(?:[cm]?js|py|groovy)$/.test(path) && fs.statSync(path, { throwIfNoEntry: false })?.isFile())
-    guard(path, fs.readFileSync(path, 'utf8'));
 console.log([...sources].sort().join('\n'));
 JS
 }
@@ -180,6 +192,8 @@ git cat-file blob "HEAD:${MANIFEST}" > "${TMP_MANIFEST}" 2>/dev/null || die "can
 SOURCES="$(closure_sources)" || die "cannot enumerate closure"
 PROJECTION="$(cat "${TMP_PROJECTION}")"
 [[ "${PROJECTION}" =~ ^[0-9a-f]{64}$ ]] || die "no projection of ${MANIFEST}"
+# --sources: the enumerated closure paths, for tests that read them; no key.
+if [ "${2:-}" = '--sources' ]; then printf '%s\n' "${SOURCES}"; exit 0; fi
 
 LINES="salt v3 step ${STEP}"$'\n'
 STATUS_PATHS=()
