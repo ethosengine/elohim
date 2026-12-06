@@ -706,6 +706,8 @@ _gate-dialogue-stasis:
 
 # Real ark/namespace fault injection is required; absent containment primitives refuse.
 _gate-agentic-shift:
+    # gate-reads: device-epr-head (shift_lease_test moors berth, whose dev-integration claim takes its
+    # standing from the steward lease view through this device's head epr; a fixture store has none)
     node --test genesis/agentic/objective-schema.test.mjs genesis/agentic/readiness.test.mjs genesis/agentic/seed-target.test.mjs
     python3 -m unittest discover -s genesis/agentic -p 'shift*_test.py'
     python3 -m unittest genesis.agentic.berth_test
