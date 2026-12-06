@@ -2268,11 +2268,22 @@ fi
 
 # The general gate selection is empty at the two early returns below. The optional
 # read selector gets the original path union. Only add can return project names.
+# A selector that fails (non-zero, a signal) or prints anything but project names adds
+# nothing: the selection stays what off gives, and the push's exit is never its doing.
 READ_PROJECTS=""
 read_select_empty() {
   if [[ "${GATE_READ_SELECT:-off}" =~ ^(shadow|add)$ ]]; then
-    READ_PROJECTS=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || return $?
+    local read_out read_status=0
+    read_out=$(printf '%s\n' "$UNFILTERED_CHANGED" | node genesis/orchestrator/gate-runner.mjs --read-select-only) || read_status=$?
+    if [ "$read_status" -ne 0 ]; then
+      echo "[pre-push] read-select: selector exited $read_status; no additions" >&2
+    elif grep -qvE '^([A-Za-z0-9][A-Za-z0-9_.-]*)?$' <<<"$read_out"; then
+      echo "[pre-push] read-select: selector exited 0 with output that is not project names; no additions" >&2
+    else
+      READ_PROJECTS=$read_out
+    fi
   fi
+  return 0
 }
 
 # ── .ci-ignore filter ─────────────────────────────────────────────
