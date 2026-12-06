@@ -61,7 +61,11 @@ case "$1" in
  claim)
   if [[ " $* " == *" --ready "* ]]; then
    case "$(mode ready)" in
-    3) echo "$2: would not be confirmed now — did:key:z6MkSlow is exchanging (its last head was folded 25s ago) but has not acknowledged this device's seq 50 (it acknowledges 44) within the 12s probe"; echo "  cure: restart the peer daemon on did:key:z6MkSlow (\\\`epr peer serve\\\` there), or wait until it acknowledges again"; exit 3;;
+    3) echo "$2: would not be confirmed now — did:key:z6MkSlow is exchanging (its last head was folded 25s ago) but has not acknowledged this device's seq 50 (it acknowledges 44) within the 12s probe"; echo "  cure: restart the peer daemon on did:key:z6MkSlow (\\\`epr peer serve\\\` there), or wait until it acknowledges again"; echo "lane-ready@1 verdict=cannot resource=$2"; exit 3;;
+    B) exit 3;;
+    G) echo "berth: proxy failed" >&2; exit 3;;
+    A) echo "$2: would not be confirmed now — did:key:z6MkSlow"; echo "lane-ready@1 verdict=cannot resource=$2 "; exit 3;;
+    R) echo "lane-ready@1 verdict=cannot resource=$2" >&2; exit 3;;
     S) echo "$2: did:key:z6MkGone is silent (its last head was folded 200s ago, past freshness_s 90s)"; exit 0;;
     X) echo "$2: lane not judged — the steward lease view did not answer" ; exit 1;;
     T) trap '' TERM; sleep 300;;
@@ -81,6 +85,8 @@ case "$1" in
     X) echo "the steward lease view did not answer" >&2; exit 1;;
     H) echo "$2: REFUSED — held by did:key:z6MkDeviceA/claude-1 since 2026-10-23T15:28:09Z" >&2; exit 3;;
     M) echo x >> "$here/sightings"; k=$(wc -l < "$here/sightings"); at=$(( $(date +%s) + 60 + 30 * k )); echo "$2: WAITING — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)" >&2; exit 1;;
+    Z) at=$(( $(date +%s) + 60 )); echo "$2: WAITING — unconfirmed: did:key:z6MkNew — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)" >&2; echo "  waiting: did:key:z6MkNew to acknowledge our seq 5 (has not acknowledged yet; no head held here)" >&2; exit 1;;
+    Y) at=$(( $(date +%s) + 90 )); echo "$2: WAITING — unconfirmed: did:key:z6MkOtherB — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)" >&2; exit 1;;
    esac
   fi
   [ "$m" != N ] || [ "$n" -lt 2 ] || token=1009.500
@@ -92,6 +98,8 @@ case "$1" in
    K) if [ "$n" -ge 2 ]; then echo "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" >&2; exit 1; fi;;
    E) echo Traceback >&2; exit 1;;
    M) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
+   Z) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkNew — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  waiting: did:key:z6MkNew to acknowledge our seq 5 (has not acknowledged yet; no head held here)" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
+   Y) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkOtherA — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    W|D)
     f="$here/override-at"; [ -f "$f" ] || printf %s "$(( $(date +%s%3N) + \${STUB_OVERRIDE_IN_MS:-1500} ))" > "$f"; at=$(cat "$f")
     if [ "$(date +%s%3N)" -lt "$at" ]; then extra=""; [ "$m" != D ] || extra=" (this device's peer daemon is not running: start it with epr peer serve)"; echo "$2: REFUSED — unconfirmed: sibling$extra — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi;;
@@ -254,23 +262,41 @@ test("prepush_gate_failure_makes_no_berth_call", (t) => {
 const laneRefusal =
   /\[pre-push\] REFUSED before any gate \(\d+s\): dev-integration would not be confirmed now \(above\)\. Nothing was run\./;
 test("lane_probe_refuses_before_any_gate_when_a_sibling_exchanges_but_does_not_acknowledge", (t) => {
-  const r = runBlock(fixture(t), { env: { BERTH_MODES: '{"ready":"3"}' } });
+  const r = runBlock(fixture(t), {
+    env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "refuse" },
+  });
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, laneRefusal);
   assert.match(r.out, /\[pre-push\] lane probe: dev-integration: would not be confirmed now — did:key:z6MkSlow is exchanging \(its last head was folded 25s ago\)/);
   assert.match(r.out, /\[pre-push\] lane probe:   cure: restart the peer daemon on did:key:z6MkSlow/);
   assert.doesNotMatch(r.out, /GATES-RAN/);
+  assert.doesNotMatch(r.out, /lane-ready@1/, "the verdict line is read, not printed");
   assert.deepEqual(r.all.map(argv), ["claim dev-integration --ready --ttl 600"], "no lease written");
 });
-test("lane_probe_warn_prints_the_refusal_and_runs_the_gates", (t) => {
-  const r = runBlock(fixture(t), {
-    env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "warn" },
-  });
-  assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /would not be confirmed now/);
-  assert.match(r.out, /BERTH_PREPUSH_LANE_PROBE=warn — continuing/);
-  assert.doesNotMatch(r.out, laneRefusal);
-  assert.ok(r.out.indexOf("continuing") < r.out.indexOf("GATES-RAN"), r.out);
+// Review of 901af069a3: a 15 s observation does not decide a claim made after the gates, so the
+// default is warn: the line names the device and its head age, and the push continues.
+test("lane_probe_warns_by_default_and_runs_the_gates", (t) => {
+  for (const env of [{ BERTH_MODES: '{"ready":"3"}' }, { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "warn" }]) {
+    const r = runBlock(fixture(t), { env });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /\[pre-push\] lane probe: dev-integration: would not be confirmed now — did:key:z6MkSlow is exchanging \(its last head was folded 25s ago\)/);
+    assert.match(r.out, /\[pre-push\] lane probe: dev-integration would not be confirmed now \(above\); continuing \(BERTH_PREPUSH_LANE_PROBE=warn\)/);
+    assert.doesNotMatch(r.out, laneRefusal);
+    assert.ok(r.out.indexOf("continuing") < r.out.indexOf("GATES-RAN"), r.out);
+  }
+});
+// Exit 3 alone is no verdict: berth exits 3 elsewhere (a proxy failure). Only exit 3 with the exact
+// stdout line `lane-ready@1 verdict=cannot resource=dev-integration` refuses, byte for byte.
+test("lane_probe_refuses_only_on_exit_3_with_its_exact_verdict_line", (t) => {
+  for (const mode of ["B", "G", "A", "R"]) {
+    const r = runBlock(fixture(t), {
+      env: { BERTH_MODES: `{"ready":"${mode}"}`, BERTH_PREPUSH_LANE_PROBE: "refuse" },
+    });
+    assert.equal(r.status, 0, `${mode}: ${r.out}`);
+    assert.match(r.out, /\[pre-push\] lane probe: probe gave no verdict \(berth exit 3 without its verdict line\); the push continues/, mode);
+    assert.doesNotMatch(r.out, laneRefusal, mode);
+    assert.match(r.out, /GATES-RAN/, mode);
+  }
 });
 test("lane_probe_off_asks_nothing", (t) => {
   const r = runBlock(fixture(t), {
@@ -520,7 +546,9 @@ test("the_override_wait_is_bounded", async (t) => {
       },
     });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on a sibling berth did not name, last seen \d+s ago/);
+  // No device named: no age is put on it, and the delay is the override's own (ttl 600 s plus this fixture's zero skew and margin), not the 1 s bound.
+  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on a sibling berth did not name; an offline override takes effect 600s \(ttl \+ max_skew_s \+ fence_margin_s\) after the sibling was last seen, and each sighting moves it out\./);
+  assert.doesNotMatch(r.out, /last seen \d+s ago/);
   assert.doesNotMatch(r.out, /two are not/);
   assert.doesNotMatch(r.out, /proceeding \(override not needed\)/);
   const c = await pollCalls(fx, (x) => !!release(x));
@@ -542,6 +570,22 @@ test("the_override_deadline_names_the_device_its_last_sighting_and_the_moves", (
     /\[pre-push\] REFUSED: the override did not take effect within \d+s: it waited on did:key:z6MkSlow, last seen \d+s ago; each sighting of it moved the override out \([1-9]\d* times; last effective at \d{4}-\d\d-\d\dT[\d:]+Z\)\. The override covers a sibling that stays silent, not one still exchanging: restart that device's peer daemon, or wait\. Nothing was pushed\./,
   );
   assert.doesNotMatch(r.out, /two are not/);
+});
+test("the_override_deadline_never_says_last_seen_of_a_sibling_never_seen", (t) => {
+  const r = runBlock(fixture(t), {
+    env: { BERTH_MODES: '{"dev-integration":"Z"}', BERTH_OVERRIDE_POLL_S: "1", BERTH_PREPUSH_OVERRIDE_MAX_S: "1" },
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on did:key:z6MkNew, never seen by this device \(the override counts from the claim\); an offline override takes effect 600s/);
+  assert.doesNotMatch(r.out, /REFUSED: the override did not take effect[^\n]*last seen \d+s ago/);
+});
+test("the_override_deadline_puts_no_time_on_one_of_two_siblings", (t) => {
+  const r = runBlock(fixture(t), {
+    env: { BERTH_MODES: '{"dev-integration":"Y"}', BERTH_OVERRIDE_POLL_S: "1", BERTH_PREPUSH_OVERRIDE_MAX_S: "1" },
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on 2 siblings \(did:key:z6MkOtherA, did:key:z6MkOtherB\); an override covers one silent sibling; an offline override takes effect 600s/);
+  assert.doesNotMatch(r.out, /REFUSED: the override did not take effect[^\n]*(last seen \d+s ago|times; last effective)/);
 });
 test("the_daemon_down_line_is_printed_during_the_override_wait", (t) => {
   const r = runBlock(fixture(t), {

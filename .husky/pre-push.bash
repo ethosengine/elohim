@@ -515,36 +515,50 @@ BERTH_TTL_S="${BERTH_PREPUSH_TTL_S:-600}"
 
 # The lane probe (backlog row 224): before any check or gate, a push to dev or main asks berth,
 # read-only, whether a claim on dev-integration would be confirmed now (`berth claim dev-integration
-# --ready`: it reads the lease view and peer status, writes no lease or record, and ends within 15 s;
-# the hook kills it at 20 s). It refuses early only when an admitted sibling is exchanging (a head
-# folded here within freshness_s) but does not acknowledge this device's head within confirm_wait_s
-# + 2 s: that claim stays unconfirmed, and each sighting of the sibling moves the offline override out,
-# so the landing would be refused after every gate had run (join 8, 2026-12-06: twice, ~19 min of
-# gates each). A lane held by another landing, a silent sibling the override covers, or a view it
-# cannot read prints a line and the push continues; Phase L still decides at the landing.
-# BERTH_PREPUSH_LANE_PROBE: refuse (default) | warn (print the refusal, continue) | off (no probe).
-# A hand-over push (every destination under refs/heads/self/) has no dev/main target and never runs it.
+# --ready`: it reads the lease view and peer status, touches no file, and ends within 15 s; the hook
+# kills it at 20 s). Its verdict `cannot` names an admitted sibling that is exchanging (a head folded
+# here within freshness_s) but does not acknowledge this device's head within confirm_wait_s + 2 s
+# (join 8, 2026-12-06: such a sibling kept the landing unconfirmed after ~19 min of gates, twice).
+# A 15 s observation does not decide a claim made after the gates, so by default the hook only prints
+# it. BERTH_PREPUSH_LANE_PROBE: warn (default: print and continue) | refuse (stop the push before any
+# gate on that verdict) | off (no probe). The hook acts on the verdict only when berth exits 3 AND
+# prints LANE_PROBE_MARKER as a stdout line, byte for byte; exit 3 without it (berth uses exit 3
+# elsewhere) is "no verdict" and the push continues. A held lane, a silent sibling or a view it could
+# not read prints a line and continues; Phase L decides at the landing. A hand-over push (every
+# destination under refs/heads/self/) has no dev/main target and never runs it.
+LANE_PROBE_MARKER="lane-ready@1 verdict=cannot resource=dev-integration"
 berth_lane_probe() {
-  local mode="${BERTH_PREPUSH_LANE_PROBE:-refuse}" out rc started
+  local mode="${BERTH_PREPUSH_LANE_PROBE:-warn}" out err errf rc started verdict=""
   case "$mode" in
     off) return 0 ;;
     refuse | warn) ;;
     *)
-      echo "[pre-push] lane probe: BERTH_PREPUSH_LANE_PROBE=$mode is not refuse|warn|off; reading it as refuse"
-      mode=refuse
+      echo "[pre-push] lane probe: BERTH_PREPUSH_LANE_PROBE=$mode is not warn|refuse|off; reading it as warn"
+      mode=warn
       ;;
   esac
   started=$(date +%s)
+  errf=$(mktemp) || errf=/dev/null
   # GNU timeout where both are installed (see phase_l_agent): its KILL reaches the whole group.
   out=$("$(command -v gnutimeout || command -v gtimeout || command -v timeout)" -k 2 18 \
-    "$BERTH_BIN" claim dev-integration --ready --ttl "$BERTH_TTL_S" 2>&1)
+    "$BERTH_BIN" claim dev-integration --ready --ttl "$BERTH_TTL_S" 2>"$errf")
   rc=$?
-  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/[pre-push] lane probe: /'
+  err=$(cat "$errf" 2>/dev/null)
+  [ "$errf" = /dev/null ] || rm -f "$errf"
+  if [ "$rc" -eq 3 ] && grep -qxF -- "$LANE_PROBE_MARKER" <<<"$out"; then
+    verdict=cannot
+  fi
+  [ -z "$out" ] || grep -vxF -- "$LANE_PROBE_MARKER" <<<"$out" | sed 's/^/[pre-push] lane probe: /'
+  [ -z "$err" ] || printf '%s\n' "$err" | sed 's/^/[pre-push] lane probe: /'
   case "$rc" in
     0) return 0 ;;
     3)
+      if [ -z "$verdict" ]; then
+        echo "[pre-push] lane probe: probe gave no verdict (berth exit 3 without its verdict line); the push continues and the landing decides"
+        return 0
+      fi
       if [ "$mode" = warn ]; then
-        echo "[pre-push] lane probe: BERTH_PREPUSH_LANE_PROBE=warn — continuing; the landing is likely to be refused after the gates"
+        echo "[pre-push] lane probe: dev-integration would not be confirmed now (above); continuing (BERTH_PREPUSH_LANE_PROBE=warn) — the claim after the gates decides, and refuses if that sibling still does not acknowledge"
         return 0
       fi
       echo "[pre-push] REFUSED before any gate ($(($(date +%s) - started))s): dev-integration would not be confirmed now (above). Nothing was run. Restart that device's peer daemon, or wait and push again; BERTH_PREPUSH_LANE_PROBE=warn pushes anyway."
@@ -814,13 +828,23 @@ phase_l_agent_listen() {
   return 0
 }
 
-# What berth's last answer said of the override (backlog row 224): the device it waits on and when
-# the override takes effect, which is ttl + max_skew_s + fence_margin_s after that device was last
-# seen, so a later effective time is a new sighting. Sets PHASE_L_WAIT_DEV, PHASE_L_WAIT_AT (unix s)
-# and counts each move in PHASE_L_WAIT_MOVES; the deadline refusal names them.
+# What berth's last answer said of the override (backlog row 224): which devices the claim waits on
+# (every `unconfirmed: <did>` it named), which of them it never saw a head of (`<did> never seen`, or
+# `no head held here` in its wait line: the override then counts from the claim, not a sighting), and
+# when the override takes effect. A later effective time for one device is a new sighting of it.
+# Sets PHASE_L_WAIT_DEVS, PHASE_L_WAIT_NEVER (space lists), PHASE_L_WAIT_AT (unix s) and counts the
+# moves in PHASE_L_WAIT_MOVES; the deadline refusal reads them.
 phase_l_agent_sighting() {
-  local at=""
-  [[ "$PHASE_L_OUT" =~ unconfirmed:\ (did:key:[A-Za-z0-9]+) ]] && PHASE_L_WAIT_DEV="${BASH_REMATCH[1]}"
+  local at="" did
+  for did in $(grep -oE 'unconfirmed: did:key:[A-Za-z0-9]+' <<<"$PHASE_L_OUT" | sed 's/^unconfirmed: //'); do
+    [[ " $PHASE_L_WAIT_DEVS " == *" $did "* ]] || PHASE_L_WAIT_DEVS="${PHASE_L_WAIT_DEVS:+$PHASE_L_WAIT_DEVS }$did"
+  done
+  for did in $PHASE_L_WAIT_DEVS; do
+    if grep -qF -- "$did never seen" <<<"$PHASE_L_OUT" ||
+      grep -qE -- "$did to acknowledge our seq [0-9]+ \([^)]*; no head held here\)" <<<"$PHASE_L_OUT"; then
+      [[ " $PHASE_L_WAIT_NEVER " == *" $did "* ]] || PHASE_L_WAIT_NEVER="${PHASE_L_WAIT_NEVER:+$PHASE_L_WAIT_NEVER }$did"
+    fi
+  done
   if [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]]; then
     at=$((BASH_REMATCH[1] / 1000))
   elif [[ "$PHASE_L_OUT" =~ override\ effective\ at\ ([0-9TZ:-]+) ]]; then
@@ -833,18 +857,28 @@ phase_l_agent_sighting() {
   PHASE_L_WAIT_AT=$at
 }
 
-# The refusal at the end of the override wait: the device it waited on, how long ago it was last seen
-# and that each sighting moved the override, rather than a guess at how many devices were silent.
+# The refusal at the end of the override wait. One device named: that device, how long ago it was
+# last seen (or that it was never seen) and that each sighting moved the override. Several named: all
+# of them, with no age or time put on any one, since berth's override time belongs to one of them.
+# The delay stated is the override's own (ttl + max_skew_s + fence_margin_s), not this wait's bound.
 phase_l_agent_override_refusal() { # waited seconds
-  local who="${PHASE_L_WAIT_DEV:-a sibling berth did not name}" seen="" moved
-  if [ -n "$PHASE_L_WAIT_AT" ]; then
-    seen=$(( $(date +%s) - (PHASE_L_WAIT_AT - BERTH_TTL_S - PHASE_L_SKEW - PHASE_L_MARGIN) ))
-    seen=", last seen ${seen}s ago"
-  fi
-  if [ "${PHASE_L_WAIT_MOVES:-0}" -gt 0 ]; then
-    moved="each sighting of it moved the override out (${PHASE_L_WAIT_MOVES} times; last effective at $(phase_l_rfc3339 "$PHASE_L_WAIT_AT"))"
+  local delay=$((BERTH_TTL_S + PHASE_L_SKEW + PHASE_L_MARGIN)) n=0 did who seen="" moved
+  for did in $PHASE_L_WAIT_DEVS; do n=$((n + 1)); done
+  moved="an offline override takes effect ${delay}s (ttl + max_skew_s + fence_margin_s) after the sibling was last seen, and each sighting moves it out"
+  if [ "$n" -eq 0 ]; then
+    who="a sibling berth did not name"
+  elif [ "$n" -gt 1 ]; then
+    who="$n siblings ($(sed 's/ /, /g' <<<"$PHASE_L_WAIT_DEVS")); an override covers one silent sibling"
   else
-    moved="the override takes effect only ${PHASE_L_MAX}s after its last sighting, and each sighting moves it out"
+    who="$PHASE_L_WAIT_DEVS"
+    if [[ " $PHASE_L_WAIT_NEVER " == *" $who "* ]]; then
+      seen=", never seen by this device (the override counts from the claim)"
+    elif [ -n "$PHASE_L_WAIT_AT" ]; then
+      seen=", last seen $(( $(date +%s) - (PHASE_L_WAIT_AT - delay) ))s ago"
+      if [ "${PHASE_L_WAIT_MOVES:-0}" -gt 0 ]; then
+        moved="each sighting of it moved the override out (${PHASE_L_WAIT_MOVES} times; last effective at $(phase_l_rfc3339 "$PHASE_L_WAIT_AT"))"
+      fi
+    fi
   fi
   PHASE_L_OUT="[pre-push] REFUSED: the override did not take effect within $1s: it waited on ${who}${seen}; ${moved}. The override covers a sibling that stays silent, not one still exchanging: restart that device's peer daemon, or wait. Nothing was pushed."
 }
@@ -855,7 +889,7 @@ phase_l_agent_override_refusal() { # waited seconds
 phase_l_agent_override_wait() {
   local start now until_s deadline next poll_at poll_s min_poll ms="" rc step
   start=$(date +%s)
-  PHASE_L_WAIT_DEV="" PHASE_L_WAIT_AT="" PHASE_L_WAIT_MOVES=0
+  PHASE_L_WAIT_DEVS="" PHASE_L_WAIT_NEVER="" PHASE_L_WAIT_AT="" PHASE_L_WAIT_MOVES=0
   phase_l_agent_sighting
   [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]] && ms="${BASH_REMATCH[1]}"
   phase_l_agent_token
