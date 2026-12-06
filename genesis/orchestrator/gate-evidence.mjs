@@ -501,7 +501,8 @@ export function closureMaterial({ project, fingerprints, manifestBlob: blob, car
 
 /**
  * The device-epr row of a gate's key: the test files it runs that read this device's epr and the
- * head epr's CID, or null when none reads it. An unreadable head keys `unreadable`, never nothing.
+ * head epr's CID, or null when none reads it. An unreadable head, or a scan that cannot be read,
+ * keys `unreadable`, never nothing.
  */
 export function deviceEprRow(project, { root, commit, spawn, env, listText = null }) {
   let named = null;
@@ -513,7 +514,16 @@ export function deviceEprRow(project, { root, commit, spawn, env, listText = nul
       .filter(entry => !entry.tree && typeof entry.file === 'string')
       .map(entry => posix.normalize(posix.join(project.dir, entry.file)))));
   }
-  let readers = deviceEprReaders({ root, commit, dir: project.dir, named, spawn });
+  let head = 'unreadable';
+  const readHead = () => { try { head = deviceHead({ env }).cid; } catch { /* keyed as unreadable */ } };
+  let readers;
+  try {
+    readers = deviceEprReaders({ root, commit, dir: project.dir, named, spawn });
+  } catch {
+    // A scan that cannot be read is no proof that nothing reads the epr: it keys apart, never nothing.
+    readHead();
+    return { readers: 'unreadable', head };
+  }
   if (project.dir === '.' && readers.length) {
     // A gate rooted at the repository runs what its recipe names, not every test file under it: a
     // reader counts when the recipe body names its path or a glob covering it. A reader such a gate
@@ -523,8 +533,7 @@ export function deviceEprRow(project, { root, commit, spawn, env, listText = nul
     readers = readers.filter(path => words.some(word => word === path || (word.includes('*') && globCovers(word, path))));
   }
   if (readers.length === 0) return null;
-  let head = 'unreadable';
-  try { head = deviceHead({ env }).cid; } catch { /* keyed as unreadable */ }
+  readHead();
   return { readers, head };
 }
 
@@ -1270,17 +1279,11 @@ export function gateKeyMaterials(project, {
     const sources = stepSources(project, root, commit, spawn);
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
     if (!tree) return { error: `unavailable (read tree absent at ${String(commit).slice(0, 9)})` };
-    // Finding 6: a gate whose tests read this device's epr keys its head; a scan that cannot be
-    // read leaves the closure unavailable, so nothing is reused or recorded on a guess.
-    let deviceEpr;
-    try {
-      deviceEpr = deviceEprRow(project, {
-        root, commit, spawn, env: execution?.env ?? env,
-        listText: SUITE_READ_LISTS[project.name] ? gitRead(root, ['show', `${commit}:${SUITE_READ_LISTS[project.name]}`], spawn) : null,
-      });
-    } catch (error) {
-      return { error: `unavailable (${String(error?.message || error).split('\n')[0]})` };
-    }
+    // Finding 6: a gate whose tests read this device's epr keys its head.
+    const deviceEpr = deviceEprRow(project, {
+      root, commit, spawn, env: execution?.env ?? env,
+      listText: SUITE_READ_LISTS[project.name] ? gitRead(root, ['show', `${commit}:${SUITE_READ_LISTS[project.name]}`], spawn) : null,
+    });
     shared.rustc ||= new Map();
     const rustcCacheParts = [resolve(root), project.dir, cargoEnv || {}, env.RUSTUP_TOOLCHAIN || null];
     const rustcCacheKey = JSON.stringify(execution
