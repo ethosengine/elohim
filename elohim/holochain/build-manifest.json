@@ -445,6 +445,7 @@
             "elohim/elohim-storage/migrations/*add_epr_tables*/**",
             "elohim/elohim-storage/tests/schema_contract.rs",
             "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs",
+            "elohim/elohim-storage/tests/*/**/*.rs",
             "elohim/sdk/schemas/v1/views/epr-*.schema.json",
             "elohim/sdk/schemas/v1/inputs/epr-*.schema.json",
             "elohim/sdk/storage-client-ts/tests/epr*",

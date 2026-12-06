@@ -423,7 +423,10 @@ test('Doorway and Storage integration-test changes select their local gates with
   const cases = [
     ['doorway/doorway-service/tests/schema_contract.rs', ['doorway']],
     ['doorway/doorway-service/tests/ssr_smoke.rs', ['doorway']],
-    [`${STORAGE}/tests/db/main.rs`, ['elohim-storage']],
+    [`${STORAGE}/tests/db/main.rs`, ['elohim-storage', 'epr-storage']],
+    [`${STORAGE}/tests/harness/mod.rs`, ['elohim-storage', 'epr-storage']],
+    [`${STORAGE}/tests/harness/nested/helper.rs`, ['elohim-storage', 'epr-storage']],
+    [`${STORAGE}/tests/render_capability_view.rs`, ['elohim-storage']],
     [`${STORAGE}/tests/schema_contract.rs`, ['elohim-storage', 'epr-storage']],
     [`${STORAGE}/tests/schema_contract_diesel_epr.rs`, ['elohim-storage', 'epr-storage']],
   ];
