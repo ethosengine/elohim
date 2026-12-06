@@ -609,7 +609,7 @@ test('review the digest source enumerator when its implementation changes', asyn
   const { reviewedDigestSha256 } = await import('./gate-edge-image-keys.mjs');
   const entry = readFileSync(join(ROOT, 'scripts/ci/closure-input-digest.sh'));
   assert.equal(createHash('sha256').update(entry).digest('hex'), reviewedDigestSha256,
-    'review the closure_sources entry and all executable helpers; run sha256sum scripts/ci/closure-input-digest.sh and set reviewedDigestSha256 in genesis/orchestrator/gate-edge-image-keys.mjs to that hash');
+    'review --sources, --material, the manifest projection and all executable helpers; run sha256sum scripts/ci/closure-input-digest.sh and set reviewedDigestSha256 in genesis/orchestrator/gate-edge-image-keys.mjs to that hash');
 });
 
 test('Edge image-key CLI exits zero for moved, unchanged and unexamined images', t => {
