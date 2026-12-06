@@ -54,6 +54,8 @@ test('the stage reports collection and archive outcomes with at most one warning
   const repo = fileURLToPath(new URL('../../', import.meta.url));
   const source = readFileSync(join(repo, 'genesis/orchestrator/Jenkinsfile'), 'utf8');
   assert.ok(source.indexOf("stage('Runner gate keys") > source.indexOf("stage('Execute Builds"));
+  const stage = source.slice(source.indexOf("stage('Runner gate keys"), source.indexOf("stage('Post Actual Build Graph"));
+  assert.match(stage, /!env\.CHANGE_ID && env\.BRANCH_NAME == 'dev' && env\.SKIP_CI != 'true'/);
   const methods = source.slice(source.indexOf('def runnerShadowInterruption('), source.indexOf('\npipeline {'));
   const bash = execFileSync('which', ['bash'], { encoding: 'utf8' }).trim();
   const mkdir = execFileSync('which', ['mkdir'], { encoding: 'utf8' }).trim();
@@ -68,13 +70,21 @@ test('the stage reports collection and archive outcomes with at most one warning
   const mock = `
     def env = [NODE_NAME:'agent', EDGE_RUNNER_NODE:'edge', GIT_COMMIT_FULL:'built']
     def reason = new File('runner-gate-keys/collector-error.txt').text
-    for (collection in ['ok', 'project errors', 'failed']) {
+    for (collection in ['ok', 'project errors', 'interrupted', 'failed']) {
       for (archiveFails in [false, true]) {
         def deadlines = [], warnings = [], archived = [], written = [:]
-        def binding = new Binding([env:env, timeout:{opts, body -> deadlines << opts.time; body()},
+        def report = [commit:'built', runner:'edge', projects:[:]]
+        if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
+        if (collection == 'ok') report.projects.orchestrator = [file:'orchestrator.json', key:'example']
+        def binding = new Binding([env:env, timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; body()},
           container:{name, body -> body()}, dir:{name, body -> body()}, deleteDir:{},
-          sh:{opts -> assert opts.returnStatus; collection == 'failed' ? 1 : 0},
-          fileExists:{path -> collection != 'ok'}, readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
+          sh:{opts ->
+            assert opts.returnStatus
+            if (collection == 'interrupted') throw new IOException('collector stopped')
+            return collection == 'failed' ? 1 : 0
+          },
+          fileExists:{path -> path != 'reading.json' || collection != 'failed'}, readJSON:{opts -> report},
+          readFile:{path -> path.endsWith('runner-node.txt') ? 'edge' : reason},
           writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
           echo:{line -> warnings << line}, archiveArtifacts:{opts ->
             assert !opts.fingerprint
@@ -82,7 +92,13 @@ test('the stage reports collection and archive outcomes with at most one warning
             if (archiveFails) throw new IOException('private exception detail')
           }])
         new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
-        assert deadlines == [5, 4]
+        assert deadlines == [90, 60]
+        assert written['reading.json'].stageSeconds >= 0
+        if (collection == 'interrupted') {
+          assert archived[0].contains('runner-gate-keys/eprfs.json')
+          assert written['reading.json'].projects.eprfs.key == 'example'
+          assert written['orchestrator-error.txt'].trim() == 'COLLECTION_INTERRUPTED (IOException)'
+        }
         assert warnings.size() == ((archiveFails || collection != 'ok') ? 1 : 0)
         if (archiveFails) assert warnings[0].endsWith('Archive unavailable (IOException)')
         assert archived.size() == 1
