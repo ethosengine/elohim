@@ -23,12 +23,6 @@ impl BlobManager {
     pub fn new(store: Arc<BlobStore>) -> Self {
         Self { store }
     }
-
-    /// Get a reference to the underlying BlobStore.
-    #[allow(dead_code)]
-    pub fn store(&self) -> &Arc<BlobStore> {
-        &self.store
-    }
 }
 
 impl BlobManager {

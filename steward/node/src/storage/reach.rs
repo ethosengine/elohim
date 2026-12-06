@@ -15,7 +15,7 @@
 //! `steward/node/CLAUDE.md` ("Stubs and not-built"), this is a recorded
 //! **dormant definition site**: `replication_policy` and its
 //! `ReplicationAction` variants have zero production callers (only the unit
-//! tests below), and `can_serve`/`should_replicate` are `#[allow(dead_code)]`.
+//! tests below), and `can_serve`/`should_replicate` carry in-progress `expect(dead_code)`.
 //! `sync/coordinator.rs:99` constructs a live `Reach::Local` value as a
 //! `trust_level` default, so this enum is not fully inert — but nothing here
 //! should be read as canon. When the locality/placement engine is actually
@@ -23,6 +23,10 @@
 //! (`elohim/sdk/storage-client-ts/src/protocol-core.model.ts`, the
 //! source-of-record for the locality vocabulary) rather than re-deriving a
 //! third geographic ladder.
+
+// TODO(reach-vocabulary-frontend-strand, Still open): the replication policy here has no
+// production caller; it is wired when the locality-driven placement engine is built, after the
+// reach-vocabulary reconciliation (spec 2026-07-22 §7).
 
 use serde::{Deserialize, Serialize};
 
@@ -50,14 +54,20 @@ pub enum Reach {
 
 impl Reach {
     /// Can this content be served to a requester?
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+    )]
     pub fn can_serve(&self, requester_reach: Reach) -> bool {
         // More permissive reach can serve less permissive
         (*self as u8) >= (requester_reach as u8)
     }
 
     /// Should this content replicate to a peer?
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+    )]
     pub fn should_replicate(&self, peer_trust_level: Reach) -> bool {
         match self {
             Reach::Private => false, // Never auto-replicate
@@ -71,7 +81,10 @@ impl Reach {
 }
 
 /// Replication action determined by content reach and peer trust level.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicationAction {
     /// Replicate content + blobs
@@ -85,7 +98,13 @@ pub enum ReplicationAction {
 }
 
 /// Determine replication policy based on content reach and peer trust level.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "in progress: genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md, Still open: the dormant steward/node/src/storage/reach.rs enum and policy"
+    )
+)]
 pub fn replication_policy(content_reach: Reach, peer_trust: Reach) -> ReplicationAction {
     match (content_reach, peer_trust) {
         // Private and invited content never auto-replicates
