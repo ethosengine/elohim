@@ -123,6 +123,13 @@ impl SyncCoordinator {
             SwarmEvent::OutboundFailure { peer_id, error } => {
                 warn!(%peer_id, %error, "Sync request failed");
             }
+
+            // Storage and Bitswap events: no handler on this node answers them; dropping the
+            // event here drops the response channel, so the requester sees the stream close.
+            SwarmEvent::ShardRequest { .. }
+            | SwarmEvent::StorageSyncRequest { .. }
+            | SwarmEvent::BitswapProgress { .. }
+            | SwarmEvent::BitswapComplete { .. } => {}
         }
     }
 
