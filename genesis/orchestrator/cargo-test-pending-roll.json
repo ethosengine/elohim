@@ -1,39 +1,22 @@
-{
-  "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762",
-  "manifest": "./elohim/holochain/build-manifest.json",
-  "before": "110eee33181aa0451471bed77159e9464ecc2049ac98bb255fc25320f5d23e43",
-  "targets": {
-    "doorway": [
-      "doorway/doorway-service/tests/capability_publish.rs",
-      "doorway/doorway-service/tests/dashboard_topology.rs",
-      "doorway/doorway-service/tests/pkarr_resolver_integration.rs",
-      "doorway/doorway-service/tests/registry_render.rs",
-      "doorway/doorway-service/tests/render_cache.rs",
-      "doorway/doorway-service/tests/schema_contract.rs",
-      "doorway/doorway-service/tests/ssr_render_client_isolation.rs",
-      "doorway/doorway-service/tests/ssr_smoke.rs"
-    ],
-    "elohim-storage": [
-      "elohim/elohim-storage/tests/api/main.rs",
-      "elohim/elohim-storage/tests/bench_perf/main.rs",
-      "elohim/elohim-storage/tests/blob/main.rs",
-      "elohim/elohim-storage/tests/db/main.rs",
-      "elohim/elohim-storage/tests/epr/main.rs",
-      "elohim/elohim-storage/tests/graph/main.rs",
-      "elohim/elohim-storage/tests/iroh_planes/main.rs",
-      "elohim/elohim-storage/tests/observation/main.rs",
-      "elohim/elohim-storage/tests/p2p/main.rs",
-      "elohim/elohim-storage/tests/rea/main.rs",
-      "elohim/elohim-storage/tests/reach/main.rs",
-      "elohim/elohim-storage/tests/render_capability_view.rs",
-      "elohim/elohim-storage/tests/schema_contract.rs",
-      "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs",
-      "elohim/elohim-storage/tests/search/main.rs",
-      "elohim/elohim-storage/tests/views/main.rs"
-    ],
-    "epr-storage": [
-      "elohim/elohim-storage/tests/schema_contract.rs",
-      "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs"
-    ]
+[
+  {
+    "owner": "doorway",
+    "input": "doorway/doorway-service/tests/**",
+    "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762"
+  },
+  {
+    "owner": "elohim-storage",
+    "input": "elohim/elohim-storage/tests/**",
+    "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762"
+  },
+  {
+    "owner": "epr-storage",
+    "input": "elohim/elohim-storage/tests/schema_contract.rs",
+    "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762"
+  },
+  {
+    "owner": "epr-storage",
+    "input": "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs",
+    "ref": "self/edge-cargo-test-selection@1f703ba095f7c33fc31ea84a8dcbf454b7e3e762"
   }
-}
+]

@@ -211,20 +211,16 @@ export function findUncoveredTargets(rootDir, manifests) {
 // ── CLI ──────────────────────────────────────────────────────────
 
 const entry = process.argv[1];
-const isMain = entry !== undefined && (
-  import.meta.url === `file://${entry}` ||
-  import.meta.url === `file://${resolve(entry)}`
-);
+const isMain = entry !== undefined && fileURLToPath(import.meta.url) === resolve(entry);
 
-if (isMain) {
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-  const ROOT = resolve(__dirname, '../..');
+export function checkCargoCoverage(ROOT, exceptions, { verbose = false } = {}) {
+  const started = performance.now();
   const manifests = loadManifests(ROOT);
   const { checked, skipped, gaps } = findUncoveredTargets(ROOT, manifests);
 
   console.log(`Checked ${checked.length} tracked crate(s); skipped ${skipped.length} (no manifest covers Cargo.toml).\n`);
 
-  if (process.argv.includes('--verbose') || process.argv.includes('-v')) {
+  if (verbose) {
     for (const { cargoFile, targets } of checked) {
       console.log(`  ${cargoFile}`);
       for (const t of targets) {
@@ -235,16 +231,29 @@ if (isMain) {
     console.log();
   }
 
-  const exception = JSON.parse(readFileSync(new URL('./cargo-test-pending-roll.json', import.meta.url), 'utf8'));
-  const integration = findUnselectedTests(ROOT, manifests, exception);
-  console.log(`Checked ${integration.checked} Cargo integration test target/gate pairs.`);
-  for (const { owner, path, ref } of integration.pending) console.log(`  pending ${ref}: ${owner} ← ${path}`);
+  let integration;
+  try {
+    integration = findUnselectedTests(ROOT, manifests, exceptions);
+  } catch (error) {
+    console.error(error.message);
+    return 1;
+  }
+  const seconds = ((performance.now() - started) / 1000).toFixed(2);
+  console.log(`Checked ${integration.checked} Cargo test source/gate pairs. Cargo coverage wall clock: ${seconds} s.`);
+  for (const { owner, input, ref } of integration.stale) {
+    console.error(`  ✗ stale exception for ${ref}: ${owner} ← ${input}; remove it from cargo-test-pending-roll.json.`);
+  }
+  for (const { owner, input, ref, count } of integration.pending) {
+    console.log(`  pending ${ref}: ${owner} ← ${input} (${count} pairs)`);
+  }
+  const pendingPairs = integration.pending.reduce((total, declaration) => total + declaration.count, 0);
+  console.log(`${integration.pending.length} pending declarations cover ${pendingPairs} source/gate pairs.`);
   for (const { owner, path } of integration.gaps) {
     console.error(`  ✗ ${path} does not select its Cargo gate '${owner}'. Add a gate input to cover it.`);
   }
   if (gaps.length === 0) {
     console.log('  ✓ All declared cargo targets are covered by at least one build-manifest source glob.');
-    process.exit(integration.gaps.length ? 1 : 0);
+    return integration.gaps.length || integration.stale.length ? 1 : 0;
   }
 
   console.error(`  ✗ ${gaps.length} cargo target(s) declared in a tracked crate but not covered by any manifest source glob:\n`);
@@ -254,5 +263,11 @@ if (isMain) {
     console.error(`      fix: add a glob covering one of those paths to a step in the manifest that already covers ${gap.cargoFile}`);
     console.error('');
   }
-  process.exit(1);
+  return 1;
+}
+
+if (isMain) {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const exceptions = JSON.parse(readFileSync(new URL('./cargo-test-pending-roll.json', import.meta.url), 'utf8'));
+  process.exitCode = checkCargoCoverage(root, exceptions, { verbose: process.argv.includes('--verbose') || process.argv.includes('-v') });
 }
