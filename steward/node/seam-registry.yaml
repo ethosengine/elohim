@@ -81,7 +81,8 @@ decisionPoints:
         status: partial
         justification: >
           Five-way vocabulary in principle; only Approved (via the Safe-risk short-circuit) is
-          exercised by any test. The is_approved() helper is also untested directly.
+          exercised by any test. is_approved() is asserted only on that Approved case
+          (test_safe_action_no_consensus); no test checks it on the other variants.
     contractTests:
       - path: steward/node/src/pod/consensus.rs
         testName: test_safe_action_no_consensus
