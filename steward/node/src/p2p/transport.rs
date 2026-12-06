@@ -11,6 +11,9 @@
 // cluster ops" (section "Two libp2p swarms": blade-to-blade within a household; pod consensus;
 // failover). Outbound doc-sync is not wired: `run` has no `SwarmCommand` receiver, so
 // `send_sync_request` / `send_sync_response` have no caller and main.rs drops the receiver.
+// Shard and storage-sync requests and Bitswap notifications are forwarded to the coordinator,
+// which drops them unanswered: answering them needs a handler on this swarm that delegates to
+// elohim-storage's shard and storage-sync services (or the protocols leave this swarm).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -31,11 +34,14 @@ use super::protocols::{DocSyncProtocol, SyncCodec};
 use crate::config::{BitswapConfig as NodeBitswapConfig, P2PConfig};
 use crate::sync::protocol::SyncMessage;
 
-// Re-export storage protocol types composed into the unified behaviour
+// Re-export storage protocol types for the event loop
 pub use elohim_storage::p2p::kad_store::SledRecordStore;
-pub use elohim_storage::p2p::shard_protocol::{ShardCodec, ShardProtocol};
+pub use elohim_storage::p2p::shard_protocol::{
+    ShardCodec, ShardProtocol, ShardRequest, ShardResponse,
+};
 pub use elohim_storage::p2p::sync_protocol::{
     SyncCodec as StorageSyncCodec, SyncProtocol as StorageSyncProtocol,
+    SyncRequest as StorageSyncRequest, SyncResponse as StorageSyncResponse,
 };
 
 /// Combined libp2p behaviour for the unified Elohim node.
@@ -94,6 +100,48 @@ pub enum SwarmEvent {
     },
     /// An outbound doc-sync request failed.
     OutboundFailure { peer_id: PeerId, error: String },
+
+    // --- Storage events ---
+    /// Incoming shard request from a peer.
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    )]
+    ShardRequest {
+        peer_id: PeerId,
+        request: ShardRequest,
+        channel: request_response::ResponseChannel<ShardResponse>,
+    },
+    /// Incoming storage-sync request from a peer.
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    )]
+    StorageSyncRequest {
+        peer_id: PeerId,
+        request: StorageSyncRequest,
+        channel: request_response::ResponseChannel<StorageSyncResponse>,
+    },
+
+    // --- Bitswap events ---
+    /// Bitswap progress on a sync query.
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    )]
+    BitswapProgress {
+        query_id: elohim_bitswap::QueryId,
+        missing: usize,
+    },
+    /// Bitswap query completed.
+    #[expect(
+        dead_code,
+        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/p2p/*"
+    )]
+    BitswapComplete {
+        query_id: elohim_bitswap::QueryId,
+        result: Result<(), String>,
+    },
 }
 
 /// Wrapper around the libp2p Swarm with Elohim-specific helpers.
@@ -212,24 +260,44 @@ impl ElohimSwarm {
                         .await;
                 }
 
-                // Shard and storage-sync requests are composed into this swarm
-                // but serviced by elohim-storage's own swarm; this node has no
-                // handler, so the response channel is dropped here.
+                // Shard protocol events (storage protocol)
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::ShardProtocol(
                     request_response::Event::Message {
                         peer,
-                        message: request_response::Message::Request { .. },
+                        message:
+                            request_response::Message::Request {
+                                request, channel, ..
+                            },
                     },
                 )) => {
                     debug!(%peer, "Incoming shard request");
+                    let _ = event_tx
+                        .send(SwarmEvent::ShardRequest {
+                            peer_id: peer,
+                            request,
+                            channel,
+                        })
+                        .await;
                 }
+
+                // Storage-sync events (storage protocol)
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::StorageSync(
                     request_response::Event::Message {
                         peer,
-                        message: request_response::Message::Request { .. },
+                        message:
+                            request_response::Message::Request {
+                                request, channel, ..
+                            },
                     },
                 )) => {
                     debug!(%peer, "Incoming storage-sync request");
+                    let _ = event_tx
+                        .send(SwarmEvent::StorageSyncRequest {
+                            peer_id: peer,
+                            request,
+                            channel,
+                        })
+                        .await;
                 }
 
                 // Bitswap events
@@ -237,11 +305,20 @@ impl ElohimSwarm {
                     elohim_bitswap::BitswapEvent::Progress(query_id, missing),
                 )) => {
                     debug!(%query_id, missing, "Bitswap progress");
+                    let _ = event_tx
+                        .send(SwarmEvent::BitswapProgress { query_id, missing })
+                        .await;
                 }
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::Bitswap(
                     elohim_bitswap::BitswapEvent::Complete(query_id, result),
                 )) => {
                     debug!(%query_id, ok = result.is_ok(), "Bitswap complete");
+                    let _ = event_tx
+                        .send(SwarmEvent::BitswapComplete {
+                            query_id,
+                            result: result.map_err(|e| e.to_string()),
+                        })
+                        .await;
                 }
 
                 // Identify events
