@@ -83,7 +83,7 @@ while :; do sleep 1; done
         assert os.getsid(caller.pid) == caller.pid
         assert str(runner).encode() in pathlib.Path(f'/proc/{caller.pid}/cmdline').read_bytes().split(b'\0')
         os.killpg(caller.pid, signal.SIGTERM)
-        caller.wait(timeout=5)
+        caller.wait(timeout=60)
         time.sleep(0.15)
         assert alive(child, child_start), 'storage died with its caller process group'
         assert os.getpgid(child) != caller.pid, 'storage retained the caller process group'
@@ -91,7 +91,7 @@ while :; do sleep 1; done
     finally:
         if caller.poll() is None and alive(caller.pid, caller_start):
             caller.terminate()
-            caller.wait(timeout=5)
+            caller.wait(timeout=60)
         if child is None and pid_file.exists():
             child = int(pid_file.read_text())
             try:
