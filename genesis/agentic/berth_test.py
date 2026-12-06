@@ -4703,21 +4703,64 @@ class StoreUnavailableTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(REPO / "genesis/agentic/bin/berth"), *args], env=e,
                               capture_output=True, text=True, timeout=30, preexec_fn=preexec, cwd="/")
 
-    def test_guest_uid_meeting_the_hosts_root_owned_lock_exits_4_and_names_the_path(self):
-        reason = guest_uid_unavailable_reason()
-        if reason:
-            self.skipTest(reason)
+    def hermetic_checkout(self):
+        """A checkout of berth alone that the stage guest can read: berth, the `.claude/scripts/_lib` it imports, the pool
+        policy, and a fresh Git directory with no carry enrolment, all world-readable. The guest
+        tests run berth from here, so they do not depend on this device's repository (whose object
+        packs a guest may not read) and test exactly the state they name."""
+        root = os.path.join(self.directory.name, "checkout")
+        bin_dir = os.path.join(root, "genesis", "agentic", "bin")
+        shutil.copytree(REPO / ".claude/scripts/_lib", os.path.join(root, ".claude", "scripts", "_lib"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(bin_dir)
+        shutil.copy2(REPO / "genesis/agentic/bin/berth", bin_dir)
+        shutil.copy2(REPO / "genesis/agentic/pool-policy.json", os.path.join(root, "genesis", "agentic"))
+        subprocess.run(["git", "init", "-q", root], check=True, capture_output=True)
+        for directory, subdirs, files in os.walk(root):
+            os.chmod(directory, 0o755)
+            for name in files:
+                os.chmod(os.path.join(directory, name), 0o755 if name == "berth" else 0o644)
+        return root
+
+    def run_guest_berth(self, root, *args):
         def as_guest():
             os.setgroups([])
             os.setgid(65534)
             os.setuid(65534)
-        r = self.run_berth("claim", "mesh", "--ttl", "60", "--note", "stage lane", preexec=as_guest,
-                           BERTH_DIR=self.store, ELOHIM_SESSION_ID="stage:probe")
+        e = {k: v for k, v in os.environ.items() if k not in ("ELOHIM_SESSION_ID", "CLAUDE_SESSION_ID")}
+        e.update(BERTH_DIR=self.store, ELOHIM_SESSION_ID="stage:probe", CLAUDE_PROJECT_DIR=root,
+                 CLAUDE_CONFIG_DIR=self.directory.name)
+        return subprocess.run([sys.executable, os.path.join(root, "genesis/agentic/bin/berth"), *args],
+                              env=e, capture_output=True, text=True, timeout=30, preexec_fn=as_guest,
+                              cwd="/")
+
+    def test_guest_uid_meeting_the_hosts_root_owned_lock_exits_4_and_names_the_path(self):
+        reason = guest_uid_unavailable_reason()
+        if reason:
+            self.skipTest(reason)
+        root = self.hermetic_checkout()
+        r = self.run_guest_berth(root, "claim", "mesh", "--ttl", "60", "--note", "stage lane")
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.assertIn("berth: store unavailable (EACCES", r.stderr)
         self.assertIn(os.path.join(self.store, "berth.lock"), r.stderr)
         self.assertIn("lane proceeds unleased", r.stderr)
+
+    def test_guest_uid_that_cannot_read_the_policy_is_refused_with_exit_3(self):
+        # Dev's rule, pinned: an unresolvable policy fails closed (exit 3) before the store is
+        # touched, even when the store's lock is out of the guest's reach as well.
+        reason = guest_uid_unavailable_reason()
+        if reason:
+            self.skipTest(reason)
+        root = self.hermetic_checkout()
+        config = os.path.join(root, ".git", "config")
+        os.chmod(config, 0o600)
+        r = self.run_guest_berth(root, "claim", "mesh", "--ttl", "60", "--note", "stage lane")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(f"pool-policy from {config} cannot be resolved", r.stderr)
+        self.assertIn("Permission denied", r.stderr)
+        self.assertNotIn("store unavailable", r.stderr)
 
     def test_help_prints_usage_and_never_takes_a_lease(self):
         for args in (("claim", "--help"), ("release", "-h"), ("--help",), ("who", "--help")):
