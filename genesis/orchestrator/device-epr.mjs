@@ -36,7 +36,7 @@
  * the line that says why is on stderr. `--json` prints `{command, source, why}`.
  */
 import { accessSync, appendFileSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -44,12 +44,34 @@ import { fileURLToPath } from 'node:url';
  * resolves to one, else ~/.local/bin/epr. An `epr` on PATH that is something else (a plain binary,
  * a wrapper) is passed over, never trusted as a store location. Throws when none is found.
  */
+/**
+ * The tool directory's entry for one tool: a two-line sh wrapper that execs the absolute path the tool
+ * was found at on PATH, not a symlink. A shim that locates its real program by `dirname "$0"` (pnpm's
+ * global installer writes one) then runs from its own home, and a multi-call program reached through a
+ * name link (coreutils, busybox) still sees that name. The wrapper is unkeyed: a tool's identity stays
+ * its declared version token or bin-store CID.
+ */
+export function toolWrapper(found) {
+  return `#!/bin/sh\nexec '${found.replaceAll("'", `'\\''`)}' "$@"\n`;
+}
+
+/** The absolute path a toolWrapper file execs, or null when `file` is not one. */
+export function wrappedTool(file) {
+  let text;
+  try { if (statSync(file).size > 4096) return null; text = readFileSync(file, 'utf8'); } catch { return null; }
+  const m = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(text);
+  if (!m) return null;
+  const target = m[1].replaceAll(`'\\''`, "'");
+  return isAbsolute(target) && toolWrapper(target) === text ? target : null;
+}
+
 function launcherPath(env) {
   const candidates = String(env.PATH || '').split(':').filter(Boolean).map(dir => join(dir, 'epr'));
   if (env.HOME) candidates.push(join(env.HOME, '.local/bin/epr'));
   for (const candidate of candidates) {
     let real;
-    try { real = realpathSync(candidate); } catch { continue; }
+    // The tree envelope's tool directory holds a wrapper for epr (toolWrapper): read through it.
+    try { real = realpathSync(wrappedTool(candidate) ?? candidate); } catch { continue; }
     if (real.endsWith('/bin/bin-launch')) return real;
   }
   throw new Error('no epr launcher on PATH or at ~/.local/bin/epr resolves to a bin store');

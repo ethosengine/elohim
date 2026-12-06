@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DEVICE_EPR_READS_ENV, deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr,
+  DEVICE_EPR_READS_ENV, deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr, storeOf, toolWrapper,
 } from './device-epr.mjs';
 import { emitGateVerdict, siblingVerdicts } from './gate-evidence.mjs';
 import { postMisses } from './handover-record.mjs';
@@ -434,4 +434,19 @@ test('integration: the eprfs scripts\' source readers are unobserved; without th
     assert.equal(run(fn), null, `${name}: as shipped, the read is a device act and not observed`);
     assert.match(run(fn.replace(exempt, 'node ')), /read this device's head epr .*without declaring it/, `${name}: exemption removed`);
   }
+});
+
+test('the device store is found through the tree envelope\'s epr wrapper, with no HOME to fall back on', t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'device-epr-wrapper-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // <root>/store/bin/bin-launch is the launcher; <root>/bin/epr links to it, as on a device.
+  mkdirSync(join(root, 'store', 'bin'), { recursive: true });
+  writeFileSync(join(root, 'store', 'bin', 'bin-launch'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  mkdirSync(join(root, 'bin'));
+  symlinkSync(join(root, 'store', 'bin', 'bin-launch'), join(root, 'bin', 'epr'));
+  // The envelope's tool directory: a wrapper that execs that epr, not a link to it.
+  mkdirSync(join(root, 'tools'));
+  writeFileSync(join(root, 'tools', 'epr'), toolWrapper(join(root, 'bin', 'epr')), { mode: 0o755 });
+  assert.equal(storeOf({ PATH: join(root, 'tools') }), join(root, 'store', 'epr'));
+  assert.equal(storeOf({ PATH: join(root, 'tools') }), storeOf({ PATH: join(root, 'bin') }));
 });

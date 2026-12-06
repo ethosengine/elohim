@@ -45,7 +45,9 @@ import {
   readdirSync, realpathSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { deviceHead, storeOf } from './device-epr.mjs';
+import { deviceHead, storeOf, toolWrapper, wrappedTool } from './device-epr.mjs';
+
+export { toolWrapper };
 
 /** The device directories every constructed PATH ends with. */
 export const SYSTEM_PATH = Object.freeze(['/usr/local/bin', '/usr/bin', '/bin']);
@@ -131,16 +133,6 @@ export function envelopeDeclaration(project, root) {
   } catch (error) {
     return { list, decl: null, error: `${list} cannot be read (${String(error?.message || error).split('\n')[0]})` };
   }
-}
-
-/** The absolute path a toolWrapper file execs, or null when `file` is not one. */
-function wrappedTool(file) {
-  let text;
-  try { if (statSync(file).size > 4096) return null; text = readFileSync(file, 'utf8'); } catch { return null; }
-  const m = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(text);
-  if (!m) return null;
-  const target = m[1].replaceAll(`'\\''`, "'");
-  return isAbsolute(target) && toolWrapper(target) === text ? target : null;
 }
 
 /** The first file `name` resolves to on `pathValue`, skipping relative and node_modules entries. */
@@ -281,17 +273,6 @@ export function runTop(base = RUN_TEMP_BASE) {
   chmodSync(join(top, 'tmp'), 0o1777);
   runTops.set(real, top);
   return top;
-}
-
-/**
- * The tool directory's entry for one tool: a two-line sh wrapper that execs the absolute path the tool
- * was found at on PATH, not a symlink. A shim that locates its real program by `dirname "$0"` (pnpm's
- * global installer writes one) then runs from its own home, and a multi-call program reached through a
- * name link (coreutils, busybox) still sees that name. The wrapper is unkeyed: a tool's identity stays
- * its declared version token or bin-store CID.
- */
-export function toolWrapper(found) {
-  return `#!/bin/sh\nexec '${found.replaceAll("'", `'\\''`)}' "$@"\n`;
 }
 
 /** Whether `dir` holds exactly one wrapper per tool, each exec'ing the path that tool was found at. */
