@@ -146,12 +146,25 @@ export function resolveSession({ env = process.env, spawn = spawnSync } = {}) {
     : null;
 }
 
+/** This process as a run's owner: its pid and its start time in clock ticks since boot (field 22
+ * of /proc/self/stat), which a reused pid does not share. Null where /proc cannot be read. */
+export function selfOwner() {
+  try {
+    const stat = readFileSync('/proc/self/stat', 'utf8');
+    const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    return /^\d+$/.test(start) ? { pid: process.pid, start } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function openRun({
   root = process.cwd(),
   sha = null,
   target = null,
   session = null,
   ref = process.env.GATE_LIVE_REF || null,
+  owner = null,
   now = () => new Date(),
   keep = 20,
 } = {}) {
@@ -179,6 +192,9 @@ export function openRun({
     candidate: { sha, target },
     session,
     ...(ref ? { ref } : {}),
+    // The process that will close this run, so a reader can tell an open run from one whose
+    // process died unable to close it (SIGKILL, OOM): its pid and the kernel's start time for it.
+    ...(owner ? { owner } : {}),
   };
 
   appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', flag: 'ax' });

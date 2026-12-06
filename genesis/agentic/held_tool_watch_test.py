@@ -2603,6 +2603,16 @@ class CarryWatchFixture(CarryFixture):
 
 
 class CarryWatchTest(CarryWatchFixture):
+    def assert_yielded(self, lines):
+        """Finding 1: a pre-launch yield writes no declined claim and runs no gate; it releases the
+        granted claim and says the miss is offered again."""
+        self.assertEqual(self.declined(), [], lines)
+        self.assertEqual(self.gates(), [], lines)
+        self.assertEqual(self.records(), [], lines)
+        self.assertTrue(any("yielded before launch" in line for line in lines), lines)
+        self.assertTrue(any("--release-carry" in c["argv"] for c in self.epr_calls("flow", "intend")),
+                        "the granted claim is released")
+
     def assert_declined(self, reason, lines):
         self.assertEqual(self.declined(), [reason], lines)
         [decline] = [c for c in self.epr_calls("flow", "intend") if "--declined" in c["argv"]]
@@ -3564,7 +3574,7 @@ class CarryWatchTest(CarryWatchFixture):
                 if holder == "interactive":
                     self.open_live_run("just gate", "interactive-agent")
                 _code, lines = self.run_watch()
-                self.assert_declined("yield", lines)
+                self.assert_yielded(lines)
 
     def test_own_grant_seat_is_not_a_foreign_cargo_holder(self):
         self.cargo_holder = [{"holder": f"grant:{GRANT}"}]
@@ -3576,7 +3586,44 @@ class CarryWatchTest(CarryWatchFixture):
         self.declined_reset()
         self.cargo_holder = [{"holder": f"grant:{GRANT}"}, {"holder": "grant:bafyreiothergrant"}]
         _code, lines = self.run_watch()
-        self.assert_declined("yield", lines)
+        self.assert_yielded(lines)
+
+    def test_a_yielded_miss_is_offered_again_once_the_holder_is_gone(self):
+        """Finding 1 (2026-12-06): the supervised watcher yielded to an interactive gate and filed
+        the yield as a declined claim, so the miss was never offered again. Now the next pass,
+        with the holder gone, proposes it again and launches."""
+        self.verify = [self.verified(), self.verified()]
+        self.cargo_holder = [{"holder": "builder"}]
+        _code, lines = self.run_watch()
+        self.assert_yielded(lines)
+        offered = len(self.proposals())
+        self.cargo_holder = None
+        self.verify = [self.verified(), self.verified()]
+        _code, lines = self.run_watch()
+        self.assertGreater(len(self.proposals()), offered, lines)
+        self.assertEqual(len(self.gates()), 1, lines)
+        self.assertEqual(self.declined(), [], lines)
+
+    def test_an_open_gate_run_whose_process_is_gone_holds_nothing(self):
+        """Finding 5 (2026-12-06): a `just gate` killed by SIGKILL left its run open, and the
+        watcher yielded to it for six hours. A run whose recorded owner is gone holds nothing; one
+        with no owner recorded, or whose owner runs, still does."""
+        runs = self.repo / ".eprfs/status/gate-live/runs"
+        gone = {"pid": 2 ** 22 + 7, "start": "1"}
+        with open("/proc/self/stat") as f:
+            stat = f.read()
+        alive = {"pid": os.getpid(), "start": stat[stat.rfind(")") + 2:].split()[19]}
+        for owner, held in ((gone, None), (alive, "interactive-agent"), (None, "interactive-agent"),
+                            ({"pid": os.getpid(), "start": "1"}, None)):
+            with self.subTest(owner=owner):
+                shutil.rmtree(runs, ignore_errors=True)
+                path = self.open_live_run("just gate", "interactive-agent")
+                if owner is not None:
+                    row = json.loads(path.read_text())
+                    row["owner"] = owner
+                    path.write_text(json.dumps(row) + "\n")
+                    os.utime(path, (self.now, self.now))
+                self.assertEqual(W["_interactive_gate_holder"](str(self.repo), self.now), held)
 
     def test_p17_a_stopped_gate_records_stopped_and_declines_stopped(self):
         self.gate_stop = "landing"
