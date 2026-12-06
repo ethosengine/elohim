@@ -362,6 +362,10 @@
         "steps": [
           "cargo-build-doorway"
         ],
+        "inputs": {
+          "sources": ["doorway/doorway-service/tests/**"],
+          "buildProcess": []
+        },
         "run": {
           "kind": "just",
           "recipe": "gate",
@@ -414,6 +418,10 @@
         "steps": [
           "cargo-build-storage"
         ],
+        "inputs": {
+          "sources": ["elohim/elohim-storage/tests/**"],
+          "buildProcess": []
+        },
         "run": {
           "kind": "just",
           "recipe": "gate",
@@ -435,6 +443,8 @@
             "elohim/elohim-storage/src/services/epr_service.rs",
             "elohim/elohim-storage/src/services/epr_store.rs",
             "elohim/elohim-storage/migrations/*add_epr_tables*/**",
+            "elohim/elohim-storage/tests/schema_contract.rs",
+            "elohim/elohim-storage/tests/schema_contract_diesel_epr.rs",
             "elohim/sdk/schemas/v1/views/epr-*.schema.json",
             "elohim/sdk/schemas/v1/inputs/epr-*.schema.json",
             "elohim/sdk/storage-client-ts/tests/epr*",

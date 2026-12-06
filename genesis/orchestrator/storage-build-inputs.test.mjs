@@ -418,6 +418,22 @@ test('each closure recipe change selects both edge build steps through the insta
   }
 });
 
+test('Doorway and Storage integration-test changes select their local gates without an Edge build', () => {
+  const content = JSON.parse(readFileSync(join(root, 'elohim/holochain/build-manifest.json'), 'utf8'));
+  const cases = [
+    ['doorway/doorway-service/tests/schema_contract.rs', ['doorway']],
+    ['doorway/doorway-service/tests/ssr_smoke.rs', ['doorway']],
+    [`${STORAGE}/tests/db/main.rs`, ['elohim-storage']],
+    [`${STORAGE}/tests/schema_contract.rs`, ['elohim-storage', 'epr-storage']],
+    [`${STORAGE}/tests/schema_contract_diesel_epr.rs`, ['elohim-storage', 'epr-storage']],
+  ];
+  for (const [path, gates] of cases) {
+    const selected = walkGraph([{ content }], [path]).projects.map(project => project.name);
+    assert.deepEqual(selected.sort(), gates.sort(), path);
+    assert.deepEqual(walkGraph([{ content }], [path], { ci: true }).pipelines, [], path);
+  }
+});
+
 test('doorway-app closure recipe and real inputs select its manifest step', () => {
   const content = JSON.parse(readFileSync(join(root, 'elohim/holochain/build-manifest.json'), 'utf8'));
   for (const path of ['scripts/ci/build-doorway-app-image.sh', 'scripts/ci/closure-input-digest.sh', 'scripts/ci/harbor-oracle.sh', 'doorway/doorway-app/src/main.ts', 'pnpm-lock.yaml']) {
