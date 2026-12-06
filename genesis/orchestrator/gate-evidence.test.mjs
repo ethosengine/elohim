@@ -2050,16 +2050,17 @@ test('closure key v3 includes every new piece of material and is deterministic',
   assert.equal(key, createHash('sha256').update(JSON.stringify(canonical(material))).digest('hex'));
 });
 
-test('a device-epr reader scan that cannot be read leaves the closure unavailable', t => {
+test('a device-epr reader scan that cannot be read keys apart from one that found no reader', t => {
   const { root, env } = evidenceFixture(t);
-  const { spawn } = fakeSpawn([
-    [(bin, args) => bin === 'git' && args[0] === 'grep', { status: 128, stdout: '', stderr: 'fatal: bad object\n' }],
+  const keyWith = grep => gateEvidence(project, { env, root, commit: 'abc', spawn: fakeSpawn([
+    [(bin, args) => bin === 'git' && args[0] === 'grep', grep],
     [isFingerprint, fingerprintReply('bafy-a')],
     ...closureReplies,
-  ]);
-  const result = gateEvidence(project, { env, root, commit: 'abc', spawn });
-  assert.match(result.line, /unavailable \(device-epr reader scan failed: fatal: bad object\)/);
-  assert.equal(result.key, undefined);
+  ]).spawn }).key;
+  const none = keyWith({ status: 1, stdout: '', stderr: '' });
+  const broken = keyWith({ status: 128, stdout: '', stderr: 'fatal: bad object\n' });
+  assert.ok(none && broken, 'both resolve a key');
+  assert.notEqual(broken, none, 'an unread scan is never taken for no reader');
 });
 
 test('a gate whose tests read the device epr keys its head; every other key is unchanged', () => {
