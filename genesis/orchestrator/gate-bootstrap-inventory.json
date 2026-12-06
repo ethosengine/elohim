@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "855addaf0d172cb24a5e143c7272f2505aaca5c7f9bbcbb981f99109d6a341bb",
+      "sha256": "0771f88e74c357de7e74e61e5b363cde1838eca298bca10ae13fc9332c7fb686",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "38b7dfb13653139d80a6410145aa76da1ef31ae1507dc36837d3234aaa62328c",
+      "sha256": "069dc01130129656282540bcec4d274313f91c58f18872877e80d600355d07dc",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -367,6 +367,11 @@
       "mode": "100644",
       "sha256": "f21d5a6567e841c01f00e374d09cb05dbc82a717d6f05fab55b05770cc23d396",
       "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/suite-env.mjs": {
+      "mode": "100644",
+      "sha256": "4b6c592a17d660f7d0a41f19bd7c88c850c393175df131be87896edc1386dcfe",
+      "site": "orchestrator-tree envelope: declared tools, values and the epr identity, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",

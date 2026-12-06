@@ -17,6 +17,26 @@
   "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
   "allowedSkips": [],
   "modules": { ".": ["ajv", "ajv-formats", "js-yaml", "picomatch", "yaml"], "genesis/orchestrator": ["yaml"] },
+  "treeEnv": {
+    "_comment": [
+      "The tree half's envelope (suite-env.mjs treeEnvelope): the orchestrator-tree gate's key and run, and the tree tests, see only this.",
+      "PATH is node's directory, a private directory with one link per name in tools (to the file it resolves to on the caller's PATH), then /usr/local/bin:/usr/bin:/bin.",
+      "A tool that cannot work through a link is named in toolDirs with its reason; its own directory then goes on PATH. None does today.",
+      "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73).",
+      "EPR_BIN is constructed: the caller's EPR_BIN, else this device's head epr. The key names that epr once: 'head' when it is the head the key's device-epr row names, else its release CID or its bytes' sha256.",
+      "pass: copied when the caller has it; 'presence' keys only whether it is set, 'unkeyed' does not key it. No path value enters the key.",
+      "fixed: set to this value on every device. runner: the gate machinery's own names, handed to the launcher (run-local-gate.sh, just) and its non-node recipes, never to a node test.",
+      "launcher: what run-local-gate.sh and the recipe set from the manifest, handed on to the tests.",
+      "Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING, PNPM_HOME, JENKINS_URL, XDG_*, proxies): a fixture that needs one sets it itself.",
+      "Residual: HOME passes through, so dotfiles under it (version-control settings, tool state) are reachable. This constructs the initial environment only: the run is the same user, with no filesystem, network or resource sandbox."
+    ],
+    "tools": ["just", "cargo", "rustc", "rustup", "pnpm", "epr", "brit", "brit-build-ref"],
+    "toolDirs": {},
+    "fixed": { "LANG": "C.UTF-8", "TZ": "UTC" },
+    "pass": { "HOME": "presence", "CARGO_HOME": "presence", "RUSTUP_HOME": "presence", "EPR_STORE": "presence", "BIN_STORE": "presence" },
+    "runner": ["CARGO_TARGET_POOL_ROOT", "CARGO_TARGET_POOL_FAMILY", "CARGO_TARGET_POOL_POLICY", "GATE_*"],
+    "launcher": ["CARGO_TARGET_DIR", "RUSTFLAGS", "RUSTC_WRAPPER", "RUSTUP_TOOLCHAIN", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "GIT_CEILING_DIRECTORIES", "GATE_DEVICE_EPR_READS"]
+  },
   "groups": [
     { "runner": "node", "files": [
       {"file": "devfile.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: /bin/bash --noprofile --norc; not yet retried in the view"},
@@ -152,7 +172,8 @@
       {"file": "read-select-hook.test.mjs", "reads": [".husky/pre-push.bash", "genesis/orchestrator/push-changed-files.sh"]},
       {"file": "prepush-reading.test.mjs", "reads": [".husky/pre-push.bash"]},
       {"file": "handover-record.test.mjs", "reads": [".ci-ignore", "genesis/agentic/pool-policy.json"]},
-      {"file": "suite-list.test.mjs", "reads": [".gitmodules"]}
+      {"file": "suite-list.test.mjs", "reads": [".gitmodules"]},
+      {"file": "suite-env.test.mjs", "reads": []}
     ] },
     { "runner": "node", "files": [
       {"file": "cargo-lint.test.mjs", "tree": "runs the device's cargo and rustup against fixtures; neither is on the view's PATH, so there it would skip its proofs"},

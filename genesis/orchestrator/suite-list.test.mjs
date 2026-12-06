@@ -406,9 +406,13 @@ test('a submodule declared update = none keys its pin and gives the view an empt
 });
 
 test('the suite never hands its tests the push\'s live run: treeEnv drops GATE_LIVE_RUN and namedEnv never carried it', () => {
-  const env = treeEnv({ PATH: '/bin', GATE_LIVE_RUN: '/run/live.jsonl', NODE_TEST_CONTEXT: 'child', KEEP: '1' });
+  // The tree half's envelope (suite-env.mjs) passes only what it declares: an undeclared name is absent too.
+  const decl = { tools: [], toolDirs: {}, fixed: {}, pass: { HOME: 'presence' }, runner: ['GATE_*'], launcher: [] };
+  const { env, refused } = treeEnv({ PATH: '/bin', HOME: '/h', EPR_BIN: process.execPath, GATE_LIVE_RUN: '/run/live.jsonl', NODE_TEST_CONTEXT: 'child', KEEP: '1' }, { decl });
+  assert.equal(refused, null);
   assert.equal(Object.hasOwn(env, 'GATE_LIVE_RUN'), false);
   assert.equal(Object.hasOwn(env, 'NODE_TEST_CONTEXT'), false);
-  assert.equal(env.KEEP, '1');
+  assert.equal(Object.hasOwn(env, 'KEEP'), false);
+  assert.equal(env.HOME, '/h');
   assert.equal(Object.hasOwn(namedEnv('/scratch'), 'GATE_LIVE_RUN'), false);
 });

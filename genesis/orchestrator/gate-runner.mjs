@@ -46,6 +46,7 @@ import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, ou
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
+import { ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -651,7 +652,14 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
     }
   }
   const declared = { ...merged, ...targetEnv };
-  const childEnv = { ...baseEnv };
+  // A project whose suite list declares an envelope (orchestrator-tree, suite-env.mjs) starts from that
+  // envelope, built from the caller's environment, instead of the caller's environment itself: every
+  // key computation and the run read what is returned here. One that cannot be built carries its
+  // refusal line in ENVELOPE_REFUSED_ENV, and runProject runs nothing for it. Other projects: unchanged.
+  const envelope = gateEnvelope(project, baseEnv, root);
+  const childEnv = envelope
+    ? { ...envelope.env, ...(envelope.refused ? { [ENVELOPE_REFUSED_ENV]: envelope.refused } : {}) }
+    : { ...baseEnv };
   for (const key of removed) if (!Object.hasOwn(targetEnv, key)) delete childEnv[key];
   // A git hook exports GIT_DIR (the pre-push pins it absolute so gate cwds resolve the repo);
   // a gate that spawns `git` in a TEMP repo then operates on the main repo instead
@@ -1779,6 +1787,20 @@ export function runProject(project, printOnly, namesOnly, {
     });
     return GATE_SLOT_BUSY_EXIT;
   };
+  // The declared envelope could not be built (suite-env.mjs: a declared tool or the epr to run is
+  // missing). Nothing ran and nothing falls back to the caller's environment. It ends as an environment
+  // block does: exit 73, which pre-push reads as NOT RUN (refuses the push, records no evidence; its
+  // holder line is ours), never the Task path's 75 (`ran direct`) nor a deferral (exit 0, skipped).
+  const envelopeRefusedGate = refused => {
+    readingComplete = true;
+    reading.key = `none: ${refused}`;
+    write(`[gate] ${project.name} NOT RUN: ${refused}; no evidence, verdict, or cycle recorded\n`);
+    liveEvent(env, {
+      kind: 'not-run', project: project.name, reason: 'environment', resource: 'envelope',
+      holder: `blocked: ${refused}`, waited_seconds: 0,
+    });
+    return GATE_SLOT_BUSY_EXIT;
+  };
   const notRunGate = (slotWait, childEnv) => {
     if (slotWait.blocked) return blockedGate(slotWait);
     if (!cargo.workspace && !targetDir) return blockedGate({ ...slotWait, blocked: slotlessBlockReason(childEnv, spawn) });
@@ -1813,6 +1835,10 @@ export function runProject(project, printOnly, namesOnly, {
     write(`\n[gate] ${project.name} (${project.dir}) — recipe ${recipe}\n`);
     const slotAttempt = newSlotWaitAttempt();
     const recipeEnv = gateRunEnv(slotAttempt.path);
+    if (recipeEnv[ENVELOPE_REFUSED_ENV]) {
+      collectSlotWait(slotAttempt);
+      return envelopeRefusedGate(recipeEnv[ENVELOPE_REFUSED_ENV]);
+    }
     const observed = eprObservation({ env: recipeEnv });
     recipeEnv[DEVICE_EPR_READS_ENV] = observed.path;
     const ran = gateSpawn(project, 'bash', [resolve(root, 'genesis/orchestrator/run-local-gate.sh'), ...slotAttempt.argv], {
@@ -1895,6 +1921,7 @@ export function runProject(project, printOnly, namesOnly, {
     liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: { exit: 0, seconds: 0, deferred: true } });
     return complete(0, 'skipped');
   }
+  if (childEnv[ENVELOPE_REFUSED_ENV]) return envelopeRefusedGate(childEnv[ENVELOPE_REFUSED_ENV]);
 
   // Explicit crate gates carry the same style floor as changed-project selection.
   liveEvent(env, { kind: 'gate-start', project: project.name });
@@ -2623,7 +2650,9 @@ export function runProject(project, printOnly, namesOnly, {
       jobs: cargoEnvOf(childEnv).CARGO_BUILD_JOBS,
       dirty: evidence.dirty,
       nativeKey: evidence.nativeKey,
-      env,
+      // An enveloped gate re-reads its source closure in the envelope it was keyed in, so a mode
+      // switch in the caller's environment cannot make the after-read differ from the key.
+      env: childEnv[TREE_ENV_MARKER] ? childEnv : env,
       cargoEnv: cargoEnvOf(childEnv),
       spawn,
       warn,

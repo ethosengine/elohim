@@ -41,6 +41,7 @@ import {
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
 import { deviceEpr, deviceHead } from './device-epr.mjs';
+import { ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, envelopeDeclaration, envelopeRow, gateEnvelope } from './suite-env.mjs';
 import { recipeBody } from './gate-read-recipe.mjs';
 import { gateMachineryInventoryAt, recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
 import { gateTriggerSteps } from './pipeline-registry.mjs';
@@ -474,7 +475,7 @@ function programInputs(project) {
  * verdict is a function of. A gate run as an ark Task names these exact bytes as its input
  * (`ark task spec --material`), where they become an eprfs tree; CID math stays in Rust.
  */
-export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null, deviceEpr = null }) {
+export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null, deviceEpr = null, envelope = null }) {
   return JSON.stringify(sortedObject({
     v: 3,
     ...(nativeKey ? { native: nativeKey } : {}),
@@ -496,6 +497,8 @@ export function closureMaterial({ project, fingerprints, manifestBlob: blob, car
     ...(suite ? { suite } : {}),
     // Only a gate whose tests read this device's epr carries this (finding 6), so no other key moves.
     ...(deviceEpr ? { deviceEpr } : {}),
+    // Only a gate with a declared envelope carries this (orchestrator-tree, suite-env.mjs), so no other key moves.
+    ...(envelope ? { envelope } : {}),
   }));
 }
 
@@ -1246,6 +1249,17 @@ export function gateKeyMaterials(project, {
   })));
 
   if (project.run?.kind === 'attested') return unavailable('unavailable (attested project, no local recipe)');
+  // A declared envelope (suite-env.mjs): the key reads the same constructed environment the run gets.
+  // gate-runner hands it built (gateChildEnv); any other caller gets it built here by the same function.
+  // One that cannot be built keys nothing.
+  const declaredEnvelope = envelopeDeclaration(project, root);
+  if (declaredEnvelope) {
+    if (!env[TREE_ENV_MARKER] && !env[ENVELOPE_REFUSED_ENV]) {
+      const built = gateEnvelope(project, env, root);
+      env = built.refused ? { [ENVELOPE_REFUSED_ENV]: built.refused } : built.env;
+    }
+    if (env[ENVELOPE_REFUSED_ENV]) return unavailable(`unavailable (${env[ENVELOPE_REFUSED_ENV]}; nothing is reused or recorded)`);
+  }
   if (!britBin) return unavailable('unavailable (brit not on BRIT_BIN/BRIT_BUILD_REF_BIN or PATH)');
   const common = timed('fingerprintingMs', () => {
     // A carry reads an untrusted candidate checkout. Its native evaluator still needs the
@@ -1306,6 +1320,14 @@ export function gateKeyMaterials(project, {
     };
   });
   if (common.error) return unavailable(common.error, common.dirty);
+  let envelope = null;
+  if (declaredEnvelope) {
+    try {
+      envelope = timed('fingerprintingMs', () => envelopeRow(declaredEnvelope.decl, env, { deviceEprHead: common.deviceEpr?.head?.cid ?? null }));
+    } catch (error) {
+      return unavailable(`unavailable (the epr the envelope runs cannot be identified: ${String(error?.message || error).split('\n')[0]}; nothing is reused or recorded)`);
+    }
+  }
 
   const audited = readSetsAt(project, root, commit, common.sources, common.tree, spawn, variants, clock);
   timing.readSetAuditSharedMs += audited.timing.sharedMs;
@@ -1389,6 +1411,7 @@ export function gateKeyMaterials(project, {
       runner: common.runner, dirTree: common.dirTree, cargoConfig: common.cargoConfig,
       rustc: common.rustc, gitlinks: common.gitlinks, packages: common.packages, reads,
       deviceEpr: common.deviceEpr,
+      envelope,
       suite: suite && { inventory: suite.inventory, packages: suite.packages, node: suite.node },
     });
     const key = createHash('sha256').update(material).digest('hex');

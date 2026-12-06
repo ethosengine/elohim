@@ -74,6 +74,7 @@ import {
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, checkLockVersions, closureDigest, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
+import { namedEnv, treeEnvelope } from './suite-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -107,30 +108,9 @@ export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.m
   return steps;
 }
 
-/**
- * The named half's environment, constructed rather than inherited:
- *   PATH                     node's own directory, then /usr/local/bin:/usr/bin:/bin (device tools)
- *   HOME                     an empty directory in the scratch, so no dotfile or tool state is read
- *   TMPDIR                   a 1777 directory in the scratch, for fixtures (a test may drop its uid)
- *   LANG, TZ                 C.UTF-8 and UTC, so text tools and dates behave the same on every device
- *   GIT_CEILING_DIRECTORIES  the scratch, so git in the view finds no enclosing repository
- *   GIT_CONFIG_NOSYSTEM      1, so /etc/gitconfig is not read
- * Nothing else passes: no COMPUTE_*, GATE_*, EPR_BIN, NODE_OPTIONS or CI variable reaches a test.
- */
-export function namedEnv(scratch, { execPath = process.execPath, eprReads = null } = {}) {
-  const path = [...new Set([dirname(execPath), '/usr/local/bin', '/usr/bin', '/bin'])].join(':');
-  return {
-    PATH: path,
-    HOME: join(scratch, 'home'),
-    TMPDIR: join(scratch, 'tmp'),
-    LANG: 'C.UTF-8',
-    TZ: 'UTC',
-    GIT_CEILING_DIRECTORIES: scratch,
-    GIT_CONFIG_NOSYSTEM: '1',
-    // The gate runner observes reads of the device head epr (finding 6): the caller hands its record path.
-    ...(eprReads ? { GATE_DEVICE_EPR_READS: eprReads } : {}),
-  };
-}
+// The named half's environment (namedEnv) and the tree half's envelope (treeEnvelope) share one
+// constructor in suite-env.mjs.
+export { namedEnv };
 
 /** The tool probes (argv) the list names that do not exit 0 in `env`, each with its cure. */
 export function missingTools(tools = [], env) {
@@ -322,22 +302,26 @@ function readExpected(env = process.env) {
 }
 
 /**
- * The tree half's environment: the caller's, without the gate's own bookkeeping. GATE_LIVE_RUN names
- * the live run of the push that launched this suite; the gate's failure lines reach it through the
- * tap that wraps the suite from outside (`gate-tap.mjs --run`), so a test that inherited it could only
- * append fixture events to a real run (a false eprfs PASSED on the channel that carries reds).
+ * The tree half's environment: the envelope suite-reads.json `treeEnv` declares (suite-env.mjs), built
+ * from what reaches this process. Under the gate it reuses the gate's tool directory and values, so
+ * the tests see what the gate keyed; run by hand it builds its own. Nothing undeclared passes: not the
+ * gate's own bookkeeping (GATE_LIVE_RUN names the push's live run, which a fixture could append
+ * a false PASSED to), not NODE_TEST_CONTEXT, not a mode switch such as EPR_FOLLOW_SIBLING.
+ * Returns `{ env, refused }`.
  */
-export function treeEnv(base = process.env) {
-  const env = { ...base };
-  delete env.NODE_TEST_CONTEXT;
-  delete env[EXPECT_ENV];
-  delete env[SUITE_RESULT_ENV];
-  delete env.GATE_LIVE_RUN;
-  return env;
+export function treeEnv(base = process.env, { decl = loadSuite().treeEnv, execPath = process.execPath } = {}) {
+  return treeEnvelope(base, decl, { stage: 'tests', execPath });
 }
 
+/** A tree half that cannot build its envelope does not run: no test starts, and the exit is 73 (not run). */
+export const TREE_NOT_RUN_EXIT = 73;
+
 function runTree(suite, { spawn = spawnSync } = {}) {
-  const env = treeEnv();
+  const { env, refused } = treeEnvelope(process.env, suite.treeEnv, { stage: 'tests' });
+  if (refused) {
+    process.stdout.write(`[suite] tree: NOT RUN: ${refused}\n`);
+    return TREE_NOT_RUN_EXIT;
+  }
   const started = process.hrtime.bigint();
   const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn });
   process.stdout.write(`[suite] tree: ${status === 0 ? 'green' : `red (${status})`} in ${seconds(started)} s\n`);
