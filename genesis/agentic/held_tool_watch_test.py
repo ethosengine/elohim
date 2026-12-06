@@ -3604,6 +3604,47 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(len(self.gates()), 1, lines)
         self.assertEqual(self.declined(), [], lines)
 
+    def test_an_owner_is_judged_gone_only_on_a_kernel_answer_that_it_is(self):
+        """Review P3 (2026-12-06): every path of _run_owner_gone but a missing process keeps the
+        hold: hidepid (ENOENT then EPERM), EACCES, a short stat, an unreadable reader identity,
+        an invalid pid or start; a zombie or ESRCH is gone."""
+        gone = W["_run_owner_gone"]
+        here = ("pid:[7]", "boot")
+        owner = {"pid": 4242, "start": "99", "pidNamespace": "pid:[7]", "bootId": "boot"}
+
+        def opening(error=None, text=None):
+            def fake(path, *a, **k):
+                if error:
+                    raise error
+                return io.StringIO(text)
+            return fake
+
+        def killing(error=None):
+            def fake(pid, sig):
+                if error:
+                    raise error
+            return fake
+
+        cases = [
+            ("hidepid, process lives (EPERM)", opening(FileNotFoundError()), killing(PermissionError()), False),
+            ("hidepid, signal accepted", opening(FileNotFoundError()), killing(), False),
+            ("no such process (ESRCH)", opening(FileNotFoundError()), killing(ProcessLookupError()), True),
+            ("other kill error", opening(FileNotFoundError()), killing(OSError(22, "EINVAL")), False),
+            ("EACCES on stat", opening(PermissionError()), killing(ProcessLookupError()), False),
+            ("short stat", opening(text="4242 (x) S 1 2"), killing(), False),
+            ("zombie", opening(text="4242 (x) Z " + " ".join(["0"] * 18) + " 99 0"), killing(), True),
+            ("same start, running", opening(text="4242 (x) S " + " ".join(["0"] * 18) + " 99 0"), killing(), False),
+        ]
+        for name, opener, killer, expected in cases:
+            with self.subTest(name), mock.patch("builtins.open", opener), mock.patch("os.kill", killer):
+                self.assertIs(gone(owner, here), expected)
+        for bad in ({**owner, "pid": 0}, {**owner, "pid": True}, {**owner, "pid": "4242"},
+                    {**owner, "start": 99}, {**owner, "start": None}):
+            with self.subTest(bad=bad):
+                self.assertIs(gone(bad, here), False)
+        with mock.patch.dict(W, {"_own_pid_identity": lambda: None}):
+            self.assertIs(W["_run_owner_gone"](owner), False, "an unreadable reader identity holds")
+
     def test_an_open_gate_run_whose_process_is_gone_holds_nothing(self):
         """Finding 5 (2026-12-06): a `just gate` killed by SIGKILL left its run open, and the
         watcher yielded to it for six hours. A run whose recorded owner is gone holds nothing; one
