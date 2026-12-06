@@ -1840,8 +1840,13 @@ for PUSH_LINE in "${PUSH_LINES[@]}"; do
   # Determine what changed. A new branch, or a remote tip this clone has never fetched, is read
   # against its merge base with origin/dev: the whole branch, of the object being pushed. A range
   # that cannot be read at all refuses below; an unreadable diff never reads as "nothing changed".
+  # A hand-over asks to land its head on dev, so its gates are selected against dev: the whole
+  # branch from its merge base with origin/dev, as for a new ref, never only the delta from the
+  # self/ ref's old head (finding 3 of the first supervised carry, 2026-12-06).
+  DIFF_FROM="$REMOTE_SHA"
+  [ -z "$PUSH_IS_HANDOVER" ] || DIFF_FROM="$ZERO_SHA"
   if NEW_CHANGED=$(bash "$HOOK_WORK_TREE/genesis/orchestrator/push-changed-files.sh" \
-    "$REMOTE_SHA" "$LOCAL_SHA" origin/dev); then
+    "$DIFF_FROM" "$LOCAL_SHA" origin/dev); then
     :
   else
     RANGE_STATUS=$?

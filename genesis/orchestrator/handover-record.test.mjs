@@ -117,7 +117,7 @@ const CURE = 'restart this device\'s peer daemon (dry run first: genesis/agentic
 function postingRun({
   verdicts = [], projects = ['green', 'miss-a', 'miss-b'], message = `subject\n\nChange-Id: ${CHANGE}\n`,
   env = {}, lookup = name => ({ closure: `${name.charCodeAt(0).toString(16)}`.repeat(64).slice(0, 64), row: null }),
-  eprStatus = 0, p90 = name => ({ 'miss-a': 901, 'miss-b': 77 }[name] ?? null), commonDir = null,
+  eprStatus = 0, incumbent = null, p90 = name => ({ 'miss-a': 901, 'miss-b': 77 }[name] ?? null), commonDir = null,
   peerStatus = { status: 0, stdout: JSON.stringify(FRESH), stderr: '' },
 } = {}) {
   const calls = [];
@@ -135,6 +135,9 @@ function postingRun({
     if (bin === '/stub/epr' && args[0] === 'peer') {
       if (peerStatus instanceof Error) throw peerStatus;
       return peerStatus;
+    }
+    if (bin === '/stub/epr' && args.includes('--change') && incumbent && !args.includes('--supersedes')) {
+      return { status: 1, stdout: '', stderr: `error: invalid arguments: change I1 already has live intent ${incumbent}; pass --supersedes ${incumbent} to replace it\n` };
     }
     if (bin === '/stub/epr' && args.includes('--change')) {
       return { status: 0, stdout: JSON.stringify({ mode: 'raise', intent: INTENT }), stderr: '' };
@@ -184,6 +187,34 @@ test('a green and two selected misses raise one intent and post exactly the miss
   assert.deepEqual(epr[1].slice(0, 3), ['flow', 'intend', '--misses']);
   assert.match(epr[1][epr[1].indexOf('--wait-until') + 1], /^\d+$/);
   assert.match(r.stdout[1], new RegExp(`hand-over: posted 2 misses on intent ${INTENT.slice(0, 12)}: miss-a, miss-b`));
+});
+
+test('a change with a live intent of another base or closures is raised again superseding it', () => {
+  // Finding 4 (2026-12-06): re-handing over a change whose closures moved was refused ("already has
+  // live intent"), so no miss was posted. The recorder supersedes exactly the incumbent named.
+  const incumbent = 'bafyreigj55qrrincumbentintentaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const r = postingRun({
+    incumbent,
+    verdicts: [],
+    lookup: name => ({ closure: name === 'miss-a' ? '2'.repeat(64) : '3'.repeat(64), row: null, green: false }),
+  });
+  assert.equal(r.code, 0);
+  const epr = r.calls.filter(([bin, args]) => bin === '/stub/epr' && args[0] === 'flow').map(([, args]) => args);
+  assert.equal(epr.length, 3, JSON.stringify(epr));
+  assert.equal(epr[0].includes('--supersedes'), false, 'the first raise supersedes nothing');
+  assert.deepEqual(epr[1].slice(0, epr[0].length), epr[0], 'the second raise is the first, unchanged');
+  assert.deepEqual(epr[1].slice(epr[0].length), ['--supersedes', incumbent]);
+  assert.deepEqual(epr[2].slice(0, 4), ['flow', 'intend', '--misses', INTENT], 'the misses go on the new intent');
+  assert.deepEqual(r.stderr, []);
+});
+
+test('any other raise refusal posts no misses and is said once', () => {
+  const r = postingRun({ eprStatus: 1, verdicts: [], lookup: () => ({ closure: '2'.repeat(64), row: null, green: false }) });
+  assert.equal(r.code, 0);
+  const raises = r.calls.filter(([bin, args]) => bin === '/stub/epr' && args.includes('--change'));
+  assert.equal(raises.length, 1, 'no retry without the named incumbent');
+  assert.equal(r.calls.some(([bin, args]) => bin === '/stub/epr' && args.includes('--misses')), false);
+  assert.match(r.stderr.join('\n'), /misses not posted: native write failed/);
 });
 
 test('a folded green for the computed closure suppresses a miss without a verdict at this head', () => {
