@@ -6,13 +6,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DEVICE_EPR_READS_ENV, deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr, storeOf, toolWrapper,
+  DEVICE_EPR_READS_ENV, deviceEpr, deviceEprResolution, deviceHead, resetDeviceEprCache, resolveDeviceEpr, storeOf, toolWrapper, wrappedTool,
 } from './device-epr.mjs';
 import { emitGateVerdict, siblingVerdicts } from './gate-evidence.mjs';
 import { postMisses } from './handover-record.mjs';
@@ -506,4 +506,30 @@ test('a wrapper outside the named tool directory is ignored; the envelope\'s own
   const f = decoyFixture(t);
   assert.equal(storeOf({ ...f.env, GATE_TREE_ENV: join(f.root, 'elsewhere') }), f.own);
   assert.equal(storeOf({ ...f.env, GATE_TREE_ENV: join(f.root, 'decoy'), HOME: join(f.root, 'moved-home') }), f.other);
+});
+
+test('a wrapper is checked and read on one descriptor: a path swapped after the open is not what is read', t => {
+  const f = decoyFixture(t);
+  // The file checked is a plain, non-executable text file; after the open, a wrapper-shaped file is
+  // renamed over the same path. The descriptor still holds the first inode, so nothing is unwrapped.
+  const path = join(f.root, 'decoy', 'epr');
+  writeFileSync(path, 'not a wrapper\n', { mode: 0o644 });
+  chmodSync(path, 0o644);
+  const swap = join(f.root, 'decoy', 'swap');
+  writeFileSync(swap, toolWrapper(join(f.root, 'other', 'bin', 'bin-launch')), { mode: 0o755 });
+  chmodSync(swap, 0o755);
+  let swapped = false;
+  const result = wrappedTool(path, { afterOpen: p => { renameSync(swap, p); swapped = true; } });
+  assert.equal(swapped, true, 'the swap ran between the open and the read');
+  assert.equal(result, null);
+  // The same path, opened afresh, now is a wrapper: the guard was the descriptor, not the content.
+  assert.equal(wrappedTool(path), join(f.root, 'other', 'bin', 'bin-launch'));
+});
+
+test('a link named like a wrapper is refused at the open', t => {
+  const f = decoyFixture(t);
+  const link = join(f.root, 'decoy', 'linked');
+  symlinkSync(f.decoy, link);
+  assert.equal(wrappedTool(link), null);
+  assert.equal(wrappedTool(f.decoy), join(f.root, 'other', 'bin', 'bin-launch'));
 });

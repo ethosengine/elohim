@@ -35,7 +35,7 @@
  * unreadable head it prints nothing on stdout, so the caller runs its own resolution unchanged;
  * the line that says why is on stderr. `--json` prints `{command, source, why}`.
  */
-import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,25 +53,34 @@ export function toolWrapper(found) {
 /**
  * The absolute path a toolWrapper file execs, or null when `file` is not one the tree envelope wrote.
  * A wrapper is followed only when, before its contents are read, all of these hold: it is a regular
- * file (not a link) that is executable and owned by this uid; its directory is owned by this uid and
- * writable by neither group nor other; and, when the caller names the envelope's tool directory
- * (`within`), it is inside that directory. Anything else is an ordinary PATH entry and is never
+ * file (not a link) that is executable by and owned by this uid, checked on the descriptor it is read
+ * from; its directory is owned by this uid and writable by neither group nor other; and, when the
+ * caller names the envelope's tool directory (`within`), it is inside that directory. Anything else is an ordinary PATH entry and is never
  * unwrapped: a wrapper-shaped text file elsewhere on PATH cannot move the device store or a tool's
- * identity.
+ * identity. `afterOpen` is a test seam, called with the path once the descriptor is open.
  */
-export function wrappedTool(file, { within = null } = {}) {
+export function wrappedTool(file, { within = null, afterOpen = null } = {}) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (uid === null) return null;
+  if (within !== null && dirname(file) !== within) return null;
   let text;
+  let fd = null;
   try {
-    if (uid === null) return null;
-    if (within !== null && dirname(file) !== within) return null;
-    const st = lstatSync(file);
-    if (!st.isFile() || st.uid !== uid || st.size > 4096) return null;
-    accessSync(file, constants.X_OK);
     const dir = lstatSync(dirname(file));
     if (!dir.isDirectory() || dir.uid !== uid || (dir.mode & 0o022) !== 0) return null;
-    text = readFileSync(file, 'utf8');
-  } catch { return null; }
+    // One open, then every check and the read on that descriptor, so the file checked is the file
+    // read: a path swapped after the open cannot substitute another inode. O_NOFOLLOW refuses a link;
+    // O_NONBLOCK keeps a FIFO from blocking the open.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (afterOpen) afterOpen(file);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.uid !== uid || (st.mode & 0o100) === 0 || st.size > 4096) return null;
+    text = readFileSync(fd, 'utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) try { closeSync(fd); } catch { /* closed */ }
+  }
   const m = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(text);
   if (!m) return null;
   const target = m[1].replaceAll(`'\\''`, "'");
