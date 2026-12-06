@@ -142,7 +142,7 @@ impl ConsensusManager {
 
     #[expect(
         dead_code,
-        reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+        reason = "kept: request_consensus is a registered seam (steward/node/seam-registry.yaml); this is the only reader of the arguments it stores in PendingConsensus.request, which removal would strip"
     )]
     /// Receive a consensus response from a peer
     pub async fn receive_response(&self, response: ConsensusResponse) -> Result<(), String> {
@@ -224,7 +224,7 @@ impl ConsensusManager {
 
 #[expect(
     dead_code,
-    reason = "in progress: 2026-05-02-elohim-hub-boundaries-design.md, table 'What is hub-shape today vs not', row steward/node/src/pod/*"
+    reason = "kept: the payload is printed by the refusal log in Pod::tick (pod/mod.rs); a Debug read does not count for dead_code"
 )]
 /// Outcome of a consensus request
 #[derive(Debug, Clone)]

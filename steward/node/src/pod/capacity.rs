@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+        reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Gossipsub topic for compute capacity announcements.
@@ -21,7 +21,7 @@ pub const CAPACITY_TOPIC: &str = "/elohim/compute/capacity/1.0.0";
 
 #[expect(
     dead_code,
-    reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+    reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
 )]
 /// Broadcast interval in seconds.
 pub const CAPACITY_BROADCAST_INTERVAL_SECS: u64 = 30;
@@ -30,7 +30,7 @@ pub const CAPACITY_BROADCAST_INTERVAL_SECS: u64 = 30;
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+        reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Build a capacity announcement from current node state.
@@ -81,7 +81,7 @@ pub fn build_announcement(
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+        reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// Build a capacity announcement with delivery capabilities merged in.
@@ -138,7 +138,7 @@ pub fn build_announcement_with_delivery(
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+        reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 /// A node's compute capacity announcement.
@@ -159,7 +159,7 @@ pub struct CapacityAnnouncement {
     not(test),
     expect(
         dead_code,
-        reason = "in progress: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
+        reason = "planned, not started: genesis/data/timeline/backlog/hub-enablement-dial-readiness-2026-06-21.md, row B1 (gossip the sysinfo capacity probe)"
     )
 )]
 impl CapacityAnnouncement {
