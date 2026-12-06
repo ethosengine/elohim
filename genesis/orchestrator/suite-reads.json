@@ -92,6 +92,7 @@
       {"file": "graph-walker.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "dependents-closure.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "cargo-target-coverage.test.mjs", "reads": []},
+      {"file": "cargo-test-coverage.test.mjs", "tree": "calls the gate toolchain’s cargo metadata on fresh temporary crate fixtures; Cargo is outside the named view"},
       {"file": "runtime-config-render.test.mjs", "tree": "the hand-over trace saw repository object store read: <git-dir>/worktrees/nt-e11/HEAD; not yet retried in the view"},
       {"file": "storage-data-size-render.test.mjs", "reads": ["elohim/holochain/Jenkinsfile"]},
       {"file": "human-manifest-parity.test.mjs", "reads": []},

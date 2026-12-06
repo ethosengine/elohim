@@ -4,7 +4,8 @@
 // For every Cargo.toml whose path is itself covered by at least one
 // build-manifest source glob, verify that each declared `[[bin]]`,
 // `[[bench]]`, and `[[example]]` target's source file is ALSO covered
-// by some manifest glob.
+// by some manifest glob. The CLI also discovers integration test targets with
+// Cargo and verifies that each selects its own gate (cargo-test-coverage.mjs).
 //
 // Why this exists:
 //   Adding a new `[[bench]]` to a Cargo.toml is a one-line change that
@@ -24,6 +25,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import picomatch from 'picomatch';
+import { findUnselectedTests } from './cargo-test-coverage.mjs';
 import { loadManifests } from './manifest-utils.mjs';
 
 const TARGET_KINDS = ['bin', 'bench', 'example'];
@@ -233,9 +235,16 @@ if (isMain) {
     console.log();
   }
 
+  const exception = JSON.parse(readFileSync(new URL('./cargo-test-pending-roll.json', import.meta.url), 'utf8'));
+  const integration = findUnselectedTests(ROOT, manifests, exception);
+  console.log(`Checked ${integration.checked} Cargo integration test target/gate pairs.`);
+  for (const { owner, path, ref } of integration.pending) console.log(`  pending ${ref}: ${owner} ← ${path}`);
+  for (const { owner, path } of integration.gaps) {
+    console.error(`  ✗ ${path} does not select its Cargo gate '${owner}'. Add a gate input to cover it.`);
+  }
   if (gaps.length === 0) {
     console.log('  ✓ All declared cargo targets are covered by at least one build-manifest source glob.');
-    process.exit(0);
+    process.exit(integration.gaps.length ? 1 : 0);
   }
 
   console.error(`  ✗ ${gaps.length} cargo target(s) declared in a tracked crate but not covered by any manifest source glob:\n`);
