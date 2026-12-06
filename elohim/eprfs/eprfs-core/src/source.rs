@@ -16,26 +16,19 @@ use crate::{
 
 const VERSION: u8 = 1;
 
-/// A producer names its format, repository, revision and native tree. OIDs are
-/// uninterpreted bytes, so the core has no dependency on a particular VCS.
+/// The producer owns the format of the reference. Its canonical bytes bind its
+/// repository and revision to the descriptor without introducing VCS types here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceIdentity {
     pub kind: String,
-    pub repository: String,
     #[serde(with = "serde_bytes")]
-    pub revision: Vec<u8>,
-    #[serde(with = "serde_bytes")]
-    pub tree: Vec<u8>,
+    pub reference: Vec<u8>,
 }
 
 impl SourceIdentity {
     fn validate(&self) -> TreeResult<()> {
-        if self.kind.is_empty()
-            || self.repository.is_empty()
-            || self.revision.is_empty()
-            || self.tree.is_empty()
-        {
+        if self.kind.is_empty() || self.reference.is_empty() {
             return Err(TreeError::Invalid("incomplete source identity".into()));
         }
         Ok(())

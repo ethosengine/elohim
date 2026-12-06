@@ -2,11 +2,15 @@ use super::*;
 use crate::{load_verified_tree, test_support::CountingStorage, FetchPolicy, TreeEntry};
 
 fn identity() -> SourceIdentity {
+    // The adapter chooses this encoding. Core only stores the resulting bytes.
+    let git_ref = (
+        "repo:fixture",
+        serde_bytes::Bytes::new(&[7; 20]),
+        serde_bytes::Bytes::new(&[4; 20]),
+    );
     SourceIdentity {
         kind: "git".into(),
-        repository: "repo:fixture".into(),
-        revision: vec![7; 20],
-        tree: vec![4; 20],
+        reference: serde_ipld_dagcbor::to_vec(&git_ref).unwrap(),
     }
 }
 
