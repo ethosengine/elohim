@@ -1,0 +1,146 @@
+---
+id: "backlog-ci-sweettest-target-cache-outlives-nix-shell"
+kind: "backlog"
+contentType: "backlog-item"
+contentFormat: "markdown"
+title: "Sweettest target cache outlives the nix shell that built it (stale build script → ENOENT)"
+slug: "ci-sweettest-target-cache-outlives-nix-shell"
+written: "2026-12-07"
+author: "ci-failure-triage"
+status: "wip"
+priority: "high"
+ci_status: in-progress
+fingerprints: [1b6b9c047409]
+jobs: [elohim-holochain/dev, elohim-orchestrator/dev]
+relatedNodeIds: []
+tags: [ci, elohim-holochain, dna-integration, sweettest, cargo-target, nix, holonix, infra]
+cites:
+  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1543/"
+  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1544/"
+  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1562/"
+  - "https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1972/"
+  - "https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2584/"
+  - "elohim/holochain/dna/Jenkinsfile"
+  - "elohim/holochain/dna/elohim/flake.nix"
+  - "elohim/holochain/dna/elohim/flake.lock"
+  - "scripts/ci/cargo-stale-build-script-heal.sh"
+  - "scripts/ci/cargo-stale-build-script-heal.test.sh"
+  - "genesis/orchestrator/manifests/ci-infra/nix-cache-pvc.yaml"
+  - "genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md"
+---
+
+## The failure
+
+Stage "DNA Integration (bootstrap-steward)" of `elohim-holochain/dev`, in every
+build from #1544 (checkout 3897ee1376, 2026-12-05) to #1562 (checkout
+f9fdac5e52, 2026-12-07). #1562 console lines 1349–1358:
+
+```
+   Compiling bindgen v0.72.1
+error: failed to run custom build command for `bindgen v0.72.1`
+Caused by:
+  could not execute process `/cargo-target/release/build/bindgen-63e225aaddda4122/build-script-build` (never executed)
+Caused by:
+  No such file or directory (os error 2)
+warning: build failed, waiting for other jobs to finish...
+error: command `…/cargo-1.95.0-…/bin/cargo test --no-run --message-format json-render-diagnostics --release` exited with code 101
+```
+
+The same directory hash appears in every failing build, and nothing else
+compiles first: every other unit reads as fresh. The sccache stats read 0
+compile requests, which shows nothing, because the stage unsets
+`RUSTC_WRAPPER`. Ledger `1b6b9c047409`: seen 18, first build 1544, last
+build 1561 when this entry was written. The six builds before #1544
+(#1538–#1543) were green.
+
+Every orchestrator run since then is red on it (`elohim-orchestrator/dev`
+#2566–#2584): DNA fails, elohim and genesis are skipped by the upstream
+failure, and edge refuses its deploy ("a fleet never rolls on an
+unattested DNA"), holding its baseline at 501af520fe (2026-12-01).
+
+## Verdict
+
+**infra** (environment), not a code regression and not a flake. The range
+that first failed touched nothing under `elohim/holochain/`.
+
+## Root cause
+
+1. **The DNA flake floats.** `elohim/holochain/dna/elohim/flake.nix` asks for
+   `github:holochain/holonix?ref=main-0.7`; `flake.lock` still records
+   `original.ref = main-0.6` (rev 2fec8bf, 2025-12-01). Nix re-locks holonix
+   to the branch tip on every run. #1543 console line 215–217: `Updated input
+   'holonix': 2fec8bf (2025-12-01) → a6cdfbd (2026-11-02)`; #1562 lines
+   214–216: `→ a6153c5 (2026-12-04)`, with glibc `2.42-103` on PATH. The CI
+   toolchain moved between #1543 and #1544 with no repository commit.
+2. **The persistent target is keyed narrower than its inputs.** `/cargo-target`
+   is the `sweettest-target-cache-holochain` PVC and only this stage mounts it
+   (no pruner, `cargo-sweep` or second pipeline writes it; checked in the
+   Jenkinsfiles, `scripts/ci/` and the ci-infra manifests). `/nix/store` is
+   fresh per pod. Cargo's fingerprint for a build-script compile covers rustc
+   and flags, not the linker or its glibc, so the cached `build-script-build`
+   reads as built. bindgen's build script re-runs because it tracks
+   `LIBCLANG_PATH`, which is a nix store path and moved. Executing it fails
+   with ENOENT.
+
+Which ENOENT is **UNVERIFIED** (the PVC cannot be read from here): either the
+binary exists and its ELF interpreter (`/nix/store/…-glibc-2.42-67/lib/ld-linux-x86-64.so.2`
+or similar) is absent from the new pod, or the file is gone. The first is the
+likely one: the toolchain move lines up exactly with the first red, and cargo
+re-creates the uplifted `build-script-build` hard link even for a fresh unit,
+so a missing file with an intact fingerprint has no mechanism in the
+repository. Nothing in the repository deletes files on that volume.
+
+Self-heal before the fix: **none.** Each run re-locks to the same tip, finds
+the same fresh-looking unit, and fails the same way.
+
+Museum gate: kin to trap #5 (a persistent cache poisoned across a change it
+does not key on), not that trap: sccache is not in this compile path. Not in
+the museum yet. A candidate row if it recurs: "a persistent cache keyed
+narrower than its inputs".
+
+## Current decision
+
+Two layers, the first landed here, the second open:
+
+- **Heal (this entry's fix).** The sweettest archive build runs through
+  `scripts/ci/cargo-stale-build-script-heal.sh`. When the log's only errors
+  are this signature, it removes the named crate's `release/build/<crate>-<hash>`
+  and `release/.fingerprint/<crate>-<hash>` directories; when the named binary
+  exists but its ELF interpreter does not, it also removes every executable
+  under `release/build/*/` and `release/deps/` whose interpreter is absent,
+  with its exact fingerprint (otherwise the retry would stop at the next such
+  build script). It prints what it removed and why, and retries once. Any
+  other failure, a mix of this signature with a compiler error, or a second
+  failure exits as cargo did. The first run after landing recompiles what it
+  removed, inside the 150-minute stage budget.
+- **Cause (open, needs a seat with nix and network).** Re-lock
+  `elohim/holochain/dna/elohim/flake.lock` against `main-0.7` at the rev CI
+  already runs (a6153c5137e524a3fd37515db39b3e9372822967), so the toolchain
+  moves only by commit. This workspace has no `nix`, and a lock needs the
+  `narHash` of every input. Until then each holonix push costs one healed
+  rebuild instead of a red. Shard pods re-lock independently, so a holonix
+  push between the archive build and the shards can still split their glibc.
+- **Alternative held on a branch, not landed:**
+  `fix/ci-sweettest-target-keyed-by-nix-shell` (a0e208490a, worktree
+  `.worktrees/ci-sweettest-target-keyed`, 2026-12-05) keys the target
+  directory on the nix shell's store roots, with lock-coordinated pruning.
+  It touches the same Jenkinsfile lines as the heal; the steward picks one,
+  or the heal first and the key later.
+
+## Fix trail
+
+- 2026-12-05: first triage (fingerprint `1b6b9c047409`, build #1544) wrote the
+  cause and the keyed-target fix on `fix/ci-sweettest-target-keyed-by-nix-shell`;
+  that branch and its copy of this entry were never pushed.
+- 2026-12-07, branch `fix/dna-stale-build-script` from dev f9fdac5e52, commit
+  878b945127: `scripts/ci/cargo-stale-build-script-heal.sh` and its test, the
+  sweettest stage calls it, and the DNA manifest's `build-dna-wasm` sources
+  name both files so a change to either dispatches the DNA pipeline. Local:
+  `bash scripts/ci/cargo-stale-build-script-heal.test.sh` 9/9 (heals, fails
+  again with exactly two runs, fails differently with one run and nothing
+  removed, the signature mixed with a compiler error, the absent-interpreter
+  sweep, a path outside the target, no target, usage); two mutants of the
+  script each failed the test. `genesis/orchestrator` jenkinsfile-cps-scope,
+  non-dev-publishes-nothing and dalek-advisory-guard 42/42;
+  `scripts/ci/content-keyed-roll.test.sh` passes. Not pushed; confirmation is
+  the DNA job's green streak.
