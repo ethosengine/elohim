@@ -112,14 +112,20 @@ def answered_snapshot(repo, root, session, timeout=2):
                               '--json'], timeout=timeout)
         if value is None:
             return None, False
+    except (OSError, ValueError):
+        return None, False
+    # Native answered. From here nothing may hand the caller a recall: a failure is an answer
+    # that could not be checked, and it forgets the remembered verdict too.
+    try:
         after = path.read_bytes() if path.exists() else None
         if before != after or (pinned(value) and before is None):
             remember_pin(directory, None, None)
             return None, True
         remember_pin(directory, before, value)
         return {**value, '_policy': json.loads(before) if before else {}}, True
-    except (OSError, ValueError):
-        return None, False
+    except (OSError, ValueError, TypeError):
+        remember_pin(directory, None, None)
+        return None, True
 
 
 PIN_VERDICT = 'pin-verdict.json'
@@ -127,6 +133,18 @@ PIN_VERDICT = 'pin-verdict.json'
 DELIVERY_RESERVE_S = 0.15
 # Guidance rows delivered by one hook call; the rest arrive at the next calls.
 DELIVERY_ROWS_PER_CALL = 8
+# A recalled verdict is used only over a delivery journal no larger than this.
+RECALL_JOURNAL_BYTES = 256 * 1024
+
+
+def directory_bytes(directory):
+    """Size of the session's delivery journal; unknown counts as too large."""
+    try:
+        return (directory / 'delivery.jsonl').stat().st_size
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return RECALL_JOURNAL_BYTES + 1
 
 
 def pin_verdict_seconds():
@@ -246,21 +264,35 @@ class Delivery:
             rows.append({'version': 1, 'seq': seq, 'kind': kind, 'key': key, 'at': time.time(), **fields})
         if not rows:
             return None
+        data = ''.join(json.dumps(row, separators=(',', ':'), allow_nan=False) + '\n'
+                       for row in rows).encode()
+        # Unbuffered, so nothing can be written again after a failure is taken back.
         try:
-            with self.path.open('a') as stream:
-                start = stream.tell()
-                try:
-                    stream.write(''.join(json.dumps(row, separators=(',', ':'), allow_nan=False) + '\n'
-                                         for row in rows))
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                except OSError:
-                    # Bytes may have reached the file before the failure: take them back, so a
-                    # failed claim leaves no receipt for a row that was never printed.
-                    os.ftruncate(stream.fileno(), start)
-                    raise
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         except OSError:
             return None
+        try:
+            start = os.fstat(fd).st_size
+            try:
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            except OSError:
+                # Bytes may have reached the file before the failure: take them back, so a
+                # failed claim leaves no receipt for a row that was never printed.
+                try:
+                    os.ftruncate(fd, start)
+                except OSError:
+                    # Could not take them back: they may stand as claims, so the caller prints
+                    # them (at most once, as add() does), never claims without printing.
+                    self.rows.extend(rows)
+                    return rows
+                return None
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
         self.rows.extend(rows)
         return rows
 
@@ -539,7 +571,8 @@ def live_hook(repo, root, payload, normalized):
     # the bounded delivery below still finish inside it.
     budget = _bounded_timeout(min(.65, remaining()) if event == 'Stop' else remaining())
     status, answered = answered_snapshot(repo, root, session, max(0.0, budget - DELIVERY_RESERVE_S))
-    if not answered:
+    if not answered and directory_bytes(directory) <= RECALL_JOURNAL_BYTES:
+        # Only over a journal this small, so the work after the recall stays inside the reserve.
         # Native verification can outlast this hook's budget on a loaded device (1.7 s measured on
         # shem against the sensor's 1.4 s), while the rewake watcher, with 2 s, sees the same rows
         # and wakes again after every Stop. A verdict native gave for these exact policy bytes

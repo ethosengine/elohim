@@ -2396,9 +2396,9 @@ habits:
       - "just gate dialogue-stasis (private sensor, keeper, policy, audit and delivery regression contracts; no model calls)"
       - "pnpm run elohim-agent:packages:verify (both runtime projections and recorded hook registrations)"
     evidence: >
-      DELTA 2026-12-07 (RED retained): on a device where native status outlasts the sensor's 1.4 s (1.7–1.8 s on Shem), guidance was never delivered, answers never recorded, and the rewake watcher woke after every Stop; the delivery path now stands on native's own last pinned verdict for the same policy bytes (≤ 3600 s) when its read times out. stasis_control_test.py 50 OK; just gate dialogue-stasis green (backlog row 244).
-    evidence-fingerprint: sha256:a0f203fc20f97c43
-    evidence-bytes: 13203
+      DELTA 2026-12-07 (RED retained): on a device where native status outlasts the sensor's 1.4 s (1.7–1.8 s on Shem), guidance was never delivered, answers never recorded, and the rewake watcher woke after every Stop; the delivery path now stands on native's own last pinned verdict for the same policy bytes (≤ 3600 s) when its read times out. stasis_control_test.py 54 OK (backlog row 244).
+    evidence-fingerprint: sha256:870e31f0ae2794f1
+    evidence-bytes: 13170
     evidence-entries: 21
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-30-dialogue-stasis-loop-design.md (dialogue scope, presence, independent coordinator and authority boundary)"

@@ -748,6 +748,85 @@ class ControlTest(unittest.TestCase):
             self.assertIsNone(self.live_post())
         self.assertEqual(len(self.rows('receipt')), control.DELIVERY_ROWS_PER_CALL + 3)
 
+    def test_a_failure_after_native_answered_is_an_answer_and_forgets(self):
+        self.remembered()
+        real = Path.read_bytes
+        calls = []
+
+        def read_bytes(path):
+            if path.name == Path(control.POLICY).name:
+                calls.append(path)
+                if len(calls) == 2:  # the read after native answered
+                    raise OSError('transient')
+            return real(path)
+
+        with patch.object(control, 'native', return_value=status(policy='pinned-mismatch')), \
+                patch.object(Path, 'read_bytes', read_bytes):
+            self.assertEqual(control.answered_snapshot(self.repo, self.root, 's1'), (None, True))
+        self.assertFalse((self.directory / control.PIN_VERDICT).exists())
+
+    def test_recall_is_refused_over_a_large_journal(self):
+        self.remembered()
+        self.guide()
+        path = self.directory / 'delivery.jsonl'
+        seq = len(path.read_text().splitlines())
+        with path.open('a') as stream:
+            while path.stat().st_size <= control.RECALL_JOURNAL_BYTES:
+                seq += 1
+                stream.write(json.dumps({'version': 1, 'seq': seq, 'kind': 'pad', 'key': f'pad:{seq}',
+                                         'at': 0, 'fill': 'x' * 200}) + '\n')
+                stream.flush()
+        with patch.object(control, 'native', return_value=None):
+            self.assertIsNone(self.live_post())
+        self.assertFalse(self.rows('receipt'))
+
+    def test_the_largest_journal_recall_admits_records_an_answer_in_bounded_time(self):
+        self.remembered()
+        path = self.directory / 'delivery.jsonl'
+        seq = 0
+        with path.open('a') as stream:
+            while True:
+                row = json.dumps({'version': 1, 'seq': seq + 1, 'kind': 'park', 'key': f'park:s1:{seq + 1}',
+                                  'at': 0, 'incidentId': f's1:{seq + 1}', 'policyCid': CID,
+                                  'agentId': 'main', 'summary': 'A step is awaiting guidance.',
+                                  'ask': 'Resolve this parked step?'}) + '\n'
+                if path.stat().st_size + len(row) > control.RECALL_JOURNAL_BYTES - 4096:
+                    break
+                seq += 1
+                stream.write(row)
+                stream.flush()
+        payload = {'hook_event_name': 'PostToolUse', 'session_id': 's1', 'tool_name': 'AskUserQuestion',
+                   'tool_input': {'questions': [{'question': f'Resolve s1:{seq}?'}]},
+                   'tool_response': {'answers': {f'Resolve s1:{seq}?': 'Close'}}}
+        with patch.object(control, 'native', return_value=None), \
+                patch.dict(os.environ, {'STASIS_LADDER': 'live'}):
+            start = time.monotonic()
+            control.live_hook(self.repo, self.root, payload, {})
+            elapsed = time.monotonic() - start
+        self.assertEqual([r['incidentId'] for r in self.rows('park-state')], [f's1:{seq}'])
+        # Quiet, the whole call (both journal reads, the scan, the write) measured under the 0.15 s
+        # reserve on shem; under a running gate 0.2-0.48 s. The bound catches a return to the
+        # unbounded journal (6,000 parks cost 1.9 s), not load.
+        self.assertLess(elapsed, .5, f'{seq} parks took {elapsed:.3f}s')
+
+    def test_a_partial_receipt_write_is_taken_back_and_never_written_again(self):
+        self.remembered()
+        self.guide()
+        before = (self.directory / 'delivery.jsonl').read_bytes()
+        real = os.write
+
+        def partial(fd, data):
+            real(fd, bytes(data[:7]))
+            raise OSError('disk full')
+
+        with patch.object(control, 'native', return_value=None):
+            with patch.object(control.os, 'write', side_effect=partial):
+                self.assertIsNone(self.live_post())
+            self.assertEqual((self.directory / 'delivery.jsonl').read_bytes(), before)
+            self.assertFalse(self.rows('receipt'))
+            self.assertIn('advice, never authority', self.live_post())
+        self.assertEqual(len(self.rows('receipt')), 1)
+
     def test_recalled_verdict_never_parks_and_never_blocks_a_stalled_stop(self):
         # A guard, not the fix's evidence: it passes with or without the recall, and fails only
         # if the recall ever reaches a park or the stalled-Stop block.
