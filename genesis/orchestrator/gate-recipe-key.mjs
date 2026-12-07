@@ -116,13 +116,32 @@ const TAKES_VALUE = new Set(['--alias-style', '--ceiling', '--chooser', '--color
   '--dotenv-command', '--dotenv-filename', '--dotenv-path', '--dump-format', '--evaluate-format', '--group',
   '--indentation', '--jobs', '--justfile', '--justfile-name', '--list-heading', '--list-prefix', '--shell',
   '--shell-arg', '--tempdir', '--timestamp-format', '--working-directory', '--completions']);
-/** The `just --version` line whose nested name lookup the recipe key has observed and closed. */
-export const PINNED_JUST = 'just 1.58.0';
+/**
+ * The `just --version` lines whose nested name lookup and dump shape the recipe key has observed
+ * and closed. Admission is by identity: nothing runs a candidate just at gate time to decide
+ * whether to trust it. A version joins this list only after the just admission probe
+ * (`JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs`) passes
+ * against that binary; the probe checks the behaviour this module relies on.
+ * Each admitted version's binary identity (x86_64-unknown-linux-musl release, verified against
+ * upstream's SHA256SUMS on 2026-12-07) is recorded here until the Phase 2 tool manifest carries it:
+ *   just 1.58.0  tarball 4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d
+ *                binary  3ad66571feae522db2cad31b9613bf21035b8a06d2738d6fc8fe6089856f2042
+ */
+export const ADMITTED_JUST = Object.freeze(['just 1.58.0']);
+/** The first admitted version, the one the nested lookup was first observed on (kept for its readers). */
+export const PINNED_JUST = ADMITTED_JUST[0];
 
-/** The reason and cure when the just on PATH is not the pinned one. */
+/** Whether a closure's `global.just` part (the hash of a `just --version` line) is an admitted version. */
+export function justAdmitted(globalJust) {
+  return ADMITTED_JUST.some(version => sha(json(version)) === globalJust);
+}
+
+/** The reason and cure when the just on PATH is not an admitted one. */
 export function justPinMismatch(version) {
-  return `just on PATH is ${version || 'of unknown version'}, not the pinned ${PINNED_JUST} `
-    + `(cure: put ${PINNED_JUST} first on PATH)`;
+  const admitted = ADMITTED_JUST.join(', ');
+  return `just on PATH is ${version || 'of unknown version'}, not an admitted version (${admitted}) `
+    + `(cure: put an admitted just first on PATH, or admit this one: run the just admission probe against it, `
+    + `then add its version line to ADMITTED_JUST)`;
 }
 
 const NO_RECIPE = new Set(['--command', '--clean', '--init', '--man', '--changelog', '--help', '--version', '--completions']);
@@ -1151,19 +1170,19 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     if (closure.programs.nestedJust) {
       // The manifest-selected launch names a justfile explicitly, but "just child"
       // searches in the current directory. Only the ordinary 1.58 name lookup
-      // observed here is closed. A unique committed local file prevents ascent.
+      // observed on an admitted version is closed. A unique committed local file prevents ascent.
       const dir = posix.dirname(file);
       const revision = dir === '.' ? commit : commit + ':' + dir;
       const listing = read(root, ['ls-tree', '-z', revision], run);
       const found = (listing || '').split('\0').map(row => row.slice(row.indexOf('\t') + 1))
         .filter(name => /^\.?justfile$/iu.test(name)).map(name => posix.join(dir, name));
-      // The one version whose name lookup was observed; another just on PATH is named with its cure,
+      // Only an admitted version's name lookup was observed; another just on PATH is named with its cure,
       // because nothing else says why every nested-Just gate stops reusing (Ethosengine, 2026-12-05:
       // /usr/local/bin/just 1.59.0 ahead of the pinned 1.58.0 reddened five recipe-key tests on dev).
-      if (closure.global.just !== sha(json(PINNED_JUST)) && closure.global.just !== sha('null')) {
+      if (!justAdmitted(closure.global.just) && closure.global.just !== sha('null')) {
         unresolved.add(justPinMismatch(closure.justVersion));
       }
-      if (found.length !== 1 || found[0] !== file || closure.global.just !== sha(json(PINNED_JUST)) ||
+      if (found.length !== 1 || found[0] !== file || !justAdmitted(closure.global.just) ||
           Object.entries(options.env || process.env).some(([key, value]) => key.startsWith('JUST_') && value)) {
         unresolved.add('nested Just lookup is ambiguous or unverified');
         for (const candidate of found) if (candidate !== file) paths.add(candidate);

@@ -19,7 +19,7 @@ import { gitEnv, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
-  PINNED_JUST, clearRecipeKeyCache, contractTextRows, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
+  ADMITTED_JUST, PINNED_JUST, clearRecipeKeyCache, contractTextRows, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -428,7 +428,7 @@ test('X1 checks the committed directory where a nested Just invocation searches 
   }
 });
 
-test('a just on PATH other than the pinned one is named with its version and cure', { skip }, t => {
+test('a just on PATH other than an admitted one is named with its version and cure', { skip }, t => {
   const file = 'p/justfile';
   const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
   const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
@@ -442,11 +442,17 @@ test('a just on PATH other than the pinned one is named with its version and cur
     return recipeProgramInventoryAt(repo, base, 'start', { env: { PATH: `${bin}:${PATH}` }, file }).unresolved;
   };
   assert.equal(PINNED_JUST, 'just 1.58.0');
-  const other = reasons('just 1.59.0');
-  assert.ok(other.includes(justPinMismatch('just 1.59.0')), JSON.stringify(other));
-  assert.ok(other.includes('just on PATH is just 1.59.0, not the pinned just 1.58.0 (cure: put just 1.58.0 first on PATH)'));
-  const pinned = reasons(PINNED_JUST);
-  assert.ok(!pinned.some(reason => reason.startsWith('just on PATH is')), JSON.stringify(pinned));
+  assert.ok(ADMITTED_JUST.includes(PINNED_JUST));
+  const other = reasons('just 0.0.1-never-admitted');
+  assert.ok(other.includes(justPinMismatch('just 0.0.1-never-admitted')), JSON.stringify(other));
+  assert.ok(other.some(reason => reason.startsWith('just on PATH is just 0.0.1-never-admitted, not an admitted version (')
+    && reason.includes('just admission probe')), JSON.stringify(other));
+  assert.ok(other.some(reason => reason.includes('nested Just lookup')), JSON.stringify(other));
+  for (const version of ADMITTED_JUST) {
+    const admitted = reasons(version);
+    assert.ok(!admitted.some(reason => reason.startsWith('just on PATH is')), JSON.stringify(admitted));
+    assert.ok(!admitted.some(reason => reason.includes('nested Just lookup')), JSON.stringify(admitted));
+  }
 });
 
 test('X1 inventories reach-drift from its actual declared recipe, script, policy and flat candidate reads', { skip }, t => {
