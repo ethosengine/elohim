@@ -46,6 +46,8 @@ const env = {
   PATH: [binDir, '/usr/bin', '/bin'].filter(Boolean).join(':'),
   // Read by the golden fixture's x"…" strings, which just expands when it parses.
   PROBE_EXPANDED: 'expanded-value',
+  // Fixed, so the golden's `~` expansion is the same on every device.
+  HOME: '/probe-home',
 };
 
 const run = (args, cwd) => spawnSync(join(binDir, 'just'), args, { cwd, env, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
@@ -86,6 +88,15 @@ test('a nested just call runs the recipe of the justfile in its directory, not a
       assert.equal(r.status, 0, `${args.join(' ')} from ${cwd}: ${r.stderr}`);
       assert.equal(r.stdout.trim(), 'child', `${args.join(' ')} from ${cwd}`);
     }
+  }
+});
+
+test('a nested call finds the nearest justfile under any counted spelling before a parent one', { skip }, t => {
+  for (const name of ['.justfile', 'Justfile', '.JUSTFILE']) {
+    const root = tree(t, { justfile: 'helper:\n    @echo parent\n', [`child/${name}`]: 'helper:\n    @echo child\n' });
+    const r = run(['helper'], join(root, 'child'));
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.equal(r.stdout.trim(), 'child', `child ${name} under a parent justfile`);
   }
 });
 
@@ -294,7 +305,7 @@ export const GOLDEN_FIXTURE = [
   '    echo hello',
   '    just helper',
   '',
-  'expanded: (pair x"$PROBE_EXPANDED") (pair "$PROBE_EXPANDED")',
+  'expanded: (pair x"$PROBE_EXPANDED") (pair "$PROBE_EXPANDED") (pair x"${PROBE_EXPANDED}") (pair "${PROBE_EXPANDED}") (pair x"${PROBE_ABSENT:-fallback}") (pair "${PROBE_ABSENT:-fallback}") (pair x"~/probe") (pair "~/probe")',
   '    just helper',
   '',
   'no-body: helper',
@@ -317,6 +328,8 @@ const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'scrip
 // Small justfiles beside the golden fixture, for list shapes it cannot hold at once: a single
 // unexport and a single alias attribute (the golden fixture holds two of each).
 const SMALL_FIXTURES = {
+  // A shell with two arguments.
+  multishell: ['set shell := ["sh", "-n", "-c"]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
   // No unexport at all, and a shell with no arguments.
   plain: ['set shell := ["false"]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
   singletons: ['unexport PATH', '[private]', 'alias h := helper', '[linux]', '[no-cd]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
