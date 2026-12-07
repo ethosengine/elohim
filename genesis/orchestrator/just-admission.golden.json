@@ -101,6 +101,36 @@
           "none"
         ]
       },
+      "x_fmt0": {
+        "eager": false,
+        "export": false,
+        "name": "x_fmt0",
+        "private": false,
+        "value": [
+          "format",
+          "plain"
+        ]
+      },
+      "x_fmt2": {
+        "eager": false,
+        "export": false,
+        "name": "x_fmt2",
+        "private": false,
+        "value": [
+          "format",
+          "",
+          [
+            "variable",
+            "host"
+          ],
+          "-",
+          [
+            "variable",
+            "root"
+          ],
+          ""
+        ]
+      },
       "x_format": {
         "eager": false,
         "export": false,
@@ -192,6 +222,22 @@
           ]
         ]
       },
+      "x_rev": {
+        "eager": false,
+        "export": false,
+        "name": "x_rev",
+        "private": false,
+        "value": [
+          "call",
+          "replace",
+          [
+            "variable",
+            "host"
+          ],
+          "z",
+          "a"
+        ]
+      },
       "x_rooted": {
         "eager": false,
         "export": false,
@@ -213,6 +259,19 @@
           "shell",
           "just other"
         ]
+      },
+      "x_shell2": {
+        "eager": false,
+        "export": false,
+        "name": "x_shell2",
+        "private": false,
+        "value": [
+          "call",
+          "shell",
+          "echo $1 $2",
+          "b",
+          "a"
+        ]
       }
     },
     "first": "preferred",
@@ -228,6 +287,7 @@
       },
       "p": {
         "attributes": [
+          "linux",
           "private"
         ],
         "name": "p",
@@ -580,6 +640,25 @@
         "namepath": "helper",
         "shebang": false
       },
+      "no-body": {
+        "attributes": [],
+        "body": [],
+        "dependencies": [
+          {
+            "arguments": [],
+            "recipe": "helper",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "no-body",
+        "parameters": [],
+        "priors": 1,
+        "private": false,
+        "quiet": false,
+        "namepath": "no-body",
+        "shebang": false
+      },
       "ordered": {
         "attributes": [],
         "body": [
@@ -837,6 +916,58 @@
         "namepath": "reads-file",
         "shebang": false
       },
+      "repeats": {
+        "attributes": [],
+        "body": [
+          [
+            "# comment \\"
+          ],
+          [],
+          [
+            "echo hello"
+          ],
+          [
+            "echo hello"
+          ],
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [
+              "a",
+              "z"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "z",
+              "a"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "a",
+              "z"
+            ],
+            "recipe": "pair",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "repeats",
+        "parameters": [],
+        "priors": 3,
+        "private": false,
+        "quiet": false,
+        "namepath": "repeats",
+        "shebang": false
+      },
       "script": {
         "attributes": [],
         "body": [
@@ -1059,6 +1190,7 @@
     },
     "source": "<fixture>/justfile",
     "unexports": [
+      "AN_UNUSED_TOOL",
       "UNUSED_TOOL"
     ],
     "warnings": []
@@ -1445,6 +1577,49 @@
           "pair",
           "pair: unresolved command echo",
           "two-args"
+        ]
+      }
+    },
+    "repeats": {
+      "why": null,
+      "members": [
+        "helper",
+        "other",
+        "pair",
+        "repeats"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "pair",
+          "pair: unresolved command echo"
+        ]
+      }
+    },
+    "no-body": {
+      "why": null,
+      "members": [
+        "helper",
+        "no-body",
+        "other"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
         ]
       }
     },

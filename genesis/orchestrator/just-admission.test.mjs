@@ -187,6 +187,7 @@ export const GOLDEN_FIXTURE = [
   'host := `hostname`',
   'export TOOL_MODE := "plain"',
   'unexport UNUSED_TOOL',
+  'unexport AN_UNUSED_TOOL',
   'alias b := build',
   '[private]',
   'priv := "y"',
@@ -200,7 +201,12 @@ export const GOLDEN_FIXTURE = [
   'x_format := f"{{host}}-fmt"',
   'x_assert := assert(host == host, "never")',
   'x_env := env("HOME", "none")',
+  'x_fmt0 := f"plain"',
+  'x_fmt2 := f"{{host}}-{{root}}"',
+  'x_shell2 := shell("echo $1 $2", "b", "a")',
+  'x_rev := replace(host, "z", "a")',
   '[private]',
+  '[linux]',
   'alias p := other',
   '',
   '# Build it.',
@@ -276,6 +282,15 @@ export const GOLDEN_FIXTURE = [
   'pair first second="d":',
   '    echo {{ first }} {{ second }}',
   '',
+  'repeats: (pair "a" "z") (pair "z" "a") (pair "a" "z")',
+  '    # comment \\',
+  '',
+  '    echo hello',
+  '    echo hello',
+  '    just helper',
+  '',
+  'no-body: helper',
+  '',
   'prefixes:',
   '    -false',
   '    @echo quiet-line',
@@ -288,7 +303,7 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'no-body', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
