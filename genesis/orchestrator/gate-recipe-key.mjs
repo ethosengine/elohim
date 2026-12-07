@@ -838,11 +838,12 @@ function justVersionOf(bin, env, run) {
   return versions.get(bin);
 }
 
-/** The parsed dump of `text`, once per just binary and text per process: `{ dump, version }` or `{ why }`. */
+/** The parsed dump of `text`, once per just binary, text and environment per process: `{ dump, version }` or `{ why }`.
+ * The environment is in the key because just expands x"…" strings and env() defaults when it parses. */
 function modelOf(text, { env, run, justBin }) {
   const bin = justBin || resolveBin('just', [], env);
   if (!bin) return { why: 'just not on PATH' };
-  const key = `${bin}\0${sha(text)}`;
+  const key = `${bin}\0${sha(text)}\0${sha(json(sanitizedEnv(env)))}`;
   if (models.has(key)) return models.get(key);
   let model;
   let dir = null;
@@ -1188,8 +1189,12 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       if (!justAdmitted(closure.global.just) && closure.global.just !== sha('null')) {
         unresolved.add(justPinMismatch(closure.justVersion));
       }
-      if (found.length !== 1 || found[0] !== file || !justAdmitted(closure.global.just) ||
-          Object.entries(options.env || process.env).some(([key, value]) => key.startsWith('JUST_') && value)) {
+      // A relative or empty PATH entry resolves `just` against each recipe's own directory, so the
+      // nested call can run another binary than the admitted one the checkout root resolved.
+      const lookupEnv = options.env || process.env;
+      const relativePath = String(lookupEnv.PATH ?? '').split(':').some(entry => !entry.startsWith('/'));
+      if (found.length !== 1 || found[0] !== file || !justAdmitted(closure.global.just) || relativePath ||
+          Object.entries(lookupEnv).some(([key, value]) => key.startsWith('JUST_') && value)) {
         unresolved.add('nested Just lookup is ambiguous or unverified');
         for (const candidate of found) if (candidate !== file) paths.add(candidate);
       }

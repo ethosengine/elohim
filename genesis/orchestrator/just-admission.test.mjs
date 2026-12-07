@@ -42,7 +42,8 @@ if (JUST) {
 }
 // No JUST_* variable, as the recipe key requires of a gate's environment.
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JUST_'))),
+  // PROBE_* too: the golden's x"…" strings read them, and an inherited one would change its dump.
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JUST_') && !key.startsWith('PROBE_'))),
   PATH: [binDir, '/usr/bin', '/bin'].filter(Boolean).join(':'),
   // Read by the golden fixture's x"…" strings, which just expands when it parses.
   PROBE_EXPANDED: 'expanded-value',
@@ -308,6 +309,9 @@ export const GOLDEN_FIXTURE = [
   'expanded: (pair x"$PROBE_EXPANDED") (pair "$PROBE_EXPANDED") (pair x"${PROBE_EXPANDED}") (pair "${PROBE_EXPANDED}") (pair x"${PROBE_ABSENT:-fallback}") (pair "${PROBE_ABSENT:-fallback}") (pair x"~/probe") (pair "~/probe")',
   '    just helper',
   '',
+  "quoted: (pair x'$PROBE_EXPANDED') (pair '$PROBE_EXPANDED') (pair x\"\"\"$PROBE_EXPANDED\"\"\") (pair \"\"\"$PROBE_EXPANDED\"\"\") (pair x'''$PROBE_EXPANDED''') (pair '''$PROBE_EXPANDED''')",
+  '    just helper',
+  '',
   'no-body: helper',
   '',
   'prefixes:',
@@ -323,7 +327,7 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'expanded', 'no-body', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'expanded', 'quoted', 'no-body', 'other'];
 
 // Small justfiles beside the golden fixture, for list shapes it cannot hold at once: a single
 // unexport and a single alias attribute (the golden fixture holds two of each).

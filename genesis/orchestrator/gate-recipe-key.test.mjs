@@ -1408,3 +1408,26 @@ test('a dependency the dump does not hold refuses the closure instead of being d
   const closure = closureOfDump(dump, 'start:\n', 'start');
   assert.equal(closure.why, 'recipe start depends on _prepare, which the dump does not hold');
 });
+
+test('a relative or empty PATH entry leaves a nested Just lookup unverified', { skip }, t => {
+  const file = 'p/justfile';
+  const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
+  const nested = path => {
+    clearRecipeKeyCache();
+    return recipeProgramInventoryAt(repo, base, 'start', { env: { PATH: path }, file }).unresolved
+      .some(reason => reason.includes('nested Just lookup'));
+  };
+  assert.equal(nested(PATH), false);
+  for (const path of [`.:${PATH}`, `${PATH}:`, `:${PATH}`, `bin:${PATH}`]) assert.equal(nested(path), true, path);
+});
+
+test('the dump cache is keyed on the environment, which just reads while it parses', { skip }, () => {
+  clearRecipeKeyCache();
+  const text = 'start: (dep x"$PROBE_ARG") (dep "b")\n    true\ndep a:\n    true\n';
+  const start = value => recipeClosureFromText(text, 'start', { env: { PATH, PROBE_ARG: value } }).members.start;
+  const first = start('a');
+  // Within one process, with no cache clear between: the second environment must be dumped afresh.
+  assert.notEqual(start('b'), first);
+  assert.equal(start('a'), first);
+});

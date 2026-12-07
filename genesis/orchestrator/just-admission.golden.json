@@ -988,6 +988,66 @@
         "namepath": "quiet-star",
         "shebang": false
       },
+      "quoted": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [
+              "expanded-value"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "$PROBE_EXPANDED"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "expanded-value"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "$PROBE_EXPANDED"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "expanded-value"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "$PROBE_EXPANDED"
+            ],
+            "recipe": "pair",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "quoted",
+        "parameters": [],
+        "priors": 6,
+        "private": false,
+        "quiet": false,
+        "namepath": "quoted",
+        "shebang": false
+      },
       "reads-file": {
         "attributes": [],
         "body": [
@@ -1707,6 +1767,29 @@
         "helper",
         "other",
         "pair"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "pair",
+          "pair: unresolved command echo"
+        ]
+      }
+    },
+    "quoted": {
+      "why": null,
+      "members": [
+        "helper",
+        "other",
+        "pair",
+        "quoted"
       ],
       "programs": {
         "paths": [],
