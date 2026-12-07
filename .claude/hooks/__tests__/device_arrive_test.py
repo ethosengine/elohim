@@ -246,6 +246,43 @@ class DeviceArriveFullTest(unittest.TestCase):
         self.assertIn("usage: device-arrive.sh [--full]", result.stderr)
         self.assertFalse(self.epr_log.exists())
 
+    def test_full_stale_epr_bin_is_ignored_for_the_run_and_no_session_file_is_written(self):
+        env_file = self.tmp / "claude.env"
+        env_file.write_text("KEEP=1\n")
+
+        result = self.run_full(extra={
+            "EPR_BIN": "/fixture/old/epr", "PREFLIGHT_EXIT": "3", "CLAUDE_ENV_FILE": str(env_file),
+        })
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env_file.read_text(), "KEEP=1\n")
+        self.assertIn("[device] EPR_BIN=/fixture/old/epr is older than this device's head epr; ignored for this run.", result.stdout)
+        self.assertEqual(
+            self.epr_log.read_text().splitlines(),
+            ["<unset>|bin status --tool epr --json", "<unset>|device arrive"],
+        )
+
+    def test_full_without_a_usable_epr_queues_no_bootstrap_and_says_so(self):
+        self.epr.write_text('#!/bin/sh\nprintf \'%s|%s\\n\' "${EPR_BIN-<unset>}" "$*" >> "$EPR_LOG"\nexit 1\n')
+
+        result = self.run_full()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.epr_calls(), ["bin status --tool epr --json"])
+        self.assertNotIn("native-epr-bootstrap", self.node_log.read_text())
+        self.assertIn("[device] epr is not usable here yet", result.stdout)
+
+    def test_hook_mode_ignores_an_inherited_mode_variable(self):
+        self.epr.write_text('#!/bin/sh\nprintf \'%s|%s\\n\' "${mode-<unset>}" "$*" >> "$EPR_LOG"\nexit 0\n')
+
+        result = self.run_full(args=(), extra={"mode": "workstation"})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.epr_log.read_text().splitlines(),
+            ["workstation|bin status --tool epr --json", "workstation|device arrive", "workstation|session open"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
