@@ -101,6 +101,13 @@
           "none"
         ]
       },
+      "x_expanded": {
+        "eager": false,
+        "export": false,
+        "name": "x_expanded",
+        "private": false,
+        "value": "expanded-value"
+      },
       "x_fmt0": {
         "eager": false,
         "export": false,
@@ -257,6 +264,18 @@
         "value": [
           "call",
           "shell",
+          "just other"
+        ]
+      },
+      "x_shell1": {
+        "eager": false,
+        "export": false,
+        "name": "x_shell1",
+        "private": false,
+        "value": [
+          "call",
+          "shell",
+          "$0",
           "just other"
         ]
       },
@@ -489,6 +508,38 @@
         "private": false,
         "quiet": false,
         "namepath": "dep-args",
+        "shebang": false
+      },
+      "expanded": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [
+              "expanded-value"
+            ],
+            "recipe": "pair",
+            "star": null
+          },
+          {
+            "arguments": [
+              "$PROBE_EXPANDED"
+            ],
+            "recipe": "pair",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "expanded",
+        "parameters": [],
+        "priors": 2,
+        "private": false,
+        "quiet": false,
+        "namepath": "expanded",
         "shebang": false
       },
       "exported": {
@@ -1607,6 +1658,29 @@
         ]
       }
     },
+    "expanded": {
+      "why": null,
+      "members": [
+        "expanded",
+        "helper",
+        "other",
+        "pair"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "pair",
+          "pair: unresolved command echo"
+        ]
+      }
+    },
     "no-body": {
       "why": null,
       "members": [
@@ -1646,6 +1720,86 @@
     }
   },
   "small": {
+    "plain": {
+      "assignments": {},
+      "first": "helper",
+      "doc": null,
+      "groups": [],
+      "module_path": "",
+      "modules": {},
+      "aliases": {},
+      "recipes": {
+        "helper": {
+          "attributes": [],
+          "body": [
+            [
+              "just other"
+            ]
+          ],
+          "dependencies": [],
+          "doc": null,
+          "name": "helper",
+          "parameters": [],
+          "priors": 0,
+          "private": false,
+          "quiet": false,
+          "namepath": "helper",
+          "shebang": false
+        },
+        "other": {
+          "attributes": [],
+          "body": [
+            [
+              "echo other"
+            ]
+          ],
+          "dependencies": [],
+          "doc": null,
+          "name": "other",
+          "parameters": [],
+          "priors": 0,
+          "private": false,
+          "quiet": false,
+          "namepath": "other",
+          "shebang": false
+        }
+      },
+      "settings": {
+        "allow_duplicate_recipes": false,
+        "allow_duplicate_variables": false,
+        "default_list": false,
+        "default_script": false,
+        "dotenv_command": [],
+        "dotenv_filename": null,
+        "dotenv_load": false,
+        "dotenv_override": false,
+        "dotenv_path": null,
+        "dotenv_required": false,
+        "export": false,
+        "fallback": false,
+        "guards": false,
+        "ignore_comments": false,
+        "indentation": null,
+        "lazy": false,
+        "lists": false,
+        "no_cd": false,
+        "no_exit_message": false,
+        "positional_arguments": false,
+        "quiet": false,
+        "shell": {
+          "command": "false",
+          "arguments": []
+        },
+        "tempdir": null,
+        "unstable": false,
+        "windows_powershell": false,
+        "windows_shell": null,
+        "working_directory": null
+      },
+      "source": "<fixture>/justfile",
+      "unexports": [],
+      "warnings": []
+    },
     "singletons": {
       "assignments": {},
       "first": "helper",

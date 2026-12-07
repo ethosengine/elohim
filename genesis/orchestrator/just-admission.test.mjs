@@ -44,6 +44,8 @@ if (JUST) {
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JUST_'))),
   PATH: [binDir, '/usr/bin', '/bin'].filter(Boolean).join(':'),
+  // Read by the golden fixture's x"…" strings, which just expands when it parses.
+  PROBE_EXPANDED: 'expanded-value',
 };
 
 const run = (args, cwd) => spawnSync(join(binDir, 'just'), args, { cwd, env, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
@@ -206,6 +208,8 @@ export const GOLDEN_FIXTURE = [
   'x_fmt2 := f"{{host}}-{{root}}"',
   'x_shell2 := shell("echo $1 $2", "b", "a")',
   'x_rev := replace(host, "z", "a")',
+  'x_shell1 := shell("$0", "just other")',
+  'x_expanded := x"$PROBE_EXPANDED"',
   '[private]',
   '[linux]',
   'alias p := other',
@@ -290,6 +294,9 @@ export const GOLDEN_FIXTURE = [
   '    echo hello',
   '    just helper',
   '',
+  'expanded: (pair x"$PROBE_EXPANDED") (pair "$PROBE_EXPANDED")',
+  '    just helper',
+  '',
   'no-body: helper',
   '',
   'prefixes:',
@@ -305,11 +312,13 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'no-body', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'expanded', 'no-body', 'other'];
 
 // Small justfiles beside the golden fixture, for list shapes it cannot hold at once: a single
 // unexport and a single alias attribute (the golden fixture holds two of each).
 const SMALL_FIXTURES = {
+  // No unexport at all, and a shell with no arguments.
+  plain: ['set shell := ["false"]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
   singletons: ['unexport PATH', '[private]', 'alias h := helper', '[linux]', '[no-cd]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
 };
 
