@@ -190,6 +190,39 @@
         "namepath": "dep-args",
         "shebang": false
       },
+      "exported": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "exported",
+        "parameters": [
+          {
+            "default": "x",
+            "export": true,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "TOOL",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "exported",
+        "shebang": false
+      },
       "helper": {
         "attributes": [
           "private"
@@ -452,6 +485,26 @@
           "justfile setting shell",
           "script",
           "script: unresolved command set"
+        ]
+      }
+    },
+    "exported": {
+      "why": null,
+      "members": [
+        "exported",
+        "helper"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "exported",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
         ]
       }
     },

@@ -27,9 +27,12 @@ const skip = JUST ? false : 'just is not installed and JUST_PROBE_BIN is unset';
 
 // The probed binary is the only `just` the fixtures can reach: it is first on PATH under that name,
 // so a recipe's nested `just` call is the candidate's own lookup, never the installed one's.
+// PATH splits on ':', so the candidate's directory, and the fixtures its nested calls run in, sit
+// under a base without one.
+const BASE = tmpdir().includes(':') ? '/var/tmp' : tmpdir();
 let binDir = null;
 if (JUST) {
-  binDir = mkdtempSync(join(tmpdir(), 'just-admission-bin-'));
+  binDir = mkdtempSync(join(BASE, 'just-admission-bin-'));
   symlinkSync(JUST, join(binDir, 'just'));
   process.on('exit', () => rmSync(binDir, { recursive: true, force: true }));
 }
@@ -42,7 +45,7 @@ const env = {
 const run = (args, cwd) => spawnSync(join(binDir, 'just'), args, { cwd, env, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
 
 function tree(t, files) {
-  const root = mkdtempSync(join(tmpdir(), 'just-admission-'));
+  const root = mkdtempSync(join(BASE, 'just-admission-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, '..'), { recursive: true });
@@ -209,11 +212,14 @@ export const GOLDEN_FIXTURE = [
   '    set -euo pipefail',
   '    just helper',
   '',
+  'exported $TOOL="x":',
+  '    just helper',
+  '',
   'other:',
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
@@ -242,4 +248,34 @@ test('the dump and the reader\'s closures over the golden fixture equal the reco
   const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
   assert.deepEqual(observed.closures, golden.closures, `reader closures differ from those recorded with ${golden.recordedWith}`);
   assert.deepEqual(observed.dump, golden.dump, `dump differs from the one recorded with ${golden.recordedWith}`);
+});
+
+// Every setting the 1.58.0 dump reports, each with a line that configures it. The reader refuses
+// any configured setting (a working directory, dotenv source or interpreter can resolve files
+// outside its walk), so a candidate that reports a configured setting as unset would let a nested
+// call escape the inventory. The golden dump pins this key set: a new setting fails it first.
+const SETTINGS = [
+  ['allow_duplicate_recipes', 'set allow-duplicate-recipes'], ['allow_duplicate_variables', 'set allow-duplicate-variables'],
+  ['default_list', 'set default-list'], ['default_script', 'set default-script'],
+  ['dotenv_command', 'set dotenv-command := "x"'], ['dotenv_filename', 'set dotenv-filename := "x"'],
+  ['dotenv_load', 'set dotenv-load'], ['dotenv_override', 'set dotenv-override'], ['dotenv_path', 'set dotenv-path := "x"'],
+  ['dotenv_required', 'set dotenv-required'], ['export', 'set export'], ['fallback', 'set fallback'], ['guards', 'set guards'],
+  ['ignore_comments', 'set ignore-comments'], ['indentation', 'set indentation := "  "'], ['lazy', 'set lazy'], ['lists', 'set lists'],
+  ['no_cd', 'set no-cd'], ['no_exit_message', 'set no-exit-message'], ['positional_arguments', 'set positional-arguments'],
+  ['quiet', 'set quiet'], ['shell', 'set shell := ["sh", "-c"]'], ['tempdir', 'set tempdir := "x"'], ['unstable', 'set unstable'],
+  ['windows_powershell', 'set windows-powershell'], ['windows_shell', 'set windows-shell := ["sh", "-c"]'],
+  ['working_directory', 'set working-directory := "x"'],
+];
+
+test('the settings table names every setting the golden dump reports', () => {
+  const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
+  assert.deepEqual(SETTINGS.map(([key]) => key).sort(), Object.keys(golden.dump.settings).sort());
+});
+
+test('each configured setting, alone, makes the reader refuse the recipe that reaches a nested call', { skip }, () => {
+  for (const [key, line] of SETTINGS) {
+    const c = recipeClosureFromText(`${line}\nstart:\n    just helper\nhelper:\n    echo hi\n`, 'start', { env, justBin: join(binDir, 'just') });
+    // Refused either way: the dump did not parse (c.why), or the setting is named unresolved.
+    assert.ok(c.why || c.programs.unresolved.includes(`justfile setting ${key}`), `${line}: ${JSON.stringify(c.programs?.unresolved)}`);
+  }
 });
