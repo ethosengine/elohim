@@ -174,6 +174,7 @@
       {"file": "../scripts/ci/runner-capture-activation.test.mjs", "tree": "reads /proc/self/uid_map, /proc/self/gid_map and the effective uid, and runs its distinct-user checks only where uid 65534 is mapped, so two devices cover different checks for the same bytes"},
       {"file": "../scripts/ci/runner-provider-diagnostics.test.mjs", "reads": ["genesis/agentic/compute/common.mjs", "genesis/agentic/compute/grant-bootstrap.mjs", "genesis/scripts/ci/runner-provider-diagnostics.mjs"]},
       {"file": "../scripts/ci/runner-recovery-diagnostics.test.mjs", "reads": ["genesis/scripts/ci/runner-recovery-diagnostics.mjs"]},
+      {"file": "../../scripts/ci/rollout-watch.test.mjs", "tree": "runs scripts/ci/rollout-watch.sh under bash with a fake kubectl (a node child) and coreutils timeout, mktemp and pkill, none of which the read fence sees; it reads elohim/holochain/Jenkinsfile"},
       {"file": "../scripts/ci/runner-cluster-transport.test.mjs", "tree": "the hand-over trace saw node child without the read fence: /usr/local/bin/node <tmp>/fake-kubectl.mjs; not yet retried in the view"},
       {"file": "../scripts/ci/runner-diagnostic-pod.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: /bin/bash <tmp>/scripts/prepare.sh; not yet retried in the view"},
       {"file": "../scripts/ci/package-compute-worker.test.mjs", "tree": "the hand-over trace saw repository object store read: <git-dir>/worktrees/nt-e11/HEAD; not yet retried in the view"},

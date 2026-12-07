@@ -44,8 +44,29 @@
 #     later. The reason names the node and the pod's DisruptionTarget message;
 #     recovering the node or force-deleting the pod is the operator's.
 #   * Any other kind, ROLLOUT_FASTFAIL=0, or a malformed knob runs the plain
-#     wait unchanged (exec). A pod read that fails skips that poll; it never
-#     fails the rollout.
+#     wait. A pod read that fails skips that poll; it never fails the rollout.
+#   * When `kubectl rollout status` exits non-zero (any exit but the fast-fail
+#     above), the rollout is judged by the workload's STATE, not by the watch
+#     having survived. Edge #1973: doorway-alpha-b's new pod was Ready at
+#     07:17:39Z, 56 s after its restart, but the client watch never delivered
+#     another event ("Failed to watch … context deadline exceeded", then
+#     "timed out waiting for the condition") and the stage went UNSTABLE.
+#     The verifier reads the same object with a plain `kubectl get` (no watch)
+#     every ROLLOUT_VERIFY_POLL_SECS until the rollout's own timeout (counted
+#     from this script's start) plus ROLLOUT_VERIFY_GRACE_SECS has passed, so a
+#     watch that died early still gets the time it was given, and a real slow
+#     rollout costs at most the grace beyond its timeout. It passes only when:
+#       deployment   observedGeneration >= generation, and updatedReplicas,
+#                    availableReplicas and status.replicas (old pods included)
+#                    all equal spec.replicas, and Progressing is not
+#                    ProgressDeadlineExceeded;
+#       statefulset  RollingUpdate strategy, observedGeneration >= generation,
+#                    currentRevision == updateRevision (both set), and
+#                    readyReplicas, updatedReplicas and status.replicas all
+#                    equal spec.replicas.
+#     Rolled out by state: one line saying so on stdout, exit 0. Otherwise the
+#     last state (or the failed read) is printed and kubectl's own exit stands.
+#     A read that fails is never a pass; any other kind is never verified.
 #
 # Env knobs:
 #   ROLLOUT_FASTFAIL                1 (default) watch for crashloops; 0 = off
@@ -54,12 +75,19 @@
 #   ROLLOUT_FASTFAIL_RISE_POLLS     consecutive rising polls (default 3)
 #   ROLLOUT_FASTFAIL_STUCK_SECS     seconds past the grace period a terminating
 #                                   pod may linger (default 300)
+#   ROLLOUT_VERIFY_GRACE_SECS       seconds past the rollout timeout the state
+#                                   verifier may keep reading (default 30: three
+#                                   readiness periods of the doorway probes, and
+#                                   at most +30 s on a rollout that truly stuck)
+#   ROLLOUT_VERIFY_POLL_SECS        seconds between state reads (default 5)
 #
 # Exit codes:
-#   0          rollout complete
+#   0          rollout complete (watched, or verified by state after the watch
+#              failed)
 #   4          fast-failed: a pod of the update revision is crashlooping, or a
 #              pod is stuck Terminating
-#   otherwise  kubectl rollout status's own exit (timeout, error, usage=2)
+#   otherwise  kubectl rollout status's own exit (timeout, error, usage=2),
+#              when the state did not verify the rollout either
 
 set -u
 
@@ -84,9 +112,144 @@ POLL_SECS="${ROLLOUT_FASTFAIL_POLL_SECS:-15}"
 MIN_RESTARTS="${ROLLOUT_FASTFAIL_MIN_RESTARTS:-3}"
 RISE_POLLS="${ROLLOUT_FASTFAIL_RISE_POLLS:-3}"
 STUCK_SECS="${ROLLOUT_FASTFAIL_STUCK_SECS:-300}"
+VERIFY_GRACE_SECS="${ROLLOUT_VERIFY_GRACE_SECS:-30}"
+VERIFY_POLL_SECS="${ROLLOUT_VERIFY_POLL_SECS:-5}"
+[[ "${VERIFY_GRACE_SECS}" =~ ^[0-9]+$ ]] || VERIFY_GRACE_SECS=30
+[[ "${VERIFY_POLL_SECS}" =~ ^[1-9][0-9]*$ ]] || VERIFY_POLL_SECS=5
+
+# State reads for the verifier. Every status field sits under a `with` (see the
+# note above STS_TEMPLATE below); an absent count prints "<no value>", which
+# the API server's omitempty means is 0.
+DEPLOY_STATE_TEMPLATE='{{.metadata.generation}}{{"\x1f"}}{{with .status}}{{.observedGeneration}}{{end}}{{"\x1f"}}{{with .spec}}{{.replicas}}{{end}}{{"\x1f"}}{{with .status}}{{.replicas}}{{end}}{{"\x1f"}}{{with .status}}{{.updatedReplicas}}{{end}}{{"\x1f"}}{{with .status}}{{.availableReplicas}}{{end}}{{"\x1f"}}{{with .status}}{{range .conditions}}{{if eq .type "Progressing"}}{{.reason}}{{end}}{{end}}{{end}}'
+STS_STATE_TEMPLATE='{{.metadata.generation}}{{"\x1f"}}{{with .status}}{{.observedGeneration}}{{end}}{{"\x1f"}}{{with .spec}}{{.replicas}}{{end}}{{"\x1f"}}{{with .spec}}{{with .updateStrategy}}{{.type}}{{end}}{{end}}{{"\x1f"}}{{with .status}}{{.replicas}}{{end}}{{"\x1f"}}{{with .status}}{{.readyReplicas}}{{end}}{{"\x1f"}}{{with .status}}{{.updatedReplicas}}{{end}}{{"\x1f"}}{{with .status}}{{.currentRevision}}{{end}}{{"\x1f"}}{{with .status}}{{.updateRevision}}{{end}}'
+
+# go-template prints "<no value>" for an absent field (`present`, below, is
+# defined after the first plain_wait call, so the verifier has its own).
+has_value() {
+  [ -n "$1" ] && [ "$1" != "<no value>" ]
+}
+
+# "<no value>" or empty -> 0; anything else must already be a count.
+count_or_zero() {
+  if [ -z "$1" ] || [ "$1" = "<no value>" ]; then printf '0'; else printf '%s' "$1"; fi
+}
+
+# Seconds in the kubectl --timeout forms this repo passes (300s, 10m, 1h, 600).
+# Empty when unparsed: the verifier then reads only for its grace.
+timeout_secs() {
+  if [[ "${TIMEOUT}" =~ ^([0-9]+)(s|m|h)?$ ]]; then
+    case "${BASH_REMATCH[2]}" in
+      m) printf '%s' $(( BASH_REMATCH[1] * 60 )) ;;
+      h) printf '%s' $(( BASH_REMATCH[1] * 3600 )) ;;
+      *) printf '%s' "${BASH_REMATCH[1]}" ;;
+    esac
+  fi
+}
+
+# One plain read of the workload (no watch). Sets `state_line` to a readable
+# summary. Returns 0 rolled out, 1 not rolled out, 2 the read itself failed or
+# could not be judged.
+state_line=""
+read_state() {
+  local raw err rc
+  err="$(mktemp)"
+  case "${KIND}" in
+    deployment)
+      raw="$(timeout --signal=KILL 15 kubectl get "deployment/${NAME}" -n "${NAMESPACE}" -o "go-template=${DEPLOY_STATE_TEMPLATE}" 2>"${err}")"
+      rc=$?
+      ;;
+    statefulset)
+      raw="$(timeout --signal=KILL 15 kubectl get "statefulset/${NAME}" -n "${NAMESPACE}" -o "go-template=${STS_STATE_TEMPLATE}" 2>"${err}")"
+      rc=$?
+      ;;
+    *)
+      rm -f "${err}"
+      state_line="kind ${KIND} has no state verifier"
+      return 2
+      ;;
+  esac
+  if [ "${rc}" -ne 0 ]; then
+    state_line="read failed (exit ${rc})"
+    if [ -s "${err}" ]; then state_line+=": $(head -n 1 "${err}" | head -c 300)"; fi
+    rm -f "${err}"
+    return 2
+  fi
+  rm -f "${err}"
+
+  local generation observed spec_replicas total updated available progressing strategy ready current update
+  if [ "${KIND}" = "deployment" ]; then
+    IFS=$'\x1f' read -r generation observed spec_replicas total updated available progressing <<< "${raw}"
+  else
+    IFS=$'\x1f' read -r generation observed spec_replicas strategy total ready updated current update <<< "${raw}"
+  fi
+  if [ -z "${spec_replicas}" ] || [ "${spec_replicas}" = "<no value>" ]; then spec_replicas=1; fi
+  total="$(count_or_zero "${total:-}")"
+  updated="$(count_or_zero "${updated:-}")"
+  available="$(count_or_zero "${available:-}")"
+  ready="$(count_or_zero "${ready:-}")"
+  local n
+  for n in "${generation}" "${observed}" "${spec_replicas}" "${total}" "${updated}" "${available}" "${ready}"; do
+    if ! [[ "${n}" =~ ^[0-9]+$ ]]; then
+      state_line="unparseable state '${raw//$'\x1f'/|}'"
+      return 2
+    fi
+  done
+
+  if [ "${KIND}" = "deployment" ]; then
+    has_value "${progressing:-}" || progressing="-"
+    state_line="generation=${generation} observedGeneration=${observed} spec.replicas=${spec_replicas} replicas=${total} updated=${updated} available=${available} progressing=${progressing}"
+    [ "${observed}" -ge "${generation}" ] || return 1
+    [ "${progressing}" != "ProgressDeadlineExceeded" ] || return 1
+    [ "${updated}" -eq "${spec_replicas}" ] || return 1
+    [ "${total}" -eq "${spec_replicas}" ] || return 1
+    [ "${available}" -eq "${spec_replicas}" ] || return 1
+    return 0
+  fi
+
+  has_value "${strategy:-}" || strategy="RollingUpdate"
+  has_value "${current:-}" || current=""
+  has_value "${update:-}" || update=""
+  state_line="generation=${generation} observedGeneration=${observed} spec.replicas=${spec_replicas} strategy=${strategy} replicas=${total} ready=${ready} updated=${updated} currentRevision=${current:--} updateRevision=${update:--}"
+  [ "${strategy}" = "RollingUpdate" ] || return 1
+  [ "${observed}" -ge "${generation}" ] || return 1
+  [ -n "${current}" ] && [ "${current}" = "${update}" ] || return 1
+  [ "${ready}" -eq "${spec_replicas}" ] || return 1
+  [ "${updated}" -eq "${spec_replicas}" ] || return 1
+  [ "${total}" -eq "${spec_replicas}" ] || return 1
+  return 0
+}
+
+# kubectl rollout status exited non-zero: judge the rollout by its state. Never
+# returns. Reads until the rollout's own timeout (from this script's start) or
+# now, whichever is later, plus the grace.
+verify_by_state() {
+  local watch_exit="$1" limit tsecs verdict_rc
+  tsecs="$(timeout_secs)"
+  limit="${SECONDS}"
+  if [ -n "${tsecs}" ] && [ "${tsecs}" -gt "${limit}" ]; then limit="${tsecs}"; fi
+  limit=$(( limit + VERIFY_GRACE_SECS ))
+  while :; do
+    read_state
+    verdict_rc=$?
+    if [ "${verdict_rc}" -eq 0 ]; then
+      echo "rollout-watch: kubectl rollout status for ${KIND}/${NAME} exited ${watch_exit} (its watch failed or timed out), but the ${KIND} is rolled out by state: ${state_line}"
+      exit 0
+    fi
+    if [ "${KIND}" != "deployment" ] && [ "${KIND}" != "statefulset" ]; then break; fi
+    [ "${SECONDS}" -lt "${limit}" ] || break
+    local wait_for=$(( limit - SECONDS ))
+    [ "${wait_for}" -le "${VERIFY_POLL_SECS}" ] || wait_for="${VERIFY_POLL_SECS}"
+    sleep "${wait_for}"
+  done
+  echo "rollout-watch: ${KIND}/${NAME} in ${NAMESPACE} NOT rolled out by state after kubectl rollout status exited ${watch_exit} (read until ${SECONDS}s): ${state_line}"
+  exit "${watch_exit}"
+}
 
 plain_wait() {
-  exec kubectl rollout status "${KIND}/${NAME}" -n "${NAMESPACE}" "--timeout=${TIMEOUT}"
+  kubectl rollout status "${KIND}/${NAME}" -n "${NAMESPACE}" "--timeout=${TIMEOUT}"
+  local rc=$?
+  [ "${rc}" -ne 0 ] || exit 0
+  verify_by_state "${rc}"
 }
 
 if [ "${ENABLED}" = "0" ] || [ "${KIND}" != "statefulset" ]; then
@@ -290,6 +453,21 @@ run_probe() {
   probe_pid=$!
 }
 
+# The rollout wait has ended: its success stands; a failure is judged by the
+# statefulset's state (verify_by_state) once the pod polling is stopped.
+finish_rollout() {
+  wait "${rollout_pid}"
+  local rc=$?
+  [ "${rc}" -ne 0 ] || exit 0
+  if [ -n "${sleeper}" ]; then kill "${sleeper}" 2>/dev/null; sleeper=""; fi
+  if [ -n "${probe_pid}" ]; then
+    pkill -P "${probe_pid}" 2>/dev/null
+    kill "${probe_pid}" 2>/dev/null
+    probe_pid=""
+  fi
+  verify_by_state "${rc}"
+}
+
 while :; do
   if [ -z "${sleeper}" ]; then
     sleep "${POLL_SECS}" &
@@ -298,8 +476,7 @@ while :; do
   # Returns on whichever ends first: the rollout, a running probe, or a tick.
   wait -n
   if ! kill -0 "${rollout_pid}" 2>/dev/null; then
-    wait "${rollout_pid}"
-    exit $?
+    finish_rollout
   fi
   if ! kill -0 "${sleeper}" 2>/dev/null; then
     sleeper=""
@@ -316,8 +493,7 @@ while :; do
   if [ -n "${verdict}" ]; then
     # A rollout that finished while the probe ran stands as finished.
     if ! kill -0 "${rollout_pid}" 2>/dev/null; then
-      wait "${rollout_pid}"
-      exit $?
+      finish_rollout
     fi
     kill "${rollout_pid}" 2>/dev/null
     # It may have finished between the check above and the kill: a clean
