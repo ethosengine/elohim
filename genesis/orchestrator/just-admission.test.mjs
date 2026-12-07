@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -75,7 +75,7 @@ test('a nested just call runs the recipe of the justfile in its directory, not a
 });
 
 test('name lookup is case-insensitive and takes a leading dot, as the found-justfile count assumes', { skip }, t => {
-  for (const name of ['Justfile', '.justfile', 'JUSTFILE']) {
+  for (const name of ['Justfile', 'JUSTFILE', '.justfile', '.Justfile', '.JUSTFILE']) {
     const root = tree(t, { [`d/${name}`]: 'helper:\n    @echo found\n' });
     const r = run(['helper'], join(root, 'd'));
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
@@ -87,7 +87,7 @@ test('beside any name the gate counts, no other file name is preferred (the gate
   // A name the gate does not count, which a later just could accept: if one were chosen over the
   // counted file, the gate would inventory one file and the nested call would run another. Each
   // competitor is tried beside every counted spelling, since precedence need not be uniform.
-  for (const counted of ['justfile', 'Justfile', '.justfile', 'JUSTFILE']) {
+  for (const counted of ['justfile', 'Justfile', 'JUSTFILE', '.justfile', '.Justfile', '.JUSTFILE']) {
     for (const other of ['justfile.just', '.justfile.just', 'Justfile.just', 'justfile.txt', 'main.just', 'mod.just']) {
       const root = tree(t, { [`d/${counted}`]: 'helper:\n    @echo counted\n', [`d/${other}`]: 'helper:\n    @echo other\n' });
       const r = run(['helper'], join(root, 'd'));
@@ -157,4 +157,77 @@ test('the JSON dump has the top-level shape gate-recipe-key.mjs reads', { skip }
   assert.equal(dump.aliases.b.target, 'build');
   assert.ok(Object.hasOwn(dump.assignments, 'root'));
   assert.deepEqual(dump.settings.shell, { command: 'bash', arguments: ['-c'] });
+});
+
+// The golden: the dump and the reader's closures over GOLDEN_FIXTURE as just 1.58.0 produced them,
+// with the fixture's temporary path replaced. A candidate must reproduce both exactly. A version
+// whose dump differs in any field, even harmlessly, is refused until a person reviews the
+// difference against gate-recipe-key.mjs and records a new golden beside its admission:
+//   JUST_PROBE_BIN=<binary> JUST_PROBE_RECORD=1 node --test genesis/orchestrator/just-admission.test.mjs
+// writes just-admission.golden.json from that binary instead of comparing.
+const GOLDEN_PATH = new URL('./just-admission.golden.json', import.meta.url);
+export const GOLDEN_FIXTURE = [
+  'set dotenv-load := false',
+  'set shell := ["bash", "-c"]',
+  '',
+  'root := justfile_directory()',
+  'input := read("input")',
+  'host := `hostname`',
+  'alias b := build',
+  '',
+  '# Build it.',
+  'build mode="debug": dep (dep-args read("input")) helper',
+  '    echo {{ root }} {{ mode }}',
+  '    just helper',
+  '    node scripts/tool.mjs {{ input }}',
+  '',
+  'dep:',
+  '    echo dep',
+  '',
+  'dep-args value:',
+  '    echo {{ value }}',
+  '',
+  '[private]',
+  'helper:',
+  '    echo helper',
+  '',
+  'via-default target=`just other`:',
+  '    echo literal',
+  '',
+  'reads-file:',
+  '    echo {{ read("input") }}',
+  '',
+  'script:',
+  '    #!/usr/bin/env bash',
+  '    set -euo pipefail',
+  '    just helper',
+  '',
+  'other:',
+  '    echo other',
+  '',
+].join('\n');
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'other'];
+
+function observe(t) {
+  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '' });
+  const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
+  assert.equal(r.status, 0, r.stderr);
+  const dump = JSON.parse(r.stdout.split(root).join('<fixture>'));
+  const closures = Object.fromEntries(GOLDEN_RECIPES.map(recipe => {
+    const c = recipeClosureFromText(GOLDEN_FIXTURE, recipe, { env, justBin: join(binDir, 'just') });
+    // The version-independent part: what was reached and what the inventory reads or refuses.
+    return [recipe, { why: c.why ?? null, members: Object.keys(c.members || {}), programs: c.programs ?? null }];
+  }));
+  return { dump, closures };
+}
+
+test('the dump and the reader\'s closures over the golden fixture equal the recorded ones', { skip }, t => {
+  const observed = observe(t);
+  if (process.env.JUST_PROBE_RECORD === '1') {
+    writeFileSync(GOLDEN_PATH, JSON.stringify({ recordedWith: run(['--version']).stdout.trim(), ...observed }, null, 2) + '\n');
+    return;
+  }
+  const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
+  assert.deepEqual(observed.closures, golden.closures, `reader closures differ from those recorded with ${golden.recordedWith}`);
+  assert.deepEqual(observed.dump, golden.dump, `dump differs from the one recorded with ${golden.recordedWith}`);
 });

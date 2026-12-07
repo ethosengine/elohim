@@ -1,0 +1,469 @@
+{
+  "recordedWith": "just 1.58.0",
+  "dump": {
+    "assignments": {
+      "host": {
+        "eager": false,
+        "export": false,
+        "name": "host",
+        "private": false,
+        "value": [
+          "evaluate",
+          "hostname"
+        ]
+      },
+      "input": {
+        "eager": false,
+        "export": false,
+        "name": "input",
+        "private": false,
+        "value": [
+          "call",
+          "read",
+          "input"
+        ]
+      },
+      "root": {
+        "eager": false,
+        "export": false,
+        "name": "root",
+        "private": false,
+        "value": [
+          "call",
+          "justfile_directory"
+        ]
+      }
+    },
+    "first": "build",
+    "doc": null,
+    "groups": [],
+    "module_path": "",
+    "modules": {},
+    "aliases": {
+      "b": {
+        "attributes": [],
+        "name": "b",
+        "target": "build"
+      }
+    },
+    "recipes": {
+      "build": {
+        "attributes": [],
+        "body": [
+          [
+            "echo ",
+            [
+              [
+                "variable",
+                "root"
+              ]
+            ],
+            " ",
+            [
+              [
+                "variable",
+                "mode"
+              ]
+            ]
+          ],
+          [
+            "just helper"
+          ],
+          [
+            "node scripts/tool.mjs ",
+            [
+              [
+                "variable",
+                "input"
+              ]
+            ]
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [],
+            "recipe": "dep",
+            "star": null
+          },
+          {
+            "arguments": [
+              [
+                "call",
+                "read",
+                "input"
+              ]
+            ],
+            "recipe": "dep-args",
+            "star": null
+          },
+          {
+            "arguments": [],
+            "recipe": "helper",
+            "star": null
+          }
+        ],
+        "doc": "Build it.",
+        "name": "build",
+        "parameters": [
+          {
+            "default": "debug",
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "mode",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 3,
+        "private": false,
+        "quiet": false,
+        "namepath": "build",
+        "shebang": false
+      },
+      "dep": {
+        "attributes": [],
+        "body": [
+          [
+            "echo dep"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "dep",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "dep",
+        "shebang": false
+      },
+      "dep-args": {
+        "attributes": [],
+        "body": [
+          [
+            "echo ",
+            [
+              [
+                "variable",
+                "value"
+              ]
+            ]
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "dep-args",
+        "parameters": [
+          {
+            "default": null,
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "value",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "dep-args",
+        "shebang": false
+      },
+      "helper": {
+        "attributes": [
+          "private"
+        ],
+        "body": [
+          [
+            "echo helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "helper",
+        "parameters": [],
+        "priors": 0,
+        "private": true,
+        "quiet": false,
+        "namepath": "helper",
+        "shebang": false
+      },
+      "other": {
+        "attributes": [],
+        "body": [
+          [
+            "echo other"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "other",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "other",
+        "shebang": false
+      },
+      "reads-file": {
+        "attributes": [],
+        "body": [
+          [
+            "echo ",
+            [
+              [
+                "call",
+                "read",
+                "input"
+              ]
+            ]
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "reads-file",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "reads-file",
+        "shebang": false
+      },
+      "script": {
+        "attributes": [],
+        "body": [
+          [
+            "#!/usr/bin/env bash"
+          ],
+          [
+            "set -euo pipefail"
+          ],
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "script",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "script",
+        "shebang": true
+      },
+      "via-default": {
+        "attributes": [],
+        "body": [
+          [
+            "echo literal"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "via-default",
+        "parameters": [
+          {
+            "default": [
+              "evaluate",
+              "just other"
+            ],
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "target",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "via-default",
+        "shebang": false
+      }
+    },
+    "settings": {
+      "allow_duplicate_recipes": false,
+      "allow_duplicate_variables": false,
+      "default_list": false,
+      "default_script": false,
+      "dotenv_command": [],
+      "dotenv_filename": null,
+      "dotenv_load": false,
+      "dotenv_override": false,
+      "dotenv_path": null,
+      "dotenv_required": false,
+      "export": false,
+      "fallback": false,
+      "guards": false,
+      "ignore_comments": false,
+      "indentation": null,
+      "lazy": false,
+      "lists": false,
+      "no_cd": false,
+      "no_exit_message": false,
+      "positional_arguments": false,
+      "quiet": false,
+      "shell": {
+        "command": "bash",
+        "arguments": [
+          "-c"
+        ]
+      },
+      "tempdir": null,
+      "unstable": false,
+      "windows_powershell": false,
+      "windows_shell": null,
+      "working_directory": null
+    },
+    "source": "<fixture>/justfile",
+    "unexports": [],
+    "warnings": []
+  },
+  "closures": {
+    "build": {
+      "why": null,
+      "members": [
+        "build",
+        "dep",
+        "dep-args",
+        "helper"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/tool.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": true,
+        "nestedJust": true,
+        "unresolved": [
+          "build",
+          "build: unresolved command echo",
+          "build: unresolved command node",
+          "dep-args",
+          "dep-args: unresolved command echo",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "dep-args": {
+      "why": null,
+      "members": [
+        "dep-args"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "dep-args",
+          "dep-args: unresolved command echo",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "via-default": {
+      "why": null,
+      "members": [
+        "other",
+        "via-default"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "via-default"
+        ]
+      }
+    },
+    "reads-file": {
+      "why": null,
+      "members": [
+        "reads-file"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "reads-file",
+          "reads-file: unresolved command echo"
+        ]
+      }
+    },
+    "script": {
+      "why": null,
+      "members": [
+        "helper",
+        "script"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "script",
+          "script: unresolved command set"
+        ]
+      }
+    },
+    "other": {
+      "why": null,
+      "members": [
+        "other"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    }
+  }
+}
