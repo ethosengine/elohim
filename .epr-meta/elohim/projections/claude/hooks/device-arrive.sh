@@ -16,16 +16,25 @@ case ${1-} in
   *) printf '%s\n' 'usage: device-arrive.sh [--full]' >&2; exit 2 ;;
 esac
 if [ "${1-}" = --full ]; then
+  # An exported SHELLOPTS=errexit must not turn an expected non-zero step into an early exit.
+  set +e
   say() { printf '%s\n' "[device] $*"; }
+  # Each bound N sends TERM at N seconds and KILL 5 seconds later.
   bounded() { timeout -k 5 "$@"; }
-  # $HOME is wiped by a restart, and with it git's trust of the checkout.
-  if bounded 10 git config --global --get-all safe.directory 2>/dev/null | grep -Fxq '*'; then
-    say 'ok git trust'
-  elif bounded 10 git config --global --add safe.directory '*' 2>/dev/null; then
-    say 'git trust restored (safe.directory *)'
-  else
-    say 'git trust NOT restored: git config --global --add safe.directory "*" failed'
-  fi
+  # $HOME is wiped by a restart, and with it git's trust of the checkout. Only a lookup that ran
+  # and found no entry (git's exit 1) counts as missing; a lookup that timed out decides nothing.
+  trust=$(bounded 10 git config --global --get-all safe.directory 2>/dev/null)
+  case $? in
+    0|1)
+      if printf '%s\n' "$trust" | grep -Fxq '*'; then
+        say 'ok git trust'
+      elif bounded 10 git config --global --add safe.directory '*' 2>/dev/null; then
+        say 'git trust restored (safe.directory *)'
+      else
+        say 'git trust NOT restored: git config --global --add safe.directory "*" failed'
+      fi ;;
+    *) say 'git trust NOT checked: reading the global safe.directory list failed or timed out' ;;
+  esac
   # The step the devfile's setup-git runs. It works before pnpm install, and points core.hooksPath
   # at the main checkout's hooks: its .husky/_ (copying complete shims there when it lacks them),
   # or else its tracked .husky entrypoints.
@@ -39,8 +48,8 @@ if [ "${1-}" = --full ]; then
     value=$(printenv "$name")
     if [ -z "$value" ]; then
       say "$name is unset, so the device key or caches fall back to the wiped \$HOME (cure: the devfile's env)"
-    elif [ ! -d "$value" ]; then
-      say "$name=$value does not exist (cure: the devfile's env and the PVC mount)"
+    elif ! bounded 5 test -d "$value"; then
+      say "$name=$value is not a reachable directory (cure: the devfile's env and the PVC mount)"
     else
       say "ok $name=$value"
     fi
@@ -67,7 +76,9 @@ if [ "${1-}" = --full ]; then
   if bounded 30 "${EPR_BIN:-epr}" bin status --tool epr --json >/dev/null 2>&1; then
     bounded 120 "${EPR_BIN:-epr}" device arrive
     case $? in
+      0) ;;
       124|137) say 'arrive exceeded 120s and was stopped; run "epr device arrive" when the device is quieter.' ;;
+      *) say 'arrive failed; run "epr device arrive" to see why.' ;;
     esac
   else
     say 'epr is not usable here yet: the next Claude session start queues its bootstrap, or run "node genesis/agentic/native-epr-bootstrap.mjs <checkout>" (it builds epr and may need the network)'

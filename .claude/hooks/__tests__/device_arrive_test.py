@@ -137,7 +137,7 @@ class DeviceArriveTest(unittest.TestCase):
 GIT_STUB = """#!/bin/sh
 printf '%s\\n' "$*" >> "$GIT_LOG"
 case "$*" in
-  "config --global --get-all safe.directory") [ -n "${GIT_TRUSTED:-}" ] && printf '*\\n'; exit 0 ;;
+  "config --global --get-all safe.directory") [ -n "${GIT_TRUSTED:-}" ] && printf '*\\n'; exit "${GIT_GET_EXIT:-0}" ;;
   "config --global --add safe.directory *") exit "${GIT_ADD_EXIT:-0}" ;;
 esac
 exit 0
@@ -271,6 +271,39 @@ class DeviceArriveFullTest(unittest.TestCase):
         self.assertEqual(self.epr_calls(), ["bin status --tool epr --json"])
         self.assertNotIn("native-epr-bootstrap", self.node_log.read_text())
         self.assertIn("[device] epr is not usable here yet", result.stdout)
+
+    def test_full_does_not_add_trust_when_the_lookup_itself_failed(self):
+        result = self.run_full(extra={"GIT_GET_EXIT": "124"})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git_log.read_text().splitlines(), ["config --global --get-all safe.directory"])
+        self.assertIn("[device] git trust NOT checked", result.stdout)
+
+    def test_full_adds_trust_when_the_lookup_found_no_entry(self):
+        result = self.run_full(extra={"GIT_GET_EXIT": "1"})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[device] git trust restored (safe.directory *)", result.stdout)
+
+    def test_full_ignores_an_exported_errexit_and_exits_zero(self):
+        result = self.run_full(extra={
+            "SHELLOPTS": "errexit", "EPR_BIN": "/fixture/old/epr", "PREFLIGHT_EXIT": "3", "STEP_EXIT": "1",
+        })
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ignored for this run", result.stdout)
+        self.assertEqual(self.epr_calls(), ["bin status --tool epr --json", "device arrive"])
+
+    def test_full_says_when_arrival_fails(self):
+        self.epr.write_text(
+            '#!/bin/sh\nprintf \'%s|%s\\n\' "${EPR_BIN-<unset>}" "$*" >> "$EPR_LOG"\n'
+            'case "$*" in "device arrive") exit 17 ;; esac\nexit 0\n'
+        )
+
+        result = self.run_full()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], '[device] arrive failed; run "epr device arrive" to see why.')
 
     def test_hook_mode_ignores_an_inherited_mode_variable(self):
         self.epr.write_text('#!/bin/sh\nprintf \'%s|%s\\n\' "${mode-<unset>}" "$*" >> "$EPR_LOG"\nexit 0\n')
