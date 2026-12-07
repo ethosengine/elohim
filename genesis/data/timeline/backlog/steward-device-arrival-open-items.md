@@ -4306,6 +4306,7 @@ The landing seat ruled on 2026-12-07 that the probe's coverage gaps are P2 by th
 - an escaped string in a dependency argument: `(p "\t") (p '\t')` runs `p` twice on 1.58.0; a candidate keeping the double-quoted escape literal would merge them (round 19);
 - argument vectors of `windows-shell`, `dotenv-command`, `[script(…)]` and `[metadata(…)]` held with fewer than two entries or in sorted order only; repeated `[env(…)]` attributes; both pattern arrays of `[arg(…, pattern=…)]`; format strings with their interpolations in reverse order (rounds 14 to 19, all P2; settings and attributes are refused by the reader whatever their arguments);
 - file-name precedence beyond the sampled spellings and competitors (every round, P2);
+- within one process, the reader caches a binary's version and dump by its path, file identity (device, inode, size, mtime) and environment; a same-length rewrite of the binary that preserves its mtime is read from the warm cache (older than this work, where the key was the path alone; review-1.1u.md);
 - the closure cache (`recipeClosureAt`) is keyed without the environment; inventory asks for fresh closures, so only a same-process caller that does not could reuse a stale one (round 19, P2).
 
 Admission still compares the version line only: a binary whose `--version` prints `just 1.58.0` is admitted whatever its bytes. The 1.58.0 tarball and binary sha256s are recorded beside `ADMITTED_JUST` as a record, not a check; the binary's sha becomes the check when the tool manifest (Phase 2 of the toolchain sprint) declares `just`.
