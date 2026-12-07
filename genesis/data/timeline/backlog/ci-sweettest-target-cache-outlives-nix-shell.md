@@ -100,32 +100,45 @@ narrower than its inputs".
 
 ## Current decision
 
-Two layers, the first landed here, the second open:
+**Chosen: the heal** (coordinator, 2026-12-07), over the unpushed keyed-target
+fix, because it heals under either hypothesis (binary gone, or binary present
+with its interpreter gone) and reuses the warm target instead of starting a
+cold one per toolchain.
 
 - **Heal (this entry's fix).** The sweettest archive build runs through
-  `scripts/ci/cargo-stale-build-script-heal.sh`. When the log's only errors
-  are this signature, it removes the named crate's `release/build/<crate>-<hash>`
-  and `release/.fingerprint/<crate>-<hash>` directories; when the named binary
-  exists but its ELF interpreter does not, it also removes every executable
-  under `release/build/*/` and `release/deps/` whose interpreter is absent,
-  with its exact fingerprint (otherwise the retry would stop at the next such
-  build script). It prints what it removed and why, and retries once. Any
-  other failure, a mix of this signature with a compiler error, or a second
-  failure exits as cargo did. The first run after landing recompiles what it
-  removed, inside the 150-minute stage budget.
-- **Cause (open, needs a seat with nix and network).** Re-lock
-  `elohim/holochain/dna/elohim/flake.lock` against `main-0.7` at the rev CI
-  already runs (a6153c5137e524a3fd37515db39b3e9372822967), so the toolchain
-  moves only by commit. This workspace has no `nix`, and a lock needs the
-  `narHash` of every input. Until then each holonix push costs one healed
-  rebuild instead of a red. Shard pods re-lock independently, so a holonix
-  push between the archive build and the shards can still split their glibc.
-- **Alternative held on a branch, not landed:**
-  `fix/ci-sweettest-target-keyed-by-nix-shell` (a0e208490a, worktree
-  `.worktrees/ci-sweettest-target-keyed`, 2026-12-05) keys the target
-  directory on the nix shell's store roots, with lock-coordinated pruning.
-  It touches the same Jenkinsfile lines as the heal; the steward picks one,
-  or the heal first and the key later.
+  `scripts/ci/cargo-stale-build-script-heal.sh`. It heals only when every
+  "failed to run custom build command" block in the output carries, inside
+  that block, the never-executed signature and "No such file or directory",
+  and the only other error line is the nextest wrapper's summary. It then
+  removes the named crate's `release/build/<crate>-<hash>` and
+  `release/.fingerprint/<crate>-<hash>` directories; when the named binary
+  exists but its ELF interpreter does not, it also removes every regular
+  executable under `release/build/*/` and `release/deps/` whose interpreter
+  is absent, with its exact fingerprint (otherwise the retry would stop at
+  the next such build script). It prints what it removed and why, and
+  retries once. Containment: the target is resolved once with `realpath` and
+  refused when it is `/`, the repository root or a parent of it, or when the
+  profile, its `build/` or `.fingerprint/` is a symlink; each entry's
+  resolved parent must be the resolved directory it was found in; sweeps run
+  `find -P -xdev`, regular files only. A failed removal stops the heal with
+  cargo's code and no retry; a failed `tee` never exits 0. Any other failure
+  or a second failure exits as cargo did. The first run after landing
+  recompiles what it removed, inside the 150-minute stage budget.
+
+Two cause-level follow-ups, both open:
+
+1. **Re-lock the DNA flake (needs a seat with nix and network).** Re-lock
+   `elohim/holochain/dna/elohim/flake.lock` against `main-0.7` at the rev CI
+   already runs (a6153c5137e524a3fd37515db39b3e9372822967), so the toolchain
+   moves only by commit. This workspace has no `nix`, and a lock needs the
+   `narHash` of every input. Until then each holonix push costs one healed
+   rebuild instead of a red. Shard pods re-lock independently, so a holonix
+   push between the archive build and the shards can still split their glibc.
+2. **Key the target on the nix shell.** `fix/ci-sweettest-target-keyed-by-nix-shell`
+   (a0e208490a, worktree `.worktrees/ci-sweettest-target-keyed`, 2026-12-05,
+   not pushed) keys the target directory on the shell's store roots, with
+   lock-coordinated pruning. It touches the same Jenkinsfile lines as the
+   heal and would need rebasing onto it.
 
 ## Fix trail
 
@@ -142,5 +155,14 @@ Two layers, the first landed here, the second open:
   sweep, a path outside the target, no target, usage); two mutants of the
   script each failed the test. `genesis/orchestrator` jenkinsfile-cps-scope,
   non-dev-publishes-nothing and dalek-advisory-guard 42/42;
-  `scripts/ci/content-keyed-roll.test.sh` passes. Not pushed; confirmation is
-  the DNA job's green streak.
+  `scripts/ci/content-keyed-roll.test.sh` passes.
+- 2026-12-07, Codex review (`genesis/local-dev/carry-1203/receipts/dna-stale-heal-review.md`)
+  requested changes: deletion contained by lexical path only, classification
+  over the whole log instead of per block, removal and `tee` failures
+  swallowed. Fixed in one commit on the same branch; test 17/17, adding an
+  empty target, a crate name with `/`, a symlinked `release/build`, a build
+  script that ran and failed beside the signature, a different failure after
+  the heal, a failed removal, a target resolving to `/` or the repository,
+  and a failed `tee`. Three mutants (crate-name match, retry, symlink
+  refusal) each fail the test. Not pushed; confirmation is the DNA job's
+  green streak.
