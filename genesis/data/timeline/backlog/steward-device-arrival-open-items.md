@@ -4296,5 +4296,5 @@ Both cures are now taken.
   - the production reader closes the same recipes over its dump and leaves the same ones unresolved.
   - its dump, and the reader's closures, over a golden fixture equal those recorded from 1.58.0 (`just-admission.golden.json`). Any schema change is refused until a person reviews it and re-records the golden.
   A wrapper that climbs to the parent fails three of its tests, and one whose dump renames a parameter's default fails one.
-- Independent read-only Codex reviews checked the change. The first three returned FIX FIRST with nine P1s in the probe, all fixed, the last three by the golden comparison (device-local receipts `genesis/local-dev/toolchain-sprint/review-1.1*.md`).
+- Independent read-only Codex reviews checked the change. Four rounds returned FIX FIRST with twelve P1s, all in the probe and all fixed, most by the golden comparison (device-local receipts `genesis/local-dev/toolchain-sprint/review-1.1*.md`).
 - Admitting `just 1.59.0` needs that binary and a probe run; nobody has made that run yet.

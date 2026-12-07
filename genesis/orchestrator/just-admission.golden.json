@@ -2,6 +2,13 @@
   "recordedWith": "just 1.58.0",
   "dump": {
     "assignments": {
+      "TOOL_MODE": {
+        "eager": false,
+        "export": true,
+        "name": "TOOL_MODE",
+        "private": false,
+        "value": "plain"
+      },
       "host": {
         "eager": false,
         "export": false,

@@ -69,13 +69,19 @@ test('a nested just call runs the recipe of the justfile in its directory, not a
     'child/justfile': 'start:\n    just helper\nhelper:\n    @echo child\n',
   });
   const child = join(root, 'child');
-  const r = run(['--justfile', join(child, 'justfile'), '--working-directory', child, 'start'], child);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), 'child');
+  // Launched from the parent, as a gate is launched from the checkout root: the recipe, and the
+  // nested call it makes, run in the justfile's directory, never in the caller's.
+  for (const args of [['--justfile', join(child, 'justfile'), '--working-directory', child, 'start'], ['--justfile', join(child, 'justfile'), 'start']]) {
+    for (const cwd of [child, root]) {
+      const r = run(args, cwd);
+      assert.equal(r.status, 0, `${args.join(' ')} from ${cwd}: ${r.stderr}`);
+      assert.equal(r.stdout.trim(), 'child', `${args.join(' ')} from ${cwd}`);
+    }
+  }
 });
 
 test('name lookup is case-insensitive and takes a leading dot, as the found-justfile count assumes', { skip }, t => {
-  for (const name of ['Justfile', 'JUSTFILE', '.justfile', '.Justfile', '.JUSTFILE']) {
+  for (const name of ['Justfile', 'JUSTFILE', 'jUsTfIlE', '.justfile', '.Justfile', '.JUSTFILE', '.jUsTfIlE']) {
     const root = tree(t, { [`d/${name}`]: 'helper:\n    @echo found\n' });
     const r = run(['helper'], join(root, 'd'));
     assert.equal(r.status, 0, `${name}: ${r.stderr}`);
@@ -87,7 +93,7 @@ test('beside any name the gate counts, no other file name is preferred (the gate
   // A name the gate does not count, which a later just could accept: if one were chosen over the
   // counted file, the gate would inventory one file and the nested call would run another. Each
   // competitor is tried beside every counted spelling, since precedence need not be uniform.
-  for (const counted of ['justfile', 'Justfile', 'JUSTFILE', '.justfile', '.Justfile', '.JUSTFILE']) {
+  for (const counted of ['justfile', 'Justfile', 'JUSTFILE', 'jUsTfIlE', '.justfile', '.Justfile', '.JUSTFILE', '.jUsTfIlE']) {
     for (const other of ['justfile.just', '.justfile.just', 'Justfile.just', 'justfile.txt', 'main.just', 'mod.just']) {
       const root = tree(t, { [`d/${counted}`]: 'helper:\n    @echo counted\n', [`d/${other}`]: 'helper:\n    @echo other\n' });
       const r = run(['helper'], join(root, 'd'));
@@ -173,6 +179,7 @@ export const GOLDEN_FIXTURE = [
   'root := justfile_directory()',
   'input := read("input")',
   'host := `hostname`',
+  'export TOOL_MODE := "plain"',
   'alias b := build',
   '',
   '# Build it.',
@@ -208,11 +215,16 @@ export const GOLDEN_FIXTURE = [
 ].join('\n');
 const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'other'];
 
+const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
+  : typeof value === 'string' ? value.split(root).join('<fixture>') : value;
+
 function observe(t) {
   const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '' });
   const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
   assert.equal(r.status, 0, r.stderr);
-  const dump = JSON.parse(r.stdout.split(root).join('<fixture>'));
+  // Normalized after parsing, so a temporary path that JSON escapes is still replaced.
+  const dump = normalize(JSON.parse(r.stdout), root);
   const closures = Object.fromEntries(GOLDEN_RECIPES.map(recipe => {
     const c = recipeClosureFromText(GOLDEN_FIXTURE, recipe, { env, justBin: join(binDir, 'just') });
     // The version-independent part: what was reached and what the inventory reads or refuses.
