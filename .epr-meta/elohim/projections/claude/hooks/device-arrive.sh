@@ -7,10 +7,12 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 0
 # `epr device arrive` ends with the device status, whose lines name the cure for anything still
 # degraded. Every step is idempotent, bounded with a forced kill, and fails open, and the block
 # always exits 0, because a postStart command that fails or hangs stops the ones after it. It works
-# offline: a step that needs the network says so and the rest go on. It never starts the peer
-# daemon (serving this device is an operator act, never arrival), never starts the epr bootstrap
-# worker (it builds epr in the background and may need the network; a session start queues it),
-# and writes no Claude session environment file.
+# offline: a step that needs the network says so and the rest go on. It writes no Claude session
+# environment file. The block itself neither starts the peer daemon (serving is an operator act)
+# nor calls the epr bootstrap worker (a background build that may need the network). What `epr`
+# does is its own, exactly as for the hook below: `epr device arrive` may restart a running peer
+# daemon onto the head (its status says so), and the launcher behind any `epr` call queues the
+# bootstrap build when the device has no release head.
 case ${1-} in
   ''|--full) ;;
   *) printf '%s\n' 'usage: device-arrive.sh [--full]' >&2; exit 2 ;;
