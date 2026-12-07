@@ -270,6 +270,12 @@ export const GOLDEN_FIXTURE = [
   'ordered: other dep && helper after',
   '    just helper',
   '',
+  'two-args: (pair "x" read("input"))',
+  '    just helper',
+  '',
+  'pair first second="d":',
+  '    echo {{ first }} {{ second }}',
+  '',
   'prefixes:',
   '    -false',
   '    @echo quiet-line',
@@ -282,7 +288,7 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
