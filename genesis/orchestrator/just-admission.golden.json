@@ -580,6 +580,44 @@
         "namepath": "helper",
         "shebang": false
       },
+      "ordered": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [],
+            "recipe": "other",
+            "star": null
+          },
+          {
+            "arguments": [],
+            "recipe": "dep",
+            "star": null
+          },
+          {
+            "arguments": [],
+            "recipe": "helper",
+            "star": null
+          },
+          {
+            "arguments": [],
+            "recipe": "after",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "ordered",
+        "parameters": [],
+        "priors": 2,
+        "private": false,
+        "quiet": false,
+        "namepath": "ordered",
+        "shebang": false
+      },
       "other": {
         "attributes": [],
         "body": [
@@ -1267,6 +1305,31 @@
           "justfile setting shell",
           "preferred",
           "preferred: unresolved command node"
+        ]
+      }
+    },
+    "ordered": {
+      "why": null,
+      "members": [
+        "after",
+        "dep",
+        "helper",
+        "ordered",
+        "other"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/extra.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "after: unresolved command node",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
         ]
       }
     },
