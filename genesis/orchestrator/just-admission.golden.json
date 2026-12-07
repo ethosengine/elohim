@@ -840,6 +840,9 @@
             "-@true"
           ],
           [
+            "@-false"
+          ],
+          [
             "echo continued \\"
           ],
           [
@@ -1431,6 +1434,7 @@
           "justfile setting shell",
           "prefixes: unresolved command -@true",
           "prefixes: unresolved command -false",
+          "prefixes: unresolved command @-false",
           "prefixes: unresolved command @echo"
         ]
       }
@@ -1639,6 +1643,98 @@
           "justfile setting shell"
         ]
       }
+    }
+  },
+  "small": {
+    "singletons": {
+      "assignments": {},
+      "first": "helper",
+      "doc": null,
+      "groups": [],
+      "module_path": "",
+      "modules": {},
+      "aliases": {
+        "h": {
+          "attributes": [
+            "private"
+          ],
+          "name": "h",
+          "target": "helper"
+        }
+      },
+      "recipes": {
+        "helper": {
+          "attributes": [
+            "linux",
+            "no-cd"
+          ],
+          "body": [
+            [
+              "just other"
+            ]
+          ],
+          "dependencies": [],
+          "doc": null,
+          "name": "helper",
+          "parameters": [],
+          "priors": 0,
+          "private": false,
+          "quiet": false,
+          "namepath": "helper",
+          "shebang": false
+        },
+        "other": {
+          "attributes": [],
+          "body": [
+            [
+              "echo other"
+            ]
+          ],
+          "dependencies": [],
+          "doc": null,
+          "name": "other",
+          "parameters": [],
+          "priors": 0,
+          "private": false,
+          "quiet": false,
+          "namepath": "other",
+          "shebang": false
+        }
+      },
+      "settings": {
+        "allow_duplicate_recipes": false,
+        "allow_duplicate_variables": false,
+        "default_list": false,
+        "default_script": false,
+        "dotenv_command": [],
+        "dotenv_filename": null,
+        "dotenv_load": false,
+        "dotenv_override": false,
+        "dotenv_path": null,
+        "dotenv_required": false,
+        "export": false,
+        "fallback": false,
+        "guards": false,
+        "ignore_comments": false,
+        "indentation": null,
+        "lazy": false,
+        "lists": false,
+        "no_cd": false,
+        "no_exit_message": false,
+        "positional_arguments": false,
+        "quiet": false,
+        "shell": null,
+        "tempdir": null,
+        "unstable": false,
+        "windows_powershell": false,
+        "windows_shell": null,
+        "working_directory": null
+      },
+      "source": "<fixture>/justfile",
+      "unexports": [
+        "PATH"
+      ],
+      "warnings": []
     }
   }
 }

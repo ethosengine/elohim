@@ -21,7 +21,8 @@ import { join, resolve } from 'node:path';
 import { ADMITTED_JUST, justPinMismatch, recipeClosureFromText } from './gate-recipe-key.mjs';
 
 const candidate = (process.env.JUST_PROBE_BIN || '').trim();
-const onPath = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
+// `type -P` names the executable file even when a shell function or alias called `just` shadows it.
+const onPath = spawnSync('bash', ['-c', 'type -P just'], { encoding: 'utf8' });
 // Resolved to an absolute real path: a relative PATH entry (`.`) would otherwise make the fixture's
 // symlink point at itself.
 const JUST = candidate ? realpathSync(resolve(candidate))
@@ -295,6 +296,7 @@ export const GOLDEN_FIXTURE = [
   '    -false',
   '    @echo quiet-line',
   '    -@true',
+  '    @-false',
   '    echo continued \\',
   '      line',
   '    just helper',
@@ -304,6 +306,12 @@ export const GOLDEN_FIXTURE = [
   '',
 ].join('\n');
 const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'ordered', 'two-args', 'repeats', 'no-body', 'other'];
+
+// Small justfiles beside the golden fixture, for list shapes it cannot hold at once: a single
+// unexport and a single alias attribute (the golden fixture holds two of each).
+const SMALL_FIXTURES = {
+  singletons: ['unexport PATH', '[private]', 'alias h := helper', '[linux]', '[no-cd]', 'helper:', '    just other', 'other:', '    echo other', ''].join('\n'),
+};
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
@@ -320,7 +328,13 @@ function observe(t) {
     // The version-independent part: what was reached and what the inventory reads or refuses.
     return [recipe, { why: c.why ?? null, members: Object.keys(c.members || {}), programs: c.programs ?? null }];
   }));
-  return { dump, closures };
+  const small = Object.fromEntries(Object.entries(SMALL_FIXTURES).map(([name, text]) => {
+    const dir = tree(t, { justfile: text });
+    const s = run(['--justfile', join(dir, 'justfile'), '--working-directory', dir, '--dump', '--dump-format', 'json'], dir);
+    assert.equal(s.status, 0, s.stderr);
+    return [name, normalize(JSON.parse(s.stdout), dir)];
+  }));
+  return { dump, closures, small };
 }
 
 test('the dump and the reader\'s closures over the golden fixture equal the recorded ones', { skip }, t => {
@@ -332,6 +346,7 @@ test('the dump and the reader\'s closures over the golden fixture equal the reco
   const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
   assert.deepEqual(observed.closures, golden.closures, `reader closures differ from those recorded with ${golden.recordedWith}`);
   assert.deepEqual(observed.dump, golden.dump, `dump differs from the one recorded with ${golden.recordedWith}`);
+  assert.deepEqual(observed.small, golden.small, `small dumps differ from those recorded with ${golden.recordedWith}`);
 });
 
 // Every setting the 1.58.0 dump reports, each with a line that configures it. The reader refuses
