@@ -774,7 +774,12 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
     const member = recipes[next];
     const refused = memberInvocations(member, ctx, settings);
     if (refused) return { why: refused };
-    for (const dep of member.dependencies || []) add(dep.recipe);
+    for (const dep of member.dependencies || []) {
+      // A dependency the dump does not hold cannot be closed: a valid justfile never names one, so
+      // its absence means the dump is not the justfile just runs. Refuse rather than drop it.
+      if (!recipes[dep.recipe]) return { why: `recipe ${next} depends on ${dep.recipe}, which the dump does not hold` };
+      add(dep.recipe);
+    }
     if (pattern) {
       const { doc: _doc, ...rest } = member;
       for (const piece of strings(rest)) for (const m of piece.matchAll(pattern)) add(recipes[m[0]] ? m[0] : aliases[m[0]]?.target);

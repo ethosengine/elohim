@@ -19,7 +19,7 @@ import { gitEnv, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
-  ADMITTED_JUST, PINNED_JUST, clearRecipeKeyCache, contractTextRows, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
+  ADMITTED_JUST, PINNED_JUST, clearRecipeKeyCache, closureOfDump, contractTextRows, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt,
 } from './gate-recipe-key.mjs';
 
 const which = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
@@ -1399,4 +1399,12 @@ test('F3 H3: the contract lint names a script run, a working directory, an opera
   const py = 'scripts/ci/publish_eprfs.py';
   assert.deepEqual(contractTextRows(py, EPRFS_DECLARED[py], `import shadowed\n${source(py)}`),
     [`recipe contract omits an import of ${py}: shadowed`]);
+});
+
+test('a dependency the dump does not hold refuses the closure instead of being dropped', () => {
+  const dump = { recipes: {
+    start: { name: 'start', body: [['just child']], dependencies: [{ recipe: '_prepare', arguments: [] }], parameters: [], attributes: [], shebang: false },
+  }, settings: {}, assignments: {}, aliases: {} };
+  const closure = closureOfDump(dump, 'start:\n', 'start');
+  assert.equal(closure.why, 'recipe start depends on _prepare, which the dump does not hold');
 });

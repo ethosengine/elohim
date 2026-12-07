@@ -75,6 +75,23 @@
       }
     },
     "recipes": {
+      "_prepare": {
+        "attributes": [],
+        "body": [
+          [
+            "node scripts/prepare.mjs"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "_prepare",
+        "parameters": [],
+        "priors": 0,
+        "private": true,
+        "quiet": false,
+        "namepath": "_prepare",
+        "shebang": false
+      },
       "after": {
         "attributes": [],
         "body": [
@@ -550,6 +567,29 @@
         "quiet": false,
         "namepath": "with-arg",
         "shebang": false
+      },
+      "with-underscore": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [],
+            "recipe": "_prepare",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "with-underscore",
+        "parameters": [],
+        "priors": 1,
+        "private": false,
+        "quiet": false,
+        "namepath": "with-underscore",
+        "shebang": false
       }
     },
     "settings": {
@@ -819,6 +859,29 @@
           "prefixes: unresolved command -@true",
           "prefixes: unresolved command -false",
           "prefixes: unresolved command @echo"
+        ]
+      }
+    },
+    "with-underscore": {
+      "why": null,
+      "members": [
+        "_prepare",
+        "helper",
+        "with-underscore"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/prepare.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "_prepare: unresolved command node",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
         ]
       }
     },

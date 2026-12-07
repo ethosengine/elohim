@@ -32,7 +32,7 @@ const skip = JUST ? false : 'just is not installed and JUST_PROBE_BIN is unset';
 // so a recipe's nested `just` call is the candidate's own lookup, never the installed one's.
 // PATH splits on ':', so the candidate's directory, and the fixtures its nested calls run in, sit
 // under a base without one.
-const BASE = resolve(tmpdir().includes(':') ? '/var/tmp' : tmpdir());
+const BASE = resolve(tmpdir()).includes(':') ? '/var/tmp' : resolve(tmpdir());
 let binDir = null;
 if (JUST) {
   binDir = mkdtempSync(join(BASE, 'just-admission-bin-'));
@@ -240,6 +240,12 @@ export const GOLDEN_FIXTURE = [
   'plus +xs:',
   '    just helper',
   '',
+  'with-underscore: _prepare',
+  '    just helper',
+  '',
+  '_prepare:',
+  '    node scripts/prepare.mjs',
+  '',
   'prefixes:',
   '    -false',
   '    @echo quiet-line',
@@ -252,14 +258,14 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
   : typeof value === 'string' ? value.split(root).join('<fixture>') : value;
 
 function observe(t) {
-  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '', 'scripts/extra.mjs': '' });
+  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '', 'scripts/extra.mjs': '', 'scripts/prepare.mjs': '' });
   const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
   assert.equal(r.status, 0, r.stderr);
   // Normalized after parsing, so a temporary path that JSON escapes is still replaced.
