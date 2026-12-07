@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { runHcFixture } from './hc-shell-fixture.mjs';
+import { HC_NOT_RUN_EXIT, runHcFixture } from './hc-shell-fixture.mjs';
 import { walkGraph, walkGraphCi } from './graph-walker.mjs';
 import { loadManifests } from './manifest-utils.mjs';
 import { git } from './suite-inventory.mjs';
@@ -138,4 +138,22 @@ test('gated shell tests and fixture helpers use only declared absolute paths', (
   for (const line of ['exec /usr/bin/curl', '"/opt/tools/hidden"', "spawn('/bin/sh')", '#!/usr/bin/python3']) {
     assert.equal(unapprovedAbsolutePaths(line).length, 1, line);
   }
+});
+
+test('a tool that vanishes between the probe and the fixture is NOT RUN (73), never a red', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hc-vanished-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, 'hc-vanished.test.sh');
+  writeFileSync(script, 'true\n');
+  const messages = [];
+  let spawned = false;
+  const result = runHcFixture(script, {
+    cwd: dir, env: { PATH: join(dir, 'bin-gone') }, probes: [['vanished-hc-tool', '--version']],
+    report: line => messages.push(line), spawn: () => { spawned = true; return { status: 0 }; },
+  });
+  assert.equal(result.status, HC_NOT_RUN_EXIT);
+  assert.equal(HC_NOT_RUN_EXIT, 73);
+  assert.match(result.notRun, /vanished-hc-tool does not resolve on PATH at fixture time/);
+  assert.match(messages.join('\n'), /NOT RUN: vanished-hc-tool/);
+  assert.equal(spawned, false, 'the fixture does not start');
 });

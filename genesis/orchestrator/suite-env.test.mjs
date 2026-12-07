@@ -110,12 +110,12 @@ test('two HOME paths give the same key row; the environment differs in HOME alon
   assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID })), new RegExp(f.root));
 });
 
-test('PATH is a private tool directory, node\'s directory and the system directories; a neighbour is not found', t => {
+test('PATH is a private tool directory and the system directories; a neighbour is not found', t => {
   const f = fixture(t, { neighbours: ['undeclared-neighbour'] });
   const { env, toolDir, refused } = treeEnvelope(f.base, f.decl, { execPath: '/opt/node/bin/node' });
   assert.equal(refused, null);
-  assert.equal(env.PATH, `${toolDir}:/opt/node/bin:/usr/local/bin:/usr/bin:/bin`);
-  assert.deepEqual(readdirSync(toolDir).sort(), [...f.decl.tools].sort());
+  assert.equal(env.PATH, `${toolDir}:/usr/local/bin:/usr/bin:/bin`);
+  assert.deepEqual(readdirSync(toolDir).sort(), [...f.decl.tools, 'node'].sort());
   assert.equal(resolveTool('just', env.PATH).real, join(f.bin, 'just'));
   assert.equal(resolveTool('undeclared-neighbour', env.PATH), null);
   const child = spawnSync('/bin/sh', ['-c', 'command -v undeclared-neighbour || echo absent; command -v just'], { env, encoding: 'utf8' });
@@ -471,5 +471,29 @@ test('a declared tool is never shadowed by a same-named program in node\'s direc
   assert.equal(env.PATH.split(':')[0], toolDir, 'the tool directory comes first');
   assert.equal(resolveTool('just', env.PATH).real, join(f.bin, 'just'), 'the declared just, not the one beside node');
   assert.equal(spawnSync('just', ['--version'], { env, encoding: 'utf8' }).stdout, 'just 1.0\n');
-  assert.equal(resolveTool('node', env.PATH).real, join(nodeDir, 'node'), 'node still resolves from its own directory');
+  assert.equal(resolveTool('node', env.PATH).real, join(nodeDir, 'node'), 'node resolves, through its wrapper');
+});
+
+test('node enters as a wrapper: its directory is off PATH, so a program beside it is not found', t => {
+  const f = fixture(t);
+  const nodeDir = join(f.root, 'node-bin');
+  mkdirSync(nodeDir);
+  writeFileSync(join(nodeDir, 'node'), "#!/bin/sh\necho \"node $*\"\n", { mode: 0o755 });
+  writeFileSync(join(nodeDir, 'beside-node-only'), '#!/bin/sh\necho beside\n', { mode: 0o755 });
+  const { env, refused, toolDir } = treeEnvelope(f.base, f.decl, { execPath: join(nodeDir, 'node') });
+  assert.equal(refused, null);
+  assert.ok(!env.PATH.split(':').includes(nodeDir), `node's directory is not on PATH: ${env.PATH}`);
+  assert.equal(resolveTool('beside-node-only', env.PATH), null, 'a program beside node is not reachable');
+  const child = spawnSync('/bin/sh', ['-c', 'command -v beside-node-only || echo absent; command -v node; node -v'], { env, encoding: 'utf8' });
+  assert.equal(child.stdout, `absent\n${join(toolDir, 'node')}\nnode -v\n`);
+});
+
+test('node in the tool directory leaves the key unchanged: the row has the same fields and tools', t => {
+  const f = fixture(t);
+  const { env, refused } = treeEnvelope(f.base, f.decl, { execPath: '/opt/node/bin/node' });
+  assert.equal(refused, null);
+  const row = envelopeRow(f.decl, env, { deviceEprHead: HEAD_CID });
+  assert.deepEqual(Object.keys(row), ['node', 'tools', 'toolDirs', 'fixed', 'present', 'epr']);
+  assert.equal(row.node, process.version);
+  assert.deepEqual(Object.keys(row.tools).sort(), [...f.decl.tools].sort(), 'node is not a declared tool');
 });

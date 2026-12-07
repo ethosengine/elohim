@@ -34,7 +34,7 @@
   "treeEnv": {
     "_comment": [
       "The tree half's envelope (suite-env.mjs treeEnvelope): the orchestrator-tree gate's key and run, and the tree tests, see only this.",
-      "PATH is node's directory, a private directory with one link per name in tools (to the file it resolves to on the caller's PATH), then /usr/local/bin:/usr/bin:/bin.",
+      "PATH is a private directory with one wrapper per name in tools (exec'ing the file it resolves to on the caller's PATH) and one for node (the node running the gate), then /usr/local/bin:/usr/bin:/bin. Node's own directory is not on PATH.",
       "A tool that cannot work through a link is named in toolDirs with its reason; its own directory then goes on PATH. None does today.",
       "A tool that does not resolve is a refusal: `envelope cannot be satisfied on this device: ...`, and the gate is NOT RUN (exit 73), never deferred, recorded, reused or carried.",
       "The key names each tool by identity: its bin-store release (epr, brit, brit-build-ref), else the token its pattern in versions matches in `<tool> --version` (its first group), read once per run. Only that token is keyed, and it must be a plain token (no path, host, space or date). A tool with no store release and no pattern, or whose output the pattern does not match, has an unknown identity: the envelope is not satisfied and the gate is NOT RUN (exit 73).",
