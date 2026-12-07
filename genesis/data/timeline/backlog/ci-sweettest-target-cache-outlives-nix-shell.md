@@ -15,18 +15,18 @@ jobs: [elohim-holochain/dev, elohim-orchestrator/dev]
 relatedNodeIds: []
 tags: [ci, elohim-holochain, dna-integration, sweettest, cargo-target, nix, holonix, infra]
 cites:
-  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1543/"
-  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1544/"
-  - "https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1562/"
-  - "https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1972/"
-  - "https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2584/"
-  - "elohim/holochain/dna/Jenkinsfile"
-  - "elohim/holochain/dna/elohim/flake.nix"
-  - "elohim/holochain/dna/elohim/flake.lock"
-  - "scripts/ci/cargo-stale-build-script-heal.sh"
-  - "scripts/ci/cargo-stale-build-script-heal.test.sh"
-  - "genesis/orchestrator/manifests/ci-infra/nix-cache-pvc.yaml"
-  - "genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md"
+  - https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1543/
+  - https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1544/
+  - https://jenkins.ethosengine.com/job/elohim-holochain/job/dev/1562/
+  - https://jenkins.ethosengine.com/job/elohim-edge/job/dev/1972/
+  - https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2584/
+  - elohim/holochain/dna/Jenkinsfile
+  - elohim/holochain/dna/elohim/flake.nix
+  - elohim/holochain/dna/elohim/flake.lock
+  - scripts/ci/cargo-stale-build-script-heal.sh
+  - scripts/ci/cargo-stale-build-script-heal.test.sh
+  - genesis/orchestrator/manifests/ci-infra/nix-cache-pvc.yaml
+  - "ci-orchestrator-recurring-anti-patterns-museum | History/ADR: CI / orchestrator recurring anti-patterns | sha256:6ae2432c01dd626f | path: genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md"
 ---
 
 ## The failure
@@ -166,3 +166,34 @@ Two cause-level follow-ups, both open:
   and a failed `tee`. Three mutants (crate-name match, retry, symlink
   refusal) each fail the test. Not pushed; confirmation is the DNA job's
   green streak.
+- 2026-12-07, closing check (`genesis/local-dev/carry-1203/receipts/dna-stale-heal-review2.md`,
+  at `0a1d0f8901`): the three P1s closed. Codex held the branch on one more P1, that a failed
+  `find` scan is discarded, so the retry can run and exit 0. The orchestrator ruled at 04:56Z that
+  it is not a blocker: a retry that exits 0 is the second cargo run succeeding on its own, and a
+  failed scan only means less was removed than could have been, so nothing false is reported. It
+  is P2 here, with two others (below).
+- 2026-12-07 05:10:25Z, landed on dev as `f7ae34cf8df2` in one attempt, four commits on
+  `f9fdac5e52`: `878b945127`, `3311ddcd6f` (this entry), `0a1d0f8901`, and the empty
+  `f7ae34cf8d` carrying the `[edge:roll]` mark (`genesis/local-dev/carry-1203/logs/land-dna-heal.log`,
+  `ALL CLEAR (900s)`).
+- 2026-12-07, confirmation: `elohim-holochain/dev` #1563 SUCCESS in 4,324 s on `f7ae34cf8df2`,
+  the first green DNA build since #1543. Its log (the orchestrator read lines 1352 to 1401; lines
+  1358, 1359, 1956 and 1982 re-read for this entry): the old error (`bindgen-63e225aaddda4122`
+  build script never executed); the wrapper printed that the file exists but its ELF interpreter
+  `/nix/store/avld9cdn23zab2ssl30h2r6444rqh6ms-glibc-2.42-67/lib/ld-linux-x86-64.so.2` is not in
+  this shell; it removed 524 stale paths under `/cargo-target` (build and fingerprint directories
+  of bindgen, rayon-core, fs-err, iroh-dns, anyhow, aws-lc-rs, wasmer, holochain_sqlite and
+  others) and retried once; line 1956 reads `the retry succeeded after removing the stale build-script state` and line 1982 `DNA Integration: PASSED`. So the first hypothesis
+  above, the binary present and its interpreter gone, is now verified from the heal's own output.
+  Orchestrator #2585 on the same commit finished UNSTABLE (all four pipelines delivered), the
+  first orchestrator run not red since #2565.
+
+## P2s left by the closing check (2026-12-07)
+
+1. A failed `find` scan is discarded; print it as a warning line.
+2. The check-then-remove gap: a symlink swapped in between the containment check and the removal
+   could win it. Left as P2 because only this pipeline writes the volume.
+3. Tests for a symlinked `release/` and a symlinked `.fingerprint/` directory.
+
+The two cause-level follow-ups above (re-lock the flake; key the target on the nix shell) stay
+open. The re-lock needs a seat with nix and network.

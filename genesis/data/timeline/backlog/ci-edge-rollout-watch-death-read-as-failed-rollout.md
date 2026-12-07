@@ -23,7 +23,7 @@ cites:
   - scripts/ci/rollout-watch.test.mjs
   - elohim/holochain/Jenkinsfile
   - genesis/orchestrator/suite-reads.json
-  - genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md
+  - "ci-orchestrator-recurring-anti-patterns-museum | History/ADR: CI / orchestrator recurring anti-patterns | sha256:6ae2432c01dd626f | path: genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md"
   - genesis/data/timeline/backlog/ci-alpha-cluster-degraded-substrate.md
 ---
 
@@ -112,3 +112,22 @@ Jenkinsfile change. Fold the message fix into the next Edge change that rolls th
   the fleet-roll check selects no Edge build for the change.
 - Confirmation: the next Edge run that deploys. A watch failure on a rolled-out workload should
   print `… but the deployment is rolled out by state: …` and pass the testcase.
+- Codex review (`genesis/local-dev/carry-1203/receipts/rollout-watch-review.md`,
+  `f7ae34cf8df2..2530c29e2c`): APPROVED, no blocking item. It ran nothing: the 39 cases, the gates
+  and live behaviour are UNVERIFIED in the receipt. The branch went into join 12 as `8775fba3a2`
+  (authored as `ad65acaeb6`) and this entry as `23a1e355d5` (authored as `2530c29e2c`).
+- Not yet exercised by a real deploy. The confirmation above still stands as the test.
+
+## P2s from the review (open)
+
+1. The bound is about `max(watch elapsed, T) + 45 s`, counting the final read, not strictly
+   `T + 30 s` as the decision above says (`rollout-watch.sh:228`).
+2. Each `kubectl get` is bounded by a 15 s process kill (`:158`), not by `--request-timeout`.
+3. A missing count reads as 0 and a missing `spec.replicas` as 1, so an empty field does not
+   always fail; an observed Deployment scaled to zero can pass.
+4. No explicit exclusion for a paused Deployment (an unfinished update still fails the counts).
+5. A partitioned StatefulSet update can fail the check although it is healthy (conservative).
+6. Missing tests: zero replicas, a missing updated, total or whole status, an absent spec, a
+   paused Deployment, a partition, whitespace in a number, and a get that hangs.
+7. The misleading `common cause: ingress hostname conflict on elohim.host` message stays, for the
+   reason given above (the Edge Jenkinsfile is an input to every Edge image key).
