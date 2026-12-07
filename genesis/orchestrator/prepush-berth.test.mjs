@@ -66,6 +66,7 @@ case "$1" in
     G) echo "berth: proxy failed" >&2; exit 3;;
     A) echo "$2: would not be confirmed now — did:key:z6MkSlow"; echo "lane-ready@1 verdict=cannot resource=$2 "; exit 3;;
     R) echo "lane-ready@1 verdict=cannot resource=$2" >&2; exit 3;;
+    C) echo "lane-ready@1 verdict=cannot resource=$2"; echo "$2: a line after the verdict"; exit 3;;
     S) echo "$2: did:key:z6MkGone is silent (its last head was folded 200s ago, past freshness_s 90s)"; exit 0;;
     X) echo "$2: lane not judged — the steward lease view did not answer" ; exit 1;;
     T) trap '' TERM; sleep 300;;
@@ -285,10 +286,12 @@ test("lane_probe_warns_by_default_and_runs_the_gates", (t) => {
     assert.ok(r.out.indexOf("continuing") < r.out.indexOf("GATES-RAN"), r.out);
   }
 });
-// Exit 3 alone is no verdict: berth exits 3 elsewhere (a proxy failure). Only exit 3 with the exact
-// stdout line `lane-ready@1 verdict=cannot resource=dev-integration` refuses, byte for byte.
+// Exit 3 alone is no verdict: berth exits 3 elsewhere (a proxy failure). Only exit 3 whose LAST stdout
+// line is exactly `lane-ready@1 verdict=cannot resource=dev-integration` refuses, byte for byte: not an
+// empty exit 3 (B), a stderr-only one (G), the line with a trailing space (A), on stderr (R), or present
+// but not last (C).
 test("lane_probe_refuses_only_on_exit_3_with_its_exact_verdict_line", (t) => {
-  for (const mode of ["B", "G", "A", "R"]) {
+  for (const mode of ["B", "G", "A", "R", "C"]) {
     const r = runBlock(fixture(t), {
       env: { BERTH_MODES: `{"ready":"${mode}"}`, BERTH_PREPUSH_LANE_PROBE: "refuse" },
     });
@@ -576,7 +579,13 @@ test("the_override_deadline_never_says_last_seen_of_a_sibling_never_seen", (t) =
     env: { BERTH_MODES: '{"dev-integration":"Z"}', BERTH_OVERRIDE_POLL_S: "1", BERTH_PREPUSH_OVERRIDE_MAX_S: "1" },
   });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on did:key:z6MkNew, never seen by this device \(the override counts from the claim\); an offline override takes effect 600s/);
+  const line = r.out.split("\n").find((l) => l.startsWith("[pre-push] REFUSED: the override did not take effect"));
+  assert.ok(line, r.out);
+  assert.equal(
+    line.replace(/within \d+s:/, "within Ns:"),
+    "[pre-push] REFUSED: the override did not take effect within Ns: it waited on did:key:z6MkNew, never seen by this device; no head of it was ever seen, so an offline override takes effect 600s (ttl + max_skew_s + fence_margin_s) after the claim, and a first sighting would move it out. The override covers a sibling that stays silent, not one still exchanging: restart that device's peer daemon, or wait. Nothing was pushed.",
+  );
+  assert.doesNotMatch(line, /last seen/);
   assert.doesNotMatch(r.out, /REFUSED: the override did not take effect[^\n]*last seen \d+s ago/);
 });
 test("the_override_deadline_puts_no_time_on_one_of_two_siblings", (t) => {

@@ -4492,6 +4492,35 @@ class StewardClaimTest(unittest.TestCase):
                                  "within the probe; it is not judged here, and the claim after the gates "
                                  "decides"])
 
+    def test_lane_probe_never_fills_a_partial_row_with_the_views_age(self):
+        # The status row names DEVICE_A but carries no fold age; the lease view saw it 5 s ago. That
+        # age is not this row's: the sibling is not judged, and nothing refuses.
+        self.views(view_with_a())
+        partial = {"ownSeq": 50, "devices": [{"device": DEVICE_A, "seq": 9, "acked": 1}]}
+        self.status(partial)
+        state, lines = self.ready()
+        self.assertEqual(state, "continue", lines)
+        self.assertEqual(lines, [f"dev-integration: could not read a complete row for {DEVICE_A} from "
+                                 "`epr peer status`; it is not judged here, and the claim after the gates "
+                                 "decides"])
+
+    def test_lane_probe_drops_an_earlier_acknowledgement_a_later_read_could_not_confirm(self):
+        DEVICE_C = "did:key:z6MkDeviceC"
+        # DEVICE_A acknowledged on the first read; DEVICE_C did not, so the probe re-reads, and the
+        # later read lists only DEVICE_C. DEVICE_A's earlier acknowledgement is not kept as current.
+        both = view_with_a()
+        both["others"][DEVICE_C] = {"seq": 3, "last_seen": NOW_MS - 5_000, "moorings": {}}
+        self.views(both)
+        row_a = {"device": DEVICE_A, "seq": 9, "acked": 50, "foldedAgeS": 5}
+        row_b = {"device": DEVICE_C, "seq": 3, "acked": 50, "foldedAgeS": 1}
+        self.status({"ownSeq": 50, "devices": [row_a, {**row_b, "acked": 40}]},
+                    {"ownSeq": 50, "devices": [row_b]})
+        state, lines = self.ready()
+        self.assertEqual(state, "continue", lines)
+        self.assertEqual(lines, [f"dev-integration: could not read {DEVICE_A} again from `epr peer status` "
+                                 "within the probe; it is not judged here, and the claim after the gates "
+                                 "decides"])
+
     def test_lane_probe_judges_the_newest_read_after_a_failed_one(self):
         self.views(view_with_a())
         self.status(peer_status(acked=1, age=5), "FAIL", peer_status(acked=50, age=1))

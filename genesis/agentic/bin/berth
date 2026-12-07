@@ -48,12 +48,16 @@ Commands:
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
-  berth claim   RESOURCE --ready [--ttl SECONDS]                    read-only, no session, at most 15 s: would a
-                                                                   claim be confirmed now? exit 3 when a sibling
-                                                                   exchanges (a head within freshness_s) but does
-                                                                   not acknowledge this device's head within
-                                                                   confirm_wait_s + 2 s; 0 otherwise (a held lane,
-                                                                   a silent sibling print a line); 1 unreadable
+  berth claim   RESOURCE --ready [--ttl SECONDS]                    reads the peer view as `berth status` does and
+                                                                   writes no lease, override, session or channel
+                                                                   record; no session; at most 15 s: would a
+                                                                   claim be confirmed now? exit 3, last stdout line
+                                                                   `lane-ready@1 verdict=cannot resource=RESOURCE`,
+                                                                   when a sibling exchanges (a head within
+                                                                   freshness_s) but does not acknowledge this
+                                                                   device's head within confirm_wait_s + 2 s; 0
+                                                                   otherwise (a held lane, a silent sibling print
+                                                                   a line); 1 unreadable
   berth release RESOURCE --session S [--expected-claimed-at T] [--force]
                                                                    --force gives back whoever holds it
   berth release cargo --grant CID --pid N                           give back exactly that grant holder
@@ -2858,8 +2862,10 @@ class Berth:
         that device moves an offline override ttl + max_skew_s + fence_margin_s out, so the landing cannot
         take the lane. `continue` (a line to print) for a lane held by another landing, a sibling silent
         past freshness_s (the override covers one), this device's daemon down, or anything not judged;
-        `ready` when every sibling acknowledges; `unreadable` when the view cannot be read. Writes
-        nothing: no lease, mooring, liveness or crossing record (backlog row 224)."""
+        `ready` when every sibling acknowledges; `unreadable` when the view cannot be read. It reads the
+        peer view as `berth status` does (native `epr peer leases` and `peer status`, with their own
+        locks and caches) and writes no lease, override, session, mooring, liveness, crossing or
+        channel record, nor berth's channel-store memo (backlog row 224)."""
         started = self.now()
         deadline = started + max(1.0, float(bound_s))
 
@@ -2909,41 +2915,53 @@ class Berth:
                     out[row["device"]] = row
             return out
 
-        acked = {did: (rows(status).get(did) or {}).get("acked") for did in others}
-        ages = {did: (rows(status).get(did) or {}).get("foldedAgeS") for did in others}
-        heads = {did: (rows(status).get(did) or {}).get("seq") for did in others}
+        # Judge each sibling only on a complete row (an int acknowledgement and fold age) from the
+        # newest status read. A partial row, or a row missing from a later read (failed or not) once the
+        # sibling was listed, makes it unread: no earlier acknowledgement or age stands in for it. The
+        # lease view's own last_seen is used only for a sibling `peer status` has never listed.
+        acked, ages, heads = {}, {}, {}
+        unread, rowless = {}, set()
+
+        def take(did, row, again):
+            if isinstance(row, dict) and type(row.get("acked")) is int and type(row.get("foldedAgeS")) is int:
+                acked[did], ages[did], heads[did] = row["acked"], row["foldedAgeS"], row.get("seq")
+                unread.pop(did, None)
+                return
+            acked[did] = ages[did] = heads[did] = None
+            if isinstance(row, dict):
+                unread[did] = f"could not read a complete row for {did} from `epr peer status`"
+            elif again:
+                unread[did] = f"could not read {did} again from `epr peer status` within the probe"
+
+        first = rows(status)
+        for did in others:
+            if did not in first:
+                rowless.add(did)
+            take(did, first.get(did), False)
 
         def pending():
             return [did for did in sorted(others)
                     if not (type(acked[did]) is int and acked[did] >= own)]
 
-        # A sibling whose row a later status read did not return is not judged on the older read: a
-        # recovered sibling must never be refused on an age or acknowledgement no longer current.
-        unread = set()
         window_end = min(deadline, started + self.confirm_wait_s + 2)
         while pending() and self.now() + POLL_S <= window_end:
             self.sleep(min(LANE_READY_POLL_S, max(0.0, window_end - self.now())))
             status = self._read_peer_status(timeout=left())
-            again = rows(status) if isinstance(status, dict) else None
-            for did in pending():
-                row = (again or {}).get(did)
-                if not isinstance(row, dict):
-                    unread.add(did)
-                    acked[did] = ages[did] = heads[did] = None
-                    continue
-                unread.discard(did)
-                acked[did] = row.get("acked") if type(row.get("acked")) is int else None
-                ages[did] = row.get("foldedAgeS") if type(row.get("foldedAgeS")) is int else None
-                heads[did] = row.get("seq")
+            again = rows(status) if isinstance(status, dict) else {}
+            for did in sorted(others):
+                if did in rowless and did not in again:
+                    continue  # never listed by `peer status`: still judged on the lease view alone
+                rowless.discard(did)
+                take(did, again.get(did), True)
         probed_s = max(0, round(self.now() - started))
         slow, silent = [], []
         for did in pending():
             if did in unread:
-                lines.append(f"{name}: could not read {did} again from `epr peer status` within the "
-                             "probe; it is not judged here, and the claim after the gates decides")
+                lines.append(f"{name}: {unread[did]}; it is not judged here, and the claim after the gates "
+                             "decides")
                 continue
             age = ages.get(did)
-            if type(age) is not int:
+            if type(age) is not int and did in rowless:
                 info = others.get(did) if isinstance(others.get(did), dict) else {}
                 seen = info.get("last_seen")
                 if isinstance(seen, (int, float)):

@@ -513,16 +513,16 @@ fi
 BERTH_BIN="$HOOK_WORK_TREE/genesis/agentic/bin/berth"
 BERTH_TTL_S="${BERTH_PREPUSH_TTL_S:-600}"
 
-# The lane probe (backlog row 224): before any check or gate, a push to dev or main asks berth,
-# read-only, whether a claim on dev-integration would be confirmed now (`berth claim dev-integration
-# --ready`: it reads the lease view and peer status, touches no file, and ends within 15 s; the hook
-# kills it at 20 s). Its verdict `cannot` names an admitted sibling that is exchanging (a head folded
+# The lane probe (backlog row 224): before any check or gate, a push to dev or main asks berth
+# whether a claim on dev-integration would be confirmed now (`berth claim dev-integration --ready`:
+# it reads the peer view as `berth status` does and writes no lease, override, session or channel
+# record; it ends within 15 s and the hook kills it at 20 s). Its verdict `cannot` names an admitted sibling that is exchanging (a head folded
 # here within freshness_s) but does not acknowledge this device's head within confirm_wait_s + 2 s
 # (join 8, 2026-12-06: such a sibling kept the landing unconfirmed after ~19 min of gates, twice).
 # A 15 s observation does not decide a claim made after the gates, so by default the hook only prints
 # it. BERTH_PREPUSH_LANE_PROBE: warn (default: print and continue) | refuse (stop the push before any
 # gate on that verdict) | off (no probe). The hook acts on the verdict only when berth exits 3 AND
-# prints LANE_PROBE_MARKER as a stdout line, byte for byte; exit 3 without it (berth uses exit 3
+# prints LANE_PROBE_MARKER as its last stdout line, byte for byte; exit 3 without it (berth uses exit 3
 # elsewhere) is "no verdict" and the push continues. A held lane, a silent sibling or a view it could
 # not read prints a line and continues; Phase L decides at the landing. A hand-over push (every
 # destination under refs/heads/self/) has no dev/main target and never runs it.
@@ -545,10 +545,12 @@ berth_lane_probe() {
   rc=$?
   err=$(cat "$errf" 2>/dev/null)
   [ "$errf" = /dev/null ] || rm -f "$errf"
-  if [ "$rc" -eq 3 ] && grep -qxF -- "$LANE_PROBE_MARKER" <<<"$out"; then
+  # The verdict is the LAST stdout line, compared byte for byte; anywhere else it is no verdict.
+  if [ "$rc" -eq 3 ] && [ -n "$out" ] && [ "$(tail -n 1 <<<"$out")" = "$LANE_PROBE_MARKER" ]; then
     verdict=cannot
+    out=$(sed '$d' <<<"$out")
   fi
-  [ -z "$out" ] || grep -vxF -- "$LANE_PROBE_MARKER" <<<"$out" | sed 's/^/[pre-push] lane probe: /'
+  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/[pre-push] lane probe: /'
   [ -z "$err" ] || printf '%s\n' "$err" | sed 's/^/[pre-push] lane probe: /'
   case "$rc" in
     0) return 0 ;;
@@ -872,7 +874,8 @@ phase_l_agent_override_refusal() { # waited seconds
   else
     who="$PHASE_L_WAIT_DEVS"
     if [[ " $PHASE_L_WAIT_NEVER " == *" $who "* ]]; then
-      seen=", never seen by this device (the override counts from the claim)"
+      seen=", never seen by this device"
+      moved="no head of it was ever seen, so an offline override takes effect ${delay}s (ttl + max_skew_s + fence_margin_s) after the claim, and a first sighting would move it out"
     elif [ -n "$PHASE_L_WAIT_AT" ]; then
       seen=", last seen $(( $(date +%s) - (PHASE_L_WAIT_AT - delay) ))s ago"
       if [ "${PHASE_L_WAIT_MOVES:-0}" -gt 0 ]; then
