@@ -28,7 +28,9 @@
           "crates/elohim-address/**",
           "bridges/pkarr/Cargo.toml",
           "bridges/pkarr/pkarr-bridge/**",
-          "VERSION"
+          "VERSION",
+          "scripts/ci/cargo-stale-build-script-heal.sh",
+          "scripts/ci/cargo-stale-build-script-heal.test.sh"
         ],
         "buildProcess": [
           "elohim/holochain/dna/Jenkinsfile"

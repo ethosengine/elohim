@@ -914,11 +914,14 @@ BRANCH_NAME=${env.BRANCH_NAME}"""
                                     # W5: build the test archive (compile + bundle ALL
                                     # binaries). Shards apply the W3 -E filter at run
                                     # time, so archive is cache-friendly (same content
-                                    # regardless of changeset).
-                                    cargo nextest archive --release \\
-                                        --archive-file "$(pwd)/sweettest-archive.tar.zst" \\
-                                        2>&1 | tee "$LOG"
-                                    CARGO_RC=${PIPESTATUS[0]}
+                                    # regardless of changeset). The heal wrapper tees to
+                                    # LOG and retries ONCE when the only error is a cached
+                                    # build script cargo cannot execute (stale PVC target,
+                                    # backlog ci-sweettest-target-cache-outlives-nix-shell).
+                                    bash "$WORKSPACE/scripts/ci/cargo-stale-build-script-heal.sh" "$LOG" \\
+                                        cargo nextest archive --release \\
+                                        --archive-file "$(pwd)/sweettest-archive.tar.zst"
+                                    CARGO_RC=$?
                                     # Capture sccache hit/miss/write stats to the
                                     # build log (visible immediately) and a sidecar
                                     # file (archived). Stop the daemon so its log
