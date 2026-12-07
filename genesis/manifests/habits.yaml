@@ -2657,10 +2657,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-07b (RED preserved; green on no-build runs is not delivery). Orchestrator #2586 and #2587 SUCCESS in 477 s and 468 s, both `No builds needed`, so the ten-run series gains no delivered run; meanwhile `https://elohim.host` answered 502 from about 07:17Z to 13:30Z, cured by the steward replacing the shem-node ingress controller pod, and nothing in the pipeline raised it (backlog `alpha-b-doorway-502-through-shem-ingress-controller-after-roll`; row 240 of `steward-device-arrival-open-items`, a habit candidate). `fd1bd83132` (`[build:edge] [edge:validate-only]`) started #2588 at 13:33Z to measure the rolled fleet; its result had not reported at the sprint's stopping point. No status flip.
-    evidence-fingerprint: sha256:2db5f6746ed4bcda
-    evidence-bytes: 49130
-    evidence-entries: 46
+      DELTA 2026-12-07c (RED preserved; one delivered run, the fleet measured within the gate's scope). Orchestrator #2588 on `fd1bd83132` SUCCESS in 1,437 s, dispatching `elohim-edge/dev` #1975 (validate-only) SUCCESS: Dataplane Validation 9 passed, 0 failed, 129 skipped, 14 undefined; the quiesce gate closed A-QUIESCED within its stated scope (probe A only, B excluded per the 2026-08-07 plateau ruling; PASS is not fleet convergence). #2586 to #2591 SUCCESS, six in a row, the other five no-build runs. The ten-run series was not re-run for this delta, and the rollout-watch fix is still unexercised. No status flip.
+    evidence-fingerprint: sha256:4bcaa1085b5fe66a
+    evidence-bytes: 49747
+    evidence-entries: 47
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"
