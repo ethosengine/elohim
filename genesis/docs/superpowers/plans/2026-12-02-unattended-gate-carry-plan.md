@@ -1366,3 +1366,106 @@ The join is being assembled on Ethosengine, the quiet device, as `origin/self/ga
 - `origin/self/gate-machinery-join` assembled on Ethosengine, then landed from Shem.
 - The roll child's `doorway` and `elohim-storage` gates on Ethosengine; the batch stays held.
 - Backlog rows 224 to 227.
+
+## The gate-machinery join and the lane's root cause, 2026-12-06 21:31Z to 2026-12-07 00:40Z
+
+Sources: the flow notes on this gap from 21:44Z onward; the receipts `on-demand-1r-review.md`, `on-demand-1d-core-review.md`, `gate-machinery-join-review.md`, `gate-machinery-join-review2.md`, `lane-probe-review.md` and `lane-probe-review2.md` under `genesis/local-dev/carry-1203/receipts/`; the logs `land-docs9.log`, `land-join9.log` and `land-join10.log` under `genesis/local-dev/carry-1203/logs/`; `.git/landing/settle.log`; and, where named, household notes. Where a note and a log or receipt differ, the log or receipt is written here.
+
+### Docs round 9 landed
+
+dev = `f8cfec168120`, pushed at 21:41:39Z onto dev `cbad1bf0ea`, `PUSH_EXIT=0` at 21:44:21Z (`land-docs9.log`): one gate selected, `eprfs-live-corpus` 120 s, `ALL CLEAR (123s)`; the lane claimed in 10 s; settle 21:44:28Z `landed dev=f8cfec168120 tool=brit held=11s released=ok`. With it the orchestrator corrected the 19:35Z note on the missed carry: there were two mechanisms, not one. The cross-device proposal to the carrier lapsed unanswered after 120 s; separately, the lander's second-seat carrier declined `steward-node` on all four attempts with `builds with an undeclared number of jobs, not 1` (`gate-carry.mjs` `termsRefusal`), because `steward/node` declares no `CARGO_BUILD_JOBS` in its manifest.
+
+### `steward-node` and the second seat
+
+Ruled by the orchestrator at 21:52Z: `steward-node` does not get a declared build job count tonight. The second-seat terms ask for exactly one build job, and they decline `eprfs` too (6 jobs, `elohim/eprfs/build-manifest.json`); only `elohim-storage` meets them. The open question is the term itself, what two seats may build at once on this device, and it needs a measured run of each gate at the candidate job count (peak memory and wall clock), not a manifest edit that re-keys `steward-node` and slows it unmeasured. Backlog row 230.
+
+### The gate-machinery join
+
+The orchestrator told Ethosengine at 21:40Z to assemble the join on dev `f8cfec1681`, with `doorway` and `elohim-storage` on the roll child running beside it. It carries `self/read-select-followup`, `self/f3-source-modes`, `self/edge-image-key-warning`, `self/cargo-test-selection`, `self/tree-env-closed`, `self/hc-shell-diagnostics` (with the two 60 s waits), `self/jenkins-gate-key-shadow`, `self/device-p3-gaps` and `self/berth-guest-test`. Ethosengine's conflict resolutions, as it reported them (household note #7900) and as the orchestrator accepted them (#6457): in `suite-run.mjs` `runTree`, the envelope check first and then the shell suite's tool check, either refusal printing NOT RUN with exit 73; the bootstrap inventory took the incoming side and was re-pinned once, last; the habit atom took the union.
+
+The assembler's own commits, in order:
+
+| Commit | Subject |
+|---|---|
+| `f16a89f352` | test(mesh): give the storage lifetime caller 60 s to exit, not 5 |
+| `3c6042bbbb` | test(gate): the stop tests wait for all three pid files, not only the grandchild's (`gate-stop.test.mjs:116`, and the same race at `:792`) |
+| `ee71fd9590` | chore(gate): re-pin the bootstrap inventory once for the gate-machinery join |
+| `da08d8da08` | fix(gate): a tree NOT RUN names the envelope's refusal and the missing fixture tools together |
+| `66c3fc9ed8` | fix(gate): the tree envelope's tool directory holds exec wrappers, not symlinks |
+| `8287d13a5c` | fix(gate): a declared tool is never shadowed: the envelope's tool directory comes first |
+| `80771ef40b` | fix(gate): the device store is found through the envelope's epr wrapper |
+| `4ad3da82c7` | fix(gate): a wrapper is followed only when the tree envelope wrote it |
+
+and `ddec879313`, chore(attribution): name the seven join commits authored in session 8c6bb834, an empty commit.
+
+**Two envelope defects only the second device could show.** The tree gate's envelope (`d0c6ddec9a`) passed on Shem, and on Ethosengine it first refused and then failed.
+
+1. *A pnpm shim.* On Ethosengine `pnpm` is a shell shim that execs a sibling found from the directory of its own path; linked into the envelope's private tool directory it exits 127, and the tree half is NOT RUN. Shem has a real `pnpm` executable. It is a refusal, never a wrong verdict. The orchestrator ruled at 22:12Z that the join was not held for it: Ethosengine would run with the real `pnpm` first on PATH and say so, and the fix would be its own ref, `self/tree-env-shim`. At 22:31Z the orchestrator reversed that ruling on evidence: the workaround fails because the gate puts the shim back, so at `da08d8da0` Ethosengine had `orchestrator` exit 73 in 227 s and `orchestrator-tree` exit 73 in 228 s (tree NOT RUN), with `agentic-tools` 0 in 400 s, `agentic-shift` 0 in 300 s and `cargo-coverage` 0 in 10 s. A gate change needs a real second-device tree verdict, and without the fix there was none, so `66c3fc9ed` (exec wrappers in the tool directory, three tests, key row unchanged, re-pinned) went into the join.
+2. *An image copy of `just` beside node.* With the shim fixed, Ethosengine's run at `66c3fc9ed` had `orchestrator` exit 1 in 726 s and `orchestrator-tree` exit 1 in 371 s, three reds, all in `gate-recipe-key.test` reading `just` 1.59.0 on PATH instead of the pinned 1.58.0. The envelope's PATH put the directory of node first; on Ethosengine that is `/usr/local/bin`, whose image copy of `just` shadowed the declared one. Shem's node is in `/usr/local/bin` too, and the `just` there is 1.58.0, the pinned version, so the same shadowing was invisible on Shem (read on Shem on 2026-12-07; the orchestrator's note of 22:54Z says Shem's node directory has no `just`). Ruled at 22:54Z: a declared tool is never shadowed, so the PATH order becomes the private tool directory, then the directory of node, then the system directories; one commit with a test (a same-named tool of another version beside node; the declared one resolves); nothing added to the declared tools or the key. The stated residual went to the backlog (row 228). `8287d13a5` cleared the `just` reds. `80771ef40` fixed the next one: with `epr` now an exec wrapper rather than a link, the launcher lookup fell back to `$HOME/.local/bin/epr`, and with HOME moved the device's epr head became unreadable and `orchestrator-tree`'s real key changed (its commit message); the launcher is now read through the wrapper.
+
+Ethosengine published `origin/self/gate-machinery-join` at `ddec879313` (`80771ef40b` and one empty attribution commit, 68 commits on `f8cfec1681`), with its own runs on `80771ef40b`: `orchestrator` 0 in 422 s, `orchestrator-tree` 0 in 416 s.
+
+**Attribution.** The assembler's commits carried no measured trailers (the hook said UNMEASURED), because Ethosengine's session record had no model. `epr session open --model` from its main checkout cured it; from a worktree it was refused as a session conflict. The empty commit `ddec879313` carries the measured trailers for the seven commits before it; history was not rewritten. Backlog row 232.
+
+**Codex round 1** (`gate-machinery-join-review.md`, 23:29, at `80771ef40b`): CHANGES REQUESTED, two P1s. Confirmed: wrapper quoting safe for any path, the resolved invocation path kept (so cargo's and rustc's invocation names hold), wrappers written 0755 under a runner-owned 0755 directory, every declared tool keyed by version token or store CID and nothing taken from wrapper bytes, directory or PATH order, PATH order as ruled, all inventory pins equal to committed bytes. Ruled by the orchestrator at 23:31Z: the first P1 TAKEN, because `device-epr.mjs:59` and `suite-env.mjs:146` follow a wrapper-shaped text file before checking that it is executable or of known provenance, so a non-executable file named `epr` early on PATH could redirect the device store; a wrapper is followed only when it is an executable regular file owned by the current uid, in a directory owned by the current uid and not group- or other-writable, and inside the envelope tool directory where the caller knows it. The second P1 NOT TAKEN at `suite-run.mjs:362`, where a red named half returns 1 beside a NOT RUN tree half, because a failing half is a real red; its other half, a shell tool that vanishes after its probe returning 1 from `hc-shell-fixture.mjs:24`, went to the backlog as a false red, never a false green (row 229). Ethosengine's fix, `4ad3da82c7`: its own runs, `orchestrator` 0 in 419 s and `orchestrator-tree` 0 in 414 s.
+
+**Codex round 2** (`gate-machinery-join-review2.md`, 23:49, `80771ef40b..4ad3da82c`): CHANGES REQUESTED on one P1, that someone who controls a non-sticky writable ancestor can rename the checked subtree between the checks and the read. Ruled at 23:52Z, not taken as a blocker: that power already lets its holder replace any PATH directory with real executables, so the wrapper adds nothing to it, and the tool directory sits under a runner-owned 0755 run directory in sticky `/var/tmp`. Recorded as a stated residual, with the hardening owed in the next small join: `self/tree-env-fd` `fd72b80b2` from Ethosengine (the wrapper is opened once, the descriptor is checked and read; its own runs `orchestrator` 0 in 501 s and `orchestrator-tree` 0 in 416 s). The join might land by that ruling.
+
+**Landed in one attempt.** Shem pushed `4ad3da82c7` from 23:52:26Z (`land-join9.log`) and landed it at 00:27:24Z: dev = `4ad3da82c7257f8e04ae0d951b44b1ef994afd33`, 70 commits on `f8cfec1681`. `PRE-PUSH GATE: ALL CLEAR (1953s)`; the lane claimed in 9 s; settle 00:27:31Z `landed dev=4ad3da82c725 tool=brit held=10s released=ok`. The orchestrator's note records a 12 s lane probe it ran by hand before the gates (its own command output at 23:51Z; not in the log). No gate was reused: `orchestrator` printed `not reused: governance-class change: genesis/orchestrator/device-epr.mjs`, `orchestrator-tree` and `eprfs-live-corpus` had no attestation for their closures, and the rest are not enabled for reuse.
+
+| Gate | Seconds |
+|---|---|
+| `agentic-tools` | 540 |
+| `orchestrator-tree` | 491 |
+| `agentic-shift` | 380 |
+| `orchestrator` | 322 |
+| `eprfs-live-corpus` | 122 |
+| `rust-style` | 37 |
+| `address-profile-lint` | 30 |
+| `cargo-coverage` | 15 |
+| `rakia-validate` | 8 |
+| `pipeline-list-fresh` | 5 |
+
+### The lane's root cause, and the fix
+
+The open half of the 21:08Z finding, why the 20:53Z claim never read effective, was found at 23:33Z by an Opus agent on `fix/lane-probe`. When a renew saw the slow sibling again, berth's `_settle_steward` withdrew the offline override and re-claimed through the public claim while still inside the outer claim's envelope guard, which holds the session flock shared. `epr session prepare-berth` needs that flock exclusive, so the re-claim always failed with a 5 s lock timeout, after the old lease had been released. The hook's patient retry then made a fresh offline claim, whose override ran from the newest sighting. The ledger shows it three times, at 20:56:47/50, 21:00:37/40 and 21:04:27/30 (`is back: override withdrawn`), which are the three `the store lock was busy on renew` lines in `land-join8c.log`. So the sibling's acknowledgement at 20:56:24Z belonged to a claim released at 20:56:50Z. The old test stubbed the guard, so the path was never exercised. Not verified: whether a check poll could have read effective between 20:56:24Z and 20:56:47Z.
+
+The branch, first at `901af069a3` on `self/berth-say-bounds-2` `8b2cfe0199`: a read-only `berth claim dev-integration --ready`, run before any gate of a dev or main push, which refuses only when a sibling has a head within `freshness_s` but does not acknowledge within `confirm_wait_s` plus 2 s (bound 15 s, cut at 18 s; `BERTH_PREPUSH_LANE_PROBE=refuse|warn|off`); a deadline refusal that names the device; and the re-claim inside the held guard. Its author's gates: `orchestrator` 0 in 1,888 s, `orchestrator-tree` 0 in 730 s, `agentic-tools` 0 in 631 s; the berth suite 394 tests.
+
+- Codex round 1 (`lane-probe-review.md`, 23:36): CHANGES REQUESTED, three P1s, with the withdrawal diagnosis confirmed. Ruled at 23:39Z, all taken: the probe must touch no file, because `peer_leases` remembered the channel and wrote or deleted `channel-store`; a 15 s observation cannot justify refusing a landing whose claim comes 19 minutes later, so the switch defaults to `warn` and `refuse` is an opt-in, and a failed re-read is never a refusal; the hook refuses only on exit 3 together with the exact marker line; the deadline wording is corrected for a never-seen sibling, two siblings and the override delay; and a withdrawal test takes the real shared flock, because a stubbed guard is how the defect lived. Stated residual: a lease-free interval after the withdrawal releases the old lease, in which another device may claim; the re-claim's settle decides.
+- Codex round 2 (`lane-probe-review2.md`, 00:16, at `9c79e971bd`): CHANGES REQUESTED on one P1, that the readiness call chain still writes and takes exclusive locks, because the native `epr peer leases` read opens `serve.lock` and tries an exclusive lock on it, and the flow read refreshes caches. Ruled at 00:19Z, not taken as a blocker: every `berth status` and every claim read already does that, and the rule was that the probe writes no coordination state of its own (no lease, override, session or channel record), which is proven; the commit's wording and the documentation sentence say exactly that. Confirmed: the channel-store write is gone; the hook defaults to `warn` and no probe verdict refuses in that mode; `refuse` needs exit 3 with the whole-line marker `lane-ready@1 verdict=cannot resource=dev-integration`; the withdrawal test restores the real guard, which takes the session lock shared, against a test lock taken exclusive and non-blocking. Its three P2s were fixed in one last commit rather than sent to the backlog: the marker must be the last stdout line; a partial or unread row never reuses an earlier age or acknowledgement; the never-seen wording drops the last-seen suffix.
+
+The fix is in join 10, below.
+
+### Join 10
+
+`join/lane-probe-10` = `f29129038e`, eight commits on dev `4ad3da82c7`: `self/tree-env-fd` (`fd72b80b2d`), `self/berth-say-bounds-2` (`e5903145a6`, the say retry deadline shared across native reads and append) and the six commits of `fix/lane-probe`. Its landing started at 00:36:26Z (`land-join10.log`). Join 10 (`f29129038e`, eight commits on `4ad3da82c7`: the wrapper checked and read on one descriptor, the `berth say` retry bound, and the six lane commits) landed on dev at 2026-12-07 01:06:16Z in one attempt: five gates in 1,611 s (`agentic-tools` 546, `orchestrator` 366, `agentic-shift` 350, `orchestrator-tree` 318, `address-profile-lint` 27), the lane claimed in 10 s, settle line `landed dev=f29129038e69 tool=brit held=13s released=ok`; it was the first landing to run the new hook, whose lane probe printed nothing because a ready verdict is silent (run by hand by the orchestrator at 00:50Z: exit 0 in 5 s, no output), which is itself a gap (backlog row 234).
+
+### The held roll batch
+
+On `origin/self/roll-edge-digest-readiness` `5de1f552b8`, the orchestrator recorded at 22:39Z Ethosengine's own runs, `doorway` exit 0 in 431 s and `elohim-storage` exit 0 in 2,989 s, and the ThinkPad's `orchestrator` named and tree halves, `address-profile-lint` and `genesis`, green on the same head. Still open before a roll: device and CI key parity; the reconciliation of live conductor pins and hApp stamps; and, at the join, `reviewedDigestSha256` and the five pending Cargo rows. The batch stays held.
+
+The first slice of on-demand-source 1D joins it. Published by the Codex lane as `origin/self/on-demand-source-1d-core` `6fb7523905` (its report: five tests, `eprfs` gate 0 in 1,443 s, `rust-style` 0 in 42 s; eight `Cargo.lock` files move; `eprfs-core` 0.3.9, storage 0.3.13, meta 0.3.10, local 0.3.11), it selects the Edge build and deploy at dev through `eprfs-core`'s version and the downstream locks. The independent review approved it with conditions, ruled at 00:03Z (`sprints/2026-12-06-on-demand-source/coordinating-seat-rulings.md`); it joins the batch once those conditions are met.
+
+### Brit findings for the Brit release lane
+
+Sent from Shem to the ThinkPad's Brit sessions (household notes #6436 to #6440 at about 21:37Z, #6458, #6470, #6484 and #6485), and from Ethosengine (#7903, with five further Brit concerns of its own):
+
+- **A pending replay in one worktree blocks every other.** Earlier, `brit add` and `brit commit` in `.worktrees/docs-batch7` were refused with `pending replay in …/worktrees/node-dead-code`, and three commits took a stated git fallback (#6437). On 2026-12-06, while Shem's one-commit `rebase --continue` below sat pending, commits in two other worktrees were refused for over ten minutes and the Codex lane took a stated git fallback for one commit (#6470). Shem reported it seen on two devices that day (#6485).
+- **The 1 GiB journal refusal, on two devices.** On Ethosengine, a rebase of 63 commits onto dev, at a conflict stop: `its journal (350641905 bytes), with 652236883 bytes for the step and the 5/4 safety factor, could exceed the 1073741824-byte scratch limit the journal lives under`; the same refusal on a cherry-pick sequence (journal 203,891,380 bytes, step 913,536,157). On Shem, `rebase --continue` of one commit onto a one-commit upstream, where the conflict was one JSON line: journal 212 MB plus a 649 MB step, times 5/4. The `fix/lane-probe` agent met the refusal again on `rebase --continue` and took a stated git fallback.
+- **Read-only startup.** Brit cannot start in a read-only sandbox, so the Codex reviews fall back to git for object reads (for example `gate-machinery-join-review.md`: "Brit could not start read-only; I used Git objects").
+
+What the release lane said 0.3.21 covers, in its notes: the candidate covers the cross-worktree replay block and was in exhaustive CI and package qualification; the 1 GiB journal reports are kept separately, because that admission check covers recovery space and this release changes worktree ownership, not the journal footprint. In an earlier note the same lane said that a read-only Brit inspection on a read-only mount uses the existing selection without writing the session pin or touching `.used`. dev still pins brit `91861ddc5989` (0.3.20); the gitlink moves as its own commit when the release is published.
+
+### Findings
+
+- **L. A second device is what found the envelope's defects.** Two device-specific defects in an envelope built to remove device-specific reds, each a refusal or a red and never a false green, found only because Ethosengine ran the tree gate.
+- **M. A stubbed guard hid the lane defect.** The withdrawal path had a test that stubbed the envelope guard, so the shared flock that made the re-claim fail was never exercised. The fix's test takes the real lock.
+- **N. A pending replay blocks the repository.** It cost git fallbacks in two worktrees on 2026-12-06.
+
+### What is owed next
+
+- A line from the lane probe on a ready verdict (row 234).
+- The 1D slice's conditions, then its place in the held roll batch; the batch stays held.
+- Brit 0.3.21, then the gitlink move as its own commit.
+- Backlog rows 228 to 234.
