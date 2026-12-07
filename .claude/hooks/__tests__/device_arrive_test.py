@@ -134,5 +134,118 @@ class DeviceArriveTest(unittest.TestCase):
                 )
 
 
+GIT_STUB = """#!/bin/sh
+printf '%s\\n' "$*" >> "$GIT_LOG"
+case "$*" in
+  "config --global --get-all safe.directory") [ -n "${GIT_TRUSTED:-}" ] && printf '*\\n'; exit 0 ;;
+  "config --global --add safe.directory *") exit "${GIT_ADD_EXIT:-0}" ;;
+esac
+exit 0
+"""
+STEP_STUB = """#!/bin/sh
+printf '%s\\n' "$(basename "$0")" >> "$STEP_LOG"
+exit "${STEP_EXIT:-0}"
+"""
+
+
+class DeviceArriveFullTest(unittest.TestCase):
+    """`--full`: the conditions a restart wipes, then arrival (which prints the status) without a session."""
+
+    def setUp(self):
+        DeviceArriveTest.setUp(self)
+        self.git = self.bin / "git"
+        self.git.write_text(GIT_STUB)
+        self.git.chmod(0o755)
+        tools = self.project / "genesis" / "agentic" / "bin"
+        tools.mkdir(parents=True)
+        for name in ("embed-model-provision", "device-memory-sync"):
+            (tools / name).write_text(STEP_STUB)
+        (self.project / ".husky").mkdir()
+        (self.project / ".husky" / "hooks-path.mjs").write_text("// handled by the node stub\n")
+        self.git_log = self.tmp / "git.log"
+        self.step_log = self.tmp / "step.log"
+        self.xdg = self.tmp / "xdg"
+        self.xdg.mkdir()
+
+    def run_full(self, *, extra=None, args=("--full",)):
+        env = dict(os.environ)
+        env.pop("EPR_BIN", None)
+        env.update({
+            "PATH": f"{self.bin}:{env['PATH']}",
+            "NODE_LOG": str(self.node_log),
+            "EPR_LOG": str(self.epr_log),
+            "GIT_LOG": str(self.git_log),
+            "STEP_LOG": str(self.step_log),
+            "XDG_CONFIG_HOME": str(self.xdg),
+            "XDG_CACHE_HOME": str(self.xdg),
+        })
+        env.update(extra or {})
+        return subprocess.run(
+            ["sh", str(self.project / ".claude" / "hooks" / "device-arrive.sh"), *args],
+            capture_output=True, text=True, env=env, timeout=60,
+        )
+
+    def epr_calls(self):
+        return [line.split("|", 1)[1] for line in self.epr_log.read_text().splitlines()]
+
+    def test_full_restores_trust_then_arrives_without_a_session(self):
+        result = self.run_full()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.git_log.read_text().splitlines(),
+            ["config --global --get-all safe.directory", "config --global --add safe.directory *"],
+        )
+        self.assertEqual(self.step_log.read_text().splitlines(), ["embed-model-provision", "device-memory-sync"])
+        self.assertIn(".husky/hooks-path.mjs", self.node_log.read_text())
+        self.assertEqual(
+            self.epr_calls(),
+            ["bin status --tool epr --json", "device arrive"],
+        )
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "[device] git trust restored (safe.directory *)",
+                "[device] ok git hooks path",
+                f"[device] ok XDG_CONFIG_HOME={self.xdg}",
+                f"[device] ok XDG_CACHE_HOME={self.xdg}",
+                "[device] ok embed model",
+                "[device] ok device memory",
+            ],
+        )
+
+    def test_full_leaves_existing_trust_alone(self):
+        result = self.run_full(extra={"GIT_TRUSTED": "1"})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git_log.read_text().splitlines(), ["config --global --get-all safe.directory"])
+        self.assertIn("[device] ok git trust", result.stdout)
+
+    def test_full_offline_or_failing_steps_say_their_cure_and_arrival_still_runs(self):
+        result = self.run_full(extra={"STEP_EXIT": "1", "GIT_ADD_EXIT": "1", "XDG_CACHE_HOME": ""})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[device] git trust NOT restored", result.stdout)
+        self.assertIn("[device] XDG_CACHE_HOME is unset", result.stdout)
+        self.assertIn('[device] embed model NOT provisioned (no network, or chromadb missing): run "bash genesis/agentic/bin/embed-model-provision" when online', result.stdout)
+        self.assertIn("[device] device memory NOT synced", result.stdout)
+        self.assertEqual(self.epr_calls()[1:], ["device arrive"])
+
+    def test_hook_mode_runs_none_of_the_full_steps(self):
+        result = self.run_full(args=())
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.git_log.exists())
+        self.assertFalse(self.step_log.exists())
+        self.assertEqual(self.epr_calls(), ["bin status --tool epr --json", "device arrive", "session open"])
+
+    def test_unknown_argument_is_refused_with_usage(self):
+        result = self.run_full(args=("--bogus",))
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage: device-arrive.sh [--full]", result.stderr)
+        self.assertFalse(self.epr_log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

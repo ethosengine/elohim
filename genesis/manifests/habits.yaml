@@ -1079,10 +1079,10 @@ habits:
       - "a2o @concern:workspace-device-arrival (genesis/a2o/features/devflow/workspace-device-arrival.feature — a keyless workspace is refused by name and nothing else blocks; a second device joins through the first with no key crossing; a missing model names its provisioner; @act:host @requires:epr-cli; all five scenarios are wired, including local candidates with degraded enhancements)"
       - "epr flow report --headline — the `index:` slot reads within the fold-lag ceiling on this device (index-fold-lag-ceiling@1; lag reached its limit once on 2026-10-16), and `participant:` names a standing human by the tracked roster"
     evidence: >
-      DELTA 2026-12-07 (toolchain sprint, status unchanged): `just` is admitted by a declared list (`ADMITTED_JUST` in `genesis/orchestrator/gate-recipe-key.mjs`, today `just 1.58.0`). A version joins the list only after `just-admission.test.mjs` passes against that binary, including a golden comparison of its whole dump and of the reader's closures with those recorded from 1.58.0: 8/8 on shem's 1.58.0; 3 red on a wrapper that climbs to the parent, and the golden red on wrappers that rename a dump field. Upstream SHA256SUMS confirm 1.58.0's tarball and binary hashes, the same sha the image pin (che-devworkspaces `bfd612c`) checks. The stale `EPR_BIN` in every editor terminal comes from `runtime.env`, which exported it until 2026-11-15, and from a code server that resolved that environment once on 2026-11-10 (`steward-device-arrival-open-items` row 17, delta 1); the next restart clears it.
-    evidence-fingerprint: sha256:816f80fe60a2a618
-    evidence-bytes: 28152
-    evidence-entries: 29
+      DELTA 2026-12-07 (status unchanged): `device-arrive.sh --full` is the one arrival command for after a restart (git trust, hooks path, XDG check, embed model, device memory, then arrival and its status; fail-open and offline-safe); 17 s and all `ok` by hand on Shem; postStart switches after one restarted device has run it (backlog row 242).
+    evidence-fingerprint: sha256:74aeefbbfe080d14
+    evidence-bytes: 28495
+    evidence-entries: 30
     refs:
       - "spec: elohim/lvi/docs/specs/2026-10-10-workspace-arrival-as-declared-device.md (the mapping of every init surface onto DevspaceSeed / Berth / device key / model pin; the three enrollment layers; the record-without-witness seam §6.3)"
       - "the devfile's arrival commands: devfile.base.yaml `setup-embed-model` + `setup-device-memory` (postStart); the provisioners genesis/agentic/bin/{embed-model-provision,device-memory-sync}"
