@@ -59,9 +59,13 @@ export const TREE_ENV_MARKER = 'GATE_TREE_ENV';
 export const ENVELOPE_REFUSED_ENV = 'GATE_TREE_ENV_REFUSED';
 export const REFUSAL_PREFIX = 'envelope cannot be satisfied on this device';
 
-/** PATH from node's directory, any tool directories, and the system directories; then the values. */
-export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed = {}, carry = {} } = {}) {
-  return { PATH: [...new Set([...toolDirs, dirname(execPath), ...SYSTEM_PATH])].join(':'), ...carry, ...fixed };
+/**
+ * PATH from any tool directories, node's directory (unless `nodeDir` is false) and the system
+ * directories; then the values. The tree envelope passes `nodeDir: false`: node is one of its tool
+ * directory's wrappers, so nothing else beside node is reachable.
+ */
+export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed = {}, carry = {}, nodeDir = true } = {}) {
+  return { PATH: [...new Set([...toolDirs, ...(nodeDir ? [dirname(execPath)] : []), ...SYSTEM_PATH])].join(':'), ...carry, ...fixed };
 }
 
 /**
@@ -324,7 +328,8 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   const exceptionDirs = [];
   // A declared tool is never shadowed: it resolves from the caller's PATH first, and the tool directory
   // comes first on the constructed PATH. Node's directory is searched only after the caller's PATH, so
-  // a same-named program beside node (an image's own just) does not replace the one the caller pinned.
+  // a same-named program beside node (an image's own just) does not replace the one the caller pinned;
+  // it is searched for a declared tool only and never put on the constructed PATH.
   const searchPath = [base.PATH || '', dirname(execPath)].join(':');
   for (const name of decl.tools) {
     const tool = resolveTool(name, searchPath, { toolDir: base[TREE_ENV_MARKER] || null });
@@ -333,6 +338,10 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
     if (Object.hasOwn(decl.toolDirs, name)) exceptionDirs.push(dirname(tool.found));
     else links[name] = tool.found;
   }
+  // Node enters as one more wrapper, to the node running this (backlog row 228): its directory stays
+  // off PATH, so a program beside it (npm, npx, corepack, an image's own tools) is not reachable. It is
+  // not a declared tool and its key field is unchanged: envelopeRow names it by process.version.
+  links.node = execPath;
   const carry = {};
   for (const [name] of Object.entries(decl.pass)) if (base[name]) carry[name] = base[name];
   if (missing.length) return refuse(missing);
@@ -372,7 +381,7 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];
   if (stage !== 'gate') delete carry[TREE_ENV_MARKER];
-  const env = constructEnv({ execPath, toolDirs: [toolDir, ...exceptionDirs], fixed: decl.fixed, carry });
+  const env = constructEnv({ execPath, toolDirs: [toolDir, ...exceptionDirs], fixed: decl.fixed, carry, nodeDir: false });
   // The gate stage is what is keyed: each tool's identity must be known here, before anything runs, or
   // the envelope is not satisfied (never a run with no key).
   if (stage === 'gate') {

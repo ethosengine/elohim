@@ -370,7 +370,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "38fec99d931fde7c9f19dc4af23fdb7e03acd2007f4c9fcdbf152482a7bd91a0",
+      "sha256": "9841d1fa914d698988cf2d9e554d8969bbdd469054c05393c03c760c6732d391",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {

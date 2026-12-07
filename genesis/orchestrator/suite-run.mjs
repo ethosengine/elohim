@@ -207,6 +207,10 @@ function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
     const hc = hcTools && step.runner === 'bash' && step.args[0].startsWith('../../app/elohim-app/scripts/') && step.args[0].endsWith('.test.sh');
     const result = hc ? runHcFixture(step.args[0], { cwd, env, spawn, probes: hcTools })
       : spawn(step.cmd, step.args, { cwd, stdio: 'inherit', env });
+    if (result.notRun) {
+      groups.push({ runner: step.runner, files: 1, status: result.status, signal: null });
+      return { status: result.status, groups, findings: [`not run: ${result.notRun}`], notRun: result.notRun };
+    }
     const code = result.status ?? 1;
     groups.push({ runner: step.runner, files: step.args.filter(a => /\.test\./.test(a)).length, status: result.status, signal: result.signal || null });
     if (code !== 0) {
@@ -329,7 +333,11 @@ function runTree(suite, { spawn = spawnSync } = {}) {
     return TREE_NOT_RUN_EXIT;
   }
   const started = process.hrtime.bigint();
-  const { status } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
+  const { status, notRun } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
+  if (notRun) {
+    process.stdout.write(`[suite] tree: NOT RUN: ${notRun}\n`);
+    return TREE_NOT_RUN_EXIT;
+  }
   process.stdout.write(`[suite] tree: ${status === 0 ? 'green' : `red (${status})`} in ${seconds(started)} s\n`);
   return status;
 }

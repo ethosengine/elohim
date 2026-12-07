@@ -5,6 +5,9 @@ import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 
+// A fixture whose tool is missing at fixture time does not run: the suite's NOT RUN exit.
+export const HC_NOT_RUN_EXIT = 73;
+
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export function runHcFixture(file, { cwd, env, probes, spawn = spawnSync, report = console.error }) {
@@ -20,8 +23,11 @@ export function runHcFixture(file, { cwd, env, probes, spawn = spawnSync, report
         try { accessSync(path, constants.X_OK); return true; } catch { return false; }
       });
       if (!executable) {
-        report(file + ': REFUSED: missing required tool ' + tool);
-        return { status: 1 };
+        // The tool passed the probe before the run and is gone now (backlog row 229): the device
+        // lacks it, which is NOT RUN (73), never a red.
+        const line = `${tool} does not resolve on PATH at fixture time (it resolved at the probe; install ${tool}, then rerun: just gate orchestrator-tree)`;
+        report(file + ': NOT RUN: ' + line);
+        return { status: HC_NOT_RUN_EXIT, notRun: line };
       }
       const target = join(bin, tool);
       // These programs execute a child (which may deliberately refuse). Preserve exec/PID
