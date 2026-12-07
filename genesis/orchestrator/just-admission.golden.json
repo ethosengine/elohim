@@ -54,6 +54,23 @@
       }
     },
     "recipes": {
+      "after": {
+        "attributes": [],
+        "body": [
+          [
+            "node scripts/extra.mjs"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "after",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "after",
+        "shebang": false
+      },
       "build": {
         "attributes": [],
         "body": [
@@ -341,6 +358,79 @@
         "quiet": false,
         "namepath": "via-default",
         "shebang": false
+      },
+      "with-after": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [
+          {
+            "arguments": [],
+            "recipe": "after",
+            "star": null
+          }
+        ],
+        "doc": null,
+        "name": "with-after",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "with-after",
+        "shebang": false
+      },
+      "with-arg": {
+        "attributes": [
+          {
+            "arg": {
+              "help": "h",
+              "long": "target",
+              "max": null,
+              "min": null,
+              "name": "target",
+              "pattern": [
+                "[a-z]+"
+              ],
+              "short": "t",
+              "value": "v"
+            }
+          }
+        ],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "with-arg",
+        "parameters": [
+          {
+            "default": null,
+            "export": false,
+            "flag": false,
+            "help": "h",
+            "kind": "singular",
+            "long": "target",
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "target",
+            "pattern": [
+              "[a-z]+"
+            ],
+            "short": "t",
+            "value": "v"
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "with-arg",
+        "shebang": false
       }
     },
     "settings": {
@@ -378,7 +468,9 @@
       "working_directory": null
     },
     "source": "<fixture>/justfile",
-    "unexports": [],
+    "unexports": [
+      "UNUSED_TOOL"
+    ],
     "warnings": []
   },
   "closures": {
@@ -502,6 +594,49 @@
         "nestedJust": true,
         "unresolved": [
           "exported",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "with-arg": {
+      "why": null,
+      "members": [
+        "helper",
+        "with-arg"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "with-arg"
+        ]
+      }
+    },
+    "with-after": {
+      "why": null,
+      "members": [
+        "after",
+        "helper",
+        "with-after"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/extra.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "after: unresolved command node",
           "helper",
           "justfile assignment has unresolved inputs",
           "justfile setting shell"

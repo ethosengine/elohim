@@ -4297,5 +4297,5 @@ Both cures are now taken.
   - its dump, and the reader's closures, over a golden fixture equal those recorded from 1.58.0 (`just-admission.golden.json`). Any schema change is refused until a person reviews it and re-records the golden.
   - each of the 27 settings the dump reports, configured alone, is refused by the reader.
   A wrapper that climbs to the parent fails three of its tests, and one whose dump renames a parameter's default fails one.
-- Independent read-only Codex reviews checked the change. Five rounds returned FIX FIRST with fifteen P1s, all in the probe and all fixed, most by the golden comparison (device-local receipts `genesis/local-dev/toolchain-sprint/review-1.1*.md`).
+- Independent read-only Codex reviews checked the change. Six rounds returned FIX FIRST with eighteen P1s, all fixed: seventeen in the probe (most by the golden comparison and a field-coverage test) and one in the reader (a relative TMPDIR broke its dump, failing closed) (device-local receipts `genesis/local-dev/toolchain-sprint/review-1.1*.md`).
 - Admitting `just 1.59.0` needs that binary and a probe run; nobody has made that run yet.

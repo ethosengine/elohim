@@ -842,7 +842,7 @@ function modelOf(text, { env, run, justBin }) {
   let model;
   let dir = null;
   try {
-    dir = mkdtempSync(join(tmpdir(), 'gate-recipe-dump-'));
+    dir = mkdtempSync(join(resolve(tmpdir()), 'gate-recipe-dump-'));
     const path = join(dir, 'justfile');
     writeFileSync(path, text);
     const r = run(bin, ['--justfile', path, '--working-directory', dir, '--dump', '--dump-format', 'json'], {

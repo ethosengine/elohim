@@ -29,7 +29,7 @@ const skip = JUST ? false : 'just is not installed and JUST_PROBE_BIN is unset';
 // so a recipe's nested `just` call is the candidate's own lookup, never the installed one's.
 // PATH splits on ':', so the candidate's directory, and the fixtures its nested calls run in, sit
 // under a base without one.
-const BASE = tmpdir().includes(':') ? '/var/tmp' : tmpdir();
+const BASE = resolve(tmpdir().includes(':') ? '/var/tmp' : tmpdir());
 let binDir = null;
 if (JUST) {
   binDir = mkdtempSync(join(BASE, 'just-admission-bin-'));
@@ -183,6 +183,7 @@ export const GOLDEN_FIXTURE = [
   'input := read("input")',
   'host := `hostname`',
   'export TOOL_MODE := "plain"',
+  'unexport UNUSED_TOOL',
   'alias b := build',
   '',
   '# Build it.',
@@ -215,18 +216,28 @@ export const GOLDEN_FIXTURE = [
   'exported $TOOL="x":',
   '    just helper',
   '',
+  '[arg("target", long="target", short="t", value="v", help="h", pattern="[a-z]+")]',
+  'with-arg target:',
+  '    just helper',
+  '',
+  'with-after: && after',
+  '    just helper',
+  '',
+  'after:',
+  '    node scripts/extra.mjs',
+  '',
   'other:',
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
   : typeof value === 'string' ? value.split(root).join('<fixture>') : value;
 
 function observe(t) {
-  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '' });
+  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '', 'scripts/extra.mjs': '' });
   const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
   assert.equal(r.status, 0, r.stderr);
   // Normalized after parsing, so a temporary path that JSON escapes is still replaced.
@@ -278,4 +289,49 @@ test('each configured setting, alone, makes the reader refuse the recipe that re
     // Refused either way: the dump did not parse (c.why), or the setting is named unresolved.
     assert.ok(c.why || c.programs.unresolved.includes(`justfile setting ${key}`), `${line}: ${JSON.stringify(c.programs?.unresolved)}`);
   }
+});
+
+// Every dump field the golden fixture leaves at its default value, each with the reason that is
+// safe. A candidate could report such a field wrongly and still match the golden, so a field is
+// listed here only if the reader never reads it, or if setting it already makes the reader refuse
+// through another path that a test here checks. A new field, or one the reader starts to read, must
+// be exercised in GOLDEN_FIXTURE or reviewed onto this list.
+const UNEXERCISED = {
+  doc: 'module doc: not behaviour (NOT_BEHAVIOUR)',
+  groups: 'derived from attributes: not behaviour (NOT_BEHAVIOUR); any attribute already refuses the recipe',
+  module_path: 'not behaviour (NOT_BEHAVIOUR)',
+  warnings: 'not behaviour (NOT_BEHAVIOUR)',
+  'assignments.*.eager': 'the reader resolves an assignment by its value, whenever it is evaluated',
+  'assignments.*.private': 'listing visibility only; not read',
+  'aliases.*.attributes': 'an alias only names its target, which is closed on its own',
+  'recipes.*.quiet': 'echo suppression only; not read',
+  'recipes.*.parameters.*.flag': 'set only through [arg], whose attribute already refuses the recipe',
+  'recipes.*.parameters.*.max': 'set only through [arg], whose attribute already refuses the recipe',
+  'recipes.*.parameters.*.min': 'set only through [arg], whose attribute already refuses the recipe',
+  'recipes.*.parameters.*.multiple': 'variadic arity only; the parameter default is read either way',
+  'recipes.*.dependencies.*.star': 'a mapped dependency needs `set lists`, a setting the reader refuses (settings test)',
+};
+
+function unexercised(dump) {
+  const seen = new Map();
+  const note = (key, value) => {
+    const set = !(value === false || value === null || value === '' || (Array.isArray(value) && value.length === 0) ||
+      (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0));
+    seen.set(key, (seen.get(key) || false) || set);
+  };
+  for (const [key, value] of Object.entries(dump)) if (!['recipes', 'assignments', 'aliases', 'modules', 'settings'].includes(key)) note(key, value);
+  for (const a of Object.values(dump.assignments)) for (const [k, v] of Object.entries(a)) note(`assignments.*.${k}`, v);
+  for (const a of Object.values(dump.aliases)) for (const [k, v] of Object.entries(a)) note(`aliases.*.${k}`, v);
+  for (const r of Object.values(dump.recipes)) {
+    for (const [k, v] of Object.entries(r)) note(`recipes.*.${k}`, v);
+    for (const param of r.parameters) for (const [k, v] of Object.entries(param)) note(`recipes.*.parameters.*.${k}`, v);
+    for (const dep of r.dependencies) for (const [k, v] of Object.entries(dep)) note(`recipes.*.dependencies.*.${k}`, v);
+  }
+  return [...seen].filter(([, set]) => !set).map(([key]) => key).sort();
+}
+
+test('every dump field the golden fixture leaves at its default is reviewed as safe to leave so', () => {
+  // Settings are exercised one by one by the settings test, not here.
+  const { dump } = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
+  assert.deepEqual(unexercised(dump), Object.keys(UNEXERCISED).sort());
 });
