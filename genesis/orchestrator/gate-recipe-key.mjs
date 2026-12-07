@@ -89,7 +89,7 @@
 
 import { spawnSync } from 'child_process';
 import { createHash } from 'crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join, posix, resolve } from 'path';
 import picomatch from 'picomatch';
@@ -835,12 +835,26 @@ function budgeted(spawn) {
   };
 }
 
-function justVersionOf(bin, env, run) {
-  if (!versions.has(bin)) {
-    const r = run(bin, ['--version'], { encoding: 'utf8', env: sanitizedEnv(env) });
-    versions.set(bin, r?.status === 0 ? String(r.stdout).trim() : null);
+// A cache key for one run of `bin` in `env`: the path, the file it names on disk (another file at the
+// same path is another just) and the sanitized environment. The version and the dump use the same
+// key, so a dump is never paired with the version another binary or environment reported.
+function binIdentity(bin) {
+  try {
+    const stat = statSync(bin);
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return '';
   }
-  return versions.get(bin);
+}
+const runKey = (bin, env) => `${bin}\0${binIdentity(bin)}\0${sha(json(sanitizedEnv(env)))}`;
+
+function justVersionOf(bin, env, run) {
+  const key = runKey(bin, env);
+  if (!versions.has(key)) {
+    const r = run(bin, ['--version'], { encoding: 'utf8', env: sanitizedEnv(env) });
+    versions.set(key, r?.status === 0 ? String(r.stdout).trim() : null);
+  }
+  return versions.get(key);
 }
 
 /** The parsed dump of `text`, once per just binary, text and environment per process: `{ dump, version }` or `{ why }`.
@@ -848,7 +862,7 @@ function justVersionOf(bin, env, run) {
 function modelOf(text, { env, run, justBin }) {
   const bin = justBin || resolveBin('just', [], env);
   if (!bin) return { why: 'just not on PATH' };
-  const key = `${bin}\0${sha(text)}\0${sha(json(sanitizedEnv(env)))}`;
+  const key = `${runKey(bin, env)}\0${sha(text)}`;
   if (models.has(key)) return models.get(key);
   let model;
   let dir = null;

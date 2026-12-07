@@ -445,6 +445,11 @@ test('a just on PATH other than an admitted one is named with its version and cu
   assert.ok(ADMITTED_JUST.includes(PINNED_JUST));
   const other = reasons('just 0.0.1-never-admitted');
   assert.ok(other.includes(justPinMismatch('just 0.0.1-never-admitted')), JSON.stringify(other));
+  // The whole message, spelled out independently of the helper: it names the admitted versions and both cures.
+  assert.ok(other.includes('just on PATH is just 0.0.1-never-admitted, not an admitted version (just 1.58.0) '
+    + '(cure: put an admitted just first on PATH, or admit this one: run the just admission probe against it, '
+    + 'JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs, then add its version line to ADMITTED_JUST)'),
+    JSON.stringify(other));
   assert.ok(other.some(reason => reason.startsWith('just on PATH is just 0.0.1-never-admitted, not an admitted version (')
     && reason.includes('just admission probe')), JSON.stringify(other));
   assert.ok(other.some(reason => reason.includes('nested Just lookup')), JSON.stringify(other));
@@ -1445,4 +1450,35 @@ test('the dump cache is keyed on the environment, which just reads while it pars
   // Within one process, with no cache clear between: the second environment must be dumped afresh.
   assert.notEqual(start('b'), first);
   assert.equal(start('a'), first);
+});
+
+test('the version is read again for another environment or another file at the same path, never paired with a stale dump', { skip }, t => {
+  const file = 'p/justfile';
+  const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
+  const bin = mkdtempSync(join(tmpdir(), 'just-shim-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const shim = version => {
+    rmSync(join(bin, 'just'), { force: true });
+    writeFileSync(join(bin, 'just'), `#!/bin/sh\n[ "$1" = --version ] && { echo "${version}"; exit 0; }\nexec "${JUST}" "$@"\n`);
+    chmodSync(join(bin, 'just'), 0o755);
+  };
+  // One shim whose reported version follows the environment, and no cache clear between reads.
+  writeFileSync(join(bin, 'just'), `#!/bin/sh\n[ "$1" = --version ] && { echo "$PROBE_VERSION"; exit 0; }\nexec "${JUST}" "$@"\n`);
+  chmodSync(join(bin, 'just'), 0o755);
+  clearRecipeKeyCache();
+  const read = version => recipeProgramInventoryAt(repo, base, 'start', { env: { PATH: `${bin}:${PATH}`, PROBE_VERSION: version }, file });
+  assert.ok(read('just 1.58.0').digest);
+  const other = read('just 0.0.1-never-admitted');
+  assert.equal(other.digest, null);
+  assert.ok(other.unresolved.includes(justPinMismatch('just 0.0.1-never-admitted')), JSON.stringify(other.unresolved));
+  // Another file at the same path, same environment: read afresh.
+  clearRecipeKeyCache();
+  shim('just 1.58.0');
+  const fixedEnv = { PATH: `${bin}:${PATH}` };
+  assert.ok(recipeProgramInventoryAt(repo, base, 'start', { env: fixedEnv, file }).digest);
+  shim('just 0.0.1-never-admitted');
+  const replaced = recipeProgramInventoryAt(repo, base, 'start', { env: fixedEnv, file });
+  assert.equal(replaced.digest, null);
+  assert.ok(replaced.unresolved.includes(justPinMismatch('just 0.0.1-never-admitted')), JSON.stringify(replaced.unresolved));
 });
