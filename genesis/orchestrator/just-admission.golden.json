@@ -330,6 +330,38 @@
         "namepath": "plus",
         "shebang": false
       },
+      "prefixes": {
+        "attributes": [],
+        "body": [
+          [
+            "-false"
+          ],
+          [
+            "@echo quiet-line"
+          ],
+          [
+            "-@true"
+          ],
+          [
+            "echo continued \\"
+          ],
+          [
+            "  line"
+          ],
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "prefixes",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "prefixes",
+        "shebang": false
+      },
       "quiet-star": {
         "attributes": [],
         "body": [
@@ -765,6 +797,28 @@
           "helper",
           "justfile assignment has unresolved inputs",
           "justfile setting shell"
+        ]
+      }
+    },
+    "prefixes": {
+      "why": null,
+      "members": [
+        "helper",
+        "prefixes"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "prefixes: unresolved command -@true",
+          "prefixes: unresolved command -false",
+          "prefixes: unresolved command @echo"
         ]
       }
     },

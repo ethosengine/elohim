@@ -240,11 +240,19 @@ export const GOLDEN_FIXTURE = [
   'plus +xs:',
   '    just helper',
   '',
+  'prefixes:',
+  '    -false',
+  '    @echo quiet-line',
+  '    -@true',
+  '    echo continued \\',
+  '      line',
+  '    just helper',
+  '',
   'other:',
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
