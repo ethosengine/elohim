@@ -1413,13 +1413,28 @@ test('a relative or empty PATH entry leaves a nested Just lookup unverified', { 
   const file = 'p/justfile';
   const body = 'start:\n    just helper\nhelper:\n    @echo selected\n';
   const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: body } });
-  const nested = path => {
+  const reasons = path => {
     clearRecipeKeyCache();
     return recipeProgramInventoryAt(repo, base, 'start', { env: { PATH: path }, file }).unresolved
-      .some(reason => reason.includes('nested Just lookup'));
+      .filter(reason => reason.includes('nested Just lookup'));
   };
-  assert.equal(nested(PATH), false);
-  for (const path of [`.:${PATH}`, `${PATH}:`, `:${PATH}`, `bin:${PATH}`]) assert.equal(nested(path), true, path);
+  assert.deepEqual(reasons(PATH), []);
+  for (const [path, entry] of [[`.:${PATH}`, '"."'], [`${PATH}:`, '""'], [`:${PATH}`, '""'], [`bin:${PATH}`, '"bin"']]) {
+    const found = reasons(path);
+    // The refusal names the offending entry and its cure.
+    assert.ok(found.some(reason => reason.startsWith(`nested Just lookup unverified: PATH entry ${entry} is relative or empty`)
+      && reason.includes('(cure: ')), `${path}: ${JSON.stringify(found)}`);
+  }
+});
+
+test('a justfile that unexports PATH leaves a nested Just lookup unverified', { skip }, t => {
+  const file = 'p/justfile';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { [file]: 'unexport PATH\nstart:\n    just helper\nhelper:\n    @echo selected\n' } });
+  clearRecipeKeyCache();
+  const result = recipeProgramInventoryAt(repo, base, 'start', { env, file });
+  assert.equal(result.digest, null);
+  assert.ok(result.unresolved.some(reason => reason.startsWith('nested Just lookup unverified: the justfile unexports PATH')),
+    JSON.stringify(result.unresolved));
 });
 
 test('the dump cache is keyed on the environment, which just reads while it parses', { skip }, () => {

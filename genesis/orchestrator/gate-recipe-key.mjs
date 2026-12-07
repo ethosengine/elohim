@@ -119,9 +119,11 @@ const TAKES_VALUE = new Set(['--alias-style', '--ceiling', '--chooser', '--color
 /**
  * The `just --version` lines whose nested name lookup and dump shape the recipe key has observed
  * and closed. Admission is by identity: nothing runs a candidate just at gate time to decide
- * whether to trust it. A version joins this list only after the just admission probe
- * (`JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs`) passes
- * against that binary; the probe checks the behaviour this module relies on.
+ * whether to trust it. Admitting a version is a reviewed change to this list. Passing the just
+ * admission probe (`JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs`)
+ * is necessary for that change and not sufficient: the probe compares a candidate's dump and this
+ * module's closures with those 1.58.0 gave over its fixtures, and a review found dump shapes the
+ * fixtures did not hold (backlog steward-device-arrival-open-items, row 178).
  * Admission compares only the version line. The binary hashes below are a record, not a check:
  * the release each admitted line was probed on (x86_64-unknown-linux-musl, verified against
  * upstream's SHA256SUMS on 2026-12-07), kept here until a tool manifest declares the binary itself:
@@ -792,7 +794,10 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
   // `justVersion` is the raw `just --version` line, for messages only; the digest keys on its hash.
-  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, justVersion, programs: memberPrograms(dump, reached, dirname(file)) };
+  const programs = memberPrograms(dump, reached, dirname(file));
+  // Not part of the digest (the unexports are, in G); read by the nested-Just lookup check.
+  if ((dump.unexports || []).includes('PATH')) programs.unexportsPath = true;
+  return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, justVersion, programs };
 }
 
 const sanitizedEnv = env => Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('JUST_')));
@@ -1192,8 +1197,17 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       // A relative or empty PATH entry resolves `just` against each recipe's own directory, so the
       // nested call can run another binary than the admitted one the checkout root resolved.
       const lookupEnv = options.env || process.env;
-      const relativePath = String(lookupEnv.PATH ?? '').split(':').some(entry => !entry.startsWith('/'));
-      if (found.length !== 1 || found[0] !== file || !justAdmitted(closure.global.just) || relativePath ||
+      const relative = [...new Set(String(lookupEnv.PATH ?? '').split(':').filter(entry => !entry.startsWith('/')))];
+      if (relative.length) {
+        unresolved.add(`nested Just lookup unverified: PATH entry ${relative.map(entry => JSON.stringify(entry)).join(', ')} `
+          + 'is relative or empty, so `just` inside a recipe resolves against that recipe\'s own directory '
+          + '(cure: give the gate an environment whose PATH entries are all absolute; an empty entry is often a trailing or doubled colon)');
+      }
+      if (closure.programs.unexportsPath) {
+        unresolved.add('nested Just lookup unverified: the justfile unexports PATH, so `just` inside a recipe resolves on '
+          + 'the shell\'s default path, not the admitted one (cure: remove `unexport PATH`)');
+      }
+      if (found.length !== 1 || found[0] !== file || !justAdmitted(closure.global.just) ||
           Object.entries(lookupEnv).some(([key, value]) => key.startsWith('JUST_') && value)) {
         unresolved.add('nested Just lookup is ambiguous or unverified');
         for (const candidate of found) if (candidate !== file) paths.add(candidate);
