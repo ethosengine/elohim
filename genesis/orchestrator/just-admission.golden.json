@@ -53,6 +53,166 @@
           "call",
           "justfile_directory"
         ]
+      },
+      "x_assert": {
+        "eager": false,
+        "export": false,
+        "name": "x_assert",
+        "private": false,
+        "value": [
+          "assert",
+          [
+            "==",
+            [
+              "variable",
+              "host"
+            ],
+            [
+              "variable",
+              "host"
+            ]
+          ],
+          "never"
+        ]
+      },
+      "x_concat": {
+        "eager": false,
+        "export": false,
+        "name": "x_concat",
+        "private": false,
+        "value": [
+          "concatenate",
+          [
+            "variable",
+            "root"
+          ],
+          "tool.sh"
+        ]
+      },
+      "x_env": {
+        "eager": false,
+        "export": false,
+        "name": "x_env",
+        "private": false,
+        "value": [
+          "call",
+          "env",
+          "HOME",
+          "none"
+        ]
+      },
+      "x_format": {
+        "eager": false,
+        "export": false,
+        "name": "x_format",
+        "private": false,
+        "value": [
+          "format",
+          "",
+          [
+            "variable",
+            "host"
+          ],
+          "-fmt"
+        ]
+      },
+      "x_if": {
+        "eager": false,
+        "export": false,
+        "name": "x_if",
+        "private": false,
+        "value": [
+          "if",
+          [
+            "==",
+            [
+              "variable",
+              "host"
+            ],
+            "a"
+          ],
+          "1",
+          [
+            "if",
+            [
+              "=~",
+              [
+                "variable",
+                "host"
+              ],
+              "b+"
+            ],
+            "2",
+            "3"
+          ]
+        ]
+      },
+      "x_join": {
+        "eager": false,
+        "export": false,
+        "name": "x_join",
+        "private": false,
+        "value": [
+          "join",
+          [
+            "variable",
+            "root"
+          ],
+          "tool.sh"
+        ]
+      },
+      "x_not": {
+        "eager": false,
+        "export": false,
+        "name": "x_not",
+        "private": false,
+        "value": [
+          "if",
+          [
+            "!=",
+            [
+              "variable",
+              "host"
+            ],
+            "a"
+          ],
+          "1",
+          [
+            "if",
+            [
+              "!~",
+              [
+                "variable",
+                "host"
+              ],
+              "c"
+            ],
+            "2",
+            "3"
+          ]
+        ]
+      },
+      "x_rooted": {
+        "eager": false,
+        "export": false,
+        "name": "x_rooted",
+        "private": false,
+        "value": [
+          "join",
+          null,
+          "tool.sh"
+        ]
+      },
+      "x_shell": {
+        "eager": false,
+        "export": false,
+        "name": "x_shell",
+        "private": false,
+        "value": [
+          "call",
+          "shell",
+          "just other"
+        ]
       }
     },
     "first": "build",
@@ -276,6 +436,103 @@
         "private": false,
         "quiet": false,
         "namepath": "exported",
+        "shebang": false
+      },
+      "exprs": {
+        "attributes": [],
+        "body": [
+          [
+            "echo ",
+            [
+              [
+                "join",
+                [
+                  "variable",
+                  "root"
+                ],
+                "tool.sh"
+              ]
+            ],
+            " ",
+            [
+              [
+                "concatenate",
+                [
+                  "variable",
+                  "root"
+                ],
+                "tool.sh"
+              ]
+            ],
+            " ",
+            [
+              [
+                "variable",
+                "target"
+              ]
+            ],
+            " ",
+            [
+              [
+                "variable",
+                "path"
+              ]
+            ]
+          ],
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "exprs",
+        "parameters": [
+          {
+            "default": [
+              "call",
+              "shell",
+              "just other"
+            ],
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "target",
+            "pattern": null,
+            "short": null,
+            "value": null
+          },
+          {
+            "default": [
+              "concatenate",
+              [
+                "variable",
+                "root"
+              ],
+              "tool.sh"
+            ],
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "singular",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "path",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "exprs",
         "shebang": false
       },
       "helper": {
@@ -639,7 +896,8 @@
         "build",
         "dep",
         "dep-args",
-        "helper"
+        "helper",
+        "other"
       ],
       "programs": {
         "paths": [
@@ -664,7 +922,8 @@
     "dep-args": {
       "why": null,
       "members": [
-        "dep-args"
+        "dep-args",
+        "other"
       ],
       "programs": {
         "paths": [],
@@ -702,6 +961,7 @@
     "reads-file": {
       "why": null,
       "members": [
+        "other",
         "reads-file"
       ],
       "programs": {
@@ -722,6 +982,7 @@
       "why": null,
       "members": [
         "helper",
+        "other",
         "script"
       ],
       "programs": {
@@ -743,7 +1004,8 @@
       "why": null,
       "members": [
         "exported",
-        "helper"
+        "helper",
+        "other"
       ],
       "programs": {
         "paths": [],
@@ -763,6 +1025,7 @@
       "why": null,
       "members": [
         "helper",
+        "other",
         "with-arg"
       ],
       "programs": {
@@ -784,6 +1047,7 @@
       "members": [
         "after",
         "helper",
+        "other",
         "with-after"
       ],
       "programs": {
@@ -806,6 +1070,7 @@
       "why": null,
       "members": [
         "helper",
+        "other",
         "quiet-star"
       ],
       "programs": {
@@ -825,6 +1090,7 @@
       "why": null,
       "members": [
         "helper",
+        "other",
         "plus"
       ],
       "programs": {
@@ -844,6 +1110,7 @@
       "why": null,
       "members": [
         "helper",
+        "other",
         "prefixes"
       ],
       "programs": {
@@ -867,6 +1134,7 @@
       "members": [
         "_prepare",
         "helper",
+        "other",
         "with-underscore"
       ],
       "programs": {
@@ -879,6 +1147,28 @@
         "nestedJust": true,
         "unresolved": [
           "_prepare: unresolved command node",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "exprs": {
+      "why": null,
+      "members": [
+        "exprs",
+        "helper",
+        "other"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": true,
+        "nestedJust": true,
+        "unresolved": [
+          "exprs",
+          "exprs: unresolved command echo",
           "helper",
           "justfile assignment has unresolved inputs",
           "justfile setting shell"

@@ -191,6 +191,15 @@ export const GOLDEN_FIXTURE = [
   '[private]',
   'priv := "y"',
   'eager now := "q"',
+  'x_concat := root + "tool.sh"',
+  'x_join := root / "tool.sh"',
+  'x_rooted := / "tool.sh"',
+  'x_shell := shell("just other")',
+  'x_if := if host == "a" { "1" } else if host =~ "b+" { "2" } else { "3" }',
+  'x_not := if host != "a" { "1" } else if host !~ "c" { "2" } else { "3" }',
+  'x_format := f"{{host}}-fmt"',
+  'x_assert := assert(host == host, "never")',
+  'x_env := env("HOME", "none")',
   '[private]',
   'alias p := other',
   '',
@@ -246,6 +255,10 @@ export const GOLDEN_FIXTURE = [
   '_prepare:',
   '    node scripts/prepare.mjs',
   '',
+  'exprs target=shell("just other") path=(root + "tool.sh"):',
+  '    echo {{ root / "tool.sh" }} {{ root + "tool.sh" }} {{ target }} {{ path }}',
+  '    just helper',
+  '',
   'prefixes:',
   '    -false',
   '    @echo quiet-line',
@@ -258,7 +271,7 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
@@ -386,4 +399,22 @@ test('each recipe attribute, alone, makes the reader refuse the recipe that reac
     const c = recipeClosureFromText(text, 'start', { env, justBin: join(binDir, 'just') });
     assert.ok(c.why || c.programs.unresolved.includes('start'), `${text.split('\n')[0]}: ${JSON.stringify(c.programs?.unresolved)}`);
   }
+});
+
+// Every expression form just 1.58.0 dumps without a refused setting (the logical operators need
+// `set lists`). A candidate that tagged one form as another (`+` as `/`, `shell()` as something
+// else) would let the reader read a different expression; the golden holds each form once.
+const EXPRESSION_TAGS = ['!=', '!~', '==', '=~', 'assert', 'call', 'concatenate', 'evaluate', 'format', 'if', 'join', 'variable'];
+
+test('the golden holds every expression form', () => {
+  const { dump } = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
+  const found = new Set();
+  const walk = value => {
+    if (Array.isArray(value)) {
+      if (EXPRESSION_TAGS.includes(value[0])) found.add(value[0]);
+      value.forEach(walk);
+    } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(dump);
+  assert.deepEqual([...found].sort(), [...EXPRESSION_TAGS].sort());
 });
