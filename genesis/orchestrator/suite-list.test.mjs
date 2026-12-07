@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isReadPattern } from './gate-input-audit.mjs';
-import { dirtyInView, loadSuite, missingTools, namedEnv, plan, skipFindings, treeEnv, unexpectedSkips, viewMatcher } from './suite-run.mjs';
+import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, skipFindings, treeEnv, unexpectedSkips, viewMatcher } from './suite-run.mjs';
 import { checkLockVersions, closureDigest, copyClosure, decodeExpectation, encodeExpectation, linksOutside, materialise, packageClosure, readResult, suiteDecision, suiteInventory, writeBlobs, writeResult } from './suite-inventory.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { createHash } from 'node:crypto';
@@ -426,4 +426,25 @@ test('the suite never hands its tests the push\'s live run: treeEnv drops GATE_L
   assert.equal(Object.hasOwn(env, 'KEEP'), false);
   assert.equal(env.HOME, '/h');
   assert.equal(Object.hasOwn(namedEnv('/scratch'), 'GATE_LIVE_RUN'), false);
+});
+
+test('a red followed by a fixture whose tool vanished stays red; the vanished tool alone is NOT RUN', t => {
+  const root = mkdtempSync(join(tmpdir(), 'suite-red-then-gone-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'genesis', 'orchestrator');
+  const scripts = join(root, 'app', 'elohim-app', 'scripts');
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(scripts, { recursive: true });
+  writeFileSync(join(cwd, 'red.test.mjs'), '');
+  writeFileSync(join(scripts, 'gone.test.sh'), 'true\n');
+  const red = { runner: 'node', cmd: 'node', args: ['red.test.mjs'] };
+  const fixture = { runner: 'bash', cmd: 'bash', args: ['../../app/elohim-app/scripts/gone.test.sh'] };
+  const options = { cwd, env: { PATH: join(root, 'no-bin') }, hcTools: [['vanished-tool', '--version']],
+    spawn: () => ({ status: 1, signal: null }) };
+  const both = runSteps([red, fixture], 'tree', options);
+  assert.equal(both.status, 1, 'the red wins over 73');
+  assert.equal(both.notRun, undefined);
+  const alone = runSteps([fixture], 'tree', options);
+  assert.equal(alone.status, 73);
+  assert.match(alone.notRun, /vanished-tool does not resolve/);
 });

@@ -193,7 +193,7 @@ function sizeOf(dir) {
 
 let interrupted = null;
 
-function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
+export function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
   // node --test skips a file it cannot find without failing, so a listed file that is absent here
   // refuses the half before anything runs.
   const absent = steps.flatMap(step => step.args.filter(a => /\.test\.(mjs|ts|sh)$/.test(a) && !existsSync(resolve(cwd, a))));
@@ -209,6 +209,11 @@ function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
       : spawn(step.cmd, step.args, { cwd, stdio: 'inherit', env });
     if (result.notRun) {
       groups.push({ runner: step.runner, files: 1, status: result.status, signal: null });
+      // A red already seen stands: a later fixture that cannot run never turns it into NOT RUN.
+      if (status !== 0) {
+        process.stdout.write(`[suite] ${side}: stopped after a red; not run: ${result.notRun}\n`);
+        return { status, groups, findings: [`not run: ${result.notRun}`] };
+      }
       return { status: result.status, groups, findings: [`not run: ${result.notRun}`], notRun: result.notRun };
     }
     const code = result.status ?? 1;
