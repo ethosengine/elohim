@@ -1550,3 +1550,28 @@ His decisions, in one place:
 - The 502, by the operator; then the roll child's own runs and its landing with the roll mark.
 - The next deploy that exercises the rollout-watch fix.
 - Rows 235 to 239, and the P2s in the two CI backlog entries.
+
+## Stopping point, 2026-12-07
+
+The steward, at about 13:36Z, verbatim: "ok we need to apply any our our own tooling updates to the che-devworkspace images, and come to a stopping point on this sprint, the intel-nuc, ethosengine, and shem nodes need routine updates, and we'll have to stop the workspaces soon to do that." This section is written so that a returning agent can resume without this session. Sources: the flow notes on this gap from 08:44Z, `.git/landing/settle.log`, and the Jenkins builds named.
+
+### State on leaving
+
+- **dev = `fd1bd83132`.** Since round 11: join 12 landed at 08:44:19Z (`23a1e355d511`: the brit 0.3.21 pin, the node wrapper, the rollout-watch fix); docs round 11 landed at 08:59:49Z (`a816a1da42d1`); `fd1bd83132` is an empty commit carrying `[build:edge] [edge:validate-only]`, landed at 13:32:57Z (settle `landed dev=fd1bd8313270 tool=brit held=13s released=ok`) to measure the fleet rolled by Edge #1973 without rolling it.
+- **Orchestrator.** #2586 (on `23a1e355d5`) and #2587 (on `a816a1da42`) SUCCESS, both `No builds needed` runs that dispatched nothing downstream; they show the orchestrator job runs clean and the DNA red is gone, not that the rolled fleet is measured. #2588 started at 13:33Z on `fd1bd83132`. Its Edge validate-only run had NOT reported when this was written. The node updates may interrupt Jenkins; an interrupted validation is not a measurement.
+- **The elohim.host outage, about 07:17Z to 13:30Z, is cured.** The steward replaced the ingress controller pod on shem: the new pod came up Ready, loaded the current doorway-B endpoints, and traffic reaches the healthy pod at 10.1.79.24. Symptoms on the old controller, as he reported them: `connect() … failed (22: Invalid argument)`, and EndpointSlice list timeouts. Open, in his words: why the old controller's EndpointSlice list kept timing out when the same request from inside that pod worked. Backlog `alpha-b-doorway-502-through-shem-ingress-controller-after-roll`; nothing alerted on the six hours (backlog row 240).
+
+### Resume here, in order
+
+1. **Read the validate-only result** of orchestrator #2588 (`elohim-edge` validate-only). If it did not report or was interrupted, push a new `[build:edge] [edge:validate-only]` empty commit after the nodes are back and the fleet has settled, preflighting the quiesce gate's four legs first (CLAUDE.md, "Measuring without deploying").
+2. **The roll child**, `origin/self/roll-join-11` `c5b707af03` (the held roll child replayed on `f9fdac5e52`, ten commits): replay it on dev, run the heavy gates (Ethosengine was running `doorway`, `elohim-storage`, `steward-node` and `genesis` as own runs; no results were received), add an `[edge:roll]` mark and land it from Shem. The steward's overnight word that released rolls was for that night only, so the next roll needs his word again.
+3. **The first deploy exercises the rollout-watch fix.** Read its log for a `… but the deployment is rolled out by state: …` line, or a clean watch (backlog `ci-edge-rollout-watch-death-read-as-failed-rollout`).
+4. **The 1D slice's conditions**, on the Codex lane's `origin/self/on-demand-source-1d-core` `6fb7523905` (`sprints/2026-12-06-on-demand-source/coordinating-seat-rulings.md`).
+5. **The workspace image tooling branch**: an agent is preparing `tooling/sprint-2026-12-07` in che-devworkspaces. In preparation; see the next round.
+6. **The steward's decisions** from round 11, the controller restart now done: the carry grant's second-seat term (row 230); `GATE_CARRY_ADMIT`; acceptance of the ticked stations and of 1R; a carry grant for the ThinkPad; the fast-forward of Shem's main checkout; the re-lock of the DNA flake (needs nix and network).
+
+### Left on this device (Shem)
+
+- Worktrees under `/projects/elohim/.worktrees/`: keep `carry-integration`, the landing worktree. Landed and removable: `pin-brit-0321`, `rollout-watch-fix`, `dna-stale-target`, `docs-round-11`, `docs-batch10`, `docs-batch7`. `roll-join-11` is published as a self ref. The che-devworkspaces tooling work was in progress; it was not found under `.worktrees/` when this was written.
+- Scratch scripts at `genesis/local-dev/carry-1203/scripts/` (`land.sh` and the message files); receipts under `genesis/local-dev/carry-1203/receipts/` and logs under `genesis/local-dev/carry-1203/logs/`.
+- After a restart: the workspace-restart conditions in `just status device`. Shem's main checkout is far behind dev, and fast-forwarding it is the steward's.
