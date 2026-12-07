@@ -14,20 +14,32 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { ADMITTED_JUST, justPinMismatch } from './gate-recipe-key.mjs';
+import { join, resolve } from 'node:path';
+import { ADMITTED_JUST, justPinMismatch, recipeClosureFromText } from './gate-recipe-key.mjs';
 
 const candidate = (process.env.JUST_PROBE_BIN || '').trim();
 const onPath = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
-const JUST = candidate || (onPath.status === 0 ? onPath.stdout.trim() : null);
+const JUST = candidate ? resolve(candidate) : (onPath.status === 0 ? onPath.stdout.trim() : null);
 const skip = JUST ? false : 'just is not installed and JUST_PROBE_BIN is unset';
-// The probe runs with no JUST_* variable, as the recipe key requires of a gate's environment.
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JUST_')));
 
-const run = (args, cwd) => spawnSync(JUST, args, { cwd, env, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
+// The probed binary is the only `just` the fixtures can reach: it is first on PATH under that name,
+// so a recipe's nested `just` call is the candidate's own lookup, never the installed one's.
+let binDir = null;
+if (JUST) {
+  binDir = mkdtempSync(join(tmpdir(), 'just-admission-bin-'));
+  symlinkSync(JUST, join(binDir, 'just'));
+  process.on('exit', () => rmSync(binDir, { recursive: true, force: true }));
+}
+// No JUST_* variable, as the recipe key requires of a gate's environment.
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JUST_'))),
+  PATH: [binDir, '/usr/bin', '/bin'].filter(Boolean).join(':'),
+};
+
+const run = (args, cwd) => spawnSync(join(binDir, 'just'), args, { cwd, env, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
 
 function tree(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'just-admission-'));
@@ -42,7 +54,8 @@ function tree(t, files) {
 test('the probed just reports a version line', { skip }, () => {
   const r = run(['--version']);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout.trim(), /^just \d+\.\d+\.\d+$/);
+  // The recipe key hashes the trimmed line verbatim; a prerelease suffix is a version like any other.
+  assert.match(r.stdout.trim(), /^just \S+$/);
 });
 
 test('the just on PATH is admitted (skipped when probing a candidate)', { skip: skip || (candidate ? 'probing a candidate' : false) }, () => {
@@ -50,7 +63,7 @@ test('the just on PATH is admitted (skipped when probing a candidate)', { skip: 
   assert.ok(ADMITTED_JUST.includes(version), justPinMismatch(version));
 });
 
-test('a nested just call runs the recipe of the unique justfile in its directory, not a parent one', { skip }, t => {
+test('a nested just call runs the recipe of the justfile in its directory, not a parent one', { skip }, t => {
   const root = tree(t, {
     justfile: 'helper:\n    @echo parent\n',
     'child/justfile': 'start:\n    just helper\nhelper:\n    @echo child\n',
@@ -61,7 +74,7 @@ test('a nested just call runs the recipe of the unique justfile in its directory
   assert.equal(r.stdout.trim(), 'child');
 });
 
-test('name lookup is case-insensitive and accepts a leading dot, as the recipe key assumes', { skip }, t => {
+test('name lookup is case-insensitive and takes a leading dot, as the found-justfile count assumes', { skip }, t => {
   for (const name of ['Justfile', '.justfile', 'JUSTFILE']) {
     const root = tree(t, { [`d/${name}`]: 'helper:\n    @echo found\n' });
     const r = run(['helper'], join(root, 'd'));
@@ -70,36 +83,58 @@ test('name lookup is case-insensitive and accepts a leading dot, as the recipe k
   }
 });
 
-test('with no justfile in its directory a nested just climbs to the parent (why the key requires a unique local file)', { skip }, t => {
-  const root = tree(t, { justfile: 'helper:\n    @echo parent\n', 'child/.keep': '' });
-  const r = run(['helper'], join(root, 'child'));
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), 'parent');
+test('beside a justfile, no other file name is preferred (the gate counts only /^\\.?justfile$/i)', { skip }, t => {
+  // A name the gate does not count, which a later just could accept: if one were chosen over the
+  // justfile, the gate would inventory one file and the nested call would run another.
+  for (const other of ['justfile.just', '.justfile.just', 'Justfile.just', 'justfile.txt', 'main.just']) {
+    const root = tree(t, { 'd/justfile': 'helper:\n    @echo justfile\n', [`d/${other}`]: 'helper:\n    @echo other\n' });
+    const r = run(['helper'], join(root, 'd'));
+    assert.equal(r.status, 0, `${other}: ${r.stderr}`);
+    assert.equal(r.stdout.trim(), 'justfile', `beside ${other}`);
+  }
 });
 
-test('two justfiles in one directory are refused, so a found count above one never runs', { skip }, t => {
-  const root = tree(t, { 'd/justfile': 'a:\n    @echo a\n', 'd/.justfile': 'a:\n    @echo b\n' });
-  const r = run(['a'], join(root, 'd'));
-  assert.notEqual(r.status, 0, `ran: ${r.stdout}`);
+const FIXTURE = [
+  'set shell := ["bash", "-c"]',
+  'root := justfile_directory()',
+  'alias b := build',
+  '',
+  'build mode="debug": dep',
+  '    echo {{ root }} {{ mode }}',
+  '    just helper',
+  '',
+  'dep:',
+  '    echo dep',
+  '',
+  'helper:',
+  '    echo helper',
+  '',
+  'via-default target=`just other`:',
+  '    echo {{ target }}',
+  '',
+  'other:',
+  '    echo other',
+  '',
+  'unrelated:',
+  '    echo unrelated',
+  '',
+].join('\n');
+
+test('the production reader closes the same recipes over the probed just\'s dump', { skip }, () => {
+  const closure = recipe => recipeClosureFromText(FIXTURE, recipe, { env, justBin: join(binDir, 'just') });
+  // Dependencies and a nested call in a recipe body, read from the dump's body fragments.
+  const build = closure('build');
+  assert.equal(build.why, undefined, build.why);
+  assert.deepEqual(Object.keys(build.members), ['build', 'dep', 'helper']);
+  assert.equal(build.programs.nestedJust, true);
+  // A nested call in a parameter's default expression, read from the dump's parameters.
+  const viaDefault = closure('via-default');
+  assert.equal(viaDefault.why, undefined, viaDefault.why);
+  assert.deepEqual(Object.keys(viaDefault.members), ['other', 'via-default']);
 });
 
-test('the JSON dump has the shape gate-recipe-key.mjs reads', { skip }, t => {
-  const root = tree(t, {
-    justfile: [
-      'set dotenv-load := false',
-      'set shell := ["bash", "-c"]',
-      'root := justfile_directory()',
-      'alias b := build',
-      '',
-      '# Build it.',
-      'build mode="debug": dep',
-      '    echo {{ root }} {{ mode }}',
-      '',
-      'dep:',
-      '    echo dep',
-      '',
-    ].join('\n'),
-  });
+test('the JSON dump has the top-level shape gate-recipe-key.mjs reads', { skip }, t => {
+  const root = tree(t, { justfile: FIXTURE });
   const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
   assert.equal(r.status, 0, r.stderr);
   const dump = JSON.parse(r.stdout);
@@ -108,9 +143,4 @@ test('the JSON dump has the shape gate-recipe-key.mjs reads', { skip }, t => {
   assert.equal(dump.aliases.b.target, 'build');
   assert.ok(Object.hasOwn(dump.assignments, 'root'));
   assert.deepEqual(dump.settings.shell, { command: 'bash', arguments: ['-c'] });
-  const build = dump.recipes.build;
-  for (const key of ['body', 'dependencies', 'parameters', 'shebang']) assert.ok(Object.hasOwn(build, key), `recipe lacks ${key}`);
-  assert.deepEqual(build.dependencies.map(dep => dep.recipe), ['dep']);
-  assert.deepEqual(build.parameters.map(param => param.name), ['mode']);
-  assert.ok(Array.isArray(build.body) && build.body.length === 1);
 });

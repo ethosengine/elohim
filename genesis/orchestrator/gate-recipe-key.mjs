@@ -122,8 +122,9 @@ const TAKES_VALUE = new Set(['--alias-style', '--ceiling', '--chooser', '--color
  * whether to trust it. A version joins this list only after the just admission probe
  * (`JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs`) passes
  * against that binary; the probe checks the behaviour this module relies on.
- * Each admitted version's binary identity (x86_64-unknown-linux-musl release, verified against
- * upstream's SHA256SUMS on 2026-12-07) is recorded here until the Phase 2 tool manifest carries it:
+ * Admission compares only the version line. The binary hashes below are a record, not a check:
+ * the release each admitted line was probed on (x86_64-unknown-linux-musl, verified against
+ * upstream's SHA256SUMS on 2026-12-07), kept here until a tool manifest declares the binary itself:
  *   just 1.58.0  tarball 4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d
  *                binary  3ad66571feae522db2cad31b9613bf21035b8a06d2738d6fc8fe6089856f2042
  */
@@ -141,7 +142,7 @@ export function justPinMismatch(version) {
   const admitted = ADMITTED_JUST.join(', ');
   return `just on PATH is ${version || 'of unknown version'}, not an admitted version (${admitted}) `
     + `(cure: put an admitted just first on PATH, or admit this one: run the just admission probe against it, `
-    + `then add its version line to ADMITTED_JUST)`;
+    + `JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs, then add its version line to ADMITTED_JUST)`;
 }
 
 const NO_RECIPE = new Set(['--command', '--clean', '--init', '--man', '--changelog', '--help', '--version', '--completions']);
