@@ -16,6 +16,7 @@ import hashlib
 import importlib.util
 from itertools import islice
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -93,20 +94,91 @@ def pinned(status):
 
 def snapshot(repo, root, session, timeout=2):
     """Read the exact policy around native verification; never calculate a second CID."""
+    return answered_snapshot(repo, root, session, timeout)[0]
+
+
+def answered_snapshot(repo, root, session, timeout=2):
+    """(snapshot, answered): answered is False only when native gave no answer at all.
+
+    A pinned answer over unchanged policy bytes is remembered beside the session's journal
+    (pin_verdict); any other answer native gives, or bytes that moved under the read, forget it.
+    A read that fails or times out changes neither and is the only case a caller may recall for.
+    """
+    directory = Path(root) / session
     try:
         path = Path(repo) / POLICY
         before = path.read_bytes() if path.exists() else None
         value = native(repo, ['status', '--session', session, '--journal-root', str(root),
                               '--json'], timeout=timeout)
+        if value is None:
+            return None, False
         after = path.read_bytes() if path.exists() else None
-        if before != after:
-            return None
-        if pinned(value) and before is None:
-            return None
-        if value is not None:
-            value = {**value, '_policy': json.loads(before) if before else {}}
-        return value
+        if before != after or (pinned(value) and before is None):
+            remember_pin(directory, None, None)
+            return None, True
+        remember_pin(directory, before, value)
+        return {**value, '_policy': json.loads(before) if before else {}}, True
     except (OSError, ValueError):
+        return None, False
+
+
+PIN_VERDICT = 'pin-verdict.json'
+# Kept back from the native read in delivery for the recall, the journal write and the print.
+DELIVERY_RESERVE_S = 0.15
+# Guidance rows delivered by one hook call; the rest arrive at the next calls.
+DELIVERY_ROWS_PER_CALL = 8
+
+
+def pin_verdict_seconds():
+    """STASIS_PIN_VERDICT_S bounds how long a remembered native pin verdict may stand in."""
+    try:
+        return max(0.0, float(os.environ.get('STASIS_PIN_VERDICT_S', '3600')))
+    except ValueError:
+        return 3600.0
+
+
+def remember_pin(directory, policy_bytes, value):
+    """Keep native's own verdict, bound to the exact policy bytes it read; never derive one."""
+    try:
+        target = directory / PIN_VERDICT
+        if not pinned(value) or policy_bytes is None:
+            target.unlink(missing_ok=True)
+            return
+        if not directory.is_dir():
+            return
+        row = {'version': 1, 'policyState': value['policyState'], 'policyCid': value['policyCid'],
+               'policyDigest': hashlib.sha256(policy_bytes).hexdigest(), 'at': time.time()}
+        temp = directory / f'.{PIN_VERDICT}.{os.getpid()}'
+        temp.write_text(json.dumps(row, separators=(',', ':')))
+        os.replace(temp, target)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def recalled_pin(repo, root, session):
+    """A native pinned-match verdict still standing for the policy bytes on disk now, else None.
+
+    Only delivery reads it (advice, receipts, the parked-ask batch, a recorded answer): it
+    carries no presence, so a stalled-Stop block never rests on it, and nothing that denies,
+    parks or wakes reads it.
+    """
+    try:
+        row = json.loads(read_evidence(Path(root) / session / PIN_VERDICT, 4096))
+        at = row.get('at') if isinstance(row, dict) else None
+        if (not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] != 1
+                or row.get('policyState') != 'pinned-match'
+                or not isinstance(row.get('policyCid'), str) or not row['policyCid']
+                or not isinstance(row.get('policyDigest'), str)
+                or type(at) not in (int, float) or not math.isfinite(at)):
+            return None
+        policy = (Path(repo) / POLICY).read_bytes()
+        age = time.time() - at
+        if (row['policyDigest'] != hashlib.sha256(policy).hexdigest()
+                or not 0 <= age <= pin_verdict_seconds()):
+            return None
+        return {'policyState': 'pinned-match', 'policyCid': row['policyCid'], 'sessions': [],
+                '_policy': json.loads(policy), '_recalled': True}
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return None
 
 
@@ -158,6 +230,39 @@ class Delivery:
             os.fsync(stream.fileno())
         self.rows.append(row)
         return row
+
+    def add_all(self, entries):
+        """Append several rows in one write and one fsync; nothing is kept if the write fails.
+
+        entries: (kind, key, fields) triples. Returns the rows written, or None on a failed
+        write or when every key is already present.
+        """
+        rows, seq, keys = [], len(self.rows), {r['key'] for r in self.rows}
+        for kind, key, fields in entries:
+            if key in keys:
+                continue
+            seq += 1
+            keys.add(key)
+            rows.append({'version': 1, 'seq': seq, 'kind': kind, 'key': key, 'at': time.time(), **fields})
+        if not rows:
+            return None
+        try:
+            with self.path.open('a') as stream:
+                start = stream.tell()
+                try:
+                    stream.write(''.join(json.dumps(row, separators=(',', ':'), allow_nan=False) + '\n'
+                                         for row in rows))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                except OSError:
+                    # Bytes may have reached the file before the failure: take them back, so a
+                    # failed claim leaves no receipt for a row that was never printed.
+                    os.ftruncate(stream.fileno(), start)
+                    raise
+        except OSError:
+            return None
+        self.rows.extend(rows)
+        return rows
 
     def pending(self):
         parks = {}
@@ -430,7 +535,17 @@ def live_hook(repo, root, payload, normalized):
         if (normalized.get('outcome') != 'stalled'
                 and not journal.news(reader) and not journal.pending()):
             return None
-    status = snapshot(repo, root, session, min(.65, remaining()) if event == 'Stop' else remaining())
+    # The native read stops DELIVERY_RESERVE_S short of the hook's own deadline, so the recall and
+    # the bounded delivery below still finish inside it.
+    budget = _bounded_timeout(min(.65, remaining()) if event == 'Stop' else remaining())
+    status, answered = answered_snapshot(repo, root, session, max(0.0, budget - DELIVERY_RESERVE_S))
+    if not answered:
+        # Native verification can outlast this hook's budget on a loaded device (1.7 s measured on
+        # shem against the sensor's 1.4 s), while the rewake watcher, with 2 s, sees the same rows
+        # and wakes again after every Stop. A verdict native gave for these exact policy bytes
+        # stands in, so delivery and the watcher agree. Any answer native gave to this read, pinned
+        # or not, is never overridden: only a read with no answer falls back.
+        status = recalled_pin(repo, root, session)
     if not pinned(status):
         return None
     cid = status['policyCid']
@@ -476,18 +591,22 @@ def live_hook(repo, root, payload, normalized):
                        'scoped authority and permission checks.\n' +
                        '\n'.join(f"{r['incidentId']}: {r['ask']}" for r in batch))
             return json.dumps({'decision': 'block', 'reason': message})
-        rows = [r for r in journal.news(reader) if r['policyCid'] == cid]
+        # Bounded per call: the rest arrive at the next hooks. The lines are built first and every
+        # receipt goes out in one append, so a failed write claims nothing and prints nothing.
+        rows = [r for r in journal.news(reader) if r['policyCid'] == cid][:DELIVERY_ROWS_PER_CALL]
         if not rows:
             return None
         lines = []
         for row in rows:
-            journal.add('receipt', f"receipt:{reader}:{row['seq']}", reader=reader, deliverySeq=row['seq'])
             if row['kind'] == 'PushNotification':
                 request = ('notify the steward in the session dialogue' if payload.get('_runtime') == 'codex'
                            else 'request PushNotification once')
                 lines.append(f"Stasis {row['incidentId']}: {request}: {row['message']}")
             else:
                 lines.append(f"Stasis {row['incidentId']} guidance (advice, never authority): {row['message']}")
+        if not journal.add_all([('receipt', f"receipt:{reader}:{row['seq']}",
+                                 {'reader': reader, 'deliverySeq': row['seq']}) for row in rows]):
+            return None
         return context(event, '\n'.join(lines))
 
 

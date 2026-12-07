@@ -643,6 +643,123 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.invoke('Stop', extra=('--rewake',), last_assistant_message='Waiting?').returncode, 0)
         self.assertIn('advice, never authority', self.invoke('PostToolUse').stdout)
 
+    def remembered(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        control.remember_pin(self.directory, self.policy.read_bytes(), status())
+        self.assertTrue((self.directory / control.PIN_VERDICT).exists())
+
+    def test_slow_native_delivers_on_the_verdict_the_waker_saw_and_the_wake_ends(self):
+        self.env['STASIS_REWAKE_SECONDS'] = '.3'
+        self.invoke('Stop', last_assistant_message='Waiting?')
+        self.guide()
+        wake = self.invoke('Stop', extra=('--rewake',), last_assistant_message='Waiting?')
+        self.assertEqual(wake.returncode, 2)
+        self.assertTrue((self.directory / control.PIN_VERDICT).exists())  # the waker's native read
+        self.env['NATIVE_HANG'] = 'status'  # every later native read outlasts the hook's budget
+        self.assertIn('advice, never authority', self.invoke('PostToolUse').stdout)
+        self.assertLess(self.elapsed, 3)
+        self.assertEqual(len(self.rows('receipt')), 1)
+        self.invoke('Stop', last_assistant_message='Still waiting?')
+        self.assertEqual(self.invoke('Stop', extra=('--rewake',),
+                                     last_assistant_message='Still waiting?').returncode, 0)
+
+    def test_slow_native_still_records_the_answer_to_a_parked_ask(self):
+        self.remembered()
+        with control.delivery_lock(self.directory) as journal:
+            journal.park('s1:10', CID)
+        self.env['NATIVE_HANG'] = 'status'
+        question = {'questions': [{'question': 'Resolve s1:10?'}]}
+        self.invoke('PostToolUse', tool_name='AskUserQuestion', tool_input=question,
+                    tool_response={'answers': {'Resolve s1:10?': 'Close, no action'}})
+        self.assertEqual([r['incidentId'] for r in self.rows('park-state')], ['s1:10'])
+
+    def test_recalled_verdict_ends_with_its_policy_bytes_its_age_or_a_native_no(self):
+        self.remembered()
+        self.assertTrue(control.pinned(control.recalled_pin(self.repo, self.root, 's1')))
+        original = self.policy.read_bytes()
+        self.policy.write_bytes(original + b' ')
+        self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'))
+        self.guide()
+        self.env['NATIVE_HANG'] = 'status'
+        self.assertEqual(self.invoke('PostToolUse').stdout, '')
+        self.assertFalse(self.rows('receipt'))
+        self.policy.write_bytes(original)
+        with patch.dict(os.environ, {'STASIS_PIN_VERDICT_S': '0'}):
+            time.sleep(.01)
+            self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'))
+        del self.env['NATIVE_HANG']
+        self.statusfile.write_text(json.dumps(status(policy='pinned-mismatch')))
+        self.assertEqual(self.invoke('PostToolUse').stdout, '')  # native answered: no stand-in
+        self.assertFalse((self.directory / control.PIN_VERDICT).exists())
+        self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'))
+        self.assertFalse(self.rows('receipt'))
+
+    def live_post(self):
+        with patch.dict(os.environ, {'STASIS_LADDER': 'live'}):
+            return control.live_hook(self.repo, self.root, {'hook_event_name': 'PostToolUse',
+                                                            'session_id': 's1'}, {})
+
+    def test_native_answer_during_a_policy_change_is_never_overridden_by_recall(self):
+        self.remembered()  # remembered for policy bytes A
+        original = self.policy.read_bytes()
+        self.policy.write_bytes(original + b' ')  # B when the read starts
+        self.guide()
+
+        def native(repo, args, payload=None, timeout=2):
+            self.policy.write_bytes(original)  # back to A while native answers
+            return status(policy='pinned-mismatch')
+
+        with patch.object(control, 'native', side_effect=native):
+            self.assertIsNone(self.live_post())
+        self.assertFalse(self.rows('receipt'))
+        self.assertFalse((self.directory / control.PIN_VERDICT).exists())
+
+    def test_malformed_remembered_verdicts_are_refused_without_raising(self):
+        self.remembered()
+        path = self.directory / control.PIN_VERDICT
+        good = json.loads(path.read_text())
+        for change in ({'version': True}, {'version': 1.0}, {'at': True}, {'at': 10 ** 400},
+                       {'at': 'now'}, {'policyDigest': None}, {'policyCid': ''},
+                       {'policyState': 'pinned-mismatch'}):
+            path.write_text(json.dumps({**good, **change}))
+            self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'), change)
+        for raw in ('[]', 'not json', 'x' * 5000):
+            path.write_text(raw)
+            self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'), raw[:10])
+        path.unlink()
+        path.mkdir()
+        self.assertIsNone(control.recalled_pin(self.repo, self.root, 's1'))
+
+    def test_delivery_is_bounded_per_call_and_a_failed_receipt_write_claims_and_prints_nothing(self):
+        self.remembered()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with control.delivery_lock(self.directory) as journal:
+            for n in range(control.DELIVERY_ROWS_PER_CALL + 3):
+                journal.add('guidance', f'g{n}', incidentId=f's1:{n}', policyCid=CID, agentId='main',
+                            message=f'note {n}')
+        with patch.object(control, 'native', return_value=None):
+            with patch.object(control.os, 'fsync', side_effect=OSError('disk full')):
+                self.assertIsNone(self.live_post())
+            self.assertFalse(self.rows('receipt'))
+            first = json.loads(self.live_post())['hookSpecificOutput']['additionalContext']
+            self.assertEqual(len(first.splitlines()), control.DELIVERY_ROWS_PER_CALL)
+            second = json.loads(self.live_post())['hookSpecificOutput']['additionalContext']
+            self.assertEqual(len(second.splitlines()), 3)
+            self.assertIsNone(self.live_post())
+        self.assertEqual(len(self.rows('receipt')), control.DELIVERY_ROWS_PER_CALL + 3)
+
+    def test_recalled_verdict_never_parks_and_never_blocks_a_stalled_stop(self):
+        # A guard, not the fix's evidence: it passes with or without the recall, and fails only
+        # if the recall ever reaches a park or the stalled-Stop block.
+        self.remembered()
+        self.env['NATIVE_HANG'] = 'status'
+        self.assertEqual(self.request().stdout, '')
+        self.assertFalse(self.rows('park'))
+        self.completion_fixture()
+        (self.checkout / 'work.py').write_text('changed\n')
+        self.assertEqual(self.stop().stdout, '')
+        self.assertFalse(self.rows('Stop-block'))
+
     def test_wake_unsupported_and_resumed_session_are_silent(self):
         self.invoke('Stop', last_assistant_message='Waiting?')
         self.guide()
