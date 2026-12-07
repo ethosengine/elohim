@@ -453,6 +453,14 @@ test('a just on PATH other than an admitted one is named with its version and cu
   assert.ok(other.some(reason => reason.startsWith('just on PATH is just 0.0.1-never-admitted, not an admitted version (')
     && reason.includes('just admission probe')), JSON.stringify(other));
   assert.ok(other.some(reason => reason.includes('nested Just lookup')), JSON.stringify(other));
+  // The version that reddened dev on 2026-12-05 stays refused until a reviewed change admits it.
+  assert.ok(!ADMITTED_JUST.includes('just 1.59.0'));
+  const newer = reasons('just 1.59.0');
+  assert.ok(newer.includes('just on PATH is just 1.59.0, not an admitted version (just 1.58.0) '
+    + '(cure: put an admitted just first on PATH, or admit this one: run the just admission probe against it, '
+    + 'JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs, then add its version line to ADMITTED_JUST)'),
+    JSON.stringify(newer));
+  assert.ok(newer.some(reason => reason.includes('nested Just lookup')), JSON.stringify(newer));
   for (const version of ADMITTED_JUST) {
     const admitted = reasons(version);
     assert.ok(!admitted.some(reason => reason.startsWith('just on PATH is')), JSON.stringify(admitted));
