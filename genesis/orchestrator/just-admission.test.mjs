@@ -259,6 +259,14 @@ export const GOLDEN_FIXTURE = [
   '    echo {{ root / "tool.sh" }} {{ root + "tool.sh" }} {{ target }} {{ path }}',
   '    just helper',
   '',
+  'bare-and-self:',
+  '    just',
+  '    {{ just_executable() }} helper',
+  '',
+  '[default]',
+  'preferred:',
+  '    node scripts/preferred.mjs',
+  '',
   'prefixes:',
   '    -false',
   '    @echo quiet-line',
@@ -271,14 +279,14 @@ export const GOLDEN_FIXTURE = [
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'prefixes', 'with-underscore', 'exprs', 'bare-and-self', 'preferred', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
   : typeof value === 'string' ? value.split(root).join('<fixture>') : value;
 
 function observe(t) {
-  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '', 'scripts/extra.mjs': '', 'scripts/prepare.mjs': '' });
+  const root = tree(t, { justfile: GOLDEN_FIXTURE, input: 'x\n', 'scripts/tool.mjs': '', 'scripts/extra.mjs': '', 'scripts/prepare.mjs': '', 'scripts/preferred.mjs': '' });
   const r = run(['--justfile', join(root, 'justfile'), '--working-directory', root, '--dump', '--dump-format', 'json'], root);
   assert.equal(r.status, 0, r.stderr);
   // Normalized after parsing, so a temporary path that JSON escapes is still replaced.

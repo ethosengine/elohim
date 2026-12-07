@@ -215,7 +215,7 @@
         ]
       }
     },
-    "first": "build",
+    "first": "preferred",
     "doc": null,
     "groups": [],
     "module_path": "",
@@ -267,6 +267,32 @@
         "private": false,
         "quiet": false,
         "namepath": "after",
+        "shebang": false
+      },
+      "bare-and-self": {
+        "attributes": [],
+        "body": [
+          [
+            "just"
+          ],
+          [
+            [
+              [
+                "call",
+                "just_executable"
+              ]
+            ],
+            " helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "bare-and-self",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "bare-and-self",
         "shebang": false
       },
       "build": {
@@ -602,6 +628,25 @@
         "private": false,
         "quiet": false,
         "namepath": "plus",
+        "shebang": false
+      },
+      "preferred": {
+        "attributes": [
+          "default"
+        ],
+        "body": [
+          [
+            "node scripts/preferred.mjs"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "preferred",
+        "parameters": [],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "preferred",
         "shebang": false
       },
       "prefixes": {
@@ -1172,6 +1217,56 @@
           "helper",
           "justfile assignment has unresolved inputs",
           "justfile setting shell"
+        ]
+      }
+    },
+    "bare-and-self": {
+      "why": null,
+      "members": [
+        "bare-and-self",
+        "helper",
+        "other",
+        "preferred"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/preferred.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "bare-and-self",
+          "bare-and-self: unresolved command just",
+          "bare-and-self: unresolved command {{…}}",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "preferred",
+          "preferred: unresolved command node"
+        ]
+      }
+    },
+    "preferred": {
+      "why": null,
+      "members": [
+        "other",
+        "preferred"
+      ],
+      "programs": {
+        "paths": [
+          "scripts/preferred.mjs"
+        ],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": false,
+        "unresolved": [
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell",
+          "preferred",
+          "preferred: unresolved command node"
         ]
       }
     },
