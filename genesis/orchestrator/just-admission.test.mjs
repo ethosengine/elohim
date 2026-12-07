@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,7 +22,10 @@ import { ADMITTED_JUST, justPinMismatch, recipeClosureFromText } from './gate-re
 
 const candidate = (process.env.JUST_PROBE_BIN || '').trim();
 const onPath = spawnSync('bash', ['-c', 'command -v just'], { encoding: 'utf8' });
-const JUST = candidate ? resolve(candidate) : (onPath.status === 0 ? onPath.stdout.trim() : null);
+// Resolved to an absolute real path: a relative PATH entry (`.`) would otherwise make the fixture's
+// symlink point at itself.
+const JUST = candidate ? realpathSync(resolve(candidate))
+  : (onPath.status === 0 ? realpathSync(resolve(onPath.stdout.trim())) : null);
 const skip = JUST ? false : 'just is not installed and JUST_PROBE_BIN is unset';
 
 // The probed binary is the only `just` the fixtures can reach: it is first on PATH under that name,
@@ -185,6 +188,11 @@ export const GOLDEN_FIXTURE = [
   'export TOOL_MODE := "plain"',
   'unexport UNUSED_TOOL',
   'alias b := build',
+  '[private]',
+  'priv := "y"',
+  'eager now := "q"',
+  '[private]',
+  'alias p := other',
   '',
   '# Build it.',
   'build mode="debug": dep (dep-args read("input")) helper',
@@ -226,11 +234,17 @@ export const GOLDEN_FIXTURE = [
   'after:',
   '    node scripts/extra.mjs',
   '',
+  '@quiet-star *rest:',
+  '    just helper',
+  '',
+  'plus +xs:',
+  '    just helper',
+  '',
   'other:',
   '    echo other',
   '',
 ].join('\n');
-const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'other'];
+const GOLDEN_RECIPES = ['build', 'dep-args', 'via-default', 'reads-file', 'script', 'exported', 'with-arg', 'with-after', 'quiet-star', 'plus', 'other'];
 
 const normalize = (value, root) => Array.isArray(value) ? value.map(item => normalize(item, root))
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, root)]))
@@ -301,14 +315,10 @@ const UNEXERCISED = {
   groups: 'derived from attributes: not behaviour (NOT_BEHAVIOUR); any attribute already refuses the recipe',
   module_path: 'not behaviour (NOT_BEHAVIOUR)',
   warnings: 'not behaviour (NOT_BEHAVIOUR)',
-  'assignments.*.eager': 'the reader resolves an assignment by its value, whenever it is evaluated',
-  'assignments.*.private': 'listing visibility only; not read',
-  'aliases.*.attributes': 'an alias only names its target, which is closed on its own',
-  'recipes.*.quiet': 'echo suppression only; not read',
   'recipes.*.parameters.*.flag': 'set only through [arg], whose attribute already refuses the recipe',
   'recipes.*.parameters.*.max': 'set only through [arg], whose attribute already refuses the recipe',
   'recipes.*.parameters.*.min': 'set only through [arg], whose attribute already refuses the recipe',
-  'recipes.*.parameters.*.multiple': 'variadic arity only; the parameter default is read either way',
+  'recipes.*.parameters.*.multiple': 'set only through [arg(multiple)], which needs `set lists`, a refused setting, and whose attribute refuses the recipe',
   'recipes.*.dependencies.*.star': 'a mapped dependency needs `set lists`, a setting the reader refuses (settings test)',
 };
 
@@ -330,8 +340,36 @@ function unexercised(dump) {
   return [...seen].filter(([, set]) => !set).map(([key]) => key).sort();
 }
 
+// Fields whose every value changes behaviour: each must appear in the golden, not just one.
+const VARIANTS = { 'recipes.*.parameters.*.kind': ['plus', 'singular', 'star'] };
+
+test('every value of an enumerated dump field appears in the golden', () => {
+  const { dump } = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
+  const kinds = new Set(Object.values(dump.recipes).flatMap(recipe => recipe.parameters.map(param => param.kind)));
+  assert.deepEqual([...kinds].sort(), VARIANTS['recipes.*.parameters.*.kind']);
+});
+
 test('every dump field the golden fixture leaves at its default is reviewed as safe to leave so', () => {
   // Settings are exercised one by one by the settings test, not here.
   const { dump } = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
   assert.deepEqual(unexercised(dump), Object.keys(UNEXERCISED).sort());
+});
+
+// Every recipe attribute just 1.58.0 accepts on a shell recipe and keeps in the dump on Linux (an
+// attribute for another OS drops the recipe, which the reader then cannot find). The reader refuses
+// a reached member with any attribute, so a candidate that leaves one out of its dump (a
+// [working-directory] above all) would let a nested call be inventoried in the wrong directory.
+const ATTRIBUTES = ['confirm', 'confirm("sure?")', 'default', 'doc("d")', 'group("g")', 'linux', 'no-cd',
+  'no-exit-message', 'no-quiet', 'positional-arguments', 'private', 'script', 'script("bash")', 'unix',
+  'working-directory("sub")', 'parallel', 'metadata("m")', 'env("A", "b")'];
+
+test('each recipe attribute, alone, makes the reader refuse the recipe that reaches a nested call', { skip }, () => {
+  const texts = [
+    ...ATTRIBUTES.map(attribute => `[${attribute}]\nstart:\n    just helper\nhelper:\n    echo hi\n`),
+    '[script]\n[extension(".sh")]\nstart:\n    just helper\nhelper:\n    echo hi\n',
+  ];
+  for (const text of texts) {
+    const c = recipeClosureFromText(text, 'start', { env, justBin: join(binDir, 'just') });
+    assert.ok(c.why || c.programs.unresolved.includes('start'), `${text.split('\n')[0]}: ${JSON.stringify(c.programs?.unresolved)}`);
+  }
 });

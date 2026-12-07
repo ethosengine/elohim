@@ -30,6 +30,20 @@
           "input"
         ]
       },
+      "now": {
+        "eager": true,
+        "export": false,
+        "name": "now",
+        "private": false,
+        "value": "q"
+      },
+      "priv": {
+        "eager": false,
+        "export": false,
+        "name": "priv",
+        "private": true,
+        "value": "y"
+      },
       "root": {
         "eager": false,
         "export": false,
@@ -51,6 +65,13 @@
         "attributes": [],
         "name": "b",
         "target": "build"
+      },
+      "p": {
+        "attributes": [
+          "private"
+        ],
+        "name": "p",
+        "target": "other"
       }
     },
     "recipes": {
@@ -274,6 +295,72 @@
         "private": false,
         "quiet": false,
         "namepath": "other",
+        "shebang": false
+      },
+      "plus": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "plus",
+        "parameters": [
+          {
+            "default": null,
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "plus",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "xs",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": false,
+        "namepath": "plus",
+        "shebang": false
+      },
+      "quiet-star": {
+        "attributes": [],
+        "body": [
+          [
+            "just helper"
+          ]
+        ],
+        "dependencies": [],
+        "doc": null,
+        "name": "quiet-star",
+        "parameters": [
+          {
+            "default": null,
+            "export": false,
+            "flag": false,
+            "help": null,
+            "kind": "star",
+            "long": null,
+            "max": null,
+            "min": null,
+            "multiple": false,
+            "name": "rest",
+            "pattern": null,
+            "short": null,
+            "value": null
+          }
+        ],
+        "priors": 0,
+        "private": false,
+        "quiet": true,
+        "namepath": "quiet-star",
         "shebang": false
       },
       "reads-file": {
@@ -637,6 +724,44 @@
         "nestedJust": true,
         "unresolved": [
           "after: unresolved command node",
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "quiet-star": {
+      "why": null,
+      "members": [
+        "helper",
+        "quiet-star"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
+          "helper",
+          "justfile assignment has unresolved inputs",
+          "justfile setting shell"
+        ]
+      }
+    },
+    "plus": {
+      "why": null,
+      "members": [
+        "helper",
+        "plus"
+      ],
+      "programs": {
+        "paths": [],
+        "packages": [],
+        "bindings": [],
+        "usesRootSubstitution": false,
+        "nestedJust": true,
+        "unresolved": [
           "helper",
           "justfile assignment has unresolved inputs",
           "justfile setting shell"
