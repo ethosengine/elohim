@@ -4276,3 +4276,25 @@ The residual of row 228's fix, reported by Ethosengine with `b9c40e9d4`: node is
 
 `https://elohim.host` answered 502 from about 07:17Z to 13:30Z on 2026-12-07 (backlog `alpha-b-doorway-502-through-shem-ingress-controller-after-roll`). In that time the validation run, Edge #1974, failed once and was not re-run; the deploy that caused it, Edge #1973, reported Deploy OK with a WARNING line (row 236); and the orchestrator went SUCCESS twice, #2586 and #2587, both `No builds needed` runs that read no public hostname. No pipeline, probe or device sense raised the outage; it was found by a seat reading the failed validation run, and cured when the steward replaced the ingress controller pod. Would close it: a declared, checkable behaviour, a habit with its own check, that a public apex hostname answering 5xx for more than a bound is raised to the steward within that bound, whatever ran or did not run in CI.
 
+
+## Row 17, delta 1 (2026-12-07) — the setter is found: a sourced env file, held by the code server since workspace start
+
+On shem every editor terminal carries `EPR_BIN=…/epr/bafyreibrqq…/epr` (epr 0.3.2), even though no rc file exports it today. The source was `genesis/local-dev/stasis-runtime-wiring/runtime.env`, which `~/.bashrc.d/stasis-runtime.sh` sources. That file exported the pin until 2026-11-15, when the line was commented out ("the EPR_BIN candidate pin … is retired"). The workspace started on 2026-11-10 with the export still live. The VS Code server resolved the shell environment once at start and keeps that value in memory, so every terminal opened since inherits it: the oldest live terminal shell started at 15:21:16, five seconds after the pty host, and the pty host's own `/proc/<pid>/environ` does not show it, because node changes `process.env` after exec. Evidence: `/proc/<pid>/environ` of ten live terminal shells, all with the same value. The cure needs no code: the next workspace restart drops it, since the file no longer exports it. What stays owed is in Row 54 and in the launcher change planned in the toolchain sprint (`genesis/local-dev/toolchain-sprint/`, Phase 2): ignore an `EPR_BIN` older than the device head, with a warning.
+
+## Row 54, delta 1 (2026-12-07) — same root as Row 17, delta 1
+
+The `bafyreibrqq…` value the sessions inherited on 2026-11-20 and 21 is the one `runtime.env` exported until 2026-11-15 and the code server still serves (Row 17, delta 1). The launcher change that answers both rows is batched with the Phase 2 eprfs landing of the toolchain sprint, because `elohim/eprfs/device-runtime/**` is an Edge input and its bump selects a fleet roll.
+
+## Row 178, delta 1 (2026-12-07) — cure (b) taken as an admission list, cure (a) in the image
+
+Both cures are now taken.
+- (a) In the image: che-devworkspaces `bfd612c` (main `a16cf24`) pins `JUST_VERSION=1.58.0` with a sha256. On 2026-12-07 the tarball (`4a5cc2f5…931d`) and the binary (`3ad66571…2042`) were verified against upstream's SHA256SUMS. The image builds on that commit are the operator's to run.
+- (b) In the reader: the exact-version check in `gate-recipe-key.mjs` becomes `ADMITTED_JUST`, a declared list of version lines (today `just 1.58.0`). Admission stays by identity, and nothing runs a candidate `just` at gate time to decide trust. A version joins the list only after the new probe passes against that binary: `JUST_PROBE_BIN=<binary> node --test genesis/orchestrator/just-admission.test.mjs`. The probe makes the candidate the only `just` on PATH and checks four things:
+  - the nested lookup runs the local justfile, not a parent's;
+  - the lookup is case-insensitive and takes a leading dot;
+  - beside every counted spelling, no other file name is preferred;
+  - the production reader closes the same recipes over its dump and leaves the same ones unresolved.
+  - its dump, and the reader's closures, over a golden fixture equal those recorded from 1.58.0 (`just-admission.golden.json`). Any schema change is refused until a person reviews it and re-records the golden.
+  A wrapper that climbs to the parent fails three of its tests, and one whose dump renames a parameter's default fails one.
+- Independent read-only Codex reviews checked the change. The first three returned FIX FIRST with nine P1s in the probe, all fixed, the last three by the golden comparison (device-local receipts `genesis/local-dev/toolchain-sprint/review-1.1*.md`).
+- Admitting `just 1.59.0` needs that binary and a probe run; nobody has made that run yet.
