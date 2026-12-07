@@ -83,14 +83,17 @@ test('name lookup is case-insensitive and takes a leading dot, as the found-just
   }
 });
 
-test('beside a justfile, no other file name is preferred (the gate counts only /^\\.?justfile$/i)', { skip }, t => {
+test('beside any name the gate counts, no other file name is preferred (the gate counts only /^\\.?justfile$/i)', { skip }, t => {
   // A name the gate does not count, which a later just could accept: if one were chosen over the
-  // justfile, the gate would inventory one file and the nested call would run another.
-  for (const other of ['justfile.just', '.justfile.just', 'Justfile.just', 'justfile.txt', 'main.just']) {
-    const root = tree(t, { 'd/justfile': 'helper:\n    @echo justfile\n', [`d/${other}`]: 'helper:\n    @echo other\n' });
-    const r = run(['helper'], join(root, 'd'));
-    assert.equal(r.status, 0, `${other}: ${r.stderr}`);
-    assert.equal(r.stdout.trim(), 'justfile', `beside ${other}`);
+  // counted file, the gate would inventory one file and the nested call would run another. Each
+  // competitor is tried beside every counted spelling, since precedence need not be uniform.
+  for (const counted of ['justfile', 'Justfile', '.justfile', 'JUSTFILE']) {
+    for (const other of ['justfile.just', '.justfile.just', 'Justfile.just', 'justfile.txt', 'main.just', 'mod.just']) {
+      const root = tree(t, { [`d/${counted}`]: 'helper:\n    @echo counted\n', [`d/${other}`]: 'helper:\n    @echo other\n' });
+      const r = run(['helper'], join(root, 'd'));
+      assert.equal(r.status, 0, `${counted} beside ${other}: ${r.stderr}`);
+      assert.equal(r.stdout.trim(), 'counted', `${counted} beside ${other}`);
+    }
   }
 });
 
@@ -131,6 +134,17 @@ test('the production reader closes the same recipes over the probed just\'s dump
   const viaDefault = closure('via-default');
   assert.equal(viaDefault.why, undefined, viaDefault.why);
   assert.deepEqual(Object.keys(viaDefault.members), ['other', 'via-default']);
+  // The same call beside a literal body: the default must still be read as a nested call the
+  // inventory cannot resolve, so the recipe is named unresolved (observed on just 1.58.0).
+  const literal = recipeClosureFromText(
+    'via-default target=`just other`:\n    echo literal\n\nother:\n    echo other\n', 'via-default',
+    { env, justBin: join(binDir, 'just') });
+  assert.equal(literal.why, undefined, literal.why);
+  assert.deepEqual(Object.keys(literal.members), ['other', 'via-default']);
+  assert.deepEqual(literal.programs.unresolved, ['via-default']);
+  assert.equal(literal.programs.nestedJust, false);
+  // What the reader leaves unresolved in the main fixture, as observed on just 1.58.0.
+  assert.deepEqual(build.programs.unresolved, ['build', 'build: unresolved command echo', 'justfile setting shell']);
 });
 
 test('the JSON dump has the top-level shape gate-recipe-key.mjs reads', { skip }, t => {
