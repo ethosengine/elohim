@@ -9,7 +9,7 @@ written: "2026-12-07"
 author: "shem carry session (docs round 11), from the orchestrator's notes of 08:25Z and 08:30Z"
 status: "backlog"
 priority: "high"
-ci_status: blocked
+ci_status: resolved
 jobs: [elohim-edge, elohim-genesis, elohim-orchestrator]
 relatedNodeIds: []
 tags: [alpha, doorway, ingress, shem, live-fault, operator-owned, after-roll, false-deploy-ok]
@@ -61,8 +61,8 @@ on dev `f7ae34cf8df2`, the first alpha roll since 2026-12-01.
 ## Reading
 
 The pods are healthy, and one ingress controller fails exactly the two pods recreated in this roll.
-The likely mechanism is that this controller holds a stale list of upstreams. That is UNVERIFIED:
-confirming it needs a cluster read, which the dev environment does not make.
+The seat read it as a stale list of upstreams in that controller and marked it UNVERIFIED, because
+confirming it needs a cluster read. The steward's operator-side session confirmed it (below).
 
 ## Current decision
 
@@ -80,3 +80,25 @@ validation run measures B-content 200.
 Two rows in `steward-device-arrival-open-items` (235 and 236): `verify-projected-head.sh` fails the
 build after the quiesce gate has already closed as DID NOT MEASURE; and a deploy reports Deploy OK
 while the public hostname of a doorway it has just rolled answers 502, with only a WARNING line.
+
+## Cured, 2026-12-07
+
+Duration: about 07:17Z to 13:30Z. `https://elohim.host` answered 502 on every five-minute check
+from 09:10Z to 13:26Z and 200 at 13:31:25Z; at 13:31Z both doorway hostnames answered 200 through
+both ingress addresses, and both doorways reported about 22,500 s of uptime, so neither had
+restarted since the roll (the orchestrator's note of 13:33Z).
+
+Cure, as the steward reported it from his operator-side session (pasted into the Shem session at
+about 13:35Z): the ingress controller pod on shem was replaced; the new pod
+`nginx-ingress-microk8s-controller-m2tgk` came up Ready with no `Failed to watch` errors, loaded the
+current doorway-B endpoints, and traffic now reaches the healthy pod at 10.1.79.24 instead of the
+old address. So the stale-upstream mechanism is confirmed.
+
+Symptoms on the old controller, as he reported them: `connect() … failed (22: Invalid argument)`,
+and EndpointSlice list timeouts.
+
+Open, in his words: why the old controller's EndpointSlice list kept timing out when the same
+request from inside that pod worked. If it recurs, dig there.
+
+Nothing alerted on the six hours (row 240 of `steward-device-arrival-open-items`).
+
