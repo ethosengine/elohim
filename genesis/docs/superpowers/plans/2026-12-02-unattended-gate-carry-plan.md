@@ -1469,3 +1469,84 @@ What the release lane said 0.3.21 covers, in its notes: the candidate covers the
 - The 1D slice's conditions, then its place in the held roll batch; the batch stays held.
 - Brit 0.3.21, then the gitlink move as its own commit.
 - Backlog rows 228 to 234.
+
+## The night of 2026-12-07: the orchestrator pipeline delivers, the roll reaches alpha, and a live 502 (01:06Z to 08:44Z)
+
+Sources: the flow notes on this gap from 01:06Z on 2026-12-07; the receipts `lane-probe-review2.md`, `tree-env-node-declared-review.md`, `dna-stale-heal-review.md`, `dna-stale-heal-review2.md` and `rollout-watch-review.md` under `genesis/local-dev/carry-1203/receipts/`; the logs `land-pin-brit-0321.log`, `land-pin-brit-0321b.log`, `land-dna-heal.log`, `handover-roll-join-11.log`, `handover-roll-join-11b.log` and `land-join12.log` under `genesis/local-dev/carry-1203/logs/`; `.git/landing/settle.log`; the finished Jenkins builds named below; and household notes where named. What could not be confirmed from a source is marked UNVERIFIED.
+
+### Docs round 10 landed
+
+dev = `f9fdac5e5272` at 01:12:54Z, five commits on `f29129038e`, one gate (`eprfs-live-corpus` 226 s), the lane claimed in 9 s (the orchestrator's note; settle 01:13:00Z `landed dev=f9fdac5e5272 tool=brit held=10s released=ok`).
+
+### The steward's word for the night
+
+Typed in the Shem session at about 04:35Z, as the orchestrator recorded it verbatim: "ok have a good night, lets try and get the elohim-orchaestrator pipline green overnight", and "hey dont wait for me to roll, or to update brit, or stuff like that.. youve got wide latitude to direct the progress overnight, feel free to use the agency wisely and effectively".
+
+The orchestrator read it as: for this night, an Edge roll and a brit or epr pin move no longer wait on him, and the objective is the `elohim-orchestrator` dev pipeline green. It did not read it as a gate bypass (`HUSKY=0`, `--no-verify`), a change of `GATE_CARRY_ADMIT`, a carry grant for a device, any cluster command, or a mode that removes gates; those stay his.
+
+### One cause behind nineteen reds
+
+`elohim-orchestrator/dev` was red from #2566 to #2584; #2565 was SUCCESS. Read from Jenkins by an investigator and confirmed by a second agent (the orchestrator's ruling of 04:50Z): `elohim-holochain` dev, the DNA pipeline, failed its sweettest build on the persistent cargo target, where `bindgen` v0.72.1's build script was "never executed", ENOENT, with the same directory hash on five commits. Edge was UNSTABLE only because it refuses to deploy on that failure (its baseline held at `501af520fe` since 2026-12-01), and app and genesis were skipped. The likely cause: holonix floats (`flake.nix` asks `main-0.7`, `flake.lock` pins `main-0.6`), so a new glibc arrived without a commit and the cached build script named a loader that was gone. Backlog `ci-sweettest-target-cache-outlives-nix-shell`.
+
+Ruled at 04:50Z: a heal-once wrapper, `scripts/ci/cargo-stale-build-script-heal.sh` on `fix/dna-stale-build-script`, over the unpushed keyed-target fix `a0e208490a`, because it heals under either hypothesis and reuses the warm target; the keyed target and a flake re-lock stay as cause-level follow-ups. Codex round 1 (`dna-stale-heal-review.md`): CHANGES REQUESTED, three P1s, all taken: deletion contained by resolved path with symlinks refused; heal only when every failed build-script block is never-executed plus ENOENT; a removal or `tee` failure is a failure with no retry. Codex round 2 (`dna-stale-heal-review2.md`, at `0a1d0f8901`): the three closed; Codex held the branch on a failed `find` scan being discarded, so the retry can run and exit 0. Not taken as a blocker at 04:56Z: a retry that exits 0 is the second cargo run succeeding on its own, and a failed scan only removes less; nothing false is reported. That and two others are P2s in the backlog entry.
+
+Ruled at 04:50Z, under the steward's word: the DNA fix lands alone, first, with an `[edge:roll]` mark, because a green DNA pipeline releases the held Edge deploy to alpha (445 commits since the baseline, ten touching Edge inputs, by the orchestrator's count), the roll he had worded on 2026-12-06 and that never arrived because DNA was red.
+
+**Landed** at 05:10:25Z: dev = `f7ae34cf8df2`, four commits on `f9fdac5e52` (`878b945127` the wrapper and its test in the sweettest stage, `3311ddcd6f` the backlog entry, `0a1d0f8901` the review fixes with 17 test cases, `f7ae34cf8d` an empty commit carrying the mark), one attempt (`land-dna-heal.log`): `ALL CLEAR (900s)`; the fleet-roll preflight ok with the mark; the lane claimed in 12 s; settle `landed dev=f7ae34cf8df2 tool=brit held=10s released=ok`. Before the gates the new lane probe warned that the lane would not be confirmed, naming both siblings; the claim after the gates confirmed in 12 s. That is the probe's first observed false warning (backlog row 234). All dev landings were then held until the orchestrator run on this head concluded, so nothing would race the heal's first run.
+
+**DNA green.** `elohim-holochain/dev` #1563 SUCCESS in 4,324 s, the first green DNA build since #1543. Its log verifies the cause: line 1358, `[cargo-heal] bindgen: release/build/bindgen-63e225aaddda4122/build-script-build exists but its ELF interpreter /nix/store/avld9cdn23zab2ssl30h2r6444rqh6ms-glibc-2.42-67/lib/ld-linux-x86-64.so.2 is not in this shell`; line 1359, 524 stale paths removed under `/cargo-target`; line 1956, the retry succeeded; line 1982, `DNA Integration: PASSED`.
+
+### Orchestrator #2585: delivered, UNSTABLE
+
+`elohim-orchestrator/dev` #2585 on `f7ae34cf8df2` finished UNSTABLE after 10,917 s (181.9 min), the first run not red since #2565. Its results line (console 1832): `elohim=SUCCESS, elohim-edge=UNSTABLE, elohim-holochain=SUCCESS, elohim-genesis=UNSTABLE`. The global baseline moved from `e8d5e3da` to `f7ae34cf` (the orchestrator's note). `delivery-series.mjs --window 10`, run for this section: delivered 1 of 10, p90 181.9 min, OUTSIDE BOUNDS (the bound is 8 of 10), so the habit stays red.
+
+- Edge #1973: `hApp:OK | Push:OK | Deploy:OK`, the first alpha roll since 2026-12-01. One of its two rollout testcases failed: the `kubectl rollout status` watch on `elohim-doorway-alpha-b` died (restart 07:16:43Z, pod Ready 07:17:39Z, watch gave up 07:25:13Z) although the rollout had succeeded. Backlog `ci-edge-rollout-watch-death-read-as-failed-rollout`.
+- Genesis #1810: UNSTABLE, api 4 failed and browser 1 failed; the orchestrator's note says its previous eight builds had none failed (not re-read here).
+- Edge #1974, the validation sibling (validate-only, fire-and-forget, finished about 115 s after #2585): FAILURE. Below.
+
+### The rollout-watch fix
+
+`fix/rollout-watch-verifies`, by an Opus agent: when `kubectl rollout status` exits non-zero (other than the crash-loop fast-fail, exit 4), the rollout is judged by the workload's state through bounded plain `kubectl get` reads until the rollout's own timeout plus a grace. A Deployment passes on observedGeneration at least generation, updated, available and total replicas equal to `spec.replicas`, and Progressing not `ProgressDeadlineExceeded`; a StatefulSet on RollingUpdate, matching revisions and equal counts. 39 test cases, by its author's run. Codex (`rollout-watch-review.md`): APPROVED, with P2s now in the backlog entry: the bound is about `max(watch elapsed, T) + 45 s`, not `T + 30 s`; a get is bounded by a 15 s process kill, not `--request-timeout`; missing counts read as 0 and a missing `spec.replicas` as 1; no explicit paused-Deployment exclusion; a partitioned StatefulSet can fail although healthy; tests missing for zero replicas, missing status, absent spec, paused, partition, whitespace and a hanging get; and the misleading "ingress hostname conflict" message is left because the Edge Jenkinsfile is an input to every Edge image key. It is in join 12 as `8775fba3a2` and `23a1e355d5` (authored as `ad65acaeb6` and `2530c29e2c`). It has not yet been exercised by a real deploy.
+
+### The live fault: elohim.host answers 502
+
+Since the roll recreated the two doorway pods (07:16Z to 07:17Z), `https://elohim.host` and `https://signal.elohim.host` answer 502, while `doorway-alpha.elohim.host`, `alpha.elohim.host` and `relay.elohim.host` answer 200. Edge #1974's quiesce gate polled once a minute from 07:27Z to 08:11Z with `A-content=200 B-content=502` and closed `FLEET-CHURNING: deadline 2700s exceeded — DID NOT MEASURE` (console 406); then `verify-projected-head.sh` on `https://elohim.host` failed on `reason=HTTP-502` (console 686).
+
+Diagnosed read-only by an Opus agent and re-checked by the orchestrator with public curl, no cluster command: through the ingress address 136.50.76.79 every doorway hostname answers 200; through 10.99.0.2, the ingress controller on the shem node, `elohim.host` answers 502 in about 20 ms and both doorway A hostnames 504 after 15 s, while older pods answer 200 through the same controller. Public DNS sends `elohim.host` and `signal.elohim.host` to the shem-node address and `alpha.elohim.host` to the other. Pod `elohim-doorway-alpha-b-…pd2wx` is 3 of 3 Ready, restartCount 0, podIP 10.1.79.24 (Edge #1973's archived evidence). Doorway manifests and source are unchanged since the baseline `501af520fe`; the last known good was Edge #1952 on 2026-12-02. The likely mechanism, that this controller holds a stale upstream list, is UNVERIFIED without a cluster read.
+
+No repository change cures it, and a re-roll would give new pod addresses that controller may also miss. The cure is the operator's: read that controller's logs, compare them with the endpoints of `elohim-doorway-alpha-b`, and restart that one controller pod. The steward was sent a push notification at 08:30Z. Backlog `alpha-b-doorway-502-through-shem-ingress-controller-after-roll`, and two pipeline observations filed as rows, not fixed: `verify-projected-head.sh` fails the build after a DID NOT MEASURE outcome (row 235); a deploy reports Deploy OK while the public hostname of a doorway it just rolled is 502, with only a WARNING (Edge #1973 console 5672; row 236).
+
+### Rulings of the night
+
+- **DNA heal over the keyed target**, and the DNA fix lands alone first with the roll mark (04:50Z, above).
+- **The roll child is held, now until the 502 is cured.** `origin/self/roll-join-11` `c5b707af03` is the held roll child replayed onto `f9fdac5e52` (ten commits, household note #6534); its hand-over push selects 18 gates (`handover-roll-join-11b.log`), and Ethosengine was asked for own runs of `doorway`, `elohim-storage`, `steward-node` and `genesis` (its note #7925 says they started at 05:34Z; no results had come in when this was written). Its pre-roll checks being done is UNVERIFIED here. At 08:40Z the orchestrator told every seat that no `[edge:roll]` push goes out until the operator cures the 502 (#6543, #6545).
+- **`steward-node` gets no one-job manifest cap** (05:18Z). Measured on Ethosengine: one job 1,241 s and 7.5 GB, its default four jobs 638 s and 7.7 GB. The cure is the grant's second-seat term, which is the steward's (row 230).
+- **All dev landings held while #2585 ran**, so nothing would race the heal's first run (the orchestrator's notes of 05:10Z and 05:34Z, #6541).
+
+### Brit 0.3.21 and the pin
+
+The ThinkPad's release lane announced `brit-v0.3.21` at `fed17de628` at 02:40Z; Shem read the tag and found it peels to that commit. The pin commit `2369d74334` (gitlink only) was pushed for dev at 02:45:18Z, and the attested brit gate refused it in 9 s because upstream run 47732033873 had not concluded (`land-pin-brit-0321.log`). That run concluded FAILURE at 03:16:23Z (`tests@linux-arm`, `tests@windows-x86_64`, `tests@windows-aarch64`); the release lane re-ran the required Windows ARM64 job and asked that the pin stay pending. A second push at 04:40:47Z was refused the same way, the re-run still in progress (`land-pin-brit-0321b.log`). The release lane reported Tests pass green on attempt 2 at about 04:58Z (household note #228; the seconds are UNVERIFIED). The pin is in join 12 as `61a020b624`, where the attested gate passed in 2 s (`land-join12.log`). A third refusal, on the red attempt, is reported by the orchestrator and UNVERIFIED: the two logs hold the two in-progress refusals only.
+
+Brit gaps met tonight, for the Brit release lane: `add --gitlink` refuses when the submodule is checked out in that worktree; a worktree's submodule fetches from the main checkout's copy, which lacked the new commit, so the tag was fetched from upstream into the worktree submodule; `switch` has no create flag, so the landing worktree stayed on the parked pin commit (the orchestrator's correction of 03:19Z). A conflicting cherry-pick refused with nothing to resolve was reported to this round by the orchestrator; no log or note here records it, so it is UNVERIFIED.
+
+### Join 12
+
+`23a1e355d5`, on dev `f7ae34cf8df2`: the brit 0.3.21 pin (`61a020b624`), Ethosengine's node-wrapper commits (`b52295cbfd`, `f07eb1faaf`, closing rows 228 and 229 with a residual in row 239) and the rollout-watch fix (`8775fba3a2`, `23a1e355d5`). No Edge selection. Its landing started at 08:31:19Z (`land-join12.log`); its lane probe printed nothing, a ready verdict being silent (row 234). It landed on dev at 08:44:11Z in one attempt: seven gates `ALL CLEAR (708s)` (`orchestrator` 336, `orchestrator-tree` 316, `address-profile-lint` 28, `cargo-coverage` 12, `rakia-validate` 6, `pipeline-list-fresh` 5, `brit` 2), the lane claimed in 9 s, settle `landed dev=23a1e355d511 tool=brit held=12s released=ok`.
+
+### For the steward in the morning
+
+His decisions, in one place:
+
+1. Restart of the ingress controller on the shem node, after reading its logs against the endpoints (the 502).
+2. The carry grant's second-seat term: a job count up to a memory bound per project, with Ethosengine's numbers (row 230).
+3. `GATE_CARRY_ADMIT`, which stays `shadow` until he rules.
+4. Acceptance of the ticked stations and of 1R.
+5. A carry grant for the ThinkPad.
+6. The fast-forward of Shem's main checkout.
+7. The re-lock of the DNA flake, which needs a seat with nix and network.
+
+### What is owed next
+
+- The 502, by the operator; then the roll child's own runs and its landing with the roll mark.
+- The next deploy that exercises the rollout-watch fix.
+- Rows 235 to 239, and the P2s in the two CI backlog entries.
