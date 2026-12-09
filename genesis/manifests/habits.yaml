@@ -2396,10 +2396,10 @@ habits:
       - "just gate dialogue-stasis (private sensor, keeper, policy, audit and delivery regression contracts; no model calls)"
       - "pnpm run elohim-agent:packages:verify (both runtime projections and recorded hook registrations)"
     evidence: >
-      DELTA 2026-12-07 (RED retained): on a device where native status outlasts the sensor's 1.4 s (1.7–1.8 s on Shem), guidance was never delivered, answers never recorded, and the rewake watcher woke after every Stop; the delivery path now stands on native's own last pinned verdict for the same policy bytes (≤ 3600 s) when its read times out. stasis_control_test.py 54 OK (backlog row 244).
-    evidence-fingerprint: sha256:870e31f0ae2794f1
-    evidence-bytes: 13170
-    evidence-entries: 21
+      DELTA 2026-12-09 (RED retained): the coordinator re-folded every finished session on every 15 s pass, three epr calls a session, each reading the 29 MB flow sidecar twice; with a suspended host pool that was the device's steadiest read load while a landing's gates ran. It now keeps a session it found quiet (journal unchanged, every incident closed) out of the pass until its journal segment or the policy changes, with a spread safety re-fold every `--quiet-refresh` seconds (21,600 as started). Measured live on shem at about 20:55Z: over 30 s the running coordinator folded 5 distinct sessions and made 4 native status calls, of 553 session journals on the device; `stasis_coordinator_test.py` passes 64, two of them new. Not cured here: native status still takes about 2.2 s against a 2 s timeout, so sessions flap between live and shadow; the read-once change belongs in `elohim/eprfs/epr-cli/src/session_stasis.rs` and waits for a landing that pays the eprfs gate.
+    evidence-fingerprint: sha256:43779feba996be3d
+    evidence-bytes: 14143
+    evidence-entries: 22
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-30-dialogue-stasis-loop-design.md (dialogue scope, presence, independent coordinator and authority boundary)"
       - "plan slices: genesis/docs/superpowers/specs/2026-10-30-dialogue-stasis-loop-design.md §Slices A.3–5 (observe-only adapter and native fold), B.6–7 (policy and keeper), C.8–9 (coordinator and control), D.10–11 (silence and audited learning)"
