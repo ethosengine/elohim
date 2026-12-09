@@ -148,6 +148,7 @@
             "genesis/agentic/bin/landing-tagged-tip",
             "genesis/agentic/bin/peer-liveness",
             "genesis/agentic/bin/ram-guard",
+            "genesis/agentic/bin/pool-lib.sh",
             ".claude/hooks/berth-note-inject.py",
             ".claude/hooks/berth-writes-observe.py",
             ".claude/hooks/blind-reader-review.py",

@@ -279,8 +279,15 @@ steward_worktree() {
     *)              action="left" ;;
   esac
 
+  local archive_ctx=""
   if [ "$dry_run" != "1" ] && [ "$action" = "removed" ]; then
-    git -C "$POOL_PARENT_REPO" worktree remove --force "$wt" >/dev/null 2>&1 || action="left"
+    if pool_store_held "$wt"; then
+      # Its flow store is archived before anything is deleted (station-identity design §7.1).
+      pool_archive_and_remove "$wt"
+      action="$POOL_ARCHIVE_ACTION" archive_ctx="$POOL_ARCHIVE_CTX"
+    else
+      git -C "$POOL_PARENT_REPO" worktree remove --force "$wt" >/dev/null 2>&1 || action="left"
+    fi
   fi
   if [ "$dry_run" != "1" ] && [ "$action" = "orphan_logged" ]; then
     # Dedupe: only append if (wt, branch, cls) isn't already logged. The same
@@ -294,10 +301,265 @@ steward_worktree() {
     fi
   fi
   if [ "$dry_run" != "1" ]; then
-    log_steward_event "$cls" "$action" "$wt" "$branch"
+    log_steward_event "$cls" "$action" "$wt" "$branch" "$archive_ctx"
   fi
+  [ -z "$archive_ctx" ] || printf 'cargo-pool: %s: %s\n' "$wt" "$archive_ctx" >&2
 
   printf '%s\t%s\t%s\t%s\n' "$cls" "$action" "$wt" "$branch"
+}
+
+# ── Archiving a worktree's flow store at removal (station-identity design §7.1) ──
+# A worktree's `.eprfs/status/` is its own flow ledger: claims, fulfilments and verdicts made there.
+# Removal archives it into the main checkout's `.eprfs/status/retired/<worktree>-<time>/`, where
+# `epr flow context` reads it with its provenance; nothing in an archive is rewritten or merged.
+# Nothing that may hold a record is ever force-deleted. The steps, each refusing to go on after a
+# failure:
+#   1. the worktree is renamed to a tombstone beside it (`.<name>.tombstone-<time>`), so its path no
+#      longer exists; if this fails nothing has changed and the worktree is left in place;
+#   2. the tombstone's `.eprfs/status/` is renamed, in one atomic rename on one filesystem, into
+#      the archive (a batch already holding a file open appends into the archive);
+#   3. the report and evidence files the store's records name are copied from the tombstone into
+#      the archive's `files/`, under the same relative paths;
+#   4. the tombstone is deleted and `git worktree prune` drops the registration.
+# A failure after step 1 keeps the tombstone and reports it, on this pass and every later one; a
+# tombstone is never a usable checkout. Step 5 is pool_archive_orphan_stores, run on every pass.
+# A worktree removed any other way (a hand-run `brit worktree remove`) loses its store as before.
+
+# A directory holding its own flow store: a real `.eprfs/status/` directory, not a link to another.
+pool_store_held() {
+  [ -d "$1/.eprfs/status" ] && ! [ -L "$1/.eprfs" ] && ! [ -L "$1/.eprfs/status" ]
+}
+
+# The main checkout: the directory holding the parent repository's common git directory.
+pool_main_checkout() {
+  local common
+  common="$(git -C "$POOL_PARENT_REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+  if [ "${common##*/}" = ".git" ] && [ -d "${common%/.git}" ]; then
+    printf '%s\n' "${common%/.git}"
+  else
+    printf '%s\n' "$POOL_PARENT_REPO"
+  fi
+}
+
+# How the parent repository registers a directory: `registered`, `locked` or `none`.
+pool_worktree_registration() {
+  local want real path state=none line
+  want="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || { echo none; return; }
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*)
+        path="${line#worktree }"
+        real="$(cd -P -- "$path" 2>/dev/null && pwd -P)" || real="$path"
+        if [ "$real" = "$want" ]; then state=registered; else state=none; fi ;;
+      locked|"locked "*) [ "$state" = registered ] && { echo locked; return; } ;;
+      "") [ "$state" = registered ] && { echo registered; return; } ;;
+    esac
+  done < <(git -C "$POOL_PARENT_REPO" worktree list --porcelain 2>/dev/null; echo)
+  echo none
+}
+
+# One rename(2): `mv -n -T` within one filesystem, refused if the target exists. Tests override it.
+pool_rename() {
+  local src="$1" dst="$2"
+  { [ -e "$dst" ] || [ -L "$dst" ]; } && return 1
+  [ "$(stat -c %d -- "$src" 2>/dev/null)" = "$(stat -c %d -- "$(dirname -- "$dst")" 2>/dev/null)" ] || return 1
+  mv -n -T -- "$src" "$dst" 2>/dev/null || return 1
+  ! [ -e "$src" ] && ! [ -L "$src" ] && [ -e "$dst" ]
+}
+
+pool_stamp() { date -u +%Y%m%dT%H%M%SZ; }
+
+# Step 2: rename <holder>/.eprfs/status into the main checkout's archive as <name>-<time>.
+# Sets POOL_ARCHIVE_DEST, or POOL_ARCHIVE_ERR and returns 1.
+pool_archive_store() {
+  local holder="$1" name="$2" retired dest n=0 stamp
+  POOL_ARCHIVE_DEST="" POOL_ARCHIVE_ERR=""
+  retired="$(pool_main_checkout)/.eprfs/status/retired"
+  if ! mkdir -p -- "$retired" 2>/dev/null; then
+    POOL_ARCHIVE_ERR="the archive directory $retired cannot be created"
+    return 1
+  fi
+  stamp="$(pool_stamp)"
+  dest="$retired/$name-$stamp"
+  while [ -e "$dest" ] || [ -L "$dest" ]; do n=$((n + 1)); dest="$retired/$name-$stamp-$n"; done
+  if ! pool_rename "$holder/.eprfs/status" "$dest"; then
+    POOL_ARCHIVE_ERR="the store $holder/.eprfs/status could not be renamed to $dest in one rename (another filesystem, or the rename failed)"
+    return 1
+  fi
+  POOL_ARCHIVE_DEST="$dest"
+}
+
+# Step 3: copy into <archive>/files/ the files the archived store's records name, read from
+# <tree>: every `report-path:` slot by its path, and every `evidence:` and `report-cid:` CID by a
+# file in <tree> whose canonical body has that CID (flow/mod.rs `body_cid`; a fulfilment records
+# its report only by that CID). Prints `copied=<n> not-found=<m>`; exits non-zero on a copy error.
+# A torn or unreadable row is skipped, never decoded in part.
+pool_archive_files() {
+  python3 - "$1" "$2" <<'PY'
+import base64, hashlib, json, os, shutil, sys
+
+tree, archive = sys.argv[1], sys.argv[2]
+SKIP_DIRS = {'.git', '.eprfs', 'node_modules', 'target', '.cargo-pool', 'dist', '.angular', '.pnpm-store', '.cache'}
+SUFFIXES = ('.md', '.json', '.txt', '.yaml', '.yml')
+MAX_BYTES = 2 * 1024 * 1024
+
+
+def rust_lines(text):
+    parts = text.split('\n')
+    if parts and parts[-1] == '':
+        parts.pop()
+    return [p[:-1] if p.endswith('\r') else p for p in parts]
+
+
+def body_cid(text):
+    # flow/mod.rs canonical_body: frontmatter stripped when the first line is `---`, then trimmed.
+    lines, body = rust_lines(text), text
+    if lines and lines[0].strip() == '---':
+        for i in range(1, len(lines)):
+            if lines[i].strip() == '---':
+                body = '\n'.join(lines[i + 1:])
+                break
+    digest = hashlib.sha256(body.strip().encode('utf-8')).digest()
+    return 'b' + base64.b32encode(bytes([0x01, 0x55, 0x12, 0x20]) + digest).decode('ascii').lower().rstrip('=')
+
+
+paths, cids = set(), set()
+try:
+    data = open(os.path.join(archive, 'flows.jsonl'), 'rb').read()
+except FileNotFoundError:
+    data = b''
+for raw in data.split(b'\n'):
+    try:
+        record = json.loads(raw.decode('utf-8')).get('record')
+    except Exception:
+        continue
+    if not isinstance(record, dict) or record.get('kind') != 'event':
+        continue
+    for slot in record.get('classifiedAs') or []:
+        if not isinstance(slot, str):
+            continue
+        if slot.startswith('report-path:'):
+            paths.add(slot[len('report-path:'):])
+        elif slot.startswith('evidence:') or slot.startswith('report-cid:'):
+            cids.add(slot.split(':', 1)[1])
+
+copied = 0
+
+
+def copy(rel):
+    global copied
+    dest = os.path.join(archive, 'files', rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copy2(os.path.join(tree, rel), dest)
+    copied += 1
+
+
+def readable(rel):
+    full = os.path.join(tree, rel)
+    return os.path.isfile(full) and not os.path.islink(full)
+
+
+wanted = set(cids)
+for rel in sorted(paths):
+    parts = rel.split('/')
+    if not rel or rel.startswith('/') or '..' in parts or not readable(rel):
+        continue
+    copy(rel)
+    try:
+        wanted.discard(body_cid(open(os.path.join(tree, rel), encoding='utf-8').read()))
+    except (OSError, UnicodeDecodeError):
+        pass
+if wanted:
+    for top, dirs, files in os.walk(tree):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(top, d))]
+        for name in files:
+            if not name.endswith(SUFFIXES):
+                continue
+            full = os.path.join(top, name)
+            try:
+                if os.path.islink(full) or os.path.getsize(full) > MAX_BYTES:
+                    continue
+                cid = body_cid(open(full, encoding='utf-8').read())
+            except (OSError, UnicodeDecodeError):
+                continue
+            if cid in wanted:
+                wanted.discard(cid)
+                copy(os.path.relpath(full, tree))
+        if not wanted:
+            break
+print(f'copied={copied} not-found={len(wanted) + sum(1 for p in paths if not readable(p))}')
+PY
+}
+
+# Steps 1 to 4 for one registered worktree that cleanup classifies `cleaned`. Sets
+# POOL_ARCHIVE_ACTION (removed | left | tombstone) and POOL_ARCHIVE_CTX (what happened).
+pool_archive_and_remove() {
+  local wt="$1" name tomb n=0 stamp registration copied
+  name="$(basename -- "$wt")"
+  POOL_ARCHIVE_ACTION=left POOL_ARCHIVE_CTX=""
+  registration="$(pool_worktree_registration "$wt")"
+  if [ "$registration" != registered ]; then
+    POOL_ARCHIVE_CTX="not archived: the worktree is $([ "$registration" = locked ] && echo locked || echo 'not registered'), so it is left in place"
+    return 0
+  fi
+  stamp="$(pool_stamp)"
+  tomb="$(dirname -- "$wt")/.$name.tombstone-$stamp"
+  while [ -e "$tomb" ] || [ -L "$tomb" ]; do n=$((n + 1)); tomb="$(dirname -- "$wt")/.$name.tombstone-$stamp-$n"; done
+  if ! pool_rename "$wt" "$tomb"; then
+    POOL_ARCHIVE_CTX="step 1: the worktree could not be renamed to a tombstone; nothing changed and it is left in place"
+    return 0
+  fi
+  POOL_ARCHIVE_ACTION=tombstone
+  if ! pool_archive_store "$tomb" "$name"; then
+    POOL_ARCHIVE_CTX="step 2: $POOL_ARCHIVE_ERR; the tombstone $tomb is kept whole"
+    return 0
+  fi
+  if ! copied="$(pool_archive_files "$tomb" "$POOL_ARCHIVE_DEST" 2>&1)"; then
+    POOL_ARCHIVE_CTX="step 3: copying the named files failed (${copied##*$'\n'}); the store is archived at $POOL_ARCHIVE_DEST and the tombstone $tomb is kept"
+    return 0
+  fi
+  if ! rm -rf -- "$tomb" 2>/dev/null; then
+    POOL_ARCHIVE_CTX="step 4: the tombstone $tomb could not be deleted; the store is archived at $POOL_ARCHIVE_DEST"
+    return 0
+  fi
+  git -C "$POOL_PARENT_REPO" worktree prune >/dev/null 2>&1 || true
+  POOL_ARCHIVE_ACTION=removed
+  POOL_ARCHIVE_CTX="store archived at $POOL_ARCHIVE_DEST ($copied)"
+}
+
+# Step 5, every pass: archive the store of any directory under the pool's worktree directory that no
+# repository registers as a worktree and that is not a checkout of its own (an orphan a late batch
+# recreated at a removed worktree's path), and name every tombstone a failed pass kept.
+pool_archive_orphan_stores() {
+  local dry_run="${1:-0}" dir top
+  [ -d "$POOL_WORKTREES_DIR" ] || return 0
+  for dir in "$POOL_WORKTREES_DIR"/.*.tombstone-*; do
+    [ -d "$dir" ] || continue
+    printf '%s\t%s\t%s\t%s\n' "tombstone" "left" "$dir" "-"
+  done
+  for dir in "$POOL_WORKTREES_DIR"/*; do
+    [ -d "$dir" ] && ! [ -L "$dir" ] || continue
+    pool_store_held "$dir" || continue
+    [ "$(pool_worktree_registration "$dir")" = none ] || continue
+    if [ -e "$dir/.git" ]; then
+      top="$(git -C "$dir" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || top=""
+      if [ -n "$top" ] && [ "$top" = "$(cd -P -- "$dir" && pwd -P)" ]; then
+        printf '%s\t%s\t%s\t%s\n' "orphan-store" "left" "$dir" "a checkout of its own"
+        continue
+      fi
+    fi
+    if [ "$dry_run" = "1" ]; then
+      printf '%s\t%s\t%s\t%s\n' "orphan-store" "would-archive" "$dir" "-"
+      continue
+    fi
+    if pool_archive_store "$dir" "$(basename -- "$dir")"; then
+      log_steward_event "orphan-store" "archived" "$dir" "" "$POOL_ARCHIVE_DEST"
+      printf '%s\t%s\t%s\t%s\n' "orphan-store" "archived" "$dir" "$POOL_ARCHIVE_DEST"
+    else
+      log_steward_event "orphan-store" "left" "$dir" "" "$POOL_ARCHIVE_ERR"
+      printf '%s\t%s\t%s\t%s\n' "orphan-store" "left" "$dir" "$POOL_ARCHIVE_ERR"
+    fi
+  done
 }
 
 # Walk every worktree in $POOL_WORKTREES_DIR and steward.
@@ -310,6 +572,7 @@ steward_all_worktrees() {
       steward_worktree "$wt" "$dry_run"
     done
   fi
+  pool_archive_orphan_stores "$dry_run"
   steward_gone_worktree_slots "$dry_run"
 }
 

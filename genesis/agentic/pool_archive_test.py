@@ -1,0 +1,164 @@
+"""Pool cleanup archives a worktree's flow store before it removes the worktree.
+
+Station-identity design §7.1 ("Archiving at removal") and §11 ("Other stores and archiving"):
+pool-lib.sh steward_worktree renames a cleaned worktree to a tombstone, renames its
+`.eprfs/status/` into the main checkout's `.eprfs/status/retired/<worktree>-<time>/`, copies the
+report and evidence files its records name into the archive's `files/`, then deletes the tombstone
+and prunes the registration. Every pass also archives an orphan store recreated at a removed path.
+Scratch repositories only; nothing here reads a real store.
+
+Run: python3 -m unittest genesis.agentic.pool_archive_test
+"""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+POOL_LIB = HERE / 'bin' / 'pool-lib.sh'
+REPORT = '---\ngap: h/A\n---\n# Report\n\nDone, with evidence.\n'
+
+
+def body_cid(text):
+    # The CID `epr flow fulfill` records as `evidence:` (flow/mod.rs body_cid): the body after the
+    # frontmatter, trimmed, as a raw sha2-256 CIDv1.
+    body = text.split('\n---\n', 1)[1] if text.startswith('---\n') else text
+    digest = hashlib.sha256(body.strip().encode()).digest()
+    return 'b' + base64.b32encode(bytes([1, 0x55, 0x12, 0x20]) + digest).decode().lower().rstrip('=')
+
+
+def row(slots, fulfills=False):
+    record = {'kind': 'event', 'action': 'produce', 'classifiedAs': slots, 'fulfills': [[1]] if fulfills else []}
+    return json.dumps({'cid': 'bafyfixture', 'record': record}) + '\n'
+
+
+class PoolArchiveTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.main = self.root / 'main'
+        self.worktrees = self.main / '.claude' / 'worktrees'
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        self.env.update({
+            'CARGO_TARGET_POOL_ROOT': str(self.root / 'pool'), 'POOL_HOST_DEFAULT': str(self.root / 'none'),
+            'POOL_PARENT_REPO': str(self.main), 'POOL_WORKTREES_DIR': str(self.worktrees),
+            'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'EPR_BIN': '/nonexistent',
+        })
+        (self.root / 'pool').mkdir()
+        self.main.mkdir()
+        self.git(self.main, 'init', '-q', '-b', 'dev')
+        (self.main / '.gitignore').write_text('.eprfs/\n.claude/\nlocal-dev/\n')
+        self.git(self.main, 'add', '.gitignore')
+        self.git(self.main, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'root')
+        self.worktrees.mkdir(parents=True)
+        self.wt = self.worktrees / 'agent-one'
+        # A branch at dev's tip is merged into dev: cleanup classifies the worktree `cleaned`.
+        self.git(self.main, 'worktree', 'add', '-q', '-b', 'feat/one', str(self.wt))
+        self.store = self.wt / '.eprfs' / 'status'
+        self.store.mkdir(parents=True)
+        (self.store / 'flows.jsonl').write_text(row(['report:DONE', 'h/A', f'evidence:{body_cid(REPORT)}'], fulfills=True))
+        (self.wt / 'local-dev').mkdir()
+        (self.wt / 'local-dev' / 'a-report.md').write_text(REPORT)
+
+    def git(self, cwd, *args):
+        return subprocess.run(['git', '-C', str(cwd), *args], env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def steward(self, prelude=''):
+        out = subprocess.run(['bash', '-c', f'source "$1" && {prelude}\nsteward_all_worktrees 0', '_', str(POOL_LIB)],
+                             env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return [line.split('\t') for line in out.stdout.splitlines()], out.stderr
+
+    def archives(self):
+        retired = self.main / '.eprfs' / 'status' / 'retired'
+        return sorted(retired.iterdir()) if retired.is_dir() else []
+
+    def registered(self):
+        return str(self.wt) in self.git(self.main, 'worktree', 'list', '--porcelain')
+
+    def test_removal_archives_the_store_and_copies_the_report_its_fulfilment_names(self):
+        rows, _ = self.steward()
+        self.assertIn(['cleaned', 'removed', str(self.wt), 'feat/one'], rows)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.registered(), 'the registration is pruned')
+        self.assertEqual(list(self.worktrees.glob('.*tombstone*')), [], 'the tombstone is deleted')
+        [archive] = self.archives()
+        self.assertTrue(archive.name.startswith('agent-one-'), archive.name)
+        self.assertIn('evidence:', (archive / 'flows.jsonl').read_text())
+        self.assertEqual((archive / 'files' / 'local-dev' / 'a-report.md').read_text(), REPORT)
+
+    def test_a_report_path_slot_is_copied_by_its_path(self):
+        (self.wt / 'local-dev' / 'review.md').write_text('review body\n')
+        with open(self.store / 'flows.jsonl', 'a') as flows:
+            flows.write(row(['run:ruling', 'purpose:acceptance', 'report-path:local-dev/review.md', 'report-cid:bafkreinone']))
+            flows.write('{"cid": "bafytorn", "record": {"kind": "ev')  # a torn last line is skipped
+        self.steward()
+        [archive] = self.archives()
+        self.assertEqual((archive / 'files' / 'local-dev' / 'review.md').read_text(), 'review body\n')
+
+    def test_a_failed_rename_to_the_tombstone_changes_nothing_and_leaves_the_worktree(self):
+        prelude = f'pool_rename() {{ [ "$1" = "{self.wt}" ] && return 1; mv -n -T -- "$1" "$2"; }}'
+        rows, err = self.steward(prelude)
+        self.assertIn(['cleaned', 'left', str(self.wt), 'feat/one'], rows)
+        self.assertIn('step 1', err)
+        self.assertTrue((self.store / 'flows.jsonl').is_file())
+        self.assertTrue(self.registered())
+        self.assertEqual(self.archives(), [])
+
+    def test_a_failed_store_rename_keeps_the_tombstone_whole_and_reports_it_every_pass(self):
+        prelude = 'pool_rename() { case "$1" in */.eprfs/status) return 1 ;; esac; mv -n -T -- "$1" "$2"; }'
+        rows, err = self.steward(prelude)
+        self.assertIn(['cleaned', 'tombstone', str(self.wt), 'feat/one'], rows)
+        self.assertIn('step 2', err)
+        [tomb] = list(self.worktrees.glob('.agent-one.tombstone-*'))
+        self.assertTrue((tomb / '.eprfs' / 'status' / 'flows.jsonl').is_file(), 'the store stays in the tombstone')
+        self.assertTrue((tomb / 'local-dev' / 'a-report.md').is_file())
+        self.assertEqual(self.archives(), [])
+        rows, _ = self.steward()
+        self.assertIn(['tombstone', 'left', str(tomb), '-'], rows)
+
+    def test_an_append_batch_opened_before_the_rename_lands_in_the_archive(self):
+        with open(self.store / 'flows.jsonl', 'a') as batch:
+            self.steward()
+            batch.write(row(['run:verdict', 'h/A', 'reason:late']))
+        [archive] = self.archives()
+        self.assertIn('reason:late', (archive / 'flows.jsonl').read_text())
+        self.assertFalse(self.wt.exists(), 'the late batch did not recreate the old path')
+
+    def test_a_store_recreated_at_the_old_path_is_archived_on_the_next_pass(self):
+        self.steward()
+        orphan = self.wt / '.eprfs' / 'status'
+        orphan.mkdir(parents=True)  # a batch that reopened the old path after step 1
+        (orphan / 'flows.jsonl').write_text(row(['run:verdict', 'h/A', 'reason:orphan']))
+        rows, _ = self.steward()
+        archived = [r for r in rows if r[0] == 'orphan-store']
+        self.assertEqual([r[1] for r in archived], ['archived'], rows)
+        self.assertFalse(orphan.exists())
+        self.assertEqual(len(self.archives()), 2)
+        self.assertTrue(any('reason:orphan' in (a / 'flows.jsonl').read_text() for a in self.archives()))
+
+    def test_a_worktree_with_no_store_is_removed_as_before(self):
+        for p in sorted(self.store.parent.rglob('*'), reverse=True):
+            p.rmdir() if p.is_dir() else p.unlink()
+        self.store.parent.rmdir()
+        rows, _ = self.steward()
+        self.assertIn(['cleaned', 'removed', str(self.wt), 'feat/one'], rows)
+        self.assertFalse(self.wt.exists())
+        self.assertEqual(self.archives(), [])
+
+    def test_a_dry_run_moves_nothing(self):
+        out = subprocess.run(['bash', '-c', 'source "$1" && steward_all_worktrees 1', '_', str(POOL_LIB)],
+                             env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue((self.store / 'flows.jsonl').is_file())
+        self.assertEqual(self.archives(), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
