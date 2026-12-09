@@ -254,7 +254,11 @@ ten-minute cost of today's projection is in minting and writing, not reading.
   2. **Commitment.** "Active" has two meanings in the code: a discharged commitment keeps
      `CommitmentState::Active`, while `standing_claims` (`claim.rs:424`) excludes it. So each verb
      names which set it reads:
-     - `fulfill` targets the station's one **standing** claim, and appends only when the
+     The station form reads only the station's **newest** commitment, by ledger order; older
+     commitments are history and are addressed by exact commitment CID (ruled after the code
+     review, 2026-12-09: the newest commitment decides the station's state, so it decides the
+     resolution too).
+     - `fulfill` targets the newest commitment when it is a **standing** claim, and appends only when the
        fulfilling actor is verified: a registered actor claim pinned to the commitment whose
        provider matches. A named provider or a session fallback that would produce a `fulfills`
        link without that pin (`note.rs:1624`, `fulfill.rs:638`) is refused for a station. The
@@ -265,11 +269,10 @@ ten-minute cost of today's projection is in minting and writing, not reading.
        refused until its session claims once. The printed cure is what keeps agents from going
        back to typing the tick. A session-attributed verb that registers the claim itself
        (backlog `agentic-harness-borrows-backlog` row 18) can follow this slice;
-     - a verdict, an appointment and an acceptance target the station's one **fulfilled,
-       unaccepted** commitment;
-     - when the set has none or more than one member, or when a fulfilled commitment and a newer
-       standing claim both exist, the station form is refused, naming the candidates, and the
-       caller passes an exact commitment CID.
+     - a verdict, an appointment and an acceptance target the newest commitment when it is
+       **fulfilled** by its own pinned actor and **unaccepted**;
+     - otherwise the station form is refused, naming the newest commitment, its actor and its
+       state, and the caller passes an exact commitment CID.
 
      A verdict is never filed against the intent when it needs a commitment.
 
@@ -609,12 +612,13 @@ In `epr-cli/tests/flow_station_identity.rs` unless named otherwise:
   - A lone mapping appended outside the verb with a bad destination CID is shown and not followed.
   - An ambiguous `<slug>#n` is refused.
 - **Resolution.**
-  - With two standing claims on one station, fulfil is refused and names both.
+  - With two standing claims on one station, fulfil by station form takes the newest; a resumed
+    older claimant's fulfil by station form is refused and appends nothing.
   - A fulfil whose actor is not a verified registered claim is refused for a station.
   - An unattributed discharge from an archive reads `discharged, unattributed`, and the station can be
     claimed again.
-  - With a fulfilled commitment and a newer standing claim, a verdict by station form is refused,
-    and a verdict by exact CID binds to the CID given.
+  - With a fulfilled commitment and a newer standing claim, a verdict by station form is refused
+    (the newest is not fulfilled), and a verdict by exact CID binds to the CID given.
   - An observation note on an unclaimed station still lands on the intent.
 - **Acceptance.**
   - A review that targets a different commitment does not count, even when a mapping joins both to
