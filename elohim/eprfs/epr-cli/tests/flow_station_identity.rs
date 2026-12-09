@@ -2052,7 +2052,9 @@ fn a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment() {
     assert!(
         err.contains(&format!("newest commitment {newer}"))
             && err.contains("is claimed")
-            && err.contains("Older commitments are history"),
+            && err.contains("it awaits its claimant's fulfil")
+            && err.contains("History CIDs are for notes and reviews only")
+            && !err.contains("pass an exact"),
         "{err}"
     );
     assert_eq!(before, fx.ledger_bytes());
@@ -2196,7 +2198,7 @@ fn end_to_end_a_station_is_claimed_fulfilled_reviewed_appointed_and_accepted() {
     let out = fx.epr(&accept_args(A, &a));
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("is accepted, so the station form is refused"),
+        stderr(&out).contains("is accepted, so the station form is refused. Next: done"),
         "{}",
         stderr(&out)
     );
@@ -3512,7 +3514,8 @@ fn p2e_a_resumed_claimant_cannot_fulfil_its_history_by_address() {
     assert!(
         err.contains(&format!("newest commitment {replacement}"))
             && err.contains("is fulfilled")
-            && err.contains("exact commitment CID"),
+            && err.contains("Next: it awaits review")
+            && err.contains("History CIDs are for notes and reviews only"),
         "{err}"
     );
     assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
@@ -3667,7 +3670,11 @@ fn p2f_a_fulfil_by_exact_cid_on_history_is_refused() {
     let err = stderr(&out);
     assert!(
         err.contains(&format!("{original} is history"))
-            && err.contains(&format!("newest commitment is {takeover}")),
+            && err.contains(&format!("newest commitment is {takeover}"))
+            && err.contains(&format!(
+                "take it over with `epr flow claim --on {A} --supersede`"
+            ))
+            && err.contains("history CIDs are for notes and reviews only"),
         "{err}"
     );
     assert_eq!(before, fx.ledger_bytes(), "nothing is appended");

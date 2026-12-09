@@ -761,25 +761,48 @@ pub fn station_commitment(
     set: StationSet,
 ) -> super::FlowResult<Cid> {
     let wanted = match set {
-        StationSet::Standing => ("claimed", "a standing claim"),
-        StationSet::FulfilledUnaccepted => ("fulfilled", "fulfilled and unaccepted"),
+        StationSet::Standing => "claimed",
+        StationSet::FulfilledUnaccepted => "fulfilled",
     };
     let Some((cid, provider, state)) = station_newest(root, records, intent) else {
         return Err(super::FlowError::InvalidArguments(format!(
-            "station `{address}` has no commitment, so the station form is refused; it needs its \
-             newest commitment to be {}",
-            wanted.1
+            "station `{address}` has no commitment, so the station form is refused. Next: claim \
+             it, `epr flow claim --on {address}`"
         )));
     };
-    if state == wanted.0 {
+    if state == wanted {
         return Ok(cid);
     }
     Err(super::FlowError::InvalidArguments(format!(
         "station `{address}`'s newest commitment {cid} (by {provider}) is {state}, so the station \
-         form is refused; it needs the newest commitment to be {}. Older commitments are history: \
-         address one by its exact commitment CID",
-        wanted.1
+         form is refused. Next: {}. History CIDs are for notes and reviews only",
+        next_step(set, state, address)
     )))
+}
+
+/// What a refused station-form verb does next, given the state of the station's newest commitment
+/// (P2g): the address always names the newest, so the next step is never an older CID.
+pub(crate) fn next_step(set: StationSet, state: &str, address: &str) -> String {
+    match (set, state) {
+        (_, "accepted") => "done; the station is accepted".into(),
+        (StationSet::Standing, "fulfilled") => {
+            "it awaits review; a verdict on the station names it".into()
+        }
+        (StationSet::Standing, "claimed") => format!(
+            "fulfil it by address, `--on {address}`, from the session holding its claim; claimed by \
+             another actor, take it over with `epr flow claim --on {address} --supersede`"
+        ),
+        (StationSet::FulfilledUnaccepted, "claimed") => {
+            "it awaits its claimant's fulfil; to take it over, `epr flow claim --on {address} \
+             --supersede`"
+                .replace("{address}", address)
+        }
+        (_, "discharged, unattributed") => format!(
+            "it was discharged without its claimant's fulfilment; claim it afresh, `epr flow claim \
+             --on {address}`"
+        ),
+        _ => format!("claim it, `epr flow claim --on {address}`"),
+    }
 }
 
 /// A station's newest commitment by ledger order, with its provider and its own state: the one

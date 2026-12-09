@@ -596,8 +596,13 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
                     return Err(FlowError::InvalidArguments(format!(
                         "fulfil on station `{address}` refused: commitment {commit_cid} is \
                          history; the station's newest commitment is {newest} (by {provider}), \
-                         which is {state}. A fulfil applies only to the newest commitment; \
-                         notes and reviews still reach history by exact CID"
+                         which is {state}. Next: {}. A fulfil applies only to the newest \
+                         commitment; history CIDs are for notes and reviews only",
+                        super::reconciliation::next_step(
+                            super::reconciliation::StationSet::Standing,
+                            state,
+                            &address
+                        )
                     )))
                 }
                 _ => Some(address),
