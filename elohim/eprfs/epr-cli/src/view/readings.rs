@@ -21,9 +21,10 @@ pub struct Inputs<'a> {
     pub used: RefCell<BTreeSet<String>>,
     habits: BTreeMap<String, flow::registers::HabitEntry>,
     folds: BTreeMap<String, Vec<flow::report::Fold>>,
-    /// The stations every captured document declares, read once across all of them so a live
-    /// copy and its `held/` copy refuse each other, with habits validated against the captured
-    /// habit declarations (station-identity design §5).
+    /// The repository's station declarations at the captured commit: the same walk as the one
+    /// lookup, over the recipe stages and held zones, so a collision anywhere in the repository is
+    /// refused here too. Habits are validated against the captured habit declarations; a qualified
+    /// `<gitlink-path>#<id>` needs that committed gitlink (station-identity design §5, P1d).
     declared: flow::stations::Declared,
     /// The captured paths `declared` was read from, retained with any reading that uses it.
     declared_inputs: Vec<String>,
@@ -33,6 +34,7 @@ impl<'a> Inputs<'a> {
         declaration: &Declaration,
         bytes: &'a BTreeMap<String, Vec<u8>>,
         files: &'a BTreeMap<String, Vec<String>>,
+        stations: &StationCapture,
     ) -> Result<Self> {
         let mut input = Self {
             bytes,
@@ -92,8 +94,7 @@ impl<'a> Inputs<'a> {
                 }
             }
         }
-        let (declared, declared_inputs) =
-            captured_declarations(declaration, bytes, files, &input.habits);
+        let (declared, declared_inputs) = captured_declarations(stations, &input.habits);
         input.declared = declared;
         input.declared_inputs = declared_inputs;
         input.folds = input
@@ -152,6 +153,12 @@ impl<'a> Inputs<'a> {
                     Some(declared),
                 );
                 if result.assertions.is_empty() && result.historical_candidates.is_empty() {
+                    if let Some(reason) = &result.stations_unavailable {
+                        return unavailable(
+                            spec,
+                            &format!("no structured workflow evidence for this source version; station state unavailable: {reason}"),
+                        );
+                    }
                     // A refused declaration is a diagnostic, never silence: it survives here.
                     if !result.collisions.is_empty() || !result.unplaced.is_empty() {
                         let diagnostic = json!({
@@ -234,54 +241,139 @@ impl EvidenceResources for Inputs<'_> {
             .ok_or_else(|| FlowError::InvalidArguments(format!("actor claim unavailable: {id}")))
     }
 }
-/// Every captured frontmatter document's stations, collisions checked across all of them, each
-/// habit validated against the captured habit declarations — the view's form of the one lookup.
-fn captured_declarations(
-    declaration: &Declaration,
-    bytes: &BTreeMap<String, Vec<u8>>,
-    files: &BTreeMap<String, Vec<String>>,
-    habits: &BTreeMap<String, flow::registers::HabitEntry>,
-) -> (flow::stations::Declared, Vec<String>) {
-    let mut documents: Vec<(String, String)> = Vec::new();
-    for (name, binding) in &declaration.sources {
-        if binding.reader != ArtifactReader::Frontmatter {
-            continue;
-        }
-        for path in &files[name] {
-            if documents.iter().any(|(p, _)| p == path) {
-                continue;
-            }
-            if let Some(text) = bytes.get(path).and_then(|b| std::str::from_utf8(b).ok()) {
-                documents.push((path.clone(), text.to_string()));
-            }
+/// The repository's station declaration set, captured at the view's commit (P1d, review #3).
+pub struct StationCapture {
+    /// The checkout the set was walked from; a qualified habit's gitlink is proved against it.
+    pub root: std::path::PathBuf,
+    /// Every recipe-stage and held-zone document with its captured text, or why the set could not
+    /// be read. Unread, no station is decided and no claim is attached to one.
+    pub documents: std::result::Result<Vec<(String, String)>, String>,
+    /// The captured recipe registry the walk read, retained with any reading that uses the set.
+    pub registry: Option<String>,
+    /// Every path the walk named, text or not, for the membership check at verification.
+    pub walked: Vec<String>,
+}
+
+impl StationCapture {
+    /// No station set: the view decides no station.
+    #[cfg(test)]
+    pub fn unavailable(root: &std::path::Path, reason: &str) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            documents: Err(reason.to_string()),
+            registry: None,
+            walked: Vec::new(),
         }
     }
-    let mut resolve = |habit: &str| captured_habit(habits, habit);
-    let declared = flow::stations::declared_captured(&documents, &mut resolve);
-    let inputs = documents
-        .into_iter()
-        .map(|(path, _)| path)
-        .chain(habits.keys().cloned())
-        .collect();
+}
+
+/// The repository-relative path of the recipe registry the walk reads.
+fn registry_path(root: &std::path::Path) -> String {
+    flow::rel_to_root(root, &flow::default_recipes(root))
+}
+
+/// The station documents the one lookup would walk, named by the captured registry.
+fn station_paths(
+    root: &std::path::Path,
+    registry: &[u8],
+) -> std::result::Result<Vec<String>, String> {
+    let registry: flow::registry::Registry = serde_yaml::from_slice(registry)
+        .map_err(|error| format!("the recipe registry does not parse: {error}"))?;
+    Ok(flow::stations::station_documents(root, &registry))
+}
+
+/// Capture the whole repository's station declaration set: the recipe registry, then every
+/// document of the recipe stages and their held zones, each read through the capture so the
+/// reading is retained and verified with the view.
+pub fn capture_stations(
+    root: &std::path::Path,
+    capture: &mut super::capture::Capture,
+) -> StationCapture {
+    let registry = registry_path(root);
+    let mut walked = Vec::new();
+    let documents = (|| {
+        let raw = capture
+            .read(&registry, true)
+            .map_err(|error| format!("the recipe registry could not be captured: {error}"))?
+            .ok_or_else(|| "no recipe registry is present".to_string())?;
+        let mut documents = Vec::new();
+        walked = station_paths(root, &raw)?;
+        for path in walked.clone() {
+            let bytes = capture
+                .read(&path, false)
+                .map_err(|error| format!("{path} could not be captured: {error}"))?
+                .unwrap_or_default();
+            // The one lookup skips a document it cannot read as text; so does the view.
+            if let Ok(text) = String::from_utf8(bytes) {
+                documents.push((path, text));
+            }
+        }
+        Ok(documents)
+    })();
+    StationCapture {
+        root: root.to_path_buf(),
+        documents,
+        registry: Some(registry),
+        walked,
+    }
+}
+
+/// Whether the station document set changed while the view was captured: the walk, repeated
+/// over the captured registry, names a different set of paths.
+pub fn stations_changed(stations: &StationCapture, bytes: &BTreeMap<String, Vec<u8>>) -> bool {
+    let (Ok(_), Some(registry)) = (&stations.documents, &stations.registry) else {
+        return false;
+    };
+    match bytes
+        .get(registry)
+        .map(|raw| station_paths(&stations.root, raw))
+    {
+        Some(Ok(now)) => now != stations.walked,
+        _ => true,
+    }
+}
+
+/// The view's form of the one lookup over the captured station set, each habit validated against
+/// the captured habit declarations.
+fn captured_declarations(
+    stations: &StationCapture,
+    habits: &BTreeMap<String, flow::registers::HabitEntry>,
+) -> (flow::stations::Declared, Vec<String>) {
+    let mut inputs: Vec<String> = stations.registry.iter().cloned().collect();
+    let declared = match &stations.documents {
+        Err(reason) => flow::stations::Declared {
+            read_issue: Some(format!(
+                "the repository's station declarations could not be read: {reason}"
+            )),
+            ..Default::default()
+        },
+        Ok(documents) => {
+            let mut resolve = |habit: &str| captured_habit(&stations.root, habits, habit);
+            inputs.extend(documents.iter().map(|(path, _)| path.clone()));
+            flow::stations::declared_captured(documents, &mut resolve)
+        }
+    };
+    inputs.extend(habits.keys().cloned());
     (declared, inputs)
 }
 
 /// The view's habit validation: a bare id must be a captured habit declaration; a qualified
-/// `<gitlink-path>#<id>` must be a captured declaration of that id under that path.
+/// `<gitlink-path>#<id>` must be a committed gitlink at that path whose pinned tree declares the
+/// id, exactly as `registers::claim_habit` proves it. An ordinary directory is not a gitlink.
 fn captured_habit(
+    root: &std::path::Path,
     habits: &BTreeMap<String, flow::registers::HabitEntry>,
     habit: &str,
 ) -> std::result::Result<(), String> {
+    if habit.contains('#') {
+        return flow::registers::claim_habit(root, habit)
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+    }
     if habits.is_empty() {
         return Err("no habit declaration is captured, so no habit can be validated".into());
     }
-    let found = match habit.split_once('#') {
-        Some((gitlink, id)) => habits.iter().any(|(path, entry)| {
-            entry.id == id && path.starts_with(&format!("{}/", gitlink.trim_end_matches('/')))
-        }),
-        None => habits.values().any(|entry| entry.id == habit),
-    };
-    if found {
+    if habits.values().any(|entry| entry.id == habit) {
         Ok(())
     } else {
         Err(format!(
@@ -359,7 +451,8 @@ mod feedback_isolation_tests {
             ("items".to_owned(), Vec::new()),
             ("ledger".to_owned(), Vec::new()),
         ]);
-        let inputs = Inputs::new(&declaration, &bytes, &files).expect("captured inputs");
+        let stations = StationCapture::unavailable(std::path::Path::new("."), "not captured");
+        let inputs = Inputs::new(&declaration, &bytes, &files, &stations).expect("captured inputs");
         let error = inputs
             .feedback_entry(&flow::body_cid("a private occurrence address"))
             .expect_err("private resource was not explicitly captured");

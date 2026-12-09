@@ -349,6 +349,12 @@ fn suffix_span(body: &str) -> Option<(usize, &str)> {
     }
     let inner_and_close = tail.strip_suffix(')')?;
     let at = inner_and_close.rfind("(serves ")?;
+    // The suffix opens a token of its own: preceded by whitespace or by the bold name's closing
+    // `**` (P1d, finding 8). `explain(serves b)` is prose, not a suffix.
+    let before = &inner_and_close[..at];
+    if !(before.is_empty() || before.ends_with(char::is_whitespace) || before.ends_with("**")) {
+        return None;
+    }
     let inner = &inner_and_close[at + "(serves ".len()..];
     if inner.contains(['(', ')']) {
         return None;

@@ -944,7 +944,7 @@ fn a_plan_mixing_named_and_unnamed_lines_shows_stations_and_unnamed_items() {
 }
 
 #[test]
-fn naming_a_line_turns_its_positional_records_into_history_and_the_station_starts_open() {
+fn naming_a_line_starts_the_station_open_and_leaves_its_positional_records_as_they_read() {
     let fx = Fixture::new();
     let before = "---\nkind: work\n---\n\n# N\n\n- [ ] plain work\n- [ ] other plain work\n";
     fx.edit(UNNAMED_PLAN, before);
@@ -966,16 +966,20 @@ fn naming_a_line_turns_its_positional_records_into_history_and_the_station_start
         "the positional claim does not move onto the station"
     );
 
+    // Step 3 (ruled 2026-12-09, P1d): the records on the earlier body are NOT turned into the
+    // station's history by their `<slug>#n` ordinal. They read as they did before the design (on
+    // an earlier body, so never live here), and only an explicit mapping (§7.2) joins them.
     let history: Vec<_> = reading
         .reconciliation
         .historical_candidates
         .iter()
-        .map(|c| c.record.clone())
         .collect();
     for record in [old_intent.to_string(), human_claim.clone()] {
         assert!(
-            history.contains(&record),
-            "{record} reads as history: {history:?}"
+            history
+                .iter()
+                .all(|c| c.record != record || !c.linkage.contains("named station")),
+            "{record} is not made named-station history by its ordinal: {history:?}"
         );
     }
     assert!(reading
@@ -983,6 +987,7 @@ fn naming_a_line_turns_its_positional_records_into_history_and_the_station_start
         .iter()
         .all(|i| i.cid != old_intent.to_string()));
     assert!(reading.commitments.iter().all(|c| c.cid != human_claim));
+    let history: Vec<String> = history.iter().map(|c| c.record.clone()).collect();
     // The other line is still unnamed, and its positional item is current, not history.
     let other = flow::body_cid(after);
     let (other_intent, _) = positional_intent("open", &ids_of(UNNAMED_PLAN, after)[1], other);
@@ -994,29 +999,141 @@ fn naming_a_line_turns_its_positional_records_into_history_and_the_station_start
     assert!(!history.contains(&other_intent.to_string()));
 }
 
+/// P1d (NEW P1): inserting a named station above an unnamed item never hands the unnamed item's
+/// old claim to the new line, though both carried `#1` on their own bodies.
+#[test]
+fn inserting_a_named_line_above_an_unnamed_item_moves_none_of_its_records() {
+    let fx = Fixture::new();
+    let before = "---\nkind: work\n---\n\n# I\n\n- [ ] plain work\n";
+    fx.edit(UNNAMED_PLAN, before);
+    let ids = ids_of(UNNAMED_PLAN, before);
+    let claim = fx.claim(&ids[0]);
+    let old_claim = claim["commitment_cid"].as_str().unwrap().to_string();
+    let after = "---\nkind: work\n---\n\n# I\n\n- [ ] **I1** — inserted (serves push-gate-pays-once)\n- [ ] plain work\n";
+    fx.edit(UNNAMED_PLAN, after);
+    let reading = fx.context(UNNAMED_PLAN);
+    assert!(
+        reading
+            .reconciliation
+            .historical_candidates
+            .iter()
+            .all(|c| c.record != old_claim || !c.linkage.contains("named station")),
+        "the unnamed item's old claim is not the inserted station's history"
+    );
+    let records = fx.records();
+    let declared = stations::declared(&fx.root);
+    assert!(
+        !stations::legacy_records(&records, &declared)
+            .contains(&old_claim.parse::<cid::Cid>().unwrap()),
+        "a record on an earlier body is never legacy by ordinal"
+    );
+}
+
+/// P1d (#7): a commitment that satisfies a legacy intent is history with it, whatever its slot 1
+/// holds and whichever body it is scoped to; its report and notes come with it.
+#[test]
+fn a_legacy_commitment_on_an_earlier_body_is_listed_by_its_link() {
+    let fx = Fixture::new();
+    let scope = flow::body_cid_of_file(&fx.root.join(PLAN)).unwrap();
+    let earlier = flow::body_cid("an earlier body of the plan");
+    let (intent, legacy_intent) = positional_intent("open", "plans__parent#1", scope);
+    let mut store = SidecarFlowStore::open(&fx.root).unwrap();
+    store.append(FlowRecord::Intent(legacy_intent)).unwrap();
+    let claim = store
+        .append(FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("human:fixture".into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource_spec: ResourceSpec {
+                classified_as: vec!["gap:claimed".into(), "renamed-before-the-claim".into()],
+                quantity: None,
+            },
+            in_scope_of: earlier,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent],
+            bound: None,
+        }))
+        .unwrap();
+    drop(store);
+    let report = event_on(&fx, ReaVerb::Produce, claim, &["report:DONE"]);
+    let history: Vec<String> = fx
+        .context(PLAN)
+        .reconciliation
+        .historical_candidates
+        .iter()
+        .map(|c| c.record.clone())
+        .collect();
+    for record in [intent, claim, report] {
+        assert!(
+            history.contains(&record.to_string()),
+            "{record} is listed by its link: {history:?}"
+        );
+    }
+}
+
 #[test]
 fn a_claim_on_an_unnamed_item_warns_once_and_refuses_nothing() {
     let fx = Fixture::new();
-    let text = "---\nkind: work\n---\n\n# W\n\n- [ ] plain work\n";
+    let text = "---\nkind: work\n---\n\n# W\n\n- [ ] plain work\n- [ ] other plain work\n- [ ] **U1** — named under no habit\n";
     fx.edit(UNNAMED_PLAN, text);
-    let id = &ids_of(UNNAMED_PLAN, text)[0];
-    let out = fx.epr(&["flow", "claim", "--on", id, "--session", SESSION, "--json"]);
+    let ids = ids_of(UNNAMED_PLAN, text);
+    let warnings_in = |stream: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stream)
+            .lines()
+            .filter(|l| l.contains("warning:"))
+            .map(str::to_string)
+            .collect()
+    };
+
+    // With --json (P1d): the warning is in the JSON `warnings` array, and not on stderr.
+    let out = fx.epr(&[
+        "flow",
+        "claim",
+        "--on",
+        &ids[0],
+        "--session",
+        SESSION,
+        "--json",
+    ]);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let warnings: Vec<_> = stderr
-        .lines()
-        .filter(|l| l.starts_with("warning:"))
-        .collect();
-    assert_eq!(warnings.len(), 1, "{stderr}");
-    assert!(warnings[0].contains("will not survive an edit to the document"));
-    assert!(warnings[0].contains("(`**<Name>** — `)"));
-    assert!(warnings[0].contains("station"));
+    assert!(warnings_in(&out.stderr).is_empty(), "nothing on stderr");
     let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(outcome["appended"], true);
+    let warnings = outcome["warnings"].as_array().expect("a warnings array");
+    assert_eq!(warnings.len(), 1, "{outcome}");
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains("will not survive an edit to the document"));
+    assert!(warning.contains("(`**<Name>** — `)"));
+
+    // Without --json: once on stderr, and never on stdout.
+    let out = fx.epr(&["flow", "claim", "--on", &ids[1], "--session", SESSION]);
+    assert!(out.status.success());
+    let on_stderr = warnings_in(&out.stderr);
+    assert_eq!(on_stderr.len(), 1, "{on_stderr:?}");
+    assert!(on_stderr[0].contains("(`**<Name>** — `)"));
+    assert!(warnings_in(&out.stdout).is_empty());
+
+    // A named line that is not a station gets its reason, not the naming hint.
+    let out = fx.epr(&[
+        "flow",
+        "claim",
+        "--on",
+        &ids[2],
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert!(out.status.success());
+    let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warning = outcome["warnings"][0].as_str().unwrap().to_string();
+    assert!(warning.contains("named but not a station:"), "{warning}");
+    assert!(!warning.contains("(`**<Name>** — `)"), "{warning}");
 
     // A claim on a station carries no such warning.
     let out = fx.epr(&[
@@ -1030,6 +1147,8 @@ fn a_claim_on_an_unnamed_item_warns_once_and_refuses_nothing() {
     ]);
     assert!(out.status.success());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("warning:"));
+    let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(outcome.get("warnings").is_none());
 }
 
 // ── P1c: the code review of d51bde4cbc (FIX FIRST), one test per finding ────────────────────
@@ -1049,11 +1168,21 @@ fn commitment_of(fx: &Fixture, claim: &Value) -> (cid::Cid, Commitment) {
 }
 
 fn event_on(fx: &Fixture, action: ReaVerb, fulfills: cid::Cid, slots: &[&str]) -> cid::Cid {
+    event_by(fx, "human:fixture", action, fulfills, slots)
+}
+
+fn event_by(
+    fx: &Fixture,
+    provider: &str,
+    action: ReaVerb,
+    fulfills: cid::Cid,
+    slots: &[&str],
+) -> cid::Cid {
     let mut store = SidecarFlowStore::open(&fx.root).unwrap();
     store
         .append(FlowRecord::Event(FlowEvent {
             action,
-            provider: AgentRef("human:fixture".into()),
+            provider: AgentRef(provider.into()),
             receiver: AgentRef("repo:fixture/stations".into()),
             resource: flow::body_cid(&format!("report {slots:?}")),
             quantity: Magnitude::Count {
@@ -1132,12 +1261,50 @@ fn a_report_by_another_actor_does_not_fulfil_a_pinned_claim() {
         "discharged, unattributed",
         "an unpinned report against a pinned claim lends it no standing"
     );
-    event_on(
+    // The claimant's pin copied onto another provider's report lends it nothing (P1d, #2).
+    event_by(
         &fx,
+        "human:fixture",
         ReaVerb::Produce,
         commitment,
         &["report:DONE", &format!("actor-claim:{pinned}")],
     );
+    assert_eq!(
+        state_of(&fx, PLAN, "push-gate-pays-once/A"),
+        "discharged, unattributed",
+        "a pin copied onto another provider's report is not the claimant's fulfilment"
+    );
+    // The claimant's own fulfilment, made through its session, is.
+    event_by(
+        &fx,
+        "agent:implementer@claude-opus-5-5",
+        ReaVerb::Produce,
+        commitment,
+        &["report:DONE", &format!("actor-claim:{pinned}")],
+    );
+    assert_eq!(state_of(&fx, PLAN, "push-gate-pays-once/A"), "fulfilled");
+}
+
+/// P1d (#2): the claimant fulfils its own claim through `epr flow fulfill` and its session.
+#[test]
+fn the_claimant_fulfilling_its_own_claim_reads_fulfilled() {
+    let fx = Fixture::new();
+    let claim = fx.claim("push-gate-pays-once/A");
+    let (commitment, _) = commitment_of(&fx, &claim);
+    write(&fx.root, "reports/a.md", "# A\n\nDone.\n");
+    fx.ok(&[
+        "flow",
+        "fulfill",
+        "--on",
+        &commitment.to_string(),
+        "--report",
+        "reports/a.md",
+        "--status",
+        "DONE",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
     assert_eq!(state_of(&fx, PLAN, "push-gate-pays-once/A"), "fulfilled");
 }
 
@@ -1251,6 +1418,36 @@ fn participation_lists_declared_stations_before_projection_and_without_labels() 
     assert!(lists_station(&participation(&fx), "push-gate-pays-once/A"));
 }
 
+/// P1d (NEW P2): a ledger that exists but cannot be decoded leaves every station's state unknown.
+/// It is never read as `open`, and no claim is invited on it.
+#[test]
+fn an_undecodable_ledger_leaves_station_state_unavailable_and_invites_no_claim() {
+    let fx = Fixture::new();
+    fx.claim("push-gate-pays-once/A");
+    let log = fx.root.join(".eprfs/status/flows.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    text.push_str("{not a flow record}\n");
+    std::fs::write(&log, text).unwrap();
+    let result = participation(&fx);
+    let item = result
+        .groups
+        .iter()
+        .filter(|g| g.source == flow::participate::STATIONS)
+        .flat_map(|g| &g.items)
+        .find(|i| i.reference == "push-gate-pays-once/A")
+        .expect("the declared station is still listed");
+    assert!(
+        item.state.starts_with("unavailable"),
+        "its state is unknown, not open: {}",
+        item.state
+    );
+    assert!(
+        !item.taking.contains("epr flow claim"),
+        "no claim is invited: {}",
+        item.taking
+    );
+}
+
 /// Finding 7: a legacy report and a note on a legacy claim are visible in history.
 #[test]
 fn legacy_reports_and_notes_are_listed_as_history() {
@@ -1342,6 +1539,31 @@ fn a_serves_phrase_inside_the_title_is_prose() {
     assert!(station_rows(&fx.context(plan).reconciliation)
         .iter()
         .any(|row| row.0 == "push-gate-pays-once/P1"));
+}
+
+/// P1d (#8): the suffix opens its own token, after whitespace or the bold name's closing `**`.
+#[test]
+fn a_serves_phrase_glued_to_a_word_is_prose() {
+    let fx = Fixture::new();
+    let plan = "genesis/docs/superpowers/plans/glued.md";
+    fx.edit(
+        plan,
+        "---\nkind: work\nserves: push-gate-pays-once\n---\n\n- [ ] **G1** — explain(serves sprint-lands-each-closure-once)\n- [ ] **G2 — a parent-form title**(serves sprint-lands-each-closure-once)\n",
+    );
+    let declared = stations::declared(&fx.root);
+    assert!(
+        declared.find("push-gate-pays-once/G1").is_some(),
+        "a glued `(serves …)` is title prose, so the lent habit places G1: {:?}",
+        declared
+            .in_path(plan)
+            .map(|s| &s.address)
+            .collect::<Vec<_>>()
+    );
+    assert!(declared.find("sprint-lands-each-closure-once/G1").is_none());
+    assert!(
+        declared.find("sprint-lands-each-closure-once/G2").is_some(),
+        "a suffix right after the closing `**` is still the line's own suffix"
+    );
 }
 
 /// Finding 9: a hard break added inside a multiline Verify paragraph makes a claim's wording stale.
@@ -1445,5 +1667,102 @@ fn the_view_refuses_what_context_refuses() {
             .iter()
             .any(|x| x["address"] == "acts-attributed-to-participants/C1")),
         "the collision survives an unavailable reading: {reading}"
+    );
+}
+
+/// A view over the given subject directories, with the given habit directories captured.
+fn view_over(fx: &Fixture, subjects: &[&str], habits: &[&str]) -> elohim_epr_cli::view::Captured {
+    let declaration = serde_json::json!({
+        "version":1, "purpose":"Read some documents from captured bytes",
+        "sources": {
+            "subjects":{"path": subjects, "pattern":"*.md", "reader":"frontmatter"},
+            "habits":{"path": habits, "pattern":"*.habit.md", "reader":"habit"},
+            "flows":{"path":".eprfs/status/flows.jsonl","reader":"flows"},
+            "actors":{"path":".eprfs/status/actors.jsonl","reader":"actors"}
+        },
+        "subjects":"subjects", "identity":"$path", "select":{"op":"eq","field":"kind","value":"work"},
+        "fields":["status"], "readings":{"stations":{"reader":"reconciliation","input":"flows"}},
+        "bounds":{"max_files":100,"max_bytes":1048576,"max_depth":8}, "capture":"selected"
+    });
+    write(&fx.root, "view.json", &declaration.to_string());
+    elohim_epr_cli::view::project(&fx.root, "view.json").unwrap()
+}
+
+fn shows_station(reading: &Value, address: &str) -> bool {
+    reading["value"]["assertions"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|x| x["gap_id"] == address))
+}
+
+/// P1d (#3): the view decides stations from the whole repository's declaration set, never from
+/// the documents it happens to capture.
+#[test]
+fn the_view_decides_stations_from_the_repository_declaration_set() {
+    let fx = Fixture::new();
+    fx.claim("push-gate-pays-once/A");
+    // A held copy the view does not capture still collides with the live line.
+    let text = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    write(&fx.root, HELD_PLAN, &text);
+    // A frontmatter document outside the recipe stages declares nothing.
+    let notes = "notes/far.md";
+    write(
+        &fx.root,
+        notes,
+        "---\nkind: work\n---\n\n- [ ] **N1** — a note line (serves push-gate-pays-once)\n",
+    );
+    // An ordinary directory is not a gitlink, so `vendor#v` does not resolve.
+    write(&fx.root, "vendor/.epr-meta/v.habit.md", &habit("v"));
+    let qualified = "genesis/docs/superpowers/plans/qualified.md";
+    write(
+        &fx.root,
+        qualified,
+        "---\nkind: work\n---\n\n- [ ] **Q1** — a vendored habit (serves vendor#v)\n",
+    );
+    let captured = view_over(
+        &fx,
+        &["genesis/docs/superpowers/plans", "notes"],
+        &[".epr-meta", "vendor/.epr-meta"],
+    );
+    let reading = view_reading(&captured, PLAN);
+    assert!(
+        !shows_station(&reading, "push-gate-pays-once/A"),
+        "the uncaptured held copy collides: {reading}"
+    );
+    assert!(
+        reading.to_string().contains("push-gate-pays-once/A"),
+        "the collision is named: {reading}"
+    );
+    assert!(
+        !shows_station(&view_reading(&captured, notes), "push-gate-pays-once/N1"),
+        "a document outside the recipe stages declares no station"
+    );
+    assert!(
+        !shows_station(&view_reading(&captured, qualified), "vendor#v/Q1"),
+        "a qualified habit needs a committed gitlink"
+    );
+}
+
+/// P1d (#3): when the repository's declaration set cannot be read, the view reads no station
+/// and attaches no claim, and says why.
+#[test]
+fn an_unreadable_declaration_set_attaches_no_claim_in_the_view() {
+    let fx = Fixture::new();
+    fx.claim("push-gate-pays-once/A");
+    std::fs::write(
+        fx.root.join(".claude/epr-meta/recipes.yaml"),
+        "recipes: [unterminated\n",
+    )
+    .unwrap();
+    let captured = view_over(&fx, &["genesis/docs/superpowers/plans"], &[".epr-meta"]);
+    let reading = view_reading(&captured, PLAN);
+    assert!(
+        !shows_station(&reading, "push-gate-pays-once/A"),
+        "no claim is attached: {reading}"
+    );
+    assert!(
+        reading
+            .to_string()
+            .contains("station declarations could not be read"),
+        "the reading says the station state is unavailable: {reading}"
     );
 }

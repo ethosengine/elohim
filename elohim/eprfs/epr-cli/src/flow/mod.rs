@@ -672,8 +672,10 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
             actor: &actor,
         },
     )?;
-    if let Some(warning) = &outcome.warning {
-        eprintln!("{warning}");
+    if !opts.json {
+        for warning in &outcome.warnings {
+            eprintln!("{warning}");
+        }
     }
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);

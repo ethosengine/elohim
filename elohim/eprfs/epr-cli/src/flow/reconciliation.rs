@@ -25,6 +25,10 @@ pub struct Reconciliation {
     /// Names this document declares that another line also declares under the same habit: neither
     /// line is a station, and both are named (§4).
     pub collisions: Vec<stations::Collision>,
+    /// Why the repository's station declarations could not be read in full, when they could not.
+    /// A station the read could not establish is not read, and no claim is attached to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stations_unavailable: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -198,8 +202,8 @@ pub fn reconcile_with(
 /// [`reconcile_with`], joined to the repository's station declarations (station-identity design
 /// §5–§8). Each station declared in `path` is an assertion keyed on its computed intent, whether or
 /// not that intent is stored yet; a station whose line is gone reads `undeclared`; every record
-/// whose chain reaches a positional `gap:*` intent whose line is now a placed station is history,
-/// never an assertion. Every other positional item (an unnamed line, a gap-items document) reads
+/// whose chain reaches a positional `gap:*` intent whose line, on that intent's own current body,
+/// is now a placed station is history, never an assertion. Every other positional item (an unnamed line, a gap-items document) reads
 /// exactly as before the design.
 pub fn reconcile_declared(
     root: &(impl acceptance::EvidenceResources + ?Sized),
@@ -233,11 +237,6 @@ pub fn reconcile_declared(
     };
     let no_declarations = Declared::default();
     let legacy = stations::legacy_records(records, declared.unwrap_or(&no_declarations));
-    // The positional ids of this document whose lines are now stations: their records, on this
-    // body or an earlier one, are this document's history.
-    let superseded_here = declared
-        .map(|d| d.superseded_ids_on(scope))
-        .unwrap_or_default();
     let mut assertions = Vec::new();
     let mut linked = HashSet::new();
     let declared_here: Vec<&Station> = match (declared, path) {
@@ -276,7 +275,7 @@ pub fn reconcile_declared(
                 }
             }
         }
-        let state = station_state_of(&commitments, records);
+        let state = station_state_of(root, &commitments, records);
         let mut row = assertion(
             Some(id.to_string()),
             &[state.to_string(), station.address.clone()],
@@ -326,7 +325,7 @@ pub fn reconcile_declared(
                 }
             }
             // A station intent read by its habit scope: its state is computed, never slot 0.
-            let state = station_state_of(&commitments, records);
+            let state = station_state_of(root, &commitments, records);
             let address = intent
                 .resource_spec
                 .classified_as
@@ -384,35 +383,32 @@ pub fn reconcile_declared(
         )
     });
     let mut historical_candidates = Vec::new();
-    // Positional records on this very version whose line is now a station: history by their links
-    // (§7.3, §8).
+    // Positional intents on this very version whose line is now a station are history (§8), and
+    // so is every commitment whose `satisfies` names one, whatever its slot 1 holds and whichever
+    // body it is scoped to: legacy is decided by links, never by slots (§7.3, P1d finding 7).
+    let legacy_here: HashSet<Cid> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Intent(i) if i.in_scope_of == *scope && legacy.contains(cid) => Some(*cid),
+            _ => None,
+        })
+        .collect();
     for (cid, record) in records {
-        let here = |scoped: &Cid, slots: &[String]| {
-            *scoped == *scope
-                || slots
-                    .get(1)
-                    .is_some_and(|id| superseded_here.contains(id.as_str()))
+        let own_scope = match record {
+            FlowRecord::Intent(i) if legacy_here.contains(cid) => i.in_scope_of,
+            FlowRecord::Commitment(c)
+                if legacy.contains(cid) && c.satisfies.iter().any(|i| legacy_here.contains(i)) =>
+            {
+                c.in_scope_of
+            }
+            _ => continue,
         };
-        let (current, own_scope) = match record {
-            FlowRecord::Intent(i) => (
-                here(&i.in_scope_of, &i.resource_spec.classified_as),
-                i.in_scope_of,
-            ),
-            FlowRecord::Commitment(c) => (
-                here(&c.in_scope_of, &c.resource_spec.classified_as),
-                c.in_scope_of,
-            ),
-            _ => (false, *scope),
-        };
-        if current && legacy.contains(cid) {
-            historical_candidates.push(HistoricalCandidate {
-                record: cid.to_string(),
-                scope_cid: own_scope.to_string(),
-                label: path.unwrap_or_default().into(),
-                linkage:
-                    "positional item whose line is now a named station; history, never a station",
-            });
-        }
+        historical_candidates.push(HistoricalCandidate {
+            record: cid.to_string(),
+            scope_cid: own_scope.to_string(),
+            label: path.unwrap_or_default().into(),
+            linkage: "positional item whose line is now a named station; history, never a station",
+        });
     }
     // The reports, verdicts and notes on those records are history with them (§7.3): the fold
     // follows `fulfills` and a note's target, so the reading lists what the fold reached.
@@ -514,6 +510,7 @@ pub fn reconcile_declared(
             (Some(declared), Some(rel)) => declared.collisions_in(rel).cloned().collect(),
             _ => Vec::new(),
         },
+        stations_unavailable: declared.and_then(|d| d.read_issue.clone()),
     }
 }
 
@@ -523,6 +520,7 @@ pub fn reconcile_declared(
 /// `discharged, unattributed` (fulfilled by some event, but not by its pinned actor — the station
 /// may be claimed afresh), else `open`.
 pub fn station_state_of(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
     commitments: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
@@ -534,13 +532,14 @@ pub fn station_state_of(
         .filter_map(|c| c.commitment.parse::<Cid>().ok().map(|cid| (c, cid)))
         .collect();
     // Fulfilled (§6, §7.5): a Produce fulfilment whose OWN actor is the registered actor claim
-    // pinned to that commitment. A report by anyone else does not lend it the claimant's standing.
+    // pinned to that commitment: its provider is that claim's actor and it carries that pin. A
+    // report by anyone else does not lend it the claimant's standing, even with the pin copied.
     if parsed.iter().any(|(c, cid)| {
         c.attribution.eligible
             && c.attribution
                 .actor_claim
                 .as_deref()
-                .is_some_and(|pinned| attributed_fulfilment(records, cid, pinned))
+                .is_some_and(|pinned| attributed_fulfilment(root, records, cid, pinned))
     }) {
         return "fulfilled";
     }
@@ -570,12 +569,27 @@ pub fn station_state_of(
     "open"
 }
 
-/// Whether a Produce event fulfils `commitment` and carries `actor-claim:<pinned>` as its own actor.
-fn attributed_fulfilment(records: &[(Cid, FlowRecord)], commitment: &Cid, pinned: &str) -> bool {
+/// Whether a Produce event fulfils `commitment` as the pinned actor claim itself: it carries
+/// `actor-claim:<pinned>` and its provider is that registered claim's actor. An unregistered or
+/// unreadable claim establishes no actor, so nothing is attributed to it.
+pub(crate) fn attributed_fulfilment(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    commitment: &Cid,
+    pinned: &str,
+) -> bool {
+    let Some(actor) = pinned
+        .parse::<Cid>()
+        .ok()
+        .and_then(|claim| root.actor_identity(&claim).ok())
+    else {
+        return false;
+    };
     records.iter().any(|(_, record)| {
         matches!(record, FlowRecord::Event(e)
             if e.action == ReaVerb::Produce
                 && e.fulfills.contains(commitment)
+                && e.provider.0 == actor
                 && slot(e, "actor-claim:") == Some(pinned))
     })
 }
@@ -591,7 +605,7 @@ pub fn station_state(root: &Path, records: &[(Cid, FlowRecord)], intent: &Cid) -
             _ => None,
         })
         .collect();
-    station_state_of(&evidence, records)
+    station_state_of(root, &evidence, records)
 }
 
 fn assertion(

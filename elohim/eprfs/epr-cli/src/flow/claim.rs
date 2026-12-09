@@ -94,20 +94,29 @@ pub struct ClaimOutcome {
     /// The incumbent commitment(s) this claim took the intent from, under `--supersede`. Empty
     /// on an ordinary claim; a duplicate without `--supersede` never gets this far.
     pub superseded_by: Vec<String>,
-    /// Set when the claim is on a positional working item (`<slug>#n`, an unnamed line): its
-    /// records are keyed on the document's current bytes, so they will not survive an edit. The
-    /// verb prints it once to stderr; nothing is refused (station-identity design §5).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
+    /// Set when the claim is on a positional working item (`<slug>#n`): its records are keyed on
+    /// the document's current bytes, so they will not survive an edit. Nothing is refused
+    /// (station-identity design §5). Without `--json` the verb prints each once to stderr; with
+    /// `--json` they are carried here only, so stdout stays the one machine record.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
-/// The one warning a claim on a positional working item carries.
-pub fn positional_warning(gap_id: &str) -> String {
-    format!(
-        "warning: `{gap_id}` is a positional item of an unnamed line; this claim's records will not \
-         survive an edit to the document. Naming the line (`**<Name>** — `) makes it a station \
-         whose records do."
-    )
+/// The one warning a claim on a positional working item carries. `named_reason` is why a NAMED
+/// line is not a station (unplaced, or a refused collision); `None` is an unnamed line, which the
+/// warning tells how to name.
+pub fn positional_warning(gap_id: &str, named_reason: Option<&str>) -> String {
+    match named_reason {
+        Some(reason) => format!(
+            "warning: `{gap_id}` is a positional item: its line is named but not a station: \
+             {reason}. This claim's records will not survive an edit to the document."
+        ),
+        None => format!(
+            "warning: `{gap_id}` is a positional item of an unnamed line; this claim's records \
+             will not survive an edit to the document. Naming the line (`**<Name>** — `) makes it \
+             a station whose records do."
+        ),
+    }
 }
 
 impl ClaimOutcome {
@@ -309,8 +318,14 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         valid_from: occurred_at,
         appended,
         superseded_by,
-        warning: (station.is_none() && stations::is_positional_intent(&intent))
-            .then(|| positional_warning(&gap_id_for_warning)),
+        warnings: if station.is_none() && stations::is_positional_intent(&intent) {
+            let naming =
+                stations::declared(root).naming_of(&intent.in_scope_of, &gap_id_for_warning);
+            let reason = naming.strip_prefix(stations::NAMED_NOT_STATION);
+            vec![positional_warning(&gap_id_for_warning, reason)]
+        } else {
+            Vec::new()
+        },
     };
 
     // ── Phase 2: append. The station intent when it is absent, then the one commitment. ──

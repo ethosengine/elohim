@@ -353,6 +353,12 @@ pub fn participate_with(
             let resolver = Resolver::new(&canonical_root, &[], &labels, repo_scope);
             let station_paths = HashMap::new();
             let legacy = HashSet::new();
+            // A ledger that does not exist holds no record, so every station is truly unclaimed.
+            // One that exists and cannot be read or decoded may hold a claim on any of them.
+            let absent = matches!(
+                std::fs::metadata(canonical_root.join(FLOW_LOG_REL)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
             let ctx = FlowCtx {
                 records: &[],
                 resolver: &resolver,
@@ -361,6 +367,7 @@ pub fn participate_with(
                 declared: &declared,
                 station_paths: &station_paths,
                 legacy: &legacy,
+                ledger_known: absent,
             };
             let (items, excl) = stations(&ctx, false);
             if items.is_empty() && excl.is_empty() {
@@ -408,6 +415,7 @@ pub fn participate_with(
                 declared: &declared,
                 station_paths: &station_paths,
                 legacy: &legacy,
+                ledger_known: true,
             };
             // Stations and commitments name their subject by a scope CID, recoverable only
             // through the label map; without it their paths are not recoverable from a snapshot.
@@ -781,6 +789,9 @@ struct FlowCtx<'a> {
     station_paths: &'a HashMap<Cid, String>,
     /// Every record whose chain reaches a positional `gap:*` intent (§7.3).
     legacy: &'a HashSet<Cid>,
+    /// Whether `records` is the ledger's content. False when the ledger exists but could not be
+    /// read or decoded: an empty record set then says nothing, so no station state is known.
+    ledger_known: bool,
 }
 
 impl FlowCtx<'_> {
@@ -944,6 +955,32 @@ fn stations(ctx: &FlowCtx<'_>, positional: bool) -> (Vec<Item>, Vec<Excluded>) {
         let Ok(cid) = station.intent.parse::<Cid>() else {
             continue;
         };
+        if !ctx.ledger_known {
+            // The ledger exists but was not read: the station's state is unknown, never `open`,
+            // and no claim is invited on it (P1d).
+            items.push(ctx.base.item(Parts(
+                station.address.clone(),
+                format!(
+                    "unavailable — station {} declared at {}:{}; the ledger could not be read, so \
+                     its state is unknown",
+                    station.address, station.path, station.line
+                ),
+                Known::Known(vec![station.path.clone(), station.address.clone()]),
+                Roles {
+                    stewards: no_link("steward", "station"),
+                    gifters: no_link("gifter", "station"),
+                    receivers: no_link("receiver", "station"),
+                },
+                Known::unknown("no recorded unit on a station"),
+                Vec::new(),
+                format!(
+                    "no claim is invited while its state is unknown; read it with `epr flow \
+                     context {}` once the ledger reads",
+                    station.path
+                ),
+            )));
+            continue;
+        }
         let state = super::reconciliation::station_state(root, ctx.records, &cid);
         if state != "open" && state != "discharged, unattributed" {
             exclude(

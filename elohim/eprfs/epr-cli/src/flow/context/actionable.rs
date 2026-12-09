@@ -541,6 +541,7 @@ mod tests {
             historical_candidates: vec![],
             unplaced: vec![],
             collisions: vec![],
+            stations_unavailable: None,
         }
     }
     #[test]

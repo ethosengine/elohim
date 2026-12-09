@@ -132,36 +132,31 @@ pub struct Declared {
 }
 
 impl Declared {
-    /// Whether a positional intent is history because its line is now a placed station (§7.3 as
-    /// ruled 2026-12-09). On a current body the `(body, id)` pair must be superseded. A record on
-    /// an earlier body, which no walked document still has, is matched by its `<slug>#n` id: the
-    /// edit that named a line keeps its ordinal, so the old id is the named line's id now.
+    /// Whether a positional intent is history because its line, on the very body it is scoped
+    /// to, is now a placed station (§8: an old-shape record written after the cut-over). Only the
+    /// exact `(current body, <slug>#n)` pair counts, because the one numbering over that exact body
+    /// names that exact line.
+    ///
+    /// A record on any other body is never matched (ruled 2026-12-09, P1d): `<slug>#n` cannot
+    /// tell lines apart once a line is inserted, and a live plan and its held copy share a slug.
+    /// Such a record reads exactly as it read before the design (live on its unnamed line, or an
+    /// orphan in historical candidates), and becomes a station's history only through an explicit
+    /// mapping (§7.2).
     pub fn supersedes(&self, intent: &Intent) -> bool {
-        if !is_positional_intent(intent) {
+        if !is_positional_intent(intent) || !self.current_bodies.contains(&intent.in_scope_of) {
             return false;
         }
-        let Some(id) = intent.resource_spec.classified_as.get(1) else {
-            return false;
-        };
-        if self.current_bodies.contains(&intent.in_scope_of) {
-            return self.superseded.contains(&(intent.in_scope_of, id.clone()));
-        }
-        self.superseded.iter().any(|(_, known)| known == id)
-    }
-
-    /// The positional ids on `scope` (a current body) whose lines are now placed stations.
-    pub fn superseded_ids_on(&self, scope: &Cid) -> HashSet<&str> {
-        self.superseded
-            .iter()
-            .filter(|(body, _)| body == scope)
-            .map(|(_, id)| id.as_str())
-            .collect()
+        intent
+            .resource_spec
+            .classified_as
+            .get(1)
+            .is_some_and(|id| self.superseded.contains(&(intent.in_scope_of, id.clone())))
     }
 
     /// The label context gives a positional working item (§5): why its line is not a station.
     pub fn naming_of(&self, scope: &Cid, id: &str) -> String {
         match self.named_not_station.get(&(*scope, id.to_string())) {
-            Some(reason) => format!("named but not a station: {reason}"),
+            Some(reason) => format!("{NAMED_NOT_STATION}{reason}"),
             None => UNNAMED_HINT.to_string(),
         }
     }
@@ -236,6 +231,9 @@ pub fn is_positional_intent(intent: &Intent) -> bool {
             .first()
             .is_some_and(|tag| tag.starts_with("gap:"))
 }
+
+/// The prefix of the label a positional item whose line is NAMED but not a station carries.
+pub const NAMED_NOT_STATION: &str = "named but not a station: ";
 
 /// The label context gives a positional working item whose line has no name (§5).
 pub const UNNAMED_HINT: &str =

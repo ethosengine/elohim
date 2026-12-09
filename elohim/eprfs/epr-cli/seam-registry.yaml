@@ -1233,8 +1233,9 @@ decisionPoints:
   - id: C9
     status: partial
     justification: Exact actor claim and commitment CIDs preserve historical attribution. A station reads
-      `fulfilled` only when a Produce fulfilment carries the very actor claim its commitment pins; any
-      other discharge reads `discharged, unattributed`, and `claimed` is exactly a standing claim (no event
+      `fulfilled` only when a Produce fulfilment carries the very actor claim its commitment pins and its
+      provider is that claim's registered actor; a pin copied onto another provider's report, like any
+      other discharge, reads `discharged, unattributed`, and `claimed` is exactly a standing claim (no event
       fulfils it), as `claim::standing_claims` decides. Cross-peer identity lineage is outside this local
       proof.
   - id: C10
@@ -1266,6 +1267,9 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: a_report_by_another_actor_does_not_fulfil_a_pinned_claim
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: the_claimant_fulfilling_its_own_claim_reads_fulfilled
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_feedback_source.rs
     testName: retained_feedback_establishes_original_source_without_granting_acceptance
@@ -1657,10 +1661,10 @@ decisionPoints:
     the habit''s resource, its wording the station paragraph plus its first following `Verify:` paragraph
     (spec 2026-12-08 §4–§6). A name declared twice under one habit mints for neither line; lines that
     cannot be placed are reported by line, never guessed. `(serves <habit>)` counts only as the line''s
-    last token (trailing `@requires:` tags aside); anywhere else it is title prose. There is one lookup:
-    context, ledger, project, participate and the habit queue all read this walk of the recipe stages,
-    and the immutable view applies the same rules across every captured document
-    (`declared_captured`).
+    last token (trailing `@requires:` tags aside), opening a token of its own; anywhere else it is
+    title prose. There is one lookup: context, ledger, project, participate and the habit queue all
+    read this walk of the recipe stages, and the immutable view captures the same walk at its commit
+    (`declared_captured` over the captured set), never deciding from the documents it happens to bind.
 
     '
   concernIds:
@@ -1674,15 +1678,20 @@ decisionPoints:
       A file outside the recipe stages declares no station in any reader
       (`a_named_line_outside_the_recipe_stages_is_no_station`), and a removed or colliding station never
       reappears in the habit queue (`the_habit_queue_never_lists_a_removed_or_colliding_station`).
-      Title prose cannot move a station (`a_serves_phrase_inside_the_title_is_prose`).
+      Title prose cannot move a station (`a_serves_phrase_inside_the_title_is_prose`), and a
+      `(serves …)` glued to a word is prose too (`a_serves_phrase_glued_to_a_word_is_prose`).
 
       '
   - id: C5
     status: answered
     justification: 'A removed line keeps its records and reads `undeclared` with the path it was last
-      declared in; a reworded check reads `stale` on the claim and never orphans it. Old positional
-      records whose line is now a station are folded as history by their links and change no station
-      reading (`naming_a_line_turns_its_positional_records_into_history_and_the_station_starts_open`);
+      declared in; a reworded check reads `stale` on the claim and never orphans it. Naming a line
+      carries none of its old positional records: a record on an earlier body reads as it did before
+      the design, and joins a station only through an explicit mapping (§7.2)
+      (`naming_a_line_starts_the_station_open_and_leaves_its_positional_records_as_they_read`,
+      `inserting_a_named_line_above_an_unnamed_item_moves_none_of_its_records`). Only an old-shape
+      record on a document''s current body whose line is a station there is history (§8), followed by
+      its links whatever its slots hold (`a_legacy_commitment_on_an_earlier_body_is_listed_by_its_link`);
       an unnamed line''s current positional item is never history. Pinned by
       `a_collision_mints_neither_line_and_a_removed_line_reads_undeclared` and
       `old_shape_records_appended_after_new_ones_change_no_station_reading`. History lists the old
@@ -1696,11 +1705,15 @@ decisionPoints:
   - id: C9
     status: answered
     justification: 'A qualified habit (`<gitlink>#<id>`) resolves through `registers::claim_habit`, pinned
-      by `a_qualified_suffix_parses_and_resolves_through_claim_habit`. The immutable view validates each
-      habit against the habit declarations it captured, and checks collisions across every captured
-      document, live and held copies alike; a refused declaration survives an `unavailable` reading
-      (`the_view_refuses_what_context_refuses`). The view can only be narrower than the working tree:
-      a habit its declaration does not capture is refused there, never invented.
+      by `a_qualified_suffix_parses_and_resolves_through_claim_habit`; the immutable view proves it the
+      same way, so an ordinary directory is not a gitlink. The view captures the repository''s whole
+      declaration set (recipe stages and held zones) at its commit and decides collisions across it, so
+      an uncaptured held copy still refuses the live line, and a document outside the recipe stages
+      declares nothing; a bare habit is validated against the declarations it captured. A refused
+      declaration survives an `unavailable` reading (`the_view_refuses_what_context_refuses`,
+      `the_view_decides_stations_from_the_repository_declaration_set`). When the set cannot be read the
+      view reads no station, attaches no claim and says why
+      (`an_unreadable_declaration_set_attaches_no_claim_in_the_view`).
 
       '
   contractTests:
@@ -1736,6 +1749,24 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: the_view_refuses_what_context_refuses
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_serves_phrase_glued_to_a_word_is_prose
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: inserting_a_named_line_above_an_unnamed_item_moves_none_of_its_records
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_legacy_commitment_on_an_earlier_body_is_listed_by_its_link
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: the_view_decides_stations_from_the_repository_declaration_set
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: an_unreadable_declaration_set_attaches_no_claim_in_the_view
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: an_undecodable_ledger_leaves_station_state_unavailable_and_invites_no_claim
     kind: integration
 - name: placement::budget_state
   kind: verdict-fn

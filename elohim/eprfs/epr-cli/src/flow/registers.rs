@@ -73,7 +73,7 @@ pub fn read_habits(root: &Path) -> FlowResult<Vec<HabitEntry>> {
 
 /// Claim-time evidence only: qualified habits never join the parent's habit census.
 /// The returned slots supplement an existing commitment, not its authority or scope.
-pub(super) fn claim_habit(root: &Path, selector: &str) -> FlowResult<Vec<String>> {
+pub(crate) fn claim_habit(root: &Path, selector: &str) -> FlowResult<Vec<String>> {
     let Some((owner, id)) = selector.split_once('#') else {
         if !read_habits(root)?.iter().any(|habit| habit.id == selector) {
             return Err(FlowError::InvalidArguments(format!(

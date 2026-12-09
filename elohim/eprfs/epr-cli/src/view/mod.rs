@@ -108,7 +108,9 @@ fn project_checked(
         &mut capture,
         &mut diagnostics,
     )?;
-    let inputs = readings::Inputs::new(&declaration, &capture.bytes, &files)?;
+    // The repository's station declarations at this commit, captured whole (P1d, review #3).
+    let stations = readings::capture_stations(root, &mut capture);
+    let inputs = readings::Inputs::new(&declaration, &capture.bytes, &files, &stations)?;
     let mut subjects = Vec::new();
     let mut ids = BTreeSet::new();
     let mut selected = BTreeSet::from([declaration_path.to_string()]);
@@ -241,6 +243,9 @@ fn project_checked(
     capture.verify()?;
     if capture::discover(&capture, &declaration)? != files {
         return Err(invalid("concurrent input membership change"));
+    }
+    if readings::stations_changed(&stations, &capture.bytes) {
+        return Err(invalid("concurrent station declaration membership change"));
     }
     let versions = capture.versions();
     // Governance manifests are always retained along with the declaration and supporting inputs.
