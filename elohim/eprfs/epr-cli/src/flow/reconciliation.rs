@@ -77,8 +77,9 @@ pub struct CommitmentEvidence {
     pub acceptance_records: Vec<String>,
     pub unrecognized_records: Vec<String>,
     pub acceptance: String,
-    /// `accepted (earlier wording)` on an acceptance older than its station's newest cycle: it is
-    /// history, and the newer work decides the station's state (P2c ruling 4).
+    /// On a station, every commitment but the newest is history and carries its own state here
+    /// (`accepted`, `fulfilled`, `claimed`, `discharged, unattributed`, `open`); the newest decides
+    /// the station's state and carries none (P2d ruling 1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<String>,
     pub issues: Vec<String>,
@@ -256,6 +257,8 @@ pub fn reconcile_declared(
         };
         let mut commitments = Vec::new();
         let mut state_evidence = Vec::new();
+        // The newest commitment decides the station (P2d ruling 1); only its seal is judged.
+        let newest = newest_commitment(records, &id);
         for (cid, record) in records {
             if let FlowRecord::Commitment(c) = record {
                 if c.satisfies.contains(&id) {
@@ -263,10 +266,14 @@ pub fn reconcile_declared(
                     let mut own_issues = issues.clone();
                     let sealed =
                         stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT);
+                    let decides = newest == Some(*cid);
                     let wording = match sealed {
                         None => "unsealed".to_string(),
                         Some(sealed) => match station.wording_verdict(sealed) {
                             super::edges::Verdict::Ok => "ok".to_string(),
+                            // An older commitment's stale seal is its own reading, never an issue
+                            // that asks the station to revalidate.
+                            _ if !decides => "stale".to_string(),
                             _ => {
                                 own_issues.push(format!(
                                     "wording stale: station `{}` changed since this claim was made \
@@ -279,7 +286,7 @@ pub fn reconcile_declared(
                     };
                     // Stale is a reading, never a filter (P2b ruling 7): the state is computed
                     // as if the wording still held, and the stale claim reads revalidation.
-                    if wording == "stale" {
+                    if wording == "stale" && decides {
                         state_evidence.push(commitment_evidence(
                             root,
                             cid,
@@ -289,7 +296,7 @@ pub fn reconcile_declared(
                         ));
                     }
                     let mut evidence = commitment_evidence(root, cid, c, records, own_issues);
-                    if wording != "stale" {
+                    if !(wording == "stale" && decides) {
                         state_evidence.push(evidence.clone());
                     }
                     evidence.wording = Some(wording);
@@ -297,7 +304,7 @@ pub fn reconcile_declared(
                 }
             }
         }
-        mark_earlier_acceptances(&mut commitments, &state_evidence, records);
+        mark_history(root, &mut commitments, &state_evidence, records);
         let state = station_state_of(root, &state_evidence, records);
         let state = if station_stale(records, station) {
             format!("{state}, {STALE_READING}")
@@ -357,7 +364,7 @@ pub fn reconcile_declared(
             }
             // A station intent read by its habit scope: its state is computed, never slot 0.
             let decided = commitments.clone();
-            mark_earlier_acceptances(&mut commitments, &decided, records);
+            mark_history(root, &mut commitments, &decided, records);
             let state = station_state_of(root, &commitments, records);
             let address = intent
                 .resource_spec
@@ -551,115 +558,103 @@ pub fn reconcile_declared(
     }
 }
 
-/// A station's state, computed from the ledger and never copied from a slot (§6):
-/// `accepted` (an established acceptance), `fulfilled` (a Produce fulfilment by the actor claim
-/// pinned to that commitment), `claimed` (a standing claim: Active, and no event fulfils it),
-/// `discharged, unattributed` (fulfilled by some event, but not by its pinned actor — the station
-/// may be claimed afresh), else `open`.
+/// A station's state, computed from the ledger and never copied from a slot (§6): the state of its
+/// newest commitment by ledger order (P2d ruling 1, [`commitment_state`]): `accepted` (an
+/// established acceptance), `fulfilled` (a Produce fulfilment by the actor claim pinned to that
+/// commitment), `claimed` (a standing claim: Active, and no event fulfils it), `discharged,
+/// unattributed` (fulfilled by some event, but not by its pinned actor — the station may be
+/// claimed afresh), else `open`. A station with no commitment is `open`.
 pub fn station_state_of(
     root: &(impl acceptance::EvidenceResources + ?Sized),
     commitments: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
-    // State follows the newest cycle (P2c ruling 4): an acceptance decides the station only
-    // while no commitment newer than it is open. A claim made after it, under changed wording or
-    // not, is new work, and the older acceptance is history.
-    let parsed: Vec<(&CommitmentEvidence, Cid)> = current_cycle(commitments, records);
-    if parsed.iter().any(|(c, _)| c.acceptance == "accepted") {
+    // One rule (P2d ruling 1): the newest commitment on the station, by ledger order, decides its
+    // state. Every older commitment is history, listed with its own state.
+    let position = |c: &CommitmentEvidence| {
+        let cid = c.commitment.parse::<Cid>().ok()?;
+        Some((records.iter().position(|(id, _)| *id == cid)?, cid))
+    };
+    commitments
+        .iter()
+        .filter_map(|c| position(c).map(|(at, cid)| (at, c, cid)))
+        .max_by_key(|(at, ..)| *at)
+        .map_or("open", |(_, c, cid)| {
+            commitment_state(root, c, &cid, records)
+        })
+}
+
+/// The newest commitment satisfying `intent`, by ledger order: the one that decides a station.
+fn newest_commitment(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<Cid> {
+    records.iter().rev().find_map(|(cid, record)| match record {
+        FlowRecord::Commitment(c) if c.satisfies.contains(intent) => Some(*cid),
+        _ => None,
+    })
+}
+
+/// One commitment's own state: `accepted`, `fulfilled` (by its own pinned registered actor, §6,
+/// §7.5), `claimed` (standing, with exactly `claim.rs` `standing_claims` semantics: Active, no
+/// event fulfils it), `discharged, unattributed` (fulfilled by anyone else), else `open`.
+fn commitment_state(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    c: &CommitmentEvidence,
+    cid: &Cid,
+    records: &[(Cid, FlowRecord)],
+) -> &'static str {
+    if c.acceptance == "accepted" {
         return "accepted";
     }
-    // Fulfilled (§6, §7.5): a Produce fulfilment whose OWN actor is the registered actor claim
-    // pinned to that commitment: its provider is that claim's actor and it carries that pin. A
-    // report by anyone else does not lend it the claimant's standing, even with the pin copied.
-    if parsed.iter().any(|(c, cid)| {
-        c.attribution.eligible
-            && c.attribution
-                .actor_claim
-                .as_deref()
-                .is_some_and(|pinned| attributed_fulfilment(root, records, cid, pinned))
-    }) {
+    // A report by anyone other than the pinned claimant does not lend it the claimant's standing,
+    // even with the pin copied.
+    if c.attribution.eligible
+        && c.attribution
+            .actor_claim
+            .as_deref()
+            .is_some_and(|pinned| attributed_fulfilment(root, records, cid, pinned))
+    {
         return "fulfilled";
     }
-    // Claimed: a standing claim, with exactly `claim.rs` `standing_claims` semantics — an Active
-    // commitment that no event's `fulfills` names. Any fulfilling event discharges it.
-    let discharged: HashSet<Cid> = records
+    let discharged = records
         .iter()
-        .filter_map(|(_, record)| match record {
-            FlowRecord::Event(e) => Some(e.fulfills.iter().copied()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let standing = parsed.iter().any(|(_, cid)| {
-        !discharged.contains(cid)
-            && records.iter().any(|(id, record)| {
-                matches!(record, FlowRecord::Commitment(k)
-                    if id == cid && k.state == elohim_epr_rea::CommitmentState::Active)
-            })
-    });
-    if standing {
-        return "claimed";
-    }
-    if parsed.iter().any(|(_, cid)| discharged.contains(cid)) {
+        .any(|(_, record)| matches!(record, FlowRecord::Event(e) if e.fulfills.contains(cid)));
+    if discharged {
         return "discharged, unattributed";
     }
-    "open"
-}
-
-/// The commitments of a station's newest cycle, with their CIDs: those appended after its newest
-/// accepted commitment, when any is; otherwise every commitment (P2c ruling 4).
-fn current_cycle<'a>(
-    commitments: &'a [CommitmentEvidence],
-    records: &[(Cid, FlowRecord)],
-) -> Vec<(&'a CommitmentEvidence, Cid)> {
-    let position = |cid: &Cid| records.iter().position(|(id, _)| id == cid);
-    let parsed: Vec<(&CommitmentEvidence, Cid, Option<usize>)> = commitments
-        .iter()
-        .filter_map(|c| {
-            let cid = c.commitment.parse::<Cid>().ok()?;
-            Some((c, cid, position(&cid)))
-        })
-        .collect();
-    let newest_accepted = parsed
-        .iter()
-        .filter(|(c, ..)| c.acceptance == "accepted")
-        .filter_map(|(.., at)| *at)
-        .max();
-    let after: Vec<_> = parsed
-        .iter()
-        .filter(|(.., at)| matches!((newest_accepted, at), (Some(n), Some(at)) if at > &n))
-        .map(|(c, cid, _)| (*c, *cid))
-        .collect();
-    if after.is_empty() {
-        parsed.into_iter().map(|(c, cid, _)| (c, cid)).collect()
+    let active = records.iter().any(|(id, record)| {
+        matches!(record, FlowRecord::Commitment(k)
+            if id == cid && k.state == elohim_epr_rea::CommitmentState::Active)
+    });
+    if active {
+        "claimed"
     } else {
-        after
+        "open"
     }
 }
 
-/// How an acceptance older than the station's newest cycle is listed (P2c ruling 4).
-pub const EARLIER_ACCEPTANCE: &str = "accepted (earlier wording)";
-
-/// Mark each acceptance older than the station's newest cycle as history, on the listed
-/// commitments, deciding by the evidence the state is computed from (`decided`), so a reworded
-/// acceptance listed with its stale wording is still recognised as the acceptance it was.
-fn mark_earlier_acceptances(
+/// List every commitment but the newest as history, with its own state computed from the evidence
+/// the station's state is computed from (`decided`), so a stale seal does not change what it was.
+fn mark_history(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
     listed: &mut [CommitmentEvidence],
     decided: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
 ) {
-    let current: HashSet<String> = current_cycle(decided, records)
-        .into_iter()
-        .map(|(c, _)| c.commitment.clone())
-        .collect();
-    let earlier: HashSet<&str> = decided
+    let position = |c: &str| {
+        let cid = c.parse::<Cid>().ok()?;
+        Some((records.iter().position(|(id, _)| *id == cid)?, cid))
+    };
+    let newest = decided
         .iter()
-        .filter(|c| c.acceptance == "accepted" && !current.contains(&c.commitment))
-        .map(|c| c.commitment.as_str())
-        .collect();
+        .filter_map(|c| position(&c.commitment).map(|(at, _)| (at, c.commitment.clone())))
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, c)| c);
     for c in listed.iter_mut() {
-        if earlier.contains(c.commitment.as_str()) {
-            c.history = Some(EARLIER_ACCEPTANCE.to_string());
+        if Some(&c.commitment) == newest.as_ref() {
+            continue;
+        }
+        let own = decided.iter().find(|d| d.commitment == c.commitment);
+        if let (Some(own), Some((_, cid))) = (own, position(&c.commitment)) {
+            c.history = Some(commitment_state(root, own, &cid, records).to_string());
         }
     }
 }
@@ -837,9 +832,9 @@ pub fn station_commitment(
 /// How a reader lists a station whose wording changed under its claim (P2b ruling 7).
 pub const STALE_READING: &str = "stale: revalidate";
 
-/// Whether a station reads stale: its newest claim that sealed a wording sealed one that no longer
-/// matches the declaration. A newer claim made against the new wording clears it; an older claim's
-/// seal does not keep the station stale for good.
+/// Whether a station reads stale: the newest commitment on it (the one that decides its state,
+/// P2d ruling 1) sealed a wording that no longer matches the declaration. Older seals are history,
+/// so an accepted revalidation reads clean; an unsealed newest commitment reads no staleness.
 pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
     let Ok(intent) = station.intent.parse::<Cid>() else {
         return false;
@@ -848,11 +843,10 @@ pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
         .iter()
         .rev()
         .find_map(|(_, record)| match record {
-            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => {
-                stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT)
-            }
+            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => Some(c),
             _ => None,
         })
+        .and_then(|c| stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT))
         .is_some_and(|sealed| !matches!(station.wording_verdict(sealed), super::edges::Verdict::Ok))
 }
 

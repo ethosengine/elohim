@@ -2872,6 +2872,11 @@ impl Fixture {
     /// Run one printed command line through the shell, with this fixture's isolation and this
     /// build's `epr` first on PATH: the cure is run exactly as a reader would paste it.
     fn shell(&self, line: &str) -> Output {
+        self.shell_at(&self.root, line)
+    }
+
+    /// `shell`, run from `cwd` rather than the checkout.
+    fn shell_at(&self, cwd: &Path, line: &str) -> Output {
         let bin = Path::new(env!("CARGO_BIN_EXE_epr")).parent().unwrap();
         let path = format!(
             "{}:{}",
@@ -2887,7 +2892,7 @@ impl Fixture {
         command
             .arg("-c")
             .arg(line)
-            .current_dir(&self.root)
+            .current_dir(cwd)
             .env("PATH", path)
             .env("EPR_UNDER_TEST", "1")
             .env("XDG_CONFIG_HOME", self.temporary.path().join("config"))
@@ -2999,7 +3004,8 @@ fn p2c_a_label_disagreeing_with_satisfies_does_not_establish_acceptance() {
     assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
 }
 
-/// P2c ruling 4: state follows the newest cycle. A claim newer than an acceptance, under changed
+/// P2c ruling 4, as P2d ruling 1 states it: the newest commitment decides. A claim newer than an
+/// acceptance, under changed
 /// wording, reads `claimed`; the acceptance is listed as history on its own commitment, which
 /// carries its own stale reading; placement lists the new standing work.
 #[test]
@@ -3018,7 +3024,11 @@ fn p2c_a_claim_newer_than_an_acceptance_decides_the_station() {
     let before = open(&fx);
     fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
     let again = fx.claim(A);
-    assert_eq!(state_of(&fx, PLAN, A), "claimed", "the newest cycle wins");
+    assert_eq!(
+        state_of(&fx, PLAN, A),
+        "claimed",
+        "the newest commitment wins"
+    );
     let context = serde_json::to_value(fx.context(PLAN)).unwrap();
     let row = context["reconciliation"]["assertions"]
         .as_array()
@@ -3036,10 +3046,7 @@ fn p2c_a_claim_newer_than_an_acceptance_decides_the_station() {
             .clone()
     };
     let earlier = commitment(&a.commitment);
-    assert_eq!(
-        earlier["history"], "accepted (earlier wording)",
-        "{earlier}"
-    );
+    assert_eq!(earlier["history"], "accepted", "{earlier}");
     assert_eq!(earlier["wording"], "stale", "stale on its own commitment");
     let newer = commitment(again["commitment_cid"].as_str().unwrap());
     assert!(newer.get("history").is_none(), "{newer}");
@@ -3153,7 +3160,8 @@ fn p2c_the_printed_cure_runs_as_printed() {
         .collect();
     assert_eq!(steps.len(), 3, "{err}");
     assert!(steps[0].starts_with("epr actor claim --as "), "{err}");
-    let registered = fx.shell(&steps[0]);
+    // No envelope declares this session's model (P2d ruling 2): the operator supplies it.
+    let registered = fx.shell(&steps[0].replace("<model>", "claude-opus-5-5"));
     assert!(registered.status.success(), "{}", stderr(&registered));
     let claimed = json(&fx.shell(&steps[1]));
     let cid = claimed["commitment_cid"].as_str().unwrap();
@@ -3179,4 +3187,208 @@ fn p2c_context_says_station_state_is_this_devices_ledger_once() {
     );
     let context = fx.ok(&["flow", "context", PLAN, "--json"]);
     assert_eq!(context["scope"], LEDGER_SCOPE);
+}
+
+// ---------------------------------------------------------------------------
+// P2d: the newest commitment decides a station (ruling 1), recovery registers the acting
+// session's own actor (ruling 2), every cure line names its root (ruling 3), and the device-scope
+// notice on a habit scope CID (ruling 4).
+// ---------------------------------------------------------------------------
+
+const REWORDED_AGAIN: &str = "Verify: ark keys one task on a projected root, measured three times.";
+
+/// Open work in the plan, as placement counts it.
+fn open_in_plan(fx: &Fixture) -> usize {
+    let report = flow::placement::placement(&fx.root, None).unwrap();
+    report
+        .gaps
+        .per_doc
+        .iter()
+        .find(|r| r.doc == PLAN)
+        .unwrap()
+        .open
+}
+
+/// Station A's context row, as JSON.
+fn row_of_a(fx: &Fixture) -> Value {
+    let context = serde_json::to_value(fx.context(PLAN)).unwrap();
+    context["reconciliation"]["assertions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["gap_id"] == A)
+        .unwrap()
+        .clone()
+}
+
+/// One listed commitment of a context row.
+fn listed(row: &Value, cid: &str) -> Value {
+    row["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["commitment"] == cid)
+        .unwrap_or_else(|| panic!("{cid} not listed: {row}"))
+        .clone()
+}
+
+/// P2d ruling 1, the review's P1 scenario: accept, reword, claim, fulfil, reword, claim. The newest
+/// commitment, a standing claim, decides: A reads `claimed` and placement counts it open. Every
+/// older commitment is history with its own state and wording reading.
+#[test]
+fn p2d_the_newest_claim_decides_over_an_older_fulfilment_and_acceptance() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, None, (REVIEW_SESSION, None));
+    fx.ok(&accept_args(A, &a));
+    let before = open_in_plan(&fx);
+    fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
+    let second = fx.claim(A);
+    assert!(json(&fx.fulfil(A, SESSION))["appended"].as_bool().unwrap());
+    fx.edit(PLAN, &parent_text(REWORDED_AGAIN, ""));
+    let third = fx.claim(A);
+    assert_eq!(
+        state_of(&fx, PLAN, A),
+        "claimed",
+        "the newest commitment decides"
+    );
+    assert_eq!(
+        open_in_plan(&fx),
+        before + 1,
+        "the standing claim is open work"
+    );
+    let row = row_of_a(&fx);
+    let first = listed(&row, &a.commitment);
+    assert_eq!(first["history"], "accepted", "{first}");
+    assert_eq!(first["wording"], "stale", "{first}");
+    let fulfilled = listed(&row, second["commitment_cid"].as_str().unwrap());
+    assert_eq!(fulfilled["history"], "fulfilled", "{fulfilled}");
+    assert_eq!(fulfilled["wording"], "stale", "{fulfilled}");
+    let newest = listed(&row, third["commitment_cid"].as_str().unwrap());
+    assert!(newest.get("history").is_none(), "{newest}");
+    assert_eq!(newest["wording"], "ok", "{newest}");
+}
+
+/// P2d ruling 1, the review's P2 scenario: accept, reword, claim, fulfil, accept. The revalidation
+/// is accepted, so the station reads accepted and clean; the older acceptance is history.
+#[test]
+fn p2d_an_accepted_revalidation_reads_clean() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let first = accepting(&fx, None, (REVIEW_SESSION, None));
+    fx.ok(&accept_args(A, &first));
+    fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
+    let second = accepting(&fx, None, (REVIEW_SESSION, None));
+    fx.ok(&accept_args(A, &second));
+    assert_eq!(state_of(&fx, PLAN, A), "accepted", "no stale suffix");
+    let row = row_of_a(&fx);
+    assert_eq!(
+        row["acceptance"], "accepted",
+        "no revalidation is requested: {row}"
+    );
+    assert!(row["issues"].as_array().is_none_or(Vec::is_empty), "{row}");
+    let earlier = listed(&row, &first.commitment);
+    assert_eq!(earlier["history"], "accepted", "{earlier}");
+    assert_eq!(earlier["wording"], "stale", "{earlier}");
+    let newest = listed(&row, &second.commitment);
+    assert!(newest.get("history").is_none(), "{newest}");
+    assert_eq!(newest["wording"], "ok", "{newest}");
+}
+
+/// The cure's lines, in order.
+fn cure_steps(err: &str) -> Vec<String> {
+    err.lines()
+        .skip_while(|line| !line.starts_with("Bind it to this session"))
+        .skip(1)
+        .take_while(|line| line.starts_with("  epr "))
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
+/// P2d ruling 2: a fresh session taking over registers ITS OWN actor: the old claim's role and
+/// this session's model. With no envelope to declare that model, the line carries `<model>` and
+/// says so; it never copies the previous claimant's model.
+#[test]
+fn p2d_recovery_registers_the_acting_session_never_the_old_claimant() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let err = stderr(&fx.fulfil(A, "fresh-session"));
+    let steps = cure_steps(&err);
+    assert!(
+        steps[0].starts_with("epr actor claim --as 'agent:implementer@<model>' "),
+        "{err}"
+    );
+    assert!(
+        !steps[0].contains("claude-opus-5-5"),
+        "the previous claimant's model is never copied: {err}"
+    );
+    assert!(err.contains("declares no model"), "{err}");
+}
+
+/// P2d ruling 3: every printed line names the root the failing command ran with, so the cure runs
+/// as printed from any working directory.
+#[test]
+fn p2d_every_cure_line_names_the_root_it_ran_with() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    write(&fx.root, "reports/a.md", "# A\n\nDone.\n");
+    let root = fx.root.to_str().unwrap();
+    let elsewhere = fx.temporary.path();
+    let out = fx.shell_at(
+        elsewhere,
+        &format!(
+            "epr flow fulfill --on {A} --report reports/a.md --status DONE --session \
+             fresh-session --json --root {root}"
+        ),
+    );
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    let steps = cure_steps(&err);
+    assert_eq!(steps.len(), 3, "{err}");
+    for step in &steps {
+        assert!(step.contains(&format!("--root {root}")), "{step}\n{err}");
+    }
+    let run = |line: &str| fx.shell_at(elsewhere, line);
+    let registered = run(&steps[0].replace("<model>", "claude-opus-5-5"));
+    assert!(registered.status.success(), "{}", stderr(&registered));
+    let claimed = json(&run(&steps[1]));
+    let cid = claimed["commitment_cid"].as_str().unwrap();
+    let fulfilled = json(&run(&steps[2].replace(CLAIMED_CID, cid)));
+    assert!(fulfilled["appended"].as_bool().unwrap(), "{fulfilled}");
+}
+
+/// P2d ruling 4: context on a habit scope CID shows station assertions with no location; the
+/// device-scope notice is printed whenever any is shown.
+#[test]
+fn p2d_context_on_a_habit_scope_cid_says_the_device_scope() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let scope = fx
+        .records()
+        .into_iter()
+        .find_map(|(_, record)| match record {
+            FlowRecord::Intent(i)
+                if i.resource_spec.classified_as.get(1).map(String::as_str) == Some(A) =>
+            {
+                Some(i.in_scope_of.to_string())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let context = fx.ok(&["flow", "context", &scope, "--json"]);
+    let shown = context["reconciliation"]["assertions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["gap_id"] == A && r.get("station").is_none_or(Value::is_null));
+    assert!(shown, "the station is shown without a location: {context}");
+    assert_eq!(context["scope"], LEDGER_SCOPE, "{context}");
+    let out = fx.epr(&["flow", "context", &scope]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .matches(LEDGER_SCOPE)
+            .count(),
+        1
+    );
 }

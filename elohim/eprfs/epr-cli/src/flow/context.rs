@@ -372,12 +372,22 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         actionable = actionable::for_habit(root, scope, &records, &habits, &register);
     }
     // Said once for the whole output, whenever any station is shown (P2c item 10).
+    // A station assertion read through a habit scope CID carries no location, so a station is
+    // also recognised by its intent (P2d ruling 4).
+    let station_intent = |a: &super::reconciliation::Assertion| {
+        a.intent
+            .as_deref()
+            .and_then(|intent| intent.parse::<Cid>().ok())
+            .is_some_and(|intent| {
+                super::stations::station_address_of(&records, &intent, &[]).is_some()
+            })
+    };
     let scope = (!declared_here.is_empty()
         || reconciliation.stations_unavailable.is_some()
         || reconciliation
             .assertions
             .iter()
-            .any(|a| a.station.is_some()))
+            .any(|a| a.station.is_some() || station_intent(a)))
     .then_some(super::stations::LEDGER_SCOPE);
     Ok(ContextResult {
         repository_agent,

@@ -1005,3 +1005,59 @@ fn p2c_a_successor_generation_fulfils_its_own_station_claim() {
     assert_eq!(done["appended"], true, "{done}");
     assert!(!plan(&cli).contains(STATION_LINE), "its box is ticked");
 }
+
+/// P2d ruling 2: a fresh session taking over a station registers its own actor, the old claim's
+/// role and the model its own envelope declares, never the previous claimant's model.
+#[test]
+fn p2d_the_cure_registers_the_acting_sessions_own_model() {
+    let cli = Cli::new();
+    declare_station(&cli);
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.ok(
+        4101,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.ok(
+        4101,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "h/S",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    let opened = cli.ok(
+        4102,
+        &["session", "open", "--model", "fresh-model", "--json"],
+        &[],
+    );
+    let fresh = opened["identity"]["session"].as_str().unwrap().to_string();
+    assert_ne!(fresh, CLAUDE_ID);
+    let mut fulfil = FULFIL_S;
+    fulfil[9] = &fresh;
+    let out = cli.epr(4102, &fulfil, &[]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    let register = err
+        .lines()
+        .find(|line| line.trim_start().starts_with("epr actor claim"))
+        .unwrap_or_else(|| panic!("no registration printed: {err}"));
+    assert!(
+        register.contains("agent:implementer@fresh-model"),
+        "{register}"
+    );
+    assert!(!register.contains("@fixture"), "{register}");
+}

@@ -404,6 +404,24 @@ pub fn covenant_scope(id: &str) -> Result<(String, Option<Store>)> {
     Ok((scope, Some(store)))
 }
 
+/// The model `id`'s envelope declares on this device, read under the shared guard the authority
+/// reads take ([`covenant_scope`]). `None` where the device keeps no envelopes, the session has
+/// none, or it names no model: a caller prints a placeholder and says so, never another model.
+pub(crate) fn envelope_model(id: &str) -> Option<String> {
+    let id = covenant_envelope_id(id)?;
+    let key = home().ok()?;
+    if !key.parent().is_some_and(|p| p.join("sessions").is_dir()) {
+        return None;
+    }
+    let store = Store::shared(&key).ok()?;
+    store
+        .read(id)
+        .ok()
+        .flatten()?
+        .model
+        .filter(|model| !model.trim().is_empty())
+}
+
 /// The declared runtime of `id` in this device's persistent envelope store, live or closed.
 ///
 /// Carry grants deliberately outlive the recording session. This read therefore checks durable

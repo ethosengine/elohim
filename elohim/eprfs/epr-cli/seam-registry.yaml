@@ -1796,9 +1796,11 @@ decisionPoints:
     (`session_envelope::same_session`); its tick runs under the ledger''s transaction and refuses a plan
     path that is not its own canonical form. An incomplete declaration set keeps no station, and claim,
     resolution and the tick refuse `declarations incomplete: <path>`. A verdict is refused on any CID a
-    declared station or a record names as a station intent (`stations::station_address_at`). State
-    follows the newest cycle: an acceptance older than a standing claim is history, `accepted (earlier
-    wording)`. Station state is this device''s ledger (`stations::LEDGER_SCOPE`).
+    declared station or a record names as a station intent (`stations::station_address_at`). The
+    newest commitment on a station, by ledger order, decides its state, and only its seal is judged
+    stale; every older commitment is history with its own state (`reconciliation::station_state_of`).
+    A refused fulfil''s cure registers the acting session''s own model and names the failing command''s
+    root on every line. Station state is this device''s ledger (`stations::LEDGER_SCOPE`).
 
     '
   concernIds:

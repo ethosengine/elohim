@@ -769,17 +769,22 @@ fn verified_station_actor(
         },
     };
     let session = session.unwrap_or("<id>");
-    // Registration is printed only for a session holding no claim, as the actor the commitment
-    // is bound to when that is known.
+    // Registration is printed only for a session holding no claim. It registers THIS session's
+    // actor (P2d ruling 2): the role the commitment's claim was made in, and the model this
+    // session's own envelope declares, never the previous claimant's model.
     let register = held.is_none().then(|| {
-        bound
+        let role = bound
             .as_ref()
             .ok()
             .and_then(|bound| root.actor_identity(bound).ok())
-            .map_or_else(
-                || "agent:<role>@<model>".to_string(),
-                |a| super::shell_quote(&a),
-            )
+            .and_then(|actor| {
+                let role = actor.strip_prefix("agent:")?.split_once('@')?.0.to_string();
+                (!role.is_empty()).then_some(role)
+            });
+        Registration {
+            role: role.unwrap_or_else(|| "<role>".into()),
+            model: crate::session_envelope::envelope_model(session),
+        }
     });
     let pinned = records.iter().any(|(id, record)| match record {
         FlowRecord::Commitment(c) if id == commitment => {
@@ -787,49 +792,89 @@ fn verified_station_actor(
         }
         _ => false,
     });
+    // Every printed line carries the root the failing command ran with (P2d ruling 3).
+    let root_arg = root_of(request).unwrap_or_else(|| root.display().to_string());
     Err(FlowError::InvalidArguments(format!(
         "fulfil on station `{address}` refused: {why}. A box means fulfilled by a registered \
          actor, so a station is fulfilled only by the session holding the claim it is bound \
          to.\n{}",
-        cure(request, address, commitment, register, pinned, session)
+        cure(request, address, commitment, register, pinned, session, &root_arg)
     )))
 }
 
+/// The actor a cure registers for the acting session: the role of the claim being taken over and
+/// this session's own model (`None` when its envelope declares none).
+struct Registration {
+    role: String,
+    model: Option<String>,
+}
+
+/// The `--root` the failing command was given, if it was given one.
+fn root_of(request: &FulfillOnRequest) -> Option<String> {
+    let mut args = request.argv.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--root" {
+            return args.next().cloned();
+        }
+        if let Some(root) = arg.strip_prefix("--root=") {
+            return Some(root.to_string());
+        }
+    }
+    None
+}
+
 /// The sequence that succeeds as printed (P2c ruling 8, as amended): register this session (when
-/// `register` names the actor to register), claim the station again from it, then fulfil the
-/// exact commitment that claim printed, every other original argument kept. Exact CIDs resolve
-/// without the ambiguity a second standing claim gives the address. A `--bind-actor` ruling is
-/// offered only when the commitment carries no direct pin, the one case where it can bind.
+/// it holds no claim), claim the station again from it, then fulfil the exact commitment that
+/// claim printed, every other original argument kept. Every line names the same root (P2d ruling
+/// 3). A `--bind-actor` ruling is offered only when the commitment carries no direct pin, the one
+/// case where it can bind.
 fn cure(
     request: &FulfillOnRequest,
     address: &str,
     commitment: &Cid,
-    register: Option<String>,
+    register: Option<Registration>,
     pinned: bool,
     session: &str,
+    root: &str,
 ) -> String {
     let quoted = super::shell_quote(session);
+    let root_q = super::shell_quote(root);
     let mut steps = Vec::new();
-    if let Some(actor) = register {
-        steps.push(format!("epr actor claim --as {actor} --session {quoted}"));
+    let mut notes = Vec::new();
+    if let Some(Registration { role, model }) = register {
+        let model = model.unwrap_or_else(|| {
+            notes.push(
+                "this session's envelope declares no model: replace `<model>` with the model \
+                 this session runs"
+                    .to_string(),
+            );
+            "<model>".into()
+        });
+        steps.push(format!(
+            "epr actor claim --as {} --session {quoted} --root {root_q}",
+            super::shell_quote(&format!("agent:{role}@{model}"))
+        ));
     }
     steps.push(format!(
-        "epr flow claim --on {} --supersede --session {quoted} --json",
+        "epr flow claim --on {} --supersede --session {quoted} --json --root {root_q}",
         super::shell_quote(address)
     ));
-    steps.push(retry_command(request, session, Some(CLAIMED_CID)));
+    steps.push(retry_command(request, session, Some(CLAIMED_CID), root));
+    notes.push(format!(
+        "`{CLAIMED_CID}` is the `commitment_cid` that claim prints; the earlier claim still \
+         stands, so fulfil the exact CID as printed"
+    ));
     let mut text = format!(
-        "Bind it to this session, in this order:\n  {}\n(`{CLAIMED_CID}` is the \
-         `commitment_cid` that claim prints; the earlier claim still stands, so the address \
-         alone is ambiguous until it is discharged.)",
-        steps.join("\n  ")
+        "Bind it to this session, in this order:\n  {}\n({}.)",
+        steps.join("\n  "),
+        notes.join("; ")
     );
     if !pinned {
         text.push_str(&format!(
             "\nOr, as the commitment carries no direct pin, bind it with a --bind-actor ruling and \
              repeat the fulfil:\n  epr flow note --on {commitment} --kind ruling --bind-actor \
-             <actor-claim-cid> --session {quoted} --reason '<why>'\n  {}",
-            retry_command(request, session, None)
+             <actor-claim-cid> --session {quoted} --reason '<why>' --root {root_q}\n  {}",
+            retry_command(request, session, None, root)
         ));
     }
     text
@@ -839,9 +884,14 @@ fn cure(
 pub const CLAIMED_CID: &str = "<commitment-cid>";
 
 /// The fulfil to repeat: the original arguments, every one kept (`--commit`, `--root`, `--json`
-/// and the rest), with `--as` dropped, `--session` set to the acting session, and `--on` replaced
-/// when `on` names another target.
-fn retry_command(request: &FulfillOnRequest, session: &str, on: Option<&str>) -> String {
+/// and the rest), with `--as` dropped, `--session` set to the acting session, `--on` replaced
+/// when `on` names another target, and `--root` added when the original named none.
+fn retry_command(
+    request: &FulfillOnRequest,
+    session: &str,
+    on: Option<&str>,
+    root: &str,
+) -> String {
     let mut form = vec!["epr".to_string(), "flow".into(), "fulfill".into()];
     let target = on.unwrap_or(request.on);
     let quote = |arg: &str| {
@@ -885,6 +935,10 @@ fn retry_command(request: &FulfillOnRequest, session: &str, on: Option<&str>) ->
     }
     form.push("--session".into());
     form.push(super::shell_quote(session));
+    if root_of(request).is_none() {
+        form.push("--root".into());
+        form.push(super::shell_quote(root));
+    }
     form.join(" ")
 }
 
