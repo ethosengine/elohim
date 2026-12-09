@@ -244,10 +244,12 @@ A bare `brit worktree remove` (or `git worktree remove`) still deletes the store
 in the archive, and so do the report and evidence files its records name: records name a file by
 its path (`report-path:`) or by the content hash of its text (`evidence:`, `report-cid:`), and the
 matching files in the worktree are copied into the archive's `files/` under the same relative
-paths. The **record folders**, any `local-dev/` and `genesis/a2o/reports/` that hold ignored files
-(campaign state and durable receipts), are copied whole into the archive's `kept/` under the same
-relative paths before anything moves; if that copy fails, nothing changes. The list is
-`POOL_RECORD_DIRS` in `pool-lib.sh`. Every other ignored file (`target/`, `node_modules/`, other
+paths. The **record folders** hold campaign state and durable receipts: every folder named
+`local-dev/` at any depth (most often `genesis/local-dev/`), and `genesis/a2o/reports/`. One is
+copied, whole and only when it holds at least one file git ignores (a wholly tracked folder is
+already in history), into the archive's `kept/` under the same relative path, before anything
+moves. If that copy fails, the partial copy is removed and nothing else changes: `retired/` holds
+nothing new. The list is `POOL_RECORD_DIRS` in `pool-lib.sh`. Every other ignored file (`target/`, `node_modules/`, other
 scratch output) is deleted, by design.
 `worktree-retire` refuses rather than delete anything else: tracked changes, untracked files that
 are not ignored, and commits on a detached HEAD that no ref holds each stop it. Pool cleanup leaves
@@ -273,6 +275,17 @@ would-retire /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.epr
 retired /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225041Z
 ```
 
+An archive looks like this (each part only when there was something to put in it):
+
+```text
+.eprfs/status/retired/my-branch-20261209T225041Z/
+  flows.jsonl ...     the worktree's store, renamed here whole (step 2)
+  files/<path>        report and evidence files its records name (step 3)
+  kept/<path>/        the record folders (step 0)
+```
+
+Nothing reads or prunes archives automatically yet; open them with ordinary file tools.
+
 `--dry-run` runs every refusal check and names the archive it would create, but moves and deletes
 nothing; `kept=` counts the record folders it would copy. A worktree with neither a store nor a
 record folder prints `archive=none` and is still removed. Unlike pool cleanup,
@@ -293,9 +306,9 @@ checkout goes, so unmerged committed work stays reachable by its branch name.
 | Exit | Meaning | Next step |
 |---|---|---|
 | 0 | Retired (with `--dry-run`: it would retire). | Nothing. The printed archive holds the store. |
-| 1 | `refused <path>: <reason>`. Nothing changed. This includes a failure at step 1. | See "Refusals" below. |
+| 1 | `refused <path>: <reason>`. Nothing changed, and `retired/` holds nothing new. This includes a failure at step 0 or step 1. | See "Refusals" below. |
 | 2 | Usage error. | Run it as `worktree-retire <path> [--dry-run]`. |
-| 3 | `tombstone <path>: step <n>: …`. It failed at step 2, 3 or 4. | See "After exit 3" below. |
+| 3 | `tombstone <path>: step <n>: …`. It failed at step 2, 3 or 4. The line names the tombstone, and the archive once it exists. | See "After exit 3" below. |
 
 **Refusals** (exit 1), and the cure for each:
 - *the main checkout* or *not a registered worktree*: give the top directory of a linked worktree
@@ -309,14 +322,21 @@ checkout goes, so unmerged committed work stays reachable by its branch name.
 - *another filesystem*: the store cannot be moved in one rename. Copy `.eprfs/status/` into the main
   checkout's `.eprfs/status/retired/<name>-<time>/` by hand, delete it from the worktree, then run
   the command again (with no store left, it only removes the worktree).
+- *step 0*: a record folder could not be copied (a full disk, or an unreadable file). Fix that
+  and run it again.
 - *step 1*: the worktree could not be renamed beside itself (permissions, or a full disk). Fix
   that and run it again.
 
 **After exit 3**, the line names the step that failed and the tombstone, which keeps the rest of
 the worktree whole:
-- *Step 2* failed: the store is still in the tombstone, at `<tombstone>/.eprfs/status/`. Fix the
-  reason, move that directory to `.eprfs/status/retired/<name>-<time>/` in the main checkout,
-  then delete the tombstone and run `git worktree prune`. The report and evidence files are still
+- *Step 2* failed: no archive was made, and the copied record folders were removed again; the
+  store and the record folders are still in the tombstone. Fix the reason, move
+  `<tombstone>/.eprfs/status/` to a new `.eprfs/status/retired/<name>-<time>/` in the main
+  checkout, copy the record folders into its `kept/`, then delete the tombstone and run
+  `git worktree prune`. One step-2 failure differs: when the line says the kept record folders
+  could not be moved, the archive exists (store included) and the copies are at the
+  `….kept-staging` path the line names; rename that to the archive's `kept/`, then delete the
+  tombstone and prune. The report and evidence files are still
   in the tombstone if you want to copy them into the archive's `files/` first.
 - *Step 3 or 4* failed: the store is already archived, and the line names the archive. Copy any
   report or evidence file you need from the tombstone into the archive's `files/`, then delete the
