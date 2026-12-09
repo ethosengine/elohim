@@ -2513,6 +2513,39 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
         report: take_opt(&rest, "--report")?,
         supersedes: take_opt(&rest, "--supersedes")?,
     };
+    // Acceptance and appointment are the main ledger's (§7.1). The core refuses them in a linked
+    // worktree; here, where the arguments are known, the refusal prints the exact command.
+    if acceptance.appoint.is_some() || acceptance.purpose.as_deref() == Some("acceptance") {
+        if let Some(main) = acceptance::linked_worktree_main(&opts.root) {
+            let mut form = vec![
+                "epr".to_string(),
+                "flow".into(),
+                "note".into(),
+                "--root".into(),
+                main.display().to_string(),
+            ];
+            let mut i = 0;
+            while i < args.len() {
+                if args[i] == "--root" {
+                    i += 2;
+                    continue;
+                }
+                form.push(shell_quote(&args[i]));
+                i += 1;
+            }
+            return Err(FlowError::InvalidArguments(format!(
+                "{} is recorded only in the main checkout's ledger, and `{}` is a linked \
+                 worktree; run it from the main checkout:\n  {}",
+                if acceptance.appoint.is_some() {
+                    "an appointment"
+                } else {
+                    "an acceptance"
+                },
+                opts.root.display(),
+                form.join(" ")
+            )));
+        }
+    }
     let outcome = note::note_with_options_closing_dated(
         &opts.root,
         &on,
@@ -3586,6 +3619,19 @@ pub fn short_cid(cid: &Cid) -> String {
     } else {
         s
     }
+}
+
+/// One argument as a POSIX shell would need it typed: bare when it is plainly safe, otherwise in
+/// single quotes with any single quote closed, escaped and reopened.
+fn shell_quote(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@#=+,".contains(c))
+    {
+        return arg.to_string();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
 #[cfg(test)]

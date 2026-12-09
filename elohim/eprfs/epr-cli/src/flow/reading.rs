@@ -211,7 +211,7 @@ fn reading_path(root: &Path) -> PathBuf {
     device_root(root).join(READINGS_REL)
 }
 
-fn device_root(root: &Path) -> PathBuf {
+pub(crate) fn device_root(root: &Path) -> PathBuf {
     let dot_git = root.join(".git");
     if !dot_git.is_file() {
         return root.to_path_buf();

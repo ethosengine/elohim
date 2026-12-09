@@ -1066,6 +1066,24 @@ fn note_with_claim_guard_with_runner(
     let verdict = resolve_verdict(kind, verdict)?;
     let closes = resolve_closes(kind, closes)?;
     let named = named_identity(actor.as_ref.as_deref())?;
+    // Acceptance is always the main ledger's (§7.1): an appointment or an acceptance written in a
+    // linked worktree's store would be lost with it, and would never meet the main ledger's
+    // review and fulfilment records. Refused before the store opens, naming where to run it.
+    if options.appoint.is_some() || options.purpose.as_deref() == Some("acceptance") {
+        if let Some(main) = super::acceptance::linked_worktree_main(root) {
+            return Err(FlowError::InvalidArguments(format!(
+                "{} is recorded only in the main checkout's ledger, and `{}` is a linked \
+                 worktree; run it there: `epr flow note --root {} …` (the same arguments)",
+                if options.appoint.is_some() {
+                    "an appointment"
+                } else {
+                    "an acceptance"
+                },
+                root.display(),
+                main.display()
+            )));
+        }
+    }
     if options.bind_actor.is_some() && (on.parse::<Cid>().is_err() || observation.is_some()) {
         return Err(FlowError::InvalidArguments(
             "actor binding requires --on <exact-commitment-cid> without measurement metadata"
@@ -1136,7 +1154,13 @@ fn note_with_claim_guard_with_runner(
     let (resource, label) = if observation.is_some() && is_repo_root(root, on) {
         (super::repository_scope(root)?, REPO_SUBJECT.to_string())
     } else {
-        resolve_target(root, on, &records)?
+        // A verdict, an appointment and an acceptance need a commitment: a station address
+        // resolves to its one fulfilled, unaccepted commitment or is refused (§6, step 2).
+        // Observations, corrections and other rulings keep today's targeting.
+        let needs_commitment = kind == NoteKind::Verdict
+            || options.appoint.is_some()
+            || options.purpose.as_deref() == Some("acceptance");
+        resolve_target(root, on, &records, needs_commitment)?
     };
 
     // Provenance and clock come from the same single `git log -1`, and an unattributable note is
@@ -1492,6 +1516,11 @@ impl Attribution {
         }
     }
 
+    /// The exact registered claim this act pins, when the session arm resolved one.
+    pub(crate) fn claim_cid(&self) -> Option<Cid> {
+        self.claim_cid
+    }
+
     /// The `provider` slot: the claimed identity when there is one, the commit author otherwise.
     /// One place decides this, so the record and the outcome can never disagree about who acted.
     pub(crate) fn provider(&self, author: &str) -> String {
@@ -1719,6 +1748,7 @@ fn resolve_target(
     root: &Path,
     on: &str,
     records: &[(Cid, FlowRecord)],
+    needs_commitment: bool,
 ) -> FlowResult<(Cid, String)> {
     if let Ok(cid) = on.parse::<Cid>() {
         if is_known_atom(&cid, records) {
@@ -1732,6 +1762,18 @@ fn resolve_target(
     // A gap id: the newest commitment carrying it — the live promise — else the intent that
     // raised it, which is all that exists before anyone claims it. "Newest" is sidecar append
     // order, the same rule `claim`'s gap-id arm holds, so a superseded claim never wins.
+    if needs_commitment {
+        if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+            let cid = super::reconciliation::station_commitment(
+                root,
+                records,
+                &intent,
+                on,
+                super::reconciliation::StationSet::FulfilledUnaccepted,
+            )?;
+            return Ok((cid, on.to_string()));
+        }
+    }
     if let Some(cid) = gap_id_target(on, records) {
         return Ok((cid, on.to_string()));
     }

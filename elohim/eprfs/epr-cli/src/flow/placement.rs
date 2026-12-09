@@ -29,6 +29,7 @@ use serde::Serialize;
 
 use super::env_scope;
 use super::gaps;
+use super::participate::FLOW_LOG_REL;
 use super::scope;
 use super::{parse_frontmatter, FlowError, FlowResult};
 
@@ -138,6 +139,10 @@ pub struct GapRollup {
     pub blocked: usize,
     /// `(doc, open, claimed, blocked)` for every doc with items, in corpus order.
     pub per_doc: Vec<GapDocRow>,
+    /// Why named stations were counted in neither column: their state lives in the ledger, and
+    /// the ledger could not be read. Never read as open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stations_unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -260,7 +265,7 @@ pub fn placement(
     let held = balance.get("BLOCKED-BY-ENV").copied().unwrap_or(0);
     let total = rows.len();
     let settled = total.saturating_sub(pressure + held);
-    let gaps = roll_up_gaps(&docs, &available, &known);
+    let gaps = roll_up_gaps(root, &docs, &available, &known);
 
     Ok(PlacementReport {
         command: "flow report placement".into(),
@@ -772,7 +777,13 @@ pub fn memory_entries(root: &Path) -> Vec<MemoryRow> {
 /// `known: false` when the corpus yielded nothing extractable — which is `unknown`, not `0 OPEN`.
 /// The distinction is the whole point: a corpus nobody has decomposed and a corpus with no remaining
 /// work render the same zero in the kit, and they are opposite facts.
+///
+/// A positional (unnamed) item keeps its typed box: unticked is OPEN, ticked is CLAIMED to verify.
+/// A named station's box is display only (station-identity design §6), so its column comes from
+/// the ledger: fulfilled and awaiting acceptance is CLAIMED to verify, accepted is counted in
+/// neither, and every other state (open, claimed, discharged unattributed) is work still OPEN.
 fn roll_up_gaps(
+    root: &Path,
     docs: &[DocRecord],
     available: &std::collections::BTreeSet<String>,
     known_caps: &std::collections::BTreeSet<String>,
@@ -785,7 +796,13 @@ fn roll_up_gaps(
         claimed: 0,
         blocked: 0,
         per_doc: Vec::new(),
+        stations_unavailable: None,
     };
+    let declared = super::stations::declared(root);
+    let ledger = ledger_records(root);
+    if let Err(reason) = &ledger {
+        rollup.stations_unavailable = Some(reason.clone());
+    }
     for doc in docs {
         let Some(text) = read_lossy(&doc.abs) else {
             continue;
@@ -797,7 +814,35 @@ fn roll_up_gaps(
         }
         rollup.known = true;
         let (mut open, mut claimed, mut blocked) = (0usize, 0usize, 0usize);
-        for item in &decomposition.items {
+        let named: Vec<&super::stations::Station> = declared.in_path(&doc.path).collect();
+        let named_lines: std::collections::HashSet<usize> =
+            named.iter().map(|station| station.line).collect();
+        for station in &named {
+            let resolved = env_scope::resolved_requires_env(
+                &station.requires_env,
+                &decomposition.doc_requires_env,
+            );
+            if env_scope::gap_blocked(&resolved, available, known_caps) {
+                blocked += 1;
+                continue;
+            }
+            let Ok(records) = &ledger else {
+                continue;
+            };
+            let Ok((intent, _)) = station.intent() else {
+                continue;
+            };
+            match super::reconciliation::station_state(root, records, &intent) {
+                "accepted" => {}
+                "fulfilled" => claimed += 1,
+                _ => open += 1,
+            }
+        }
+        for item in decomposition
+            .items
+            .iter()
+            .filter(|item| !named_lines.contains(&item.line))
+        {
             let resolved = env_scope::resolved_requires_env(
                 &item.requires_env,
                 &decomposition.doc_requires_env,
@@ -822,6 +867,23 @@ fn roll_up_gaps(
         });
     }
     rollup
+}
+
+/// The ledger's records, an absent ledger read as empty; why, when it cannot be read or decoded.
+/// An unterminated last line (an append in progress) is not decoded.
+fn ledger_records(root: &Path) -> Result<Vec<(cid::Cid, elohim_epr_rea::FlowRecord)>, String> {
+    let text = match std::fs::read_to_string(root.join(FLOW_LOG_REL)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{FLOW_LOG_REL} could not be read: {error}")),
+    };
+    let end = if text.is_empty() || text.ends_with('\n') {
+        text.len()
+    } else {
+        text.rfind('\n').map_or(0, |at| at + 1)
+    };
+    elohim_epr_rea::decode_flow_records(&text[..end])
+        .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))
 }
 
 impl PlacementReport {
@@ -894,6 +956,9 @@ impl PlacementReport {
              {} CLAIMED to verify (checked ≠ done){blocked}",
             self.gaps.docs_with_items, self.gaps.docs_scanned, self.gaps.open, self.gaps.claimed
         );
+        if let Some(reason) = &self.gaps.stations_unavailable {
+            println!("      named stations counted in neither column: {reason}");
+        }
         for row in self.gaps.per_doc.iter().take(8) {
             let held = if row.blocked > 0 {
                 format!(" / {:>2} held", row.blocked)

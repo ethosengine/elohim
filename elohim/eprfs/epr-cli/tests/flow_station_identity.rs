@@ -1766,3 +1766,676 @@ fn an_unreadable_declaration_set_attaches_no_claim_in_the_view() {
         "the reading says the station state is unavailable: {reading}"
     );
 }
+
+// ── P2: Resolution, the box, and Acceptance (§6, §7.5, §11) ─────────────────────────────────
+
+const A: &str = "push-gate-pays-once/A";
+const REVIEW_SESSION: &str = "station-review";
+const ACCEPT_SESSION: &str = "station-accept";
+
+impl Fixture {
+    /// Register `as_` for `session`; returns the claim's CID.
+    fn actor(&self, as_: &str, session: &str) -> String {
+        self.ok(&[
+            "actor",
+            "claim",
+            "--as",
+            as_,
+            "--session",
+            session,
+            "--json",
+        ])["recordCid"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn ledger_bytes(&self) -> Vec<u8> {
+        std::fs::read(self.root.join(".eprfs/status/flows.jsonl")).unwrap()
+    }
+
+    /// `epr flow fulfill --on <on>` with a fresh report, as `session`.
+    fn fulfil(&self, on: &str, session: &str) -> Output {
+        write(&self.root, "reports/a.md", "# A\n\nDone.\n");
+        self.epr(&[
+            "flow",
+            "fulfill",
+            "--on",
+            on,
+            "--report",
+            "reports/a.md",
+            "--status",
+            "DONE",
+            "--session",
+            session,
+            "--json",
+        ])
+    }
+
+    fn verdict(&self, on: &str, session: &str) -> Output {
+        self.epr(&[
+            "flow",
+            "note",
+            "--on",
+            on,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "approved",
+            "--reason",
+            "technical review passed",
+            "--session",
+            session,
+            "--json",
+        ])
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn json(out: &Output) -> Value {
+    assert!(out.status.success(), "{}", stderr(out));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// Append a second standing commitment on station A, by another provider.
+fn second_claim_on_a(fx: &Fixture, provider: &str) -> cid::Cid {
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+    SidecarFlowStore::open(&fx.root)
+        .unwrap()
+        .append(FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef(provider.into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource_spec: ResourceSpec {
+                classified_as: vec!["gap:claimed".into(), A.into()],
+                quantity: None,
+            },
+            in_scope_of: flow::habits::habit_resource("push-gate-pays-once").unwrap(),
+            valid_from: Some("2026-12-09T01:00:00Z".into()),
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent],
+            bound: None,
+        }))
+        .unwrap()
+}
+
+/// §11 Resolution: with two standing claims on one station, fulfil is refused and names both.
+#[test]
+fn with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both() {
+    let fx = Fixture::new();
+    let first = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    let second = second_claim_on_a(&fx, "agent:other@claude-opus-5-5");
+    let before = fx.ledger_bytes();
+    let out = fx.fulfil(A, SESSION);
+    assert!(!out.status.success(), "the station form is refused");
+    let err = stderr(&out);
+    assert!(
+        err.contains(&first) && err.contains(&second.to_string()),
+        "{err}"
+    );
+    assert!(err.contains("exact commitment CID"), "{err}");
+    assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
+    // The exact CID is taken as given.
+    json(&fx.fulfil(&first, SESSION));
+}
+
+/// §11 Resolution and Fulfil refusal: a fulfil whose actor is not the verified registered claim
+/// pinned to the commitment is refused for a station, and the refusal prints the cure.
+#[test]
+fn a_fulfil_without_the_verified_claimant_is_refused_with_the_cure() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let before = fx.ledger_bytes();
+    // A session with no actor claim.
+    let out = fx.fulfil(A, "unclaimed-session");
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("epr actor claim --as agent:<role>@<model> --session unclaimed-session"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!(
+            "epr flow fulfill --on {A} --report reports/a.md --status DONE --session unclaimed-session"
+        )),
+        "the fulfil to repeat: {err}"
+    );
+    // Another registered actor, in another session, is not the claimant.
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let out = fx.fulfil(A, REVIEW_SESSION);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("the claimant fulfils its own claim"),
+        "{}",
+        stderr(&out)
+    );
+    // A named --as pins no claim.
+    write(&fx.root, "reports/a.md", "# A\n\nDone.\n");
+    let out = fx.epr(&[
+        "flow",
+        "fulfill",
+        "--on",
+        A,
+        "--report",
+        "reports/a.md",
+        "--status",
+        "DONE",
+        "--as",
+        "agent:implementer@claude-opus-5-5",
+    ]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--as pins no registered actor claim"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(before, fx.ledger_bytes(), "no refusal appends");
+    // The claimant's own session is verified.
+    assert!(json(&fx.fulfil(A, SESSION))["appended"].as_bool().unwrap());
+    assert_eq!(state_of(&fx, PLAN, A), "fulfilled");
+}
+
+/// §6 The box: a fulfil on a station ticks its line in this checkout; a missing line is reported
+/// and the record stands.
+#[test]
+fn a_fulfil_on_a_station_ticks_its_line_here_and_reports_a_missing_line() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let outcome = json(&fx.fulfil(A, SESSION));
+    let at = outcome["ticked"].as_str().expect("the box is ticked");
+    assert!(at.starts_with(&format!("{PLAN}:")), "{at}");
+    let text = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    let line: usize = at.rsplit(':').next().unwrap().parse().unwrap();
+    assert!(
+        text.lines()
+            .nth(line - 1)
+            .unwrap()
+            .starts_with("- [x] **A — "),
+        "{text}"
+    );
+    assert_eq!(
+        text.replacen("- [x] **A — ", "- [ ] **A — ", 1),
+        parent_text(PARENT_A_VERIFY, ""),
+        "only the box changed"
+    );
+    assert_eq!(state_of(&fx, PLAN, A), "fulfilled");
+
+    // A station whose line has gone: the record stands and the missing line is reported.
+    let fx = Fixture::new();
+    fx.claim(A);
+    fx.edit(
+        PLAN,
+        &parent_text(PARENT_A_VERIFY, "").replace(PARENT_A, "Station A was withdrawn."),
+    );
+    let outcome = json(&fx.fulfil(A, SESSION));
+    assert!(outcome["appended"].as_bool().unwrap(), "the record stands");
+    assert!(outcome.get("ticked").is_none());
+    assert!(
+        outcome["tick_missing"]
+            .as_str()
+            .unwrap()
+            .contains("no declaring line"),
+        "{outcome}"
+    );
+
+    // A commitment another record already discharged: the claimant's fulfil appends nothing,
+    // so the box is not ticked over a discharge that is not this verified fulfilment.
+    let fx = Fixture::new();
+    let claim = fx.claim(A);
+    let (commitment, _) = commitment_of(&fx, &claim);
+    event_on(&fx, ReaVerb::Produce, commitment, &["report:DONE"]);
+    let outcome = json(&fx.fulfil(&commitment.to_string(), SESSION));
+    assert!(!outcome["appended"].as_bool().unwrap());
+    assert!(outcome.get("ticked").is_none(), "{outcome}");
+    assert!(
+        std::fs::read_to_string(fx.root.join(PLAN))
+            .unwrap()
+            .contains(PARENT_A),
+        "the box stays as typed"
+    );
+}
+
+/// §11 Resolution: with a fulfilled commitment and a newer standing claim, a verdict by station
+/// form is refused; a verdict by exact CID binds to the CID given. A verdict on an unclaimed
+/// station is refused rather than filed against the intent; an observation still lands there.
+#[test]
+fn a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+
+    // Unclaimed: a verdict is refused; an observation lands on the intent, as today.
+    let out = fx.verdict(A, REVIEW_SESSION);
+    assert!(!out.status.success(), "a verdict never lands on the intent");
+    assert!(
+        stderr(&out).contains("has no fulfilled, unaccepted commitment"),
+        "{}",
+        stderr(&out)
+    );
+    let observation = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        A,
+        "--kind",
+        "observation",
+        "--reason",
+        "looked at it",
+        "--json",
+    ]);
+    assert_eq!(observation["resource"], intent.to_string());
+
+    // Fulfilled, then a newer standing claim by another actor.
+    let fulfilled = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    json(&fx.fulfil(A, SESSION));
+    let newer = second_claim_on_a(&fx, "agent:other@claude-opus-5-5");
+    let before = fx.ledger_bytes();
+    let out = fx.verdict(A, REVIEW_SESSION);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("a fulfilled commitment and a newer standing claim")
+            && err.contains(&fulfilled)
+            && err.contains(&newer.to_string()),
+        "{err}"
+    );
+    assert_eq!(before, fx.ledger_bytes());
+    let bound = json(&fx.verdict(&fulfilled, REVIEW_SESSION));
+    assert_eq!(bound["resource"], fulfilled, "the exact CID binds");
+}
+
+/// The appointment, report and acceptance a station's acceptance needs, built through the verbs.
+struct Accepting {
+    acceptor: String,
+    commitment: String,
+    fulfillment: String,
+    review: String,
+    appointment: String,
+}
+
+fn accept_args<'a>(on: &'a str, a: &'a Accepting) -> Vec<&'a str> {
+    vec![
+        "flow",
+        "note",
+        "--on",
+        on,
+        "--kind",
+        "verdict",
+        "--verdict",
+        "approved",
+        "--reason",
+        "used it against its intent",
+        "--purpose",
+        "acceptance",
+        "--appointment",
+        &a.appointment,
+        "--fulfillment",
+        &a.fulfillment,
+        "--review",
+        &a.review,
+        "--report",
+        "acceptance.json",
+        "--session",
+        ACCEPT_SESSION,
+        "--json",
+    ]
+}
+
+/// Claim A, fulfil it by `fulfilment` (or the claimant's own verb), review by `reviewer`,
+/// appoint an independent acceptor, and write the acceptance report.
+fn accepting(fx: &Fixture, fulfilment: Option<&str>, reviewer: (&str, Option<&str>)) -> Accepting {
+    let acceptor = fx.actor("agent:acceptor@claude-opus-5-5", ACCEPT_SESSION);
+    let claim = fx.claim(A);
+    let commitment = claim["commitment_cid"].as_str().unwrap().to_string();
+    let (fulfillment, resource) = match fulfilment {
+        None => {
+            let out = json(&fx.fulfil(A, SESSION));
+            (
+                out["record_cid"].as_str().unwrap().to_string(),
+                out["evidence"].as_str().unwrap().to_string(),
+            )
+        }
+        Some(provider) => {
+            let (cid, _) = commitment_of(fx, &claim);
+            let event = event_by(fx, provider, ReaVerb::Produce, cid, &["report:DONE"]);
+            let resource = fx
+                .records()
+                .into_iter()
+                .find_map(|(c, r)| match r {
+                    FlowRecord::Event(e) if c == event => Some(e.resource),
+                    _ => None,
+                })
+                .unwrap();
+            write(&fx.root, "reports/a.md", "report [\"report:DONE\"]");
+            (event.to_string(), resource.to_string())
+        }
+    };
+    let mut review_args = vec![
+        "flow",
+        "note",
+        "--on",
+        commitment.as_str(),
+        "--kind",
+        "verdict",
+        "--verdict",
+        "approved",
+        "--reason",
+        "technical review passed",
+        "--json",
+    ];
+    match reviewer {
+        (session, None) => review_args.extend(["--session", session]),
+        (_, Some(named)) => review_args.extend(["--as", named]),
+    }
+    let review = fx.ok(&review_args)["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let appointment = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        &commitment,
+        "--kind",
+        "ruling",
+        "--reason",
+        "appoint an independent acceptor",
+        "--appoint",
+        &acceptor,
+        "--json",
+    ])["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = serde_json::json!({
+        "intent": "the station does what it says", "revision": "fixture",
+        "environment": "isolated repository", "actions": ["read the report"],
+        "observations": ["it holds"], "limitations": [],
+        "evidence": [{"path": "reports/a.md", "cid": resource}],
+    });
+    write(&fx.root, "acceptance.json", &report.to_string());
+    Accepting {
+        acceptor,
+        commitment,
+        fulfillment,
+        review,
+        appointment,
+    }
+}
+
+/// §11 End to end on a scratch plan: actor claim → claim → fulfil → verdict → appoint →
+/// acceptance reads established, all by the station's address.
+#[test]
+fn end_to_end_a_station_is_claimed_fulfilled_reviewed_appointed_and_accepted() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, None, (REVIEW_SESSION, None));
+    let accepted = fx.ok(&accept_args(A, &a));
+    assert_eq!(
+        accepted["resource"], a.commitment,
+        "the station form resolves"
+    );
+    assert_eq!(state_of(&fx, PLAN, A), "accepted");
+    // Accepted, the station has no fulfilled, unaccepted commitment left to accept.
+    let out = fx.epr(&accept_args(A, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("no fulfilled, unaccepted commitment"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// §11 Acceptance: an approving review by the fulfilling actor is not established (self-review);
+/// a review whose session cannot be observed is not established (independence unmeasured).
+#[test]
+fn a_self_review_or_an_unmeasured_reviewer_does_not_establish_acceptance() {
+    let fx = Fixture::new();
+    let a = accepting(&fx, None, (SESSION, None));
+    let out = fx.epr(&accept_args(&a.commitment, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not established: self-review"),
+        "{}",
+        stderr(&out)
+    );
+    assert_ne!(state_of(&fx, PLAN, A), "accepted");
+
+    let fx = Fixture::new();
+    let a = accepting(&fx, None, ("", Some("agent:reviewer@claude-opus-5-5")));
+    let out = fx.epr(&accept_args(&a.commitment, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not established: reviewer independence unmeasured"),
+        "{}",
+        stderr(&out)
+    );
+    assert_ne!(state_of(&fx, PLAN, A), "accepted");
+}
+
+/// §11 Acceptance: an acceptance given by exact CID over an unattributed fulfilment reads `not
+/// established`, at admission and when the record arrives by another path.
+#[test]
+fn an_acceptance_over_an_unattributed_fulfilment_is_not_established() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, Some("human:fixture"), (REVIEW_SESSION, None));
+    let out = fx.epr(&accept_args(&a.commitment, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not established: fulfilment unattributed"),
+        "{}",
+        stderr(&out)
+    );
+
+    // The same acceptance appended by another path is read, and reads not established.
+    let records = fx.records();
+    let commitment: cid::Cid = a.commitment.parse().unwrap();
+    let scope = records
+        .iter()
+        .find_map(|(c, r)| match r {
+            FlowRecord::Commitment(k) if *c == commitment => Some(k.in_scope_of),
+            _ => None,
+        })
+        .unwrap();
+    let acceptor = &a.acceptor;
+    let report = std::fs::read_to_string(fx.root.join("acceptance.json")).unwrap();
+    SidecarFlowStore::open(&fx.root)
+        .unwrap()
+        .append(FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("agent:acceptor@claude-opus-5-5".into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource: commitment,
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "run-note".into(),
+            },
+            process: None,
+            in_scope_of: flow::repository_scope(&fx.root).unwrap(),
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: "2026-12-09T02:00:00Z".into(),
+            classified_as: vec![
+                "run:verdict".into(),
+                a.commitment.clone(),
+                "reason:used it".into(),
+                "verdict:approved".into(),
+                "purpose:acceptance".into(),
+                format!("appointment:{}", a.appointment),
+                format!("fulfillment:{}", a.fulfillment),
+                format!("review:{}", a.review),
+                "report-path:acceptance.json".into(),
+                format!("report-cid:{}", flow::body_cid(&report)),
+                format!("scope-cid:{scope}"),
+                format!("actor-claim:{acceptor}"),
+            ],
+        }))
+        .unwrap();
+    let reading = fx.context(PLAN).reconciliation;
+    let assertion = reading
+        .assertions
+        .iter()
+        .find(|x| x.gap_id.as_deref() == Some(A))
+        .unwrap();
+    let evidence = assertion
+        .commitments
+        .iter()
+        .find(|c| c.commitment == a.commitment)
+        .unwrap();
+    assert_eq!(evidence.acceptance, "acceptance-unestablished");
+    assert!(
+        evidence
+            .issues
+            .iter()
+            .any(|i| i.contains("not established: fulfilment unattributed")),
+        "{:?}",
+        evidence.issues
+    );
+    assert_eq!(state_of(&fx, PLAN, A), "discharged, unattributed");
+}
+
+/// §11 Acceptance: a fresh claim without its own fulfilment cannot be accepted, and a review of
+/// another commitment on the same station does not count.
+#[test]
+fn a_fresh_claim_or_a_review_of_another_commitment_cannot_carry_an_acceptance() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, None, (REVIEW_SESSION, None));
+    let fresh = second_claim_on_a(&fx, "agent:other@claude-opus-5-5").to_string();
+    // By station form: a fulfilled commitment and a newer standing claim are both present.
+    let out = fx.epr(&accept_args(A, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("newer standing claim"),
+        "{}",
+        stderr(&out)
+    );
+    // By the fresh claim's CID: the fulfilment and review it names are another commitment's.
+    let out = fx.epr(&accept_args(&fresh, &a));
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("acceptance:"), "{}", stderr(&out));
+    assert_ne!(state_of(&fx, PLAN, A), "accepted");
+}
+
+/// §7.1: acceptance and appointment are the main ledger's. From a linked worktree both refuse
+/// and print the command to run in the main checkout.
+#[test]
+fn an_acceptance_or_appointment_from_a_linked_worktree_is_refused_with_the_main_command() {
+    let fx = Fixture::new();
+    let worktree = fx.temporary.path().join("linked");
+    git(
+        &fx.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    let run = |args: &[&str]| -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
+        for (name, _) in std::env::vars().filter(|(name, _)| {
+            name.starts_with("ELOHIM_") || name.starts_with("EPR_") || name.starts_with("GIT_")
+        }) {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(&worktree)
+            .env("EPR_UNDER_TEST", "1")
+            .env("XDG_CONFIG_HOME", fx.temporary.path().join("config"))
+            .env("ELOHIM_DEVICE_KEY_FILE", fx.temporary.path().join("absent"))
+            .output()
+            .unwrap()
+    };
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    let out = run(&[
+        "flow",
+        "note",
+        "--on",
+        A,
+        "--kind",
+        "ruling",
+        "--reason",
+        "appoint",
+        "--appoint",
+        "bafyreiexample",
+    ]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("an appointment is recorded only in the main checkout"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("epr flow note --root {} --on {A}", main.display())),
+        "{err}"
+    );
+    let out = run(&[
+        "flow",
+        "note",
+        "--on",
+        A,
+        "--kind",
+        "verdict",
+        "--verdict",
+        "approved",
+        "--reason",
+        "used it",
+        "--purpose",
+        "acceptance",
+    ]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("an acceptance is recorded only in the main checkout"));
+}
+
+/// §13 readers: the placement budget reads a named station's column from the ledger, never its
+/// typed box; a positional item keeps its box. The walk names a claimed station whose line is gone.
+#[test]
+fn placement_and_the_walk_read_stations_from_their_declarations() {
+    let fx = Fixture::new();
+    let row = |fx: &Fixture| {
+        let report = flow::placement::placement(&fx.root, None).unwrap();
+        let row = report
+            .gaps
+            .per_doc
+            .iter()
+            .find(|r| r.doc == PLAN)
+            .cloned()
+            .unwrap();
+        (row.open, row.claimed)
+    };
+    // B is typed `[x]` but nothing fulfils it: it is work still open, not a claim to verify.
+    assert_eq!(row(&fx), (2, 0));
+    fx.claim(A);
+    assert_eq!(row(&fx), (2, 0), "claimed is still work to finish");
+    json(&fx.fulfil(A, SESSION));
+    assert_eq!(row(&fx), (1, 1), "fulfilled is a claim to verify");
+
+    let fx = Fixture::new();
+    fx.claim(A);
+    fx.edit(
+        PLAN,
+        &parent_text(PARENT_A_VERIFY, "").replace(PARENT_A, "Station A was withdrawn."),
+    );
+    let status = flow::walk::status(&fx.root).unwrap();
+    let undeclared: Vec<_> = status
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "undeclared")
+        .collect();
+    assert_eq!(undeclared.len(), 1, "{:?}", status.diagnostics);
+    assert_eq!(undeclared[0].subject, A);
+    assert!(
+        undeclared[0].message.contains(PLAN),
+        "{}",
+        undeclared[0].message
+    );
+}

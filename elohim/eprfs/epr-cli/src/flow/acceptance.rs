@@ -76,6 +76,17 @@ fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
         .ok_or_else(|| refused("actor claim is not registered"))
 }
 
+/// The main checkout, when `root` is a linked worktree of it; `None` in the main checkout itself,
+/// or when the worktree's git files cannot be read (that checkout is then treated as its own).
+pub(crate) fn linked_worktree_main(root: &Path) -> Option<std::path::PathBuf> {
+    let main = super::reading::device_root(root);
+    let same = match (main.canonicalize(), root.canonicalize()) {
+        (Ok(main), Ok(root)) => main == root,
+        _ => main == root,
+    };
+    (!same).then_some(main)
+}
+
 /// Native eligibility projection. It resolves exact local claims, never peer qualification.
 #[derive(Debug, serde::Serialize)]
 pub struct AttributionEligibility {
@@ -223,6 +234,13 @@ fn validate_binding(
 pub trait EvidenceResources {
     fn read_text(&self, path: &str) -> FlowResult<String>;
     fn actor_identity(&self, id: &Cid) -> FlowResult<String>;
+    /// The session a registered actor claim scopes. Where claims are not captured with their
+    /// sessions, independence by session is unobservable and the reader says so.
+    fn actor_session(&self, id: &Cid) -> FlowResult<String> {
+        Err(FlowError::Unavailable(format!(
+            "actor claim session not captured: {id}"
+        )))
+    }
     /// Private feedback is supplied explicitly. Captured views never fall back to device files.
     fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
         Err(FlowError::Unavailable(format!(
@@ -244,6 +262,17 @@ impl EvidenceResources for Path {
     }
     fn actor_identity(&self, id: &Cid) -> FlowResult<String> {
         actor_identity(self, id)
+    }
+    fn actor_session(&self, id: &Cid) -> FlowResult<String> {
+        if !self.join(".eprfs/status/actors.jsonl").is_file() {
+            return Err(refused("registered actor claim required"));
+        }
+        SidecarActorStore::open(self)?
+            .claims()?
+            .into_iter()
+            .find(|(c, _)| c == id)
+            .map(|(_, claim)| claim.session)
+            .ok_or_else(|| refused("actor claim is not registered"))
     }
     fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
         let policy = crate::feedback::load_policy(self).map_err(|error| {
@@ -572,6 +601,7 @@ pub fn validate_structure(
             "review must be an approved technical verdict on the commitment",
         ));
     }
+    station_acceptance(root, records, &current.resource, fulfillment, review)?;
     if cid(required(current, "scope-cid:")?)? != commitment(records, &current.resource)?.in_scope_of
     {
         return Err(refused("scope differs from commitment"));
@@ -589,6 +619,54 @@ pub fn validate_structure(
     }
     required(current, "report-path:")?;
     cid(required(current, "report-cid:")?)?;
+    Ok(())
+}
+
+/// The acceptance replay a station commitment adds (§7.5). The examined fulfilment must be the
+/// pinned registered claim's own act: its provider is that claim's actor and it carries that pin.
+/// The approving review must come from another actor in another session. Each failure reads
+/// `not established: <why>`; when the sessions cannot be observed the replay says so rather than
+/// treating silence as independence.
+fn station_acceptance(
+    root: &(impl EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    target: &Cid,
+    fulfillment: &FlowEvent,
+    review: &FlowEvent,
+) -> FlowResult<()> {
+    let promise = commitment(records, target)?;
+    if super::reconciliation::station_intent_of(records, promise).is_none() {
+        return Ok(());
+    }
+    let unattributed = || refused("not established: fulfilment unattributed");
+    let pinned = super::stations::slot(&promise.resource_spec.classified_as, "actor-claim:")
+        .ok_or_else(unattributed)?;
+    let pinned_cid = cid(pinned).map_err(|_| unattributed())?;
+    let actor = root
+        .actor_identity(&pinned_cid)
+        .map_err(|_| unattributed())?;
+    if fulfillment.provider.0 != actor || slot(fulfillment, "actor-claim:") != Some(pinned) {
+        return Err(unattributed());
+    }
+    let self_review = || refused("not established: self-review");
+    let unmeasured = || refused("not established: reviewer independence unmeasured");
+    if review.provider.0 == actor {
+        return Err(self_review());
+    }
+    let review_pin = slot(review, "actor-claim:").ok_or_else(unmeasured)?;
+    if review_pin == pinned {
+        return Err(self_review());
+    }
+    let review_cid = cid(review_pin).map_err(|_| unmeasured())?;
+    let (Ok(fulfilling_session), Ok(reviewing_session)) = (
+        root.actor_session(&pinned_cid),
+        root.actor_session(&review_cid),
+    ) else {
+        return Err(unmeasured());
+    };
+    if fulfilling_session == reviewing_session {
+        return Err(self_review());
+    }
     Ok(())
 }
 

@@ -50,7 +50,7 @@ const BERTH_STATUS_CONTRACT: &str = "status-json@1";
 /// The one caller cut 1 serves (P14), as the first line names it.
 pub const CALLER: &str = "this device's own records, for its steward's session";
 
-const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
+pub(crate) const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
 const LABELS_REL: &str = ".eprfs/status/labels.json";
 const BERTH_REL: &str = "genesis/agentic/bin/berth";
 const NOT_CLAIMABLE: &str = "not applicable (presence is a signal, not claimable work)";

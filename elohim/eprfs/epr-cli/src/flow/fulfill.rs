@@ -490,6 +490,12 @@ pub struct FulfillOnOutcome {
     pub appended: bool,
     /// `true` when the commitment was ALREADY discharged, so this call appended nothing.
     pub already_fulfilled: bool,
+    /// On a station: the `path:line` whose box this checkout now shows ticked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticked: Option<String>,
+    /// On a station whose line could not be ticked here: why. The record stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick_missing: Option<String>,
 }
 
 impl FulfillOnOutcome {
@@ -502,6 +508,12 @@ impl FulfillOnOutcome {
         println!("        by: {}", self.provider);
         if let Some(steward) = &self.steward {
             println!("        steward: {steward}");
+        }
+        if let Some(at) = &self.ticked {
+            println!("        box: {at} ticked");
+        }
+        if let Some(why) = &self.tick_missing {
+            println!("        box: not ticked — {why} (the record stands)");
         }
         if self.already_fulfilled {
             println!("        (already discharged — no-op)");
@@ -559,7 +571,15 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
 
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
-    let (commit_cid, commitment) = resolve_commitment(on, &records)?;
+    let (commit_cid, commitment) = resolve_commitment(root, on, &records)?;
+    let station = super::reconciliation::station_intent_of(&records, &commitment).and_then(|cid| {
+        records.iter().find_map(|(id, record)| match record {
+            FlowRecord::Intent(intent) if *id == cid => {
+                intent.resource_spec.classified_as.get(1).cloned()
+            }
+            _ => None,
+        })
+    });
 
     let canonical_root = std::fs::canonicalize(root).map_err(|source| FlowError::Read {
         path: root.to_path_buf(),
@@ -586,6 +606,9 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         ))
     })?;
     let attribution = resolve_attribution(root, named, request.actor.session.as_deref(), &author);
+    if let Some(address) = &station {
+        verified_station_actor(root, request, address, &commitment, &attribution)?;
+    }
 
     let gap_id = commitment
         .resource_spec
@@ -650,12 +673,114 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         record_cid: appended.then(|| record_cid.to_string()),
         appended,
         already_fulfilled,
+        ticked: None,
+        tick_missing: None,
     };
 
     if appended {
         store.append(record)?;
     }
+    drop(store);
+    let mut outcome = outcome;
+    // The box means fulfilled by a registered actor (§6): it is ticked only when this verified
+    // fulfilment is on record, never over a discharge some other record made.
+    if let Some(address) = station.as_ref().filter(|_| appended || already_recorded) {
+        match tick_station_line(root, address) {
+            Ok(at) => outcome.ticked = Some(at),
+            Err(why) => outcome.tick_missing = Some(why),
+        }
+    } else if station.is_some() {
+        outcome.tick_missing = Some(
+            "the commitment was already discharged by another record, which is not this \
+             verified fulfilment"
+                .into(),
+        );
+    }
     Ok(outcome)
+}
+
+/// A fulfilment on a station appends only for a verified actor (§6): the session's registered
+/// actor claim is the one pinned on the commitment, and the commitment's provider is that claim's
+/// actor. A named `--as`, a session without a claim, or a claim other than the pinned one would
+/// produce a `fulfills` link nobody can attribute, so each is refused with the cure.
+fn verified_station_actor(
+    root: &Path,
+    request: &FulfillOnRequest,
+    address: &str,
+    commitment: &elohim_epr_rea::Commitment,
+    attribution: &super::note::Attribution,
+) -> FlowResult<()> {
+    let pinned = super::stations::slot(&commitment.resource_spec.classified_as, "actor-claim:");
+    let held = attribution.claim_cid();
+    let verified = match (pinned, held) {
+        (Some(pinned), Some(held)) if pinned == held.to_string() => {
+            super::acceptance::EvidenceResources::actor_identity(root, &held)
+                .is_ok_and(|actor| actor == commitment.provider.0)
+        }
+        _ => false,
+    };
+    if verified {
+        return Ok(());
+    }
+    let session = request.actor.session.as_deref().unwrap_or("<id>");
+    let why = match (pinned, held) {
+        (_, None) if request.actor.as_ref.is_some() => {
+            "a named --as pins no registered actor claim".to_string()
+        }
+        (_, None) => format!("session `{session}` holds no registered actor claim"),
+        (None, Some(_)) => {
+            "its claim pins no registered actor claim; claim it again from this session with \
+             --supersede"
+                .to_string()
+        }
+        (Some(pinned), Some(held)) if pinned != held.to_string() => format!(
+            "its claim is pinned to actor claim {pinned}, not this session's {held}; the \
+             claimant fulfils its own claim"
+        ),
+        _ => "the pinned actor claim does not name the commitment's provider".to_string(),
+    };
+    Err(FlowError::InvalidArguments(format!(
+        "fulfil on station `{address}` refused: {why}. A box means fulfilled by a registered \
+         actor, so a station is fulfilled only by the actor that claimed it.\n  \
+         epr actor claim --as agent:<role>@<model> --session {session}\n  \
+         epr flow fulfill --on {} --report {} --status {} --session {session}",
+        request.on, request.report, request.status
+    )))
+}
+
+/// Write `[x]` on the station's declaring line in THIS checkout, and nowhere else (§6). Returns
+/// `path:line`, or why the line could not be found; the record stands either way.
+fn tick_station_line(root: &Path, address: &str) -> Result<String, String> {
+    let declared = super::stations::declared(root);
+    let station = declared
+        .find(address)
+        .ok_or_else(|| format!("station `{address}` has no declaring line in this checkout"))?;
+    let path = root.join(&station.path);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{} could not be read: {e}", station.path))?;
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let at = format!("{}:{}", station.path, station.line);
+    let Some(line) = station
+        .line
+        .checked_sub(1)
+        .and_then(|i| lines.get(i))
+        .copied()
+    else {
+        return Err(format!("{at} is past the end of the file"));
+    };
+    let indent = line.len() - line.trim_start().len();
+    let rest = &line[indent..];
+    if rest.starts_with("- [x] ") || rest.starts_with("- [X] ") {
+        return Ok(at);
+    }
+    if !rest.starts_with("- [ ] ") {
+        return Err(format!("{at} is not the station's checkbox line"));
+    }
+    let ticked = format!("{}- [x] {}", &line[..indent], &rest["- [ ] ".len()..]);
+    let index = station.line - 1;
+    lines[index] = &ticked;
+    std::fs::write(&path, lines.concat()).map_err(|e| format!("{at} could not be written: {e}"))?;
+    Ok(at)
 }
 
 /// Resolve `--on` to `(commitment cid, commitment)`: an address this sidecar holds, or a gap id.
@@ -665,6 +790,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
 /// [`crate::flow::read::commitment_latest_event`] holds. A superseded claim and the claim that
 /// took it over both carry the id; discharging the older one would leave the live promise open.
 fn resolve_commitment(
+    root: &Path,
     on: &str,
     records: &[(Cid, FlowRecord)],
 ) -> FlowResult<(Cid, elohim_epr_rea::Commitment)> {
@@ -683,6 +809,24 @@ fn resolve_commitment(
         return Err(FlowError::UnknownResource(format!(
             "{on} (a well-formed CID, but no record in this sidecar mints it)"
         )));
+    }
+
+    // A station address: its one standing claim, or a refusal naming the candidates (§6).
+    if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+        let cid = super::reconciliation::station_commitment(
+            root,
+            records,
+            &intent,
+            on,
+            super::reconciliation::StationSet::Standing,
+        )?;
+        return records
+            .iter()
+            .find_map(|(id, record)| match record {
+                FlowRecord::Commitment(c) if *id == cid => Some((cid, c.clone())),
+                _ => None,
+            })
+            .ok_or_else(|| FlowError::UnknownResource(cid.to_string()));
     }
 
     let mut candidates: Vec<(usize, Cid, &elohim_epr_rea::Commitment)> = records

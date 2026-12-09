@@ -414,6 +414,7 @@ fn mint_label(commitment: &Commitment, cid: &Cid) -> String {
 ///
 /// - a **scenario** commitment carries its feature path at `classified_as[1]`
 ///   (`project.rs:590`), so its mint instant resolves exactly;
+/// - a **station claim** carries the path its station was declared in, `declared-in:<path>`;
 /// - a **gap-item claim** carries `["gap:claimed", item.id]` (`project.rs:529-532`) and no path
 ///   at all, so it resolves only as coarse as its gap *document*, reached through the label index
 ///   on `in_scope_of`. That coarseness biases such a mint toward the doc's own add date and is
@@ -433,9 +434,15 @@ fn mint_instant(
             return Some(ts);
         }
     }
-    let rel = match commitment.resource_spec.classified_as.as_slice() {
+    let slots = commitment.resource_spec.classified_as.as_slice();
+    let rel = match slots {
         [tag, subject, ..] if tag == "a2o:scenario-green" => subject.clone(),
-        _ => labels.get(&commitment.in_scope_of.to_string())?.clone(),
+        // A station claim is scoped to its habit, not to a document, so the document it was
+        // declared in comes from its own `declared-in:` slot (station-identity design §8).
+        _ => match super::stations::slot(slots, super::stations::DECLARED_IN_SLOT) {
+            Some(path) => path.to_string(),
+            None => labels.get(&commitment.in_scope_of.to_string())?.clone(),
+        },
     };
     if let Some(hit) = cache.get(&rel) {
         return hit.clone();

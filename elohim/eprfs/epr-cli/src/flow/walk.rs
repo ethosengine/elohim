@@ -18,6 +18,7 @@ use super::cluster_state;
 use super::edges::{edge_verdict, governor_label, EdgeIndex, IndexedEdge, Verdict};
 use super::registers;
 use super::report::{self, BoundOutcome};
+use super::stations;
 use super::{body_cid_of_file, rel_to_root, short_cid, FlowError, FlowResult, Labels};
 
 /// A resolved CID reference: the address plus its operational label.
@@ -532,6 +533,7 @@ pub fn status(root: &Path) -> FlowResult<StatusResult> {
         &records,
         None,
         &declared,
+        Some(&stations::declared(root)),
         Utc::now(),
     ));
 
@@ -874,7 +876,7 @@ impl HabitView {
 pub struct Diagnostic {
     /// `ERROR` | `WARN`.
     pub severity: String,
-    /// `dangling-proof` | `orphan` | `stale-claim`.
+    /// `dangling-proof` | `orphan` | `stale-claim` | `undeclared`.
     pub code: String,
     /// What the finding is about — a path, a gap id, or a commitment label.
     pub subject: String,
@@ -1503,6 +1505,7 @@ fn claim_diagnostics(
     records: &[(Cid, FlowRecord)],
     habit: Option<&str>,
     declared: &BTreeSet<String>,
+    station_set: Option<&stations::Declared>,
     now: DateTime<Utc>,
 ) -> Vec<Diagnostic> {
     let discharged: HashSet<Cid> = records
@@ -1543,6 +1546,26 @@ fn claim_diagnostics(
         }
         if c.state != CommitmentState::Active || discharged.contains(cid) {
             continue;
+        }
+        // A station claim (it records where its station was declared) whose line the repository
+        // no longer declares: the work's declaration is gone, so it reads `undeclared`, naming
+        // the path it was last declared in (§11). An unread declaration set decides nothing.
+        if let (Some(set), Some(path)) = (
+            station_set.filter(|set| set.read_issue.is_none()),
+            stations::slot(&c.resource_spec.classified_as, stations::DECLARED_IN_SLOT),
+        ) {
+            if !set.declares(&gap) {
+                out.push(Diagnostic::new(
+                    "WARN",
+                    "undeclared",
+                    gap.clone(),
+                    format!(
+                        "station `{gap}` is claimed by {} and no longer declared; it was last \
+                         declared in {path}",
+                        c.provider.0
+                    ),
+                ));
+            }
         }
         let Some(since) = c
             .valid_from
@@ -1602,7 +1625,14 @@ pub(crate) fn attach_evidence(
             .filter(|(cid, _)| frontier.contains(&cid.to_string()))
             .cloned()
             .collect();
-        result.diagnostics = claim_diagnostics(&labels, &scoped, None, &BTreeSet::new(), now);
+        result.diagnostics = claim_diagnostics(
+            &labels,
+            &scoped,
+            None,
+            &BTreeSet::new(),
+            Some(&stations::declared(root)),
+            now,
+        );
         return Ok(());
     };
 
@@ -1650,6 +1680,7 @@ pub(crate) fn attach_evidence(
         records,
         Some(&id),
         &declared,
+        Some(&stations::declared(root)),
         now,
     ));
 

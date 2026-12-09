@@ -594,6 +594,154 @@ pub(crate) fn attributed_fulfilment(
     })
 }
 
+/// Which of a station's commitments a verb reads (§6, step 2). "Active" has two meanings in the
+/// code, so each verb names its set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StationSet {
+    /// `fulfill`: an Active commitment no event fulfils (`claim::standing_claims` semantics).
+    Standing,
+    /// A verdict, an appointment and an acceptance: fulfilled by its own pinned registered actor
+    /// (the §6 rule `station_state_of` applies) and not yet accepted.
+    FulfilledUnaccepted,
+}
+
+/// The station intent a commitment satisfies, when it satisfies one.
+pub fn station_intent_of(records: &[(Cid, FlowRecord)], commitment: &Commitment) -> Option<Cid> {
+    records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Intent(intent)
+            if commitment.satisfies.contains(cid) && stations::is_station_intent(intent) =>
+        {
+            Some(*cid)
+        }
+        _ => None,
+    })
+}
+
+/// Whether a commitment is fulfilled by its own pinned registered actor.
+pub fn attributed(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    commitment: &Cid,
+) -> bool {
+    let eligibility = acceptance::attribution_eligibility(root, records, commitment);
+    eligibility.eligible
+        && eligibility
+            .actor_claim
+            .as_deref()
+            .is_some_and(|pinned| attributed_fulfilment(root, records, commitment, pinned))
+}
+
+/// Step 1 of the resolver (§6): the station intent a `<habit>/<name>` address names, when it names
+/// one. A declared station resolves to its deterministic intent; a name declared twice is refused
+/// naming both lines; a station only the ledger still holds (its line removed) resolves to that
+/// intent, so its history stays addressable. Anything else is `None` and resolves as before.
+pub fn station_intent_on(
+    root: &Path,
+    on: &str,
+    records: &[(Cid, FlowRecord)],
+) -> super::FlowResult<Option<Cid>> {
+    if on.parse::<Cid>().is_ok() || !on.contains('/') {
+        return Ok(None);
+    }
+    let declared = stations::declared(root);
+    if let Some(collision) = declared.collisions.iter().find(|c| c.address == on) {
+        return Err(super::FlowError::InvalidArguments(format!(
+            "station `{on}` is declared more than once under its habit, so neither line is a \
+             station: {} — rename one",
+            collision.at.join(", ")
+        )));
+    }
+    if let Some(station) = declared.find(on) {
+        return Ok(Some(station.intent()?.0));
+    }
+    Ok(records.iter().find_map(|(cid, record)| match record {
+        FlowRecord::Intent(intent)
+            if stations::is_station_intent(intent)
+                && intent
+                    .resource_spec
+                    .classified_as
+                    .get(1)
+                    .map(String::as_str)
+                    == Some(on) =>
+        {
+            Some(*cid)
+        }
+        _ => None,
+    }))
+}
+
+/// The one commitment a verb given a station address targets (§6, step 2). With none, several,
+/// or a fulfilled commitment and a newer standing claim both present, the station form is refused,
+/// naming every candidate, and the caller passes an exact commitment CID instead.
+pub fn station_commitment(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    intent: &Cid,
+    address: &str,
+    set: StationSet,
+) -> super::FlowResult<Cid> {
+    let discharged: HashSet<Cid> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(e) => Some(e.fulfills.iter().copied()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut standing: Vec<(usize, Cid, String)> = Vec::new();
+    let mut fulfilled: Vec<(usize, Cid, String)> = Vec::new();
+    for (index, (cid, record)) in records.iter().enumerate() {
+        let FlowRecord::Commitment(c) = record else {
+            continue;
+        };
+        if !c.satisfies.contains(intent) {
+            continue;
+        }
+        if c.state == elohim_epr_rea::CommitmentState::Active && !discharged.contains(cid) {
+            standing.push((index, *cid, c.provider.0.clone()));
+        } else if attributed(root, records, cid)
+            && commitment_evidence(root, cid, c, records, Vec::new()).acceptance != "accepted"
+        {
+            fulfilled.push((index, *cid, c.provider.0.clone()));
+        }
+    }
+    let mixed = match (fulfilled.last(), standing.last()) {
+        (Some((f, ..)), Some((s, ..))) => s > f,
+        _ => false,
+    };
+    let (chosen, wanted) = match set {
+        StationSet::Standing => (&standing, "one standing claim"),
+        StationSet::FulfilledUnaccepted => (&fulfilled, "one fulfilled, unaccepted commitment"),
+    };
+    if chosen.len() == 1 && !mixed {
+        return Ok(chosen[0].1);
+    }
+    let mut candidates: Vec<String> = standing
+        .iter()
+        .map(|(_, cid, by)| format!("  {cid}  standing claim by {by}"))
+        .chain(
+            fulfilled
+                .iter()
+                .map(|(_, cid, by)| format!("  {cid}  fulfilled, unaccepted, by {by}")),
+        )
+        .collect();
+    let why = if mixed {
+        "has a fulfilled commitment and a newer standing claim".to_string()
+    } else if chosen.is_empty() {
+        format!("has no {}", &wanted[4..])
+    } else {
+        format!("has {} candidates where {wanted} is needed", chosen.len())
+    };
+    if candidates.is_empty() {
+        candidates.push("  (none)".into());
+    }
+    Err(super::FlowError::InvalidArguments(format!(
+        "station `{address}` {why}, so the station form is refused; pass an exact commitment \
+         CID instead:\n{}",
+        candidates.join("\n")
+    )))
+}
+
 /// The state of one station intent, for readers that do not run a whole reconciliation.
 pub fn station_state(root: &Path, records: &[(Cid, FlowRecord)], intent: &Cid) -> &'static str {
     let evidence: Vec<CommitmentEvidence> = records
@@ -749,12 +897,22 @@ fn commitment_evidence(
         }
     }
     let mut status = "acceptance-unestablished";
+    // A station acceptance whose replay refuses it (§7.5: an unattributed fulfilment, a
+    // self-review, or unmeasured independence) is not established; there is nothing to
+    // revalidate, so the reason is an issue and the state stays unestablished.
+    let mut not_established = false;
     if !leaves.is_empty() {
         status = if leaves.len() > 1 {
             "contested"
         } else {
             let (_, _, decision, error) = leaves[0];
-            if error.is_some() {
+            if error
+                .as_deref()
+                .is_some_and(|e| e.contains("not established: "))
+            {
+                not_established = true;
+                "acceptance-unestablished"
+            } else if error.is_some() {
                 "revalidation-required"
             } else if slot(decision, "verdict:") == Some("changes-requested") {
                 "changes-requested"
@@ -810,7 +968,7 @@ fn commitment_evidence(
             issues.push(format!("acceptance {cid}: {error}"));
         }
     }
-    if !issues.is_empty() && status != "contested" {
+    if !issues.is_empty() && status != "contested" && !not_established {
         status = "revalidation-required";
     }
     fulfillments.sort();

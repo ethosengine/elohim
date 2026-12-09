@@ -1768,6 +1768,88 @@ decisionPoints:
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: an_undecodable_ledger_leaves_station_state_unavailable_and_invites_no_claim
     kind: integration
+- name: reconciliation::station_commitment
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: src/flow/reconciliation.rs
+    modulePath: elohim_epr_cli::flow::reconciliation
+  summary: 'Resolves a station address in two steps (spec 2026-12-08 §6). Step 1, `station_intent_on`:
+    `<habit>/<name>` names the one deterministic station intent (a declared name, refused when declared
+    twice; else a station only the ledger holds). Step 2: each verb names the set it reads. `fulfill`
+    takes the one standing claim; a verdict, an appointment and an acceptance take the one commitment
+    fulfilled by its own pinned registered actor and not yet accepted. None, several, or a fulfilled
+    commitment beside a newer standing claim refuses the station form and names every candidate; an
+    exact commitment CID is taken as given. Observations keep their targeting. A fulfil on a station
+    appends only for the verified claimant (`fulfill::verified_station_actor`) and ticks the station''s
+    line in the checkout it runs in (`fulfill::tick_station_line`). The acceptance replay for a station
+    commitment (`acceptance::station_acceptance`) requires the examined fulfilment to be the pinned
+    claimant''s own act and the approving review another actor''s in another session. Appointments and
+    acceptances are refused in a linked worktree (`acceptance::linked_worktree_main`).
+
+    '
+  concernIds:
+  - id: C4
+    status: answered
+    justification: 'One, none, several and mixed are kept apart: only exactly one member of the verb''s set
+      resolves, and every refusal names the candidates with the exact-CID cure
+      (`with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both`,
+      `a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment`). A verdict on an unclaimed
+      station is refused rather than filed against the intent; an observation still lands there.
+
+      '
+  - id: C9
+    status: answered
+    justification: 'A station''s `fulfills` link is written only by the actor whose registered claim the
+      commitment pins, through that claim''s session; a named `--as`, an unclaimed session and another
+      actor''s session are each refused with `epr actor claim --as agent:<role>@<model> --session <id>`
+      and the fulfil to repeat (`a_fulfil_without_the_verified_claimant_is_refused_with_the_cure`). The box
+      it writes is display only, written in this checkout and nowhere else; a missing line is reported and
+      the record stands (`a_fulfil_on_a_station_ticks_its_line_here_and_reports_a_missing_line`).
+
+      '
+  - id: C12
+    status: partial
+    justification: 'A station acceptance over an unattributed fulfilment, a self-review, or a review whose
+      session cannot be observed reads `not established: <reason>` at admission and on replay, and never
+      `accepted` (`an_acceptance_over_an_unattributed_fulfilment_is_not_established`,
+      `a_self_review_or_an_unmeasured_reviewer_does_not_establish_acceptance`). Session independence is a
+      local claim comparison, not peer-verified identity. Appointment and acceptance are the main
+      ledger''s; a linked worktree refuses them and prints the `--root <main>` command
+      (`an_acceptance_or_appointment_from_a_linked_worktree_is_refused_with_the_main_command`). Replay
+      reads the main store only; other stores are a later slice.
+
+      '
+  contractTests:
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_fulfil_without_the_verified_claimant_is_refused_with_the_cure
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_fulfil_on_a_station_ticks_its_line_here_and_reports_a_missing_line
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: end_to_end_a_station_is_claimed_fulfilled_reviewed_appointed_and_accepted
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_self_review_or_an_unmeasured_reviewer_does_not_establish_acceptance
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: an_acceptance_over_an_unattributed_fulfilment_is_not_established
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_fresh_claim_or_a_review_of_another_commitment_cannot_carry_an_acceptance
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: an_acceptance_or_appointment_from_a_linked_worktree_is_refused_with_the_main_command
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: placement_and_the_walk_read_stations_from_their_declarations
+    kind: integration
 - name: placement::budget_state
   kind: verdict-fn
   sourceLocation:

@@ -17,6 +17,8 @@ pub struct Inputs<'a> {
     pub files: &'a BTreeMap<String, Vec<String>>,
     pub flows: BTreeMap<String, Vec<(Cid, FlowRecord)>>,
     pub actors: BTreeMap<Cid, String>,
+    /// The session each captured actor claim scopes, for the station acceptance replay.
+    pub actor_sessions: BTreeMap<Cid, String>,
     pub labels: flow::Labels,
     pub used: RefCell<BTreeSet<String>>,
     habits: BTreeMap<String, flow::registers::HabitEntry>,
@@ -41,6 +43,7 @@ impl<'a> Inputs<'a> {
             files,
             flows: BTreeMap::new(),
             actors: BTreeMap::new(),
+            actor_sessions: BTreeMap::new(),
             labels: BTreeMap::new(),
             used: RefCell::new(BTreeSet::new()),
             habits: BTreeMap::new(),
@@ -71,6 +74,7 @@ impl<'a> Inputs<'a> {
                             elohim_epr_rea::decode_actor_records(text).map_err(invalid)?
                         {
                             if let ActorRecord::Claim(claim) = record {
+                                input.actor_sessions.insert(cid, claim.session);
                                 input.actors.insert(cid, claim.claimed.0);
                             }
                         }
@@ -239,6 +243,11 @@ impl EvidenceResources for Inputs<'_> {
             .get(id)
             .cloned()
             .ok_or_else(|| FlowError::InvalidArguments(format!("actor claim unavailable: {id}")))
+    }
+    fn actor_session(&self, id: &Cid) -> FlowResult<String> {
+        self.actor_sessions.get(id).cloned().ok_or_else(|| {
+            FlowError::InvalidArguments(format!("actor claim session unavailable: {id}"))
+        })
     }
 }
 /// The repository's station declaration set, captured at the view's commit (P1d, review #3).
