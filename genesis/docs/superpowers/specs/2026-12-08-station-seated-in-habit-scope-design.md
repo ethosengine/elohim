@@ -148,7 +148,12 @@ placement budget read. A new `gaps::stations(text, frontmatter)` returns only **
   an item `unnamed`, with the hint that naming it (`**<Name>** — `) keeps its records through
   edits. A claim on an unnamed item prints one warning line: its records will not survive an edit
   to the document, and naming the line makes it a station. Nothing is refused. Naming is the
-  steward's choice, line by line. This design changes only named lines;
+  steward's choice, line by line.
+- **Naming a line does not carry its old positional records.** A `<slug>#n` id cannot tell lines
+  apart once lines are inserted, and a live plan and its held copy share a slug. So the records of
+  a line that is now named stay exactly as they read before: live on an unnamed line, or orphaned
+  in historical candidates. They join the station only through an explicit mapping (§7.2).
+  (Found by the code review of the first implementation, 2026-12-09.) This design changes only named lines;
   making every unnamed item vanish from context would trade one drift for a larger one (found by
   the first implementation, 2026-12-09).
 - `context/actionable.rs:74-78` reads `serves` as a scalar, but a list such as `serves: [a, b]`
