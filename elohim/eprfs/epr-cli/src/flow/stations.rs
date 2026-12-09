@@ -315,16 +315,10 @@ pub fn last_declared_in(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<S
 
 /// The one declaration lookup, over the default recipe registry.
 pub fn declared(root: &Path) -> Declared {
-    declared_including(root, None)
-}
-
-/// [`declared`], also reading `extra` when the stage walk does not reach it, so a document named
-/// directly is never silently read as declaring nothing.
-fn declared_including(root: &Path, extra: Option<&str>) -> Declared {
     match Registry::load(&super::default_recipes(root)) {
-        Ok(registry) => declared_from(root, station_documents(root, &registry), extra),
+        Ok(registry) => declared_from(root, station_documents(root, &registry)),
         Err(error) => {
-            let mut declared = declared_from(root, Vec::new(), extra);
+            let mut declared = declared_from(root, Vec::new());
             declared.read_issue = Some(format!("recipe registry unreadable: {error}"));
             declared
         }
@@ -366,15 +360,10 @@ pub fn station_documents(root: &Path, registry: &Registry) -> Vec<String> {
 
 /// [`declared`] over an explicit registry (the projector passes the one it was given).
 pub fn declared_with(root: &Path, registry: &Registry) -> Declared {
-    declared_from(root, station_documents(root, registry), None)
+    declared_from(root, station_documents(root, registry))
 }
 
-fn declared_from(root: &Path, mut documents: Vec<String>, extra: Option<&str>) -> Declared {
-    if let Some(extra) = extra {
-        if !documents.iter().any(|d| d == extra) {
-            documents.push(extra.to_string());
-        }
-    }
+fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
     let mut resolver = HabitResolver::new(root);
     let mut found: Vec<Station> = Vec::new();
     let mut unplaced: Vec<Unplaced> = Vec::new();
@@ -383,7 +372,13 @@ fn declared_from(root: &Path, mut documents: Vec<String>, extra: Option<&str>) -
         let Ok(text) = std::fs::read_to_string(root.join(&rel)) else {
             continue;
         };
-        read_document(&rel, &text, &mut resolver, &mut found, &mut unplaced);
+        read_document(
+            &rel,
+            &text,
+            &mut |habit| resolver.resolve(habit),
+            &mut found,
+            &mut unplaced,
+        );
         texts.push((rel, text));
     }
     let (stations, collisions) = refuse_collisions(found);
@@ -515,7 +510,7 @@ fn station_from(rel: &str, line: gaps::StationLine, intent: Cid) -> Station {
 fn read_document(
     rel: &str,
     text: &str,
-    resolver: &mut HabitResolver<'_>,
+    resolve: &mut dyn FnMut(&str) -> Result<(), String>,
     found: &mut Vec<Station>,
     unplaced: &mut Vec<Unplaced>,
 ) {
@@ -529,7 +524,7 @@ fn read_document(
         });
     }
     for line in lines.stations {
-        if let Err(reason) = resolver.resolve(&line.habit) {
+        if let Err(reason) = resolve(&line.habit) {
             unplaced.push(Unplaced {
                 path: rel.to_string(),
                 line: line.line,
@@ -604,46 +599,30 @@ impl<'a> HabitResolver<'a> {
 
 /// The repository's declarations, read for a document that can be read, else `None`.
 ///
-/// The collision rule is repository-wide, so a document's stations can only be read against the
-/// whole walk. Every readable document gets it, even one with no named line: its positional items
-/// are labelled against it (§5), and a station once declared there reads `undeclared` (§5, Q2).
+/// This is [`declared`] itself, the one lookup: a document outside the recipe stages declares no
+/// station, however its lines are spelled, and its checkboxes stay positional (§5). Every readable
+/// document gets the walk, even one with no named line: its positional items are labelled against
+/// it, and a station once declared there reads `undeclared` (§5, Q2).
 pub fn declared_for(root: &Path, rel: &str) -> Option<Declared> {
     std::fs::metadata(root.join(rel)).ok()?;
-    Some(declared_including(root, Some(rel)))
+    Some(declared(root))
 }
 
-/// One document's stations read from bytes alone, with no habit resolution and no repository-wide
-/// collision check: for readers over captured bytes (the immutable view), which cannot consult the
-/// working tree. Within the one document a repeated name is still refused.
-pub fn declared_unresolved(rel: &str, text: &str) -> Declared {
-    let lines = gaps::stations(text, &parse_frontmatter(text));
+/// The stations of a set of captured documents, read from their bytes alone (the immutable view,
+/// which cannot consult the working tree). The same rules as [`declared`]: every document's lines
+/// are read before collisions are checked, so a live copy and its `held/` copy refuse each other,
+/// and each habit is validated by `resolve` (the view passes the captured habit declarations).
+pub fn declared_captured(
+    documents: &[(String, String)],
+    resolve: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Declared {
     let mut found = Vec::new();
-    let mut unplaced: Vec<Unplaced> = lines
-        .unplaced
-        .into_iter()
-        .map(|u| Unplaced {
-            path: rel.to_string(),
-            line: u.line,
-            reason: u.reason,
-        })
-        .collect();
-    for line in lines.stations {
-        match intent_for(&line.habit, &line.name) {
-            Ok((cid, _)) => found.push(station_from(rel, line, cid)),
-            Err(error) => unplaced.push(Unplaced {
-                path: rel.to_string(),
-                line: line.line,
-                reason: format!("station intent cannot be addressed: {error}"),
-            }),
-        }
+    let mut unplaced = Vec::new();
+    for (rel, text) in documents {
+        read_document(rel, text, resolve, &mut found, &mut unplaced);
     }
     let (stations, collisions) = refuse_collisions(found);
-    let (superseded, named_not_station) = positions(
-        &[(rel.to_string(), text.to_string())],
-        &stations,
-        &unplaced,
-        &collisions,
-    );
+    let (superseded, named_not_station) = positions(documents, &stations, &unplaced, &collisions);
     Declared {
         stations,
         unplaced,
@@ -651,6 +630,9 @@ pub fn declared_unresolved(rel: &str, text: &str) -> Declared {
         read_issue: None,
         superseded,
         named_not_station,
-        current_bodies: HashSet::from([super::body_cid(text)]),
+        current_bodies: documents
+            .iter()
+            .map(|(_, text)| super::body_cid(text))
+            .collect(),
     }
 }

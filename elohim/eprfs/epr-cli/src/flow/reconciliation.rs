@@ -313,6 +313,18 @@ pub fn reconcile_declared(
             }
         }
         if stations::is_station_intent(intent) {
+            // A stored station intent is read only while the one lookup declares it: a removed or
+            // colliding station is history (`undeclared`), never an actionable assertion (§5).
+            if let Some(declared) = declared {
+                let declared_now = intent
+                    .resource_spec
+                    .classified_as
+                    .get(1)
+                    .is_some_and(|address| declared.find(address).is_some());
+                if !declared_now {
+                    continue;
+                }
+            }
             // A station intent read by its habit scope: its state is computed, never slot 0.
             let state = station_state_of(&commitments, records);
             let address = intent
@@ -402,6 +414,37 @@ pub fn reconcile_declared(
             });
         }
     }
+    // The reports, verdicts and notes on those records are history with them (§7.3): the fold
+    // follows `fulfills` and a note's target, so the reading lists what the fold reached.
+    let mut listed: HashSet<Cid> = historical_candidates
+        .iter()
+        .filter_map(|c| c.record.parse::<Cid>().ok())
+        .collect();
+    loop {
+        let mut grew = false;
+        for (cid, record) in records {
+            let FlowRecord::Event(e) = record else {
+                continue;
+            };
+            if listed.contains(cid) || !legacy.contains(cid) {
+                continue;
+            }
+            if e.fulfills.iter().any(|c| listed.contains(c)) || listed.contains(&e.resource) {
+                listed.insert(*cid);
+                historical_candidates.push(HistoricalCandidate {
+                    record: cid.to_string(),
+                    scope_cid: e.in_scope_of.to_string(),
+                    label: path.unwrap_or_default().into(),
+                    linkage: "report or note on a positional item whose line is now a named \
+                              station; history, never a station",
+                });
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
     // A station whose declaring line is gone (Q2): it stays in the ledger by its identity and reads
     // `undeclared`, naming the path from its newest claim's `declared-in:` slot.
     if let (Some(declared), Some(rel)) = (declared, path) {
@@ -475,9 +518,10 @@ pub fn reconcile_declared(
 }
 
 /// A station's state, computed from the ledger and never copied from a slot (§6):
-/// `accepted` (an established acceptance), `fulfilled` (a fulfilment by an attributed actor),
-/// `claimed` (a standing claim), `discharged, unattributed` (a fulfilment with no attributed
-/// actor — the station may be claimed afresh), else `open`.
+/// `accepted` (an established acceptance), `fulfilled` (a Produce fulfilment by the actor claim
+/// pinned to that commitment), `claimed` (a standing claim: Active, and no event fulfils it),
+/// `discharged, unattributed` (fulfilled by some event, but not by its pinned actor — the station
+/// may be claimed afresh), else `open`.
 pub fn station_state_of(
     commitments: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
@@ -485,27 +529,55 @@ pub fn station_state_of(
     if commitments.iter().any(|c| c.acceptance == "accepted") {
         return "accepted";
     }
-    if commitments
+    let parsed: Vec<(&CommitmentEvidence, Cid)> = commitments
         .iter()
-        .any(|c| !c.fulfillments.is_empty() && c.attribution.eligible)
-    {
+        .filter_map(|c| c.commitment.parse::<Cid>().ok().map(|cid| (c, cid)))
+        .collect();
+    // Fulfilled (§6, §7.5): a Produce fulfilment whose OWN actor is the registered actor claim
+    // pinned to that commitment. A report by anyone else does not lend it the claimant's standing.
+    if parsed.iter().any(|(c, cid)| {
+        c.attribution.eligible
+            && c.attribution
+                .actor_claim
+                .as_deref()
+                .is_some_and(|pinned| attributed_fulfilment(records, cid, pinned))
+    }) {
         return "fulfilled";
     }
-    let standing = commitments.iter().any(|c| {
-        c.fulfillments.is_empty()
-            && records.iter().any(|(cid, record)| {
+    // Claimed: a standing claim, with exactly `claim.rs` `standing_claims` semantics — an Active
+    // commitment that no event's `fulfills` names. Any fulfilling event discharges it.
+    let discharged: HashSet<Cid> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(e) => Some(e.fulfills.iter().copied()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let standing = parsed.iter().any(|(_, cid)| {
+        !discharged.contains(cid)
+            && records.iter().any(|(id, record)| {
                 matches!(record, FlowRecord::Commitment(k)
-                    if cid.to_string() == c.commitment
-                        && k.state == elohim_epr_rea::CommitmentState::Active)
+                    if id == cid && k.state == elohim_epr_rea::CommitmentState::Active)
             })
     });
     if standing {
         return "claimed";
     }
-    if commitments.iter().any(|c| !c.fulfillments.is_empty()) {
+    if parsed.iter().any(|(_, cid)| discharged.contains(cid)) {
         return "discharged, unattributed";
     }
     "open"
+}
+
+/// Whether a Produce event fulfils `commitment` and carries `actor-claim:<pinned>` as its own actor.
+fn attributed_fulfilment(records: &[(Cid, FlowRecord)], commitment: &Cid, pinned: &str) -> bool {
+    records.iter().any(|(_, record)| {
+        matches!(record, FlowRecord::Event(e)
+            if e.action == ReaVerb::Produce
+                && e.fulfills.contains(commitment)
+                && slot(e, "actor-claim:") == Some(pinned))
+    })
 }
 
 /// The state of one station intent, for readers that do not run a whole reconciliation.

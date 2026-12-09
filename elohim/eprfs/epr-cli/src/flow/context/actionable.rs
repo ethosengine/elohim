@@ -290,6 +290,7 @@ pub fn for_habit(
         }
     }
     let count = sources.len();
+    let declared = crate::flow::stations::declared(root);
     let mut queue = WorkQueue {
         method: "covenant-readiness-authored-v1",
         scope: "habit-declared references and accounted commitments; at most 32 source scopes",
@@ -312,15 +313,14 @@ pub fn for_habit(
         let Ok(cid) = cid.parse::<Cid>() else {
             continue;
         };
-        let declared = path
-            .as_deref()
-            .and_then(|rel| crate::flow::stations::declared_for(root, rel));
+        // The one declaration lookup for every source, including a habit's own scope: a stored
+        // station intent there is read only while it is declared (§5).
         let reconciliation = crate::flow::reconciliation::reconcile_at(
             root,
             &cid,
             path.as_deref(),
             records,
-            declared.as_ref(),
+            Some(&declared),
         );
         let walked = path
             .as_deref()

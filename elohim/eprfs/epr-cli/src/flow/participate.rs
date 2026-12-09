@@ -342,10 +342,48 @@ pub fn participate_with(
     let labels = read_labels(&canonical_root);
     let repo_scope = super::repository_scope(&canonical_root).ok();
 
+    // The one declaration lookup: a station nobody has claimed has no stored record, so only the
+    // declarations can show it (station-identity design §5). Each declaration carries its own
+    // path, so it needs neither the flow log nor the label map to be listed.
+    let declared = super::stations::declared(&canonical_root);
+
     // Flow-backed sources.
     match &flows {
         Err(reason) => {
-            for name in [STATIONS, COMMITMENTS, LANDING_INTENTS, NOTES] {
+            let resolver = Resolver::new(&canonical_root, &[], &labels, repo_scope);
+            let station_paths = HashMap::new();
+            let legacy = HashSet::new();
+            let ctx = FlowCtx {
+                records: &[],
+                resolver: &resolver,
+                scope: &scope,
+                base: &base,
+                declared: &declared,
+                station_paths: &station_paths,
+                legacy: &legacy,
+            };
+            let (items, excl) = stations(&ctx, false);
+            if items.is_empty() && excl.is_empty() {
+                // No declared station in scope: the source reads exactly as before.
+                sources.push(unavailable(STATIONS, reason.clone()));
+            } else {
+                sources.push(SourceView {
+                    source: STATIONS.to_string(),
+                    status: "partial".to_string(),
+                    reason: Some(format!(
+                        "{reason}: declared stations are listed from their declarations, with \
+                         no ledger state; positional items are not read"
+                    )),
+                    more: 0,
+                    devices: Vec::new(),
+                });
+                excluded.extend(excl);
+                groups.push(Group {
+                    source: STATIONS.to_string(),
+                    items,
+                });
+            }
+            for name in [COMMITMENTS, LANDING_INTENTS, NOTES] {
                 sources.push(unavailable(name, reason.clone()));
             }
         }
@@ -356,9 +394,6 @@ pub fn participate_with(
                 "available"
             };
             let resolver = Resolver::new(&canonical_root, records, &labels, repo_scope);
-            // The one declaration lookup: a station nobody has claimed has no stored record, so
-            // only the declarations can show it (station-identity design §5).
-            let declared = super::stations::declared(&canonical_root);
             let station_paths: HashMap<Cid, String> = declared
                 .stations
                 .iter()
@@ -374,6 +409,30 @@ pub fn participate_with(
                 station_paths: &station_paths,
                 legacy: &legacy,
             };
+            // Stations and commitments name their subject by a scope CID, recoverable only
+            // through the label map; without it their paths are not recoverable from a snapshot.
+            // Declared stations carry their own paths, so only positional items need the map.
+            let path_bearing = labels.is_ok() || records.is_empty();
+            let (station_items, station_excl) = stations(&ctx, path_bearing);
+            sources.push(SourceView {
+                source: STATIONS.to_string(),
+                status: if path_bearing { status } else { "partial" }.to_string(),
+                reason: if path_bearing {
+                    partial.clone()
+                } else {
+                    Some(format!(
+                        "positional items are not recoverable: {}",
+                        labels.as_ref().err().cloned().unwrap_or_default()
+                    ))
+                },
+                more: 0,
+                devices: Vec::new(),
+            });
+            excluded.extend(station_excl);
+            groups.push(Group {
+                source: STATIONS.to_string(),
+                items: station_items,
+            });
             let mut labelled = |name: &str, group: Option<(Vec<Item>, Vec<Excluded>)>| match group {
                 Some((items, excl)) => {
                     sources.push(SourceView {
@@ -398,10 +457,6 @@ pub fn participate_with(
                         .unwrap_or_else(|| "subject paths are not recoverable".into()),
                 )),
             };
-            // Stations and commitments name their subject by a scope CID, recoverable only
-            // through the label map; without it their paths are not recoverable from a snapshot.
-            let path_bearing = labels.is_ok() || records.is_empty();
-            labelled(STATIONS, path_bearing.then(|| stations(&ctx)));
             labelled(COMMITMENTS, path_bearing.then(|| commitments(&ctx)));
             labelled(LANDING_INTENTS, Some(landing_intents(&ctx)));
             labelled(NOTES, Some(notes(&ctx)));
@@ -795,11 +850,15 @@ const SUPERSEDED: &str = "scoped to a superseded version of its document";
 const LEGACY: &str = "positional item whose line is now a named station: history, never a station";
 
 /// Stations (P6): an unticked intent is open; a ticked one is a claim, not a fulfilment.
-fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
+///
+/// `positional` reads the stored positional items too; without a label map their paths are not
+/// recoverable, and the declared stations are listed alone.
+fn stations(ctx: &FlowCtx<'_>, positional: bool) -> (Vec<Item>, Vec<Excluded>) {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let (mut tally, mut order) = (BTreeMap::new(), Vec::new());
-    for (cid, record) in ctx.records {
+    let stored: &[(Cid, FlowRecord)] = if positional { ctx.records } else { &[] };
+    for (cid, record) in stored {
         let FlowRecord::Intent(intent) = record else {
             continue;
         };

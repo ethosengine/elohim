@@ -326,35 +326,46 @@ fn station_name(body: &str) -> Option<String> {
 /// The title after the dash, with the `(serves …)` suffix and markup removed. Display only.
 fn station_title(body: &str) -> String {
     let rest = body.split_once(" — ").map_or(body, |(_, rest)| rest);
-    let rest = match rest.rfind("(serves ") {
-        Some(at) => match rest[at..].find(')') {
-            Some(close) => format!("{}{}", &rest[..at], &rest[at + close + 1..]),
-            None => rest.to_string(),
-        },
-        None => rest.to_string(),
+    let rest = match suffix_span(rest) {
+        Some((at, _)) => &rest[..at],
+        None => rest,
     };
-    clean(&env_scope::strip_requires_tags(&rest))
+    clean(&env_scope::strip_requires_tags(rest))
+}
+
+/// The trailing `(serves …)` group of a checkbox body: its byte offset and its inner text.
+///
+/// Only the LAST token of the line counts, after the title and any closing `**` (ruled
+/// 2026-12-09): a `(serves …)` anywhere else is title prose, so rewording a title can never move a
+/// station to another habit. Trailing `@requires:` tags are line metadata, read by their own
+/// parser and stripped from the title, so they may follow the suffix.
+fn suffix_span(body: &str) -> Option<(usize, &str)> {
+    let mut tail = body.trim_end();
+    while let Some((head, last)) = tail.rsplit_once([' ', '\t']) {
+        if !last.starts_with("@requires:") {
+            break;
+        }
+        tail = head.trim_end();
+    }
+    let inner_and_close = tail.strip_suffix(')')?;
+    let at = inner_and_close.rfind("(serves ")?;
+    let inner = &inner_and_close[at + "(serves ".len()..];
+    if inner.contains(['(', ')']) {
+        return None;
+    }
+    Some((at, inner))
 }
 
 /// The line's own `(serves <habit>)` suffix. Its own parser, because `requires_tags` stops at `/`
 /// and `#`, and both are significant in `<gitlink-path>#<id>`.
 ///
 /// `Ok(None)` is no suffix; an `Err` names why the suffix cannot place the line under exactly one
-/// habit (two suffixes, an unterminated one, an empty one, or a list).
+/// habit (an empty one, or a list).
 fn serves_suffix(body: &str) -> Result<Option<String>, String> {
-    const OPEN: &str = "(serves ";
-    let count = body.matches(OPEN).count();
-    if count == 0 {
+    let Some((_, inner)) = suffix_span(body) else {
         return Ok(None);
-    }
-    if count > 1 {
-        return Err("the line carries more than one `(serves …)` suffix".into());
-    }
-    let at = body.find(OPEN).unwrap_or_default() + OPEN.len();
-    let Some(close) = body[at..].find(')') else {
-        return Err("the `(serves …)` suffix is not closed".into());
     };
-    let habit = body[at..at + close].trim();
+    let habit = inner.trim();
     if habit.is_empty() {
         return Err("the `(serves …)` suffix names no habit".into());
     }
@@ -407,15 +418,12 @@ fn paragraph_end(lines: &[&str], start: usize) -> usize {
 /// station declaration or heading. Nothing else — `State:` paragraphs, journals and neighbouring
 /// stations are outside it, and so is the box character.
 pub fn wording_span(lines: &[&str], station: usize) -> String {
+    // The span's bytes as written, minus the box prefix: no line is trimmed, so a Markdown hard
+    // break (two trailing spaces) is part of the wording it changes (ruled 2026-12-09).
     let mut span: Vec<String> = Vec::new();
-    let first = checkbox(lines[station]).map_or("", |(_, body)| body);
-    span.push(first.to_string());
+    span.push(after_box(lines[station]).to_string());
     let end = paragraph_end(lines, station);
-    span.extend(
-        lines[station + 1..end]
-            .iter()
-            .map(|l| l.trim_end().to_string()),
-    );
+    span.extend(lines[station + 1..end].iter().map(|l| (*l).to_string()));
     let mut at = end;
     let mut paragraph_start = true;
     while at < lines.len() {
@@ -436,17 +444,21 @@ pub fn wording_span(lines: &[&str], station: usize) -> String {
         if paragraph_start && opens_verify(line) {
             let verify_end = paragraph_end(lines, at);
             span.push(String::new());
-            span.extend(
-                lines[at..verify_end]
-                    .iter()
-                    .map(|l| l.trim_end().to_string()),
-            );
+            span.extend(lines[at..verify_end].iter().map(|l| (*l).to_string()));
             break;
         }
         paragraph_start = false;
         at += 1;
     }
     span.join("\n")
+}
+
+/// A checkbox line without its box prefix (`- [ ] `), every other byte kept.
+fn after_box(line: &str) -> &str {
+    let Some(close) = line.find(']') else {
+        return line;
+    };
+    line[close + 1..].trim_start_matches([' ', '\t'])
 }
 
 /// The cite seal's short form over a span: `BlobCid::compute_raw(canonical_body(span))`, short.

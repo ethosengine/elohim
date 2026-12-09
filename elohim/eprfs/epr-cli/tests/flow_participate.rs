@@ -118,7 +118,22 @@ fn fixture(outside: bool) -> TempDir {
         "plans/.epr-meta/plans-green.habit.md",
         &habit("plans-green", "green"),
     );
-    write(root, "other/far.md", "# Far away\n");
+    // The recipe stages reach `other/`, so with `outside` a valid station is declared there: the
+    // scope filter, not an absent declaration, is what keeps it out of a `plans` reading.
+    write(
+        root,
+        ".claude/epr-meta/recipes.yaml",
+        "version: 1\nrecipes:\n  - id: fixture\n    version: 1\n    description: Participate fixture\n    stages:\n      - {name: plan, artifactKind: 'doc:plan', paths: ['other/*.md']}\n    edges: []\n",
+    );
+    write(
+        root,
+        "other/far.md",
+        if outside {
+            "# Far away\n\n- [ ] **F1** — a far station (serves far-red)\n"
+        } else {
+            "# Far away\n"
+        },
+    );
     write(
         root,
         "other/.epr-meta/far-red.habit.md",
@@ -430,6 +445,13 @@ fn records_outside_the_directory_move_nothing_printed() {
     assert_eq!(as_json(&a), as_json(&b));
     assert!(!b.render_text().contains("other__far"));
     assert!(!b.render_text().contains("far-red"));
+    // The outside station is real: a reading scoped to it lists it.
+    let far =
+        participate::participate_with(both.path(), "other", LIMIT, &probes(both.path())).unwrap();
+    assert!(
+        as_json(&far).to_string().contains("far-red/F1"),
+        "the outside fixture declares a valid station"
+    );
 }
 
 #[test]

@@ -21,6 +21,12 @@ pub struct Inputs<'a> {
     pub used: RefCell<BTreeSet<String>>,
     habits: BTreeMap<String, flow::registers::HabitEntry>,
     folds: BTreeMap<String, Vec<flow::report::Fold>>,
+    /// The stations every captured document declares, read once across all of them so a live
+    /// copy and its `held/` copy refuse each other, with habits validated against the captured
+    /// habit declarations (station-identity design §5).
+    declared: flow::stations::Declared,
+    /// The captured paths `declared` was read from, retained with any reading that uses it.
+    declared_inputs: Vec<String>,
 }
 impl<'a> Inputs<'a> {
     pub fn new(
@@ -37,6 +43,8 @@ impl<'a> Inputs<'a> {
             used: RefCell::new(BTreeSet::new()),
             habits: BTreeMap::new(),
             folds: BTreeMap::new(),
+            declared: flow::stations::Declared::default(),
+            declared_inputs: Vec::new(),
         };
         for (name, binding) in &declaration.sources {
             for path in &files[name] {
@@ -84,6 +92,10 @@ impl<'a> Inputs<'a> {
                 }
             }
         }
+        let (declared, declared_inputs) =
+            captured_declarations(declaration, bytes, files, &input.habits);
+        input.declared = declared;
+        input.declared_inputs = declared_inputs;
         input.folds = input
             .flows
             .iter()
@@ -126,7 +138,10 @@ impl<'a> Inputs<'a> {
             NativeReader::Reconciliation => {
                 // The stations the captured document declares, read from its captured bytes; a
                 // station's records are scoped to its habit and would otherwise be invisible here.
-                let declared = flow::stations::declared_unresolved(path, &text);
+                let declared = &self.declared;
+                self.used
+                    .borrow_mut()
+                    .extend(self.declared_inputs.iter().cloned());
                 let result = flow::reconciliation::reconcile_declared(
                     self,
                     &scope,
@@ -134,9 +149,29 @@ impl<'a> Inputs<'a> {
                     records,
                     &self.labels,
                     json!({"id":"native-acceptance-reconciliation", "version":"acceptance-reconciliation-v1", "source_cid": eprfs_core::BlobCid::compute_raw(concat!(include_str!("../flow/reconciliation.rs"), include_str!("../flow/acceptance.rs"), include_str!("../flow/stations.rs"), include_str!("../flow/gaps.rs")).as_bytes()).to_string()}),
-                    Some(&declared),
+                    Some(declared),
                 );
                 if result.assertions.is_empty() && result.historical_candidates.is_empty() {
+                    // A refused declaration is a diagnostic, never silence: it survives here.
+                    if !result.collisions.is_empty() || !result.unplaced.is_empty() {
+                        let diagnostic = json!({
+                            "collisions": result.collisions,
+                            "unplaced": result.unplaced,
+                        });
+                        if spec.required {
+                            return Err(invalid(format!(
+                                "required reading unavailable: no structured workflow evidence \
+                                 for this source version; {diagnostic}"
+                            )));
+                        }
+                        return Ok(json!({
+                            "state":"unavailable",
+                            "reader":spec.reader,
+                            "reason":"no structured workflow evidence for this source version",
+                            "collisions": result.collisions,
+                            "unplaced": result.unplaced,
+                        }));
+                    }
                     return unavailable(
                         spec,
                         "no structured workflow evidence for this source version",
@@ -199,6 +234,62 @@ impl EvidenceResources for Inputs<'_> {
             .ok_or_else(|| FlowError::InvalidArguments(format!("actor claim unavailable: {id}")))
     }
 }
+/// Every captured frontmatter document's stations, collisions checked across all of them, each
+/// habit validated against the captured habit declarations — the view's form of the one lookup.
+fn captured_declarations(
+    declaration: &Declaration,
+    bytes: &BTreeMap<String, Vec<u8>>,
+    files: &BTreeMap<String, Vec<String>>,
+    habits: &BTreeMap<String, flow::registers::HabitEntry>,
+) -> (flow::stations::Declared, Vec<String>) {
+    let mut documents: Vec<(String, String)> = Vec::new();
+    for (name, binding) in &declaration.sources {
+        if binding.reader != ArtifactReader::Frontmatter {
+            continue;
+        }
+        for path in &files[name] {
+            if documents.iter().any(|(p, _)| p == path) {
+                continue;
+            }
+            if let Some(text) = bytes.get(path).and_then(|b| std::str::from_utf8(b).ok()) {
+                documents.push((path.clone(), text.to_string()));
+            }
+        }
+    }
+    let mut resolve = |habit: &str| captured_habit(habits, habit);
+    let declared = flow::stations::declared_captured(&documents, &mut resolve);
+    let inputs = documents
+        .into_iter()
+        .map(|(path, _)| path)
+        .chain(habits.keys().cloned())
+        .collect();
+    (declared, inputs)
+}
+
+/// The view's habit validation: a bare id must be a captured habit declaration; a qualified
+/// `<gitlink-path>#<id>` must be a captured declaration of that id under that path.
+fn captured_habit(
+    habits: &BTreeMap<String, flow::registers::HabitEntry>,
+    habit: &str,
+) -> std::result::Result<(), String> {
+    if habits.is_empty() {
+        return Err("no habit declaration is captured, so no habit can be validated".into());
+    }
+    let found = match habit.split_once('#') {
+        Some((gitlink, id)) => habits.iter().any(|(path, entry)| {
+            entry.id == id && path.starts_with(&format!("{}/", gitlink.trim_end_matches('/')))
+        }),
+        None => habits.values().any(|entry| entry.id == habit),
+    };
+    if found {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{habit}` is not among the captured habit declarations"
+        ))
+    }
+}
+
 fn unavailable(spec: &Reading, reason: &str) -> Result<Value> {
     if spec.required {
         return Err(invalid(format!("required reading unavailable: {reason}")));
