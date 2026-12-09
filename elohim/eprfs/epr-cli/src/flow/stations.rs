@@ -20,8 +20,14 @@
 //! mover pairs with a live one. A name declared twice under one habit is minted for neither line;
 //! both lines are named.
 //!
-//! **Legacy is decided by links** (§7.3): a `gap:*` intent raised by `tool:decompose` is the old
-//! positional shape, and every record whose chain reaches one is history, never a station.
+//! **A checkbox with no name keeps today's behaviour** (§5): it is a positional working item
+//! (`<slug>#n`), minted and read exactly as before, and so is every document known only through
+//! the gap-items store. Context labels such an item `unnamed`, with the naming hint.
+//!
+//! **Legacy is decided by links** (§7.3), and only for a line that is now a station: a positional
+//! `gap:*` intent raised by `tool:decompose`, on a document's current body, whose line is now a
+//! placed station, is history, and so is every record whose chain reaches it. An unnamed line's
+//! current positional intent is never history.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -109,6 +115,56 @@ pub struct Declared {
     /// Why the walk could not read its inputs, when it could not. An unread register is never
     /// "no stations".
     pub read_issue: Option<String>,
+    /// `(document body CID, <slug>#n)` for every positional working item, on a declaring
+    /// document's current body, whose line is now a placed station: the only positional ids the
+    /// §7.3 fold turns into history.
+    #[serde(skip)]
+    pub superseded: HashSet<(Cid, String)>,
+    /// `(document body CID, <slug>#n)` → why, for every positional item whose line is NAMED but is
+    /// not a station (unplaced, or a refused collision). It keeps its positional item; context
+    /// says why it is not a station rather than calling it unnamed.
+    #[serde(skip)]
+    pub named_not_station: HashMap<(Cid, String), String>,
+    /// The current body CID of every document the walk read. A positional record scoped to any
+    /// other body belongs to an earlier version of some document.
+    #[serde(skip)]
+    pub current_bodies: HashSet<Cid>,
+}
+
+impl Declared {
+    /// Whether a positional intent is history because its line is now a placed station (§7.3 as
+    /// ruled 2026-12-09). On a current body the `(body, id)` pair must be superseded. A record on
+    /// an earlier body, which no walked document still has, is matched by its `<slug>#n` id: the
+    /// edit that named a line keeps its ordinal, so the old id is the named line's id now.
+    pub fn supersedes(&self, intent: &Intent) -> bool {
+        if !is_positional_intent(intent) {
+            return false;
+        }
+        let Some(id) = intent.resource_spec.classified_as.get(1) else {
+            return false;
+        };
+        if self.current_bodies.contains(&intent.in_scope_of) {
+            return self.superseded.contains(&(intent.in_scope_of, id.clone()));
+        }
+        self.superseded.iter().any(|(_, known)| known == id)
+    }
+
+    /// The positional ids on `scope` (a current body) whose lines are now placed stations.
+    pub fn superseded_ids_on(&self, scope: &Cid) -> HashSet<&str> {
+        self.superseded
+            .iter()
+            .filter(|(body, _)| body == scope)
+            .map(|(_, id)| id.as_str())
+            .collect()
+    }
+
+    /// The label context gives a positional working item (§5): why its line is not a station.
+    pub fn naming_of(&self, scope: &Cid, id: &str) -> String {
+        match self.named_not_station.get(&(*scope, id.to_string())) {
+            Some(reason) => format!("named but not a station: {reason}"),
+            None => UNNAMED_HINT.to_string(),
+        }
+    }
 }
 
 impl Declared {
@@ -172,7 +228,7 @@ pub fn is_station_intent(intent: &Intent) -> bool {
 
 /// Whether an intent is the old positional shape: raised by `tool:decompose` with a `gap:*`
 /// slot 0 (§7.2–7.3).
-pub fn is_legacy_intent(intent: &Intent) -> bool {
+pub fn is_positional_intent(intent: &Intent) -> bool {
     intent.raised_by.0 == RAISED_BY
         && intent
             .resource_spec
@@ -181,14 +237,19 @@ pub fn is_legacy_intent(intent: &Intent) -> bool {
             .is_some_and(|tag| tag.starts_with("gap:"))
 }
 
-/// Every record whose chain reaches a legacy intent, decided by links and never by slot 0: a
+/// The label context gives a positional working item whose line has no name (§5).
+pub const UNNAMED_HINT: &str =
+    "unnamed — name its line (`- [ ] **<Name>** — <title>`) to make it a \
+     station whose records survive edits to the document";
+
+/// Every record whose chain reaches a superseded positional intent, decided by links and never by slot 0: a
 /// commitment that satisfies a legacy intent, a fulfilment of such a commitment, and a note on any
 /// record already in the set.
-pub fn legacy_records(records: &[(Cid, FlowRecord)]) -> HashSet<Cid> {
+pub fn legacy_records(records: &[(Cid, FlowRecord)], declared: &Declared) -> HashSet<Cid> {
     let mut legacy: HashSet<Cid> = records
         .iter()
         .filter_map(|(cid, record)| match record {
-            FlowRecord::Intent(intent) if is_legacy_intent(intent) => Some(*cid),
+            FlowRecord::Intent(intent) if declared.supersedes(intent) => Some(*cid),
             _ => None,
         })
         .collect();
@@ -317,19 +378,87 @@ fn declared_from(root: &Path, mut documents: Vec<String>, extra: Option<&str>) -
     let mut resolver = HabitResolver::new(root);
     let mut found: Vec<Station> = Vec::new();
     let mut unplaced: Vec<Unplaced> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     for rel in documents {
         let Ok(text) = std::fs::read_to_string(root.join(&rel)) else {
             continue;
         };
         read_document(&rel, &text, &mut resolver, &mut found, &mut unplaced);
+        texts.push((rel, text));
     }
     let (stations, collisions) = refuse_collisions(found);
+    let (superseded, named_not_station) = positions(&texts, &stations, &unplaced, &collisions);
     Declared {
         stations,
         unplaced,
         collisions,
         read_issue: resolver.issue,
+        superseded,
+        named_not_station,
+        current_bodies: texts
+            .iter()
+            .map(|(_, text)| super::body_cid(text))
+            .collect(),
     }
+}
+
+/// The positional ids of each document's NAMED lines, on its current body: those whose line is
+/// now a placed station (superseded, §7.3), and those whose named line is not a station, with why.
+/// Ids come from [`gaps::decompose`], the one positional numbering, so they are the ids the
+/// projector minted before the line was named. A line that is unplaced or colliding is not a
+/// station, and keeps its positional item.
+type Positions = (HashSet<(Cid, String)>, HashMap<(Cid, String), String>);
+
+fn positions(
+    texts: &[(String, String)],
+    stations: &[Station],
+    unplaced: &[Unplaced],
+    collisions: &[Collision],
+) -> Positions {
+    let mut superseded = HashSet::new();
+    let mut named = HashMap::new();
+    for (rel, text) in texts {
+        let placed: HashSet<usize> = stations
+            .iter()
+            .filter(|s| &s.path == rel)
+            .map(|s| s.line)
+            .collect();
+        let mut why: HashMap<usize, String> = unplaced
+            .iter()
+            .filter(|u| &u.path == rel)
+            .map(|u| (u.line, u.reason.clone()))
+            .collect();
+        for collision in collisions {
+            for at in &collision.at {
+                if let Some((path, line)) = at.rsplit_once(':') {
+                    if path == rel {
+                        if let Ok(line) = line.parse::<usize>() {
+                            why.insert(
+                                line,
+                                format!(
+                                    "`{}` is declared more than once under one habit",
+                                    collision.address
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if placed.is_empty() && why.is_empty() {
+            continue;
+        }
+        let body = super::body_cid(text);
+        let decomposition = gaps::decompose(&gaps::slug_for(Path::new(rel)), text, Vec::new());
+        for item in decomposition.items {
+            if placed.contains(&item.line) {
+                superseded.insert((body, item.id));
+            } else if let Some(reason) = why.get(&item.line) {
+                named.insert((body, item.id), reason.clone());
+            }
+        }
+    }
+    (superseded, named)
 }
 
 /// The uniqueness rule (§4, Q1): a name declared more than once under one habit mints for neither
@@ -473,16 +602,13 @@ impl<'a> HabitResolver<'a> {
     }
 }
 
-/// The repository's declarations when `rel` declares any checkbox line, else `None`.
+/// The repository's declarations, read for a document that can be read, else `None`.
 ///
 /// The collision rule is repository-wide, so a document's stations can only be read against the
-/// whole walk; a document with no checkbox at all spares readers that walk.
+/// whole walk. Every readable document gets it, even one with no named line: its positional items
+/// are labelled against it (§5), and a station once declared there reads `undeclared` (§5, Q2).
 pub fn declared_for(root: &Path, rel: &str) -> Option<Declared> {
-    let text = std::fs::read_to_string(root.join(rel)).ok()?;
-    let lines = gaps::stations(&text, &parse_frontmatter(&text));
-    if lines.stations.is_empty() && lines.unplaced.is_empty() {
-        return None;
-    }
+    std::fs::metadata(root.join(rel)).ok()?;
     Some(declared_including(root, Some(rel)))
 }
 
@@ -512,10 +638,19 @@ pub fn declared_unresolved(rel: &str, text: &str) -> Declared {
         }
     }
     let (stations, collisions) = refuse_collisions(found);
+    let (superseded, named_not_station) = positions(
+        &[(rel.to_string(), text.to_string())],
+        &stations,
+        &unplaced,
+        &collisions,
+    );
     Declared {
         stations,
         unplaced,
         collisions,
         read_issue: None,
+        superseded,
+        named_not_station,
+        current_bodies: HashSet::from([super::body_cid(text)]),
     }
 }

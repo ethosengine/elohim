@@ -364,7 +364,7 @@ pub fn participate_with(
                 .iter()
                 .filter_map(|s| s.intent.parse::<Cid>().ok().map(|c| (c, s.path.clone())))
                 .collect();
-            let legacy = super::stations::legacy_records(records);
+            let legacy = super::stations::legacy_records(records, &declared);
             let ctx = FlowCtx {
                 records,
                 resolver: &resolver,
@@ -792,7 +792,7 @@ fn no_link(role: &str, what: &str) -> Known<Vec<String>> {
 }
 
 const SUPERSEDED: &str = "scoped to a superseded version of its document";
-const LEGACY: &str = "legacy positional station (gap-shaped): history, never a station";
+const LEGACY: &str = "positional item whose line is now a named station: history, never a station";
 
 /// Stations (P6): an unticked intent is open; a ticked one is a claim, not a fulfilment.
 fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
@@ -919,27 +919,8 @@ fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
             ),
         )));
     }
-    for line in &ctx.declared.unplaced {
-        if ctx.scope.covers(&line.path) {
-            exclude(
-                &mut tally,
-                &mut order,
-                "checkbox line that is not a station (no name, or not exactly one habit)",
-            );
-        }
-    }
-    for collision in &ctx.declared.collisions {
-        for at in &collision.at {
-            let path = at.rsplit_once(':').map_or(at.as_str(), |(p, _)| p);
-            if ctx.scope.covers(path) {
-                exclude(
-                    &mut tally,
-                    &mut order,
-                    "station name declared twice under one habit: neither line is minted",
-                );
-            }
-        }
-    }
+    // A named line that is unplaced or colliding is not a station; it keeps its positional item,
+    // listed above, so it is not counted again here (§5).
     (items, excluded_rows(STATIONS, &tally, &order))
 }
 

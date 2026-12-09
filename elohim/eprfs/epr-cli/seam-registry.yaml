@@ -1561,10 +1561,12 @@ decisionPoints:
     cache. The document wins whenever it yields stations; the cache answers only for a doc that could
     not speak (unreadable, or carrying no machine-extractable structure). This is the surface the honesty
     clause named as pending; it is registered here because the station-two move changed what it decides.
-    Since station-identity P1 (spec 2026-12-08 §4–§7) the document arm mints one Intent per NAMED station
-    (`stations::declared`), scoped to its habit and pure in `(habit, name)`; it mints no commitment and
-    reads no tick. The cache arm still mints positional gap-shaped Intents, which every reader folds as
-    legacy history (§7.3).
+    Since station-identity P1 (spec 2026-12-08 §4–§7) the document arm mints one Intent per NAMED, placed
+    station (`stations::declared`), scoped to its habit and pure in `(habit, name)`; it mints no commitment
+    and reads no tick. Since P1b (§5 as corrected 2026-12-09) every other checkbox line, and every
+    gap-items document, keeps its pre-design behaviour exactly: positional `<slug>#n` Intents and, for a
+    CLAIMED item, the `tool:decompose-claim` Commitment. Only a positional record whose line is now a
+    placed station is folded as history (§7.3).
 
     '
   concernIds:
@@ -1600,14 +1602,19 @@ decisionPoints:
       '
   - id: C5
     status: answered
-    justification: 'No tick mints a promise any more: `mint_station`''s `tool:decompose-claim` commitment is
-      gone, and a station''s state (open, claimed, fulfilled, accepted) is computed from the ledger. Pinned
-      by the same test, which asserts a ticked station reads `open` with no commitment.
+    justification: 'No tick on a named station mints a promise: a station''s state (open, claimed, fulfilled,
+      accepted) is computed from the ledger, pinned by the same test, which asserts a ticked station reads
+      `open` with no commitment. An unnamed line keeps its pre-design `tool:decompose-claim` commitment
+      by ruling (§5, 2026-12-09), pinned by `a_plan_with_only_unnamed_boxes_reads_the_same_items_as_before_the_design`
+      and the unchanged `project_derives_expected_record_kinds`; naming the line ends it.
 
       '
   contractTests:
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: every_edit_in_the_graduation_trigger_keeps_station_identity_and_records
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_plan_with_only_unnamed_boxes_reads_the_same_items_as_before_the_design
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_edges.rs
     testName: a_claim_mints_exactly_one_commitment_and_the_second_is_refused_until_superseded
@@ -1646,8 +1653,10 @@ decisionPoints:
   concernIds:
   - id: C4
     status: answered
-    justification: 'Three outcomes are kept apart: a station, an unplaced line (no name, two habits, an
-      unresolved habit) and a collision (both lines named). None collapses into an empty list. Pinned by
+    justification: 'Four outcomes are kept apart: a station, an unnamed line (a positional working item,
+      labelled `unnamed` with the naming hint), an unplaced named line (two habits, an unresolved habit)
+      and a collision (both lines named). None collapses into an empty list; the last three keep their
+      positional items. Pinned also by `a_plan_mixing_named_and_unnamed_lines_shows_stations_and_unnamed_items`. Pinned by
       `names_are_read_from_both_real_plan_forms` and `a_collision_mints_neither_line_and_a_removed_line_reads_undeclared`.
 
       '
@@ -1655,7 +1664,9 @@ decisionPoints:
     status: answered
     justification: 'A removed line keeps its records and reads `undeclared` with the path it was last
       declared in; a reworded check reads `stale` on the claim and never orphans it. Old positional
-      records are folded as history by their links and change no station reading. Pinned by
+      records whose line is now a station are folded as history by their links and change no station
+      reading (`naming_a_line_turns_its_positional_records_into_history_and_the_station_starts_open`);
+      an unnamed line''s current positional item is never history. Pinned by
       `a_collision_mints_neither_line_and_a_removed_line_reads_undeclared` and
       `old_shape_records_appended_after_new_ones_change_no_station_reading`.
 

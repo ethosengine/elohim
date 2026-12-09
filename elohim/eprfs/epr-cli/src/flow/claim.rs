@@ -94,6 +94,20 @@ pub struct ClaimOutcome {
     /// The incumbent commitment(s) this claim took the intent from, under `--supersede`. Empty
     /// on an ordinary claim; a duplicate without `--supersede` never gets this far.
     pub superseded_by: Vec<String>,
+    /// Set when the claim is on a positional working item (`<slug>#n`, an unnamed line): its
+    /// records are keyed on the document's current bytes, so they will not survive an edit. The
+    /// verb prints it once to stderr; nothing is refused (station-identity design §5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// The one warning a claim on a positional working item carries.
+pub fn positional_warning(gap_id: &str) -> String {
+    format!(
+        "warning: `{gap_id}` is a positional item of an unnamed line; this claim's records will not \
+         survive an edit to the document. Naming the line (`**<Name>** — `) makes it a station \
+         whose records do."
+    )
 }
 
 impl ClaimOutcome {
@@ -213,6 +227,7 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         .cloned()
         .unwrap_or_else(|| short_cid(&intent_cid));
 
+    let gap_id_for_warning = gap_id.clone();
     let mut classified_as = Vec::with_capacity(4);
     classified_as.push(CLAIM_TAG.to_string());
     classified_as.push(gap_id.clone());
@@ -294,6 +309,8 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         valid_from: occurred_at,
         appended,
         superseded_by,
+        warning: (station.is_none() && stations::is_positional_intent(&intent))
+            .then(|| positional_warning(&gap_id_for_warning)),
     };
 
     // ── Phase 2: append. The station intent when it is absent, then the one commitment. ──

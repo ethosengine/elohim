@@ -1111,16 +1111,8 @@ fn a_gap_id_resolves_to_the_newest_active_commitment_and_an_unclaimed_one_refuse
 fn context_shows_identity_intents_commitments_and_seals_for_a_path() {
     let dir = valueflow_fixture();
     let root = dir.path();
-    // The epic's work, declared as named stations seated in its habit's scope (station-identity
-    // design §4–§5). The fixture's positional `epic#n` gap-items are legacy history and are not
-    // listed as intents (§7.3).
-    write(
-        root,
-        "plans/epic.md",
-        "---\nid: fixture-epic\n---\n\n# Fixture epic\n\n- [ ] **One** — the first task (serves dev-system-equilibrium)\n- [ ] **Two** — the second task (serves dev-system-equilibrium)\n",
-    );
     let implementer = actor("agent:implementer@claude-opus-5");
-    let commitment = claimed(root, "dev-system-equilibrium/One", &implementer);
+    let commitment = claimed(root, "epic#1", &implementer);
 
     let result = context::context(root, "plans/epic.md").expect("context runs");
     assert_eq!(result.identity.path.as_deref(), Some("plans/epic.md"));
@@ -1132,8 +1124,7 @@ fn context_shows_identity_intents_commitments_and_seals_for_a_path() {
         .filter_map(|i| i.gap_id.as_deref())
         .collect();
     assert!(
-        gap_ids.contains(&"dev-system-equilibrium/One")
-            && gap_ids.contains(&"dev-system-equilibrium/Two"),
+        gap_ids.contains(&"epic#1") && gap_ids.contains(&"epic#2"),
         "{gap_ids:?}"
     );
 
@@ -1143,10 +1134,7 @@ fn context_shows_identity_intents_commitments_and_seals_for_a_path() {
         .find(|c| c.cid == commitment)
         .expect("the claim shows as an undischarged commitment");
     assert_eq!(claimed_row.provider, "agent:implementer@claude-opus-5");
-    assert_eq!(
-        claimed_row.gap_id.as_deref(),
-        Some("dev-system-equilibrium/One")
-    );
+    assert_eq!(claimed_row.gap_id.as_deref(), Some("epic#1"));
     assert!(
         claimed_row.latest_event.is_none(),
         "nothing has happened on this promise yet"
@@ -1156,9 +1144,8 @@ fn context_shows_identity_intents_commitments_and_seals_for_a_path() {
     assert!(result.seals.is_some());
     assert!(result.governance.is_some());
 
-    // Discharging it moves the latest-event line, by the one shared ordering rule. The station
-    // form of fulfil is the P2 resolver; the exact commitment CID resolves today.
-    fulfill::fulfill_on(root, &fulfil_request(&commitment, "DONE", &implementer))
+    // Discharging it moves the latest-event line, by the one shared ordering rule.
+    fulfill::fulfill_on(root, &fulfil_request("epic#1", "DONE", &implementer))
         .expect("a DONE report discharges");
     let after = context::context(root, "plans/epic.md").expect("context runs");
     assert!(

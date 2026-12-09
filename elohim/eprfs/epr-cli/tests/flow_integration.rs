@@ -120,16 +120,10 @@ fn project_derives_expected_record_kinds() {
     );
     assert_eq!(summary.counts["event"].new, 1, "one Produce event");
     assert_eq!(summary.counts["intent"].new, 2, "two gap-item intents");
-    // The scenario commitment alone. A CLAIMED gap-item no longer mints a `tool:decompose-claim`
-    // commitment: a tool may raise an intent, never a promise (station-identity design D7).
+    // one CLAIMED gap commitment + one scenario commitment
     assert_eq!(
-        summary.counts["commitment"].new, 1,
-        "the scenario commitment, and no commitment from a ticked box"
-    );
-    let sidecar = std::fs::read_to_string(root.join(".eprfs/status/flows.jsonl")).unwrap();
-    assert!(
-        !sidecar.contains("tool:decompose-claim"),
-        "no tool-minted claim commitment"
+        summary.counts["commitment"].new, 2,
+        "claim + scenario commitments"
     );
 
     // Sidecar + labels landed.
@@ -207,9 +201,10 @@ fn status_totals_the_sidecar() {
     let status = walk::status(root).expect("status runs");
     assert_eq!(status.events, 1);
     assert_eq!(status.intents, 2);
-    // The scenario commitment alone is Active: a CLAIMED gap-item mints no commitment (D7).
-    assert_eq!(status.commitments_active, 1);
-    // The scenario commitment is unfulfilled (scoped to the repo atom).
+    // claim + scenario commitments are both Active.
+    assert_eq!(status.commitments_active, 2);
+    // The scenario commitment is unfulfilled (scoped to the repo atom); the claim
+    // commitment is unfulfilled too (no discharging event).
     assert!(status.unfulfilled_total >= 1);
     assert!(status.resources_labeled > 0);
 }

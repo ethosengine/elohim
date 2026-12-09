@@ -53,6 +53,10 @@ pub struct ContextIntent {
     /// The intent's slot-0 tag: `gap:open`, `gap:claimed`, …
     pub state: Option<String>,
     pub raised_by: String,
+    /// For a positional working item (§5): `unnamed`, with the naming hint, or why its named line
+    /// is not a station.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub naming: Option<String>,
 }
 
 /// The latest event associated with a commitment, by the one shared ordering rule.
@@ -173,7 +177,9 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
         _ => Vec::new(),
     };
-    let legacy = super::stations::legacy_records(&records);
+    let no_declarations = super::stations::Declared::default();
+    let legacy =
+        super::stations::legacy_records(&records, declared.as_ref().unwrap_or(&no_declarations));
     let reconciliation = super::reconciliation::reconcile_at(
         root,
         &cid,
@@ -203,6 +209,12 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
                     state: view.classified_as.first().cloned(),
                     gap_id: view.classified_as.get(1).cloned(),
                     raised_by: view.raised_by.clone(),
+                    naming: positional_naming(
+                        declared.as_ref(),
+                        &cid,
+                        &view.raised_by,
+                        &view.classified_as,
+                    ),
                 })
                 .collect(),
             result
@@ -245,6 +257,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             gap_id: Some(station.address.clone()),
             state,
             raised_by: super::stations::RAISED_BY.to_string(),
+            naming: None,
         });
         let Ok(intent_cid) = station.intent.parse::<Cid>() else {
             continue;
@@ -411,7 +424,27 @@ fn slot(classified_as: &[String], prefix: &str) -> Option<String> {
         .find_map(|s| s.strip_prefix(prefix).map(str::to_string))
 }
 
-/// Whether a CID string names a legacy (positional, gap-shaped) record.
+/// The `unnamed` label of a positional working item on this document (§5), else `None`.
+fn positional_naming(
+    declared: Option<&super::stations::Declared>,
+    scope: &Cid,
+    raised_by: &str,
+    classified_as: &[String],
+) -> Option<String> {
+    let declared = declared?;
+    let positional = raised_by == super::stations::RAISED_BY
+        && classified_as
+            .first()
+            .is_some_and(|tag| tag.starts_with("gap:"));
+    if !positional {
+        return None;
+    }
+    classified_as
+        .get(1)
+        .map(|gap| declared.naming_of(scope, gap))
+}
+
+/// Whether a CID string names a superseded positional record (its line is now a station).
 fn is_legacy(legacy: &std::collections::HashSet<Cid>, cid: &str) -> bool {
     cid.parse::<Cid>()
         .is_ok_and(|parsed| legacy.contains(&parsed))
@@ -449,6 +482,7 @@ fn scoped_from_records(
                 },
                 gap_id: i.resource_spec.classified_as.get(1).cloned(),
                 raised_by: i.raised_by.0.clone(),
+                naming: None,
             }),
             FlowRecord::Commitment(c)
                 if &c.in_scope_of == cid

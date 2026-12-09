@@ -244,14 +244,15 @@ fn names_are_read_from_both_real_plan_forms() {
     assert_eq!(lines.unplaced.len(), 1);
     assert!(lines.unplaced[0].reason.contains("names 2 habits"));
 
-    // A checkbox with no name, and a named line serving two habits, are reported by line.
+    // A named line serving two habits is reported by line. A checkbox with no name is not a
+    // station at all, and not unplaced either: it stays a positional working item (§5).
     let odd =
         "- [ ] a plain checkbox\n- [ ] **Z** — two (serves a, b)\n- [ ] **Y** — ok (serves a)\n";
     let lines = gaps::stations(odd, &fm(odd));
     assert_eq!(lines.stations.len(), 1);
     assert_eq!(lines.stations[0].name, "Y");
     let unplaced: Vec<_> = lines.unplaced.iter().map(|u| u.line).collect();
-    assert_eq!(unplaced, vec![1, 2]);
+    assert_eq!(unplaced, vec![2]);
     // A name outside the grammar is no name.
     let bad = "- [ ] **_x** — title (serves a)\n";
     assert!(gaps::stations(bad, &fm(bad)).stations.is_empty());
@@ -650,7 +651,9 @@ fn old_shape_records_appended_after_new_ones_change_no_station_reading() {
             "{legacy} listed as history"
         );
     }
-    assert!(stations::legacy_records(&fx.records()).contains(&report));
+    assert!(
+        stations::legacy_records(&fx.records(), &stations::declared(&fx.root)).contains(&report)
+    );
     assert!(
         reading.intents.iter().all(|i| i.cid != intent.to_string()),
         "a legacy intent is never listed as a live intent"
@@ -758,4 +761,272 @@ fn an_unclaimed_station_appears_in_every_reader() {
     assert!(declared.find("sprint-lands-each-closure-once/S1").is_some());
     assert!(declared.find("sprint-lands-each-closure-once/H1").is_some());
     fx.commit_all("lookup");
+}
+
+// ── Unnamed lines keep today's behaviour (§5, ruled 2026-12-09) ─────────────────────────────
+
+const UNNAMED_PLAN: &str = "genesis/docs/superpowers/plans/unnamed.md";
+
+impl Fixture {
+    /// Write one document, commit it and re-project, as a steward's edit would.
+    fn edit(&self, path: &str, text: &str) {
+        write(&self.root, path, text);
+        self.commit_all(&format!("edit {path}"));
+        self.ok(&["flow", "project", "--json"]);
+    }
+}
+
+/// The intent the projector minted for a positional item before the station-identity design:
+/// slot 0 `gap:<state>`, slot 1 the `<slug>#n` id, scoped to the document body.
+fn positional_intent(state: &str, id: &str, scope: cid::Cid) -> (cid::Cid, Intent) {
+    let intent = Intent {
+        action: ReaVerb::Produce,
+        resource_spec: ResourceSpec {
+            classified_as: vec![format!("gap:{state}"), id.to_string()],
+            quantity: None,
+        },
+        in_scope_of: scope,
+        raised_by: AgentRef("tool:decompose".into()),
+    };
+    (elohim_epr_rea::atom_cid(&intent).unwrap(), intent)
+}
+
+fn ids_of(path: &str, text: &str) -> Vec<String> {
+    gaps::decompose(&gaps::slug_for(Path::new(path)), text, Vec::new())
+        .items
+        .into_iter()
+        .map(|item| item.id)
+        .collect()
+}
+
+#[test]
+fn a_plan_with_only_unnamed_boxes_reads_the_same_items_as_before_the_design() {
+    let fx = Fixture::new();
+    // A `serves` habit is lent only to NAMED lines; it never turns an unnamed line into a station.
+    let text = "---\nkind: work\nserves: [push-gate-pays-once]\n---\n\n# U\n\n- [ ] first plain item\n- [x] second plain item\n";
+    fx.edit(UNNAMED_PLAN, text);
+    let ids = ids_of(UNNAMED_PLAN, text);
+    assert_eq!(ids.len(), 2);
+    let scope = flow::body_cid(text);
+    let records = fx.records();
+    let (open, _) = positional_intent("open", &ids[0], scope);
+    let (claimed, claimed_intent) = positional_intent("claimed", &ids[1], scope);
+
+    // project: byte-identical positional intents, and the CLAIMED box's tool commitment, as before.
+    for cid in [open, claimed] {
+        assert!(
+            records.iter().any(|(c, _)| c == &cid),
+            "positional intent {cid} minted exactly as before"
+        );
+    }
+    let tool_claim = Commitment {
+        action: ReaVerb::Produce,
+        provider: AgentRef("tool:decompose-claim".into()),
+        receiver: AgentRef("repo:fixture/stations".into()),
+        resource_spec: claimed_intent.resource_spec.clone(),
+        in_scope_of: scope,
+        valid_from: None,
+        valid_until: None,
+        state: CommitmentState::Active,
+        satisfies: vec![claimed],
+        bound: None,
+    };
+    let tool_claim = elohim_epr_rea::atom_cid(&tool_claim).unwrap();
+    assert!(records.iter().any(|(c, _)| c == &tool_claim));
+    assert!(
+        !records
+            .iter()
+            .any(|(_, r)| matches!(r, FlowRecord::Intent(i)
+            if i.resource_spec.classified_as.first().map(String::as_str) == Some("station")
+                && i.resource_spec.classified_as[1].starts_with("push-gate-pays-once/")
+                && i.resource_spec.classified_as[1] != "push-gate-pays-once/A"
+                && i.resource_spec.classified_as[1] != "push-gate-pays-once/B")),
+        "no station is minted from an unnamed line"
+    );
+
+    // context: both items, labelled `unnamed` with the naming hint; no station; nothing unplaced.
+    let reading = fx.context(UNNAMED_PLAN);
+    for (cid, id) in [(open, &ids[0]), (claimed, &ids[1])] {
+        let row = reading
+            .intents
+            .iter()
+            .find(|i| i.cid == cid.to_string())
+            .unwrap_or_else(|| panic!("context lists {id}"));
+        assert_eq!(row.gap_id.as_deref(), Some(id.as_str()));
+        assert_eq!(row.naming.as_deref(), Some(stations::UNNAMED_HINT));
+    }
+    let assertions: Vec<_> = reading
+        .reconciliation
+        .assertions
+        .iter()
+        .map(|a| (a.gap_id.clone().unwrap_or_default(), a.naming.clone()))
+        .collect();
+    for id in &ids {
+        assert!(
+            assertions.contains(&(id.clone(), Some(stations::UNNAMED_HINT.to_string()))),
+            "{id} reads as an unnamed assertion: {assertions:?}"
+        );
+    }
+    assert!(station_rows(&reading.reconciliation).is_empty());
+    assert!(reading.reconciliation.unplaced.is_empty());
+    assert!(reading.reconciliation.historical_candidates.is_empty());
+    assert!(reading
+        .actionable
+        .ranked
+        .iter()
+        .chain(&reading.actionable.blocked)
+        .any(|w| w.gap_id.as_deref() == Some(ids[0].as_str())
+            && w.naming.as_deref() == Some(stations::UNNAMED_HINT)));
+
+    // participate lists the open item as before; ledger shows the tool claim as before.
+    let probes = flow::participate::Probes {
+        berth: Some(fx.root.join("no-berth")),
+        device_key: Some(fx.root.join("no-device-key")),
+    };
+    let participation =
+        flow::participate::participate_with(&fx.root, "genesis", 50, &probes).unwrap();
+    let group = participation
+        .groups
+        .iter()
+        .find(|g| g.source == flow::participate::STATIONS)
+        .unwrap();
+    assert!(group.items.iter().any(|i| i.reference == ids[0]));
+    let ledger = flow::ledger::ledger(&fx.root, UNNAMED_PLAN).unwrap();
+    assert!(ledger.stations.is_empty());
+    assert!(ledger
+        .entries
+        .iter()
+        .any(|e| e.cid == tool_claim.to_string()));
+}
+
+#[test]
+fn a_plan_mixing_named_and_unnamed_lines_shows_stations_and_unnamed_items() {
+    let fx = Fixture::new();
+    let text = "---\nkind: work\n---\n\n# M\n\n- [ ] **M1** — a named station (serves push-gate-pays-once)\n- [ ] a plain line\n- [ ] **M2** — named, but serving no habit\n";
+    fx.edit(UNNAMED_PLAN, text);
+    let ids = ids_of(UNNAMED_PLAN, text);
+    let scope = flow::body_cid(text);
+    let records = fx.records();
+    let reading = fx.context(UNNAMED_PLAN);
+
+    // The named, placed line is a station, and its positional twin is never minted.
+    let rows = station_rows(&reading.reconciliation);
+    assert_eq!(
+        rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        vec!["push-gate-pays-once/M1"]
+    );
+    assert_eq!(rows[0].2, "open");
+    let (twin, _) = positional_intent("open", &ids[0], scope);
+    assert!(!records.iter().any(|(c, _)| c == &twin));
+
+    // The plain line is an `unnamed` positional item; the named but unplaceable line keeps its
+    // positional item too, labelled with why it is not a station.
+    let naming = |id: &str| {
+        reading
+            .intents
+            .iter()
+            .find(|i| i.gap_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("context lists {id}"))
+            .naming
+            .clone()
+            .unwrap_or_default()
+    };
+    assert_eq!(naming(&ids[1]), stations::UNNAMED_HINT);
+    let m2 = naming(&ids[2]);
+    assert!(
+        m2.starts_with("named but not a station:") && m2.contains("serves"),
+        "{m2}"
+    );
+    assert_eq!(reading.reconciliation.unplaced.len(), 1);
+    assert_eq!(reading.reconciliation.unplaced[0].line, 9);
+    assert!(reading.reconciliation.historical_candidates.is_empty());
+}
+
+#[test]
+fn naming_a_line_turns_its_positional_records_into_history_and_the_station_starts_open() {
+    let fx = Fixture::new();
+    let before = "---\nkind: work\n---\n\n# N\n\n- [ ] plain work\n- [ ] other plain work\n";
+    fx.edit(UNNAMED_PLAN, before);
+    let ids = ids_of(UNNAMED_PLAN, before);
+    let (old_intent, _) = positional_intent("open", &ids[0], flow::body_cid(before));
+    let claim = fx.claim(&ids[0]);
+    let human_claim = claim["commitment_cid"].as_str().unwrap().to_string();
+
+    let after = "---\nkind: work\n---\n\n# N\n\n- [ ] **N1** — plain work (serves push-gate-pays-once)\n- [ ] other plain work\n";
+    fx.edit(UNNAMED_PLAN, after);
+    let reading = fx.context(UNNAMED_PLAN);
+
+    let rows = station_rows(&reading.reconciliation);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "push-gate-pays-once/N1");
+    assert_eq!(rows[0].2, "open", "the station starts open");
+    assert!(
+        rows[0].3.is_empty(),
+        "the positional claim does not move onto the station"
+    );
+
+    let history: Vec<_> = reading
+        .reconciliation
+        .historical_candidates
+        .iter()
+        .map(|c| c.record.clone())
+        .collect();
+    for record in [old_intent.to_string(), human_claim.clone()] {
+        assert!(
+            history.contains(&record),
+            "{record} reads as history: {history:?}"
+        );
+    }
+    assert!(reading
+        .intents
+        .iter()
+        .all(|i| i.cid != old_intent.to_string()));
+    assert!(reading.commitments.iter().all(|c| c.cid != human_claim));
+    // The other line is still unnamed, and its positional item is current, not history.
+    let other = flow::body_cid(after);
+    let (other_intent, _) = positional_intent("open", &ids_of(UNNAMED_PLAN, after)[1], other);
+    assert!(reading
+        .intents
+        .iter()
+        .any(|i| i.cid == other_intent.to_string()
+            && i.naming.as_deref() == Some(stations::UNNAMED_HINT)));
+    assert!(!history.contains(&other_intent.to_string()));
+}
+
+#[test]
+fn a_claim_on_an_unnamed_item_warns_once_and_refuses_nothing() {
+    let fx = Fixture::new();
+    let text = "---\nkind: work\n---\n\n# W\n\n- [ ] plain work\n";
+    fx.edit(UNNAMED_PLAN, text);
+    let id = &ids_of(UNNAMED_PLAN, text)[0];
+    let out = fx.epr(&["flow", "claim", "--on", id, "--session", SESSION, "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warnings: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.starts_with("warning:"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(warnings[0].contains("will not survive an edit to the document"));
+    assert!(warnings[0].contains("(`**<Name>** — `)"));
+    assert!(warnings[0].contains("station"));
+    let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(outcome["appended"], true);
+
+    // A claim on a station carries no such warning.
+    let out = fx.epr(&[
+        "flow",
+        "claim",
+        "--on",
+        "push-gate-pays-once/A",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning:"));
 }

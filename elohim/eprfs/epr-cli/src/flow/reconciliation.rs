@@ -37,6 +37,10 @@ pub struct Assertion {
     pub authored_state: Option<String>,
     /// The declaring line, for a station.
     pub station: Option<StationLocation>,
+    /// For a positional working item read against the declarations (§5): `unnamed`, with the hint
+    /// that naming its line makes it a station, or why its named line is not one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub naming: Option<String>,
     pub issues: Vec<String>,
     pub commitments: Vec<CommitmentEvidence>,
     pub acceptance: String,
@@ -194,7 +198,9 @@ pub fn reconcile_with(
 /// [`reconcile_with`], joined to the repository's station declarations (station-identity design
 /// §5–§8). Each station declared in `path` is an assertion keyed on its computed intent, whether or
 /// not that intent is stored yet; a station whose line is gone reads `undeclared`; every record
-/// whose chain reaches a positional `gap:*` intent is history, never an assertion.
+/// whose chain reaches a positional `gap:*` intent whose line is now a placed station is history,
+/// never an assertion. Every other positional item (an unnamed line, a gap-items document) reads
+/// exactly as before the design.
 pub fn reconcile_declared(
     root: &(impl acceptance::EvidenceResources + ?Sized),
     scope: &Cid,
@@ -225,7 +231,13 @@ pub fn reconcile_declared(
             }),
         )
     };
-    let legacy = stations::legacy_records(records);
+    let no_declarations = Declared::default();
+    let legacy = stations::legacy_records(records, declared.unwrap_or(&no_declarations));
+    // The positional ids of this document whose lines are now stations: their records, on this
+    // body or an earlier one, are this document's history.
+    let superseded_here = declared
+        .map(|d| d.superseded_ids_on(scope))
+        .unwrap_or_default();
     let mut assertions = Vec::new();
     let mut linked = HashSet::new();
     let declared_here: Vec<&Station> = match (declared, path) {
@@ -315,11 +327,19 @@ pub fn reconcile_declared(
                 commitments,
             ));
         } else {
-            assertions.push(assertion(
+            let mut row = assertion(
                 Some(id.to_string()),
                 &intent.resource_spec.classified_as,
                 commitments,
-            ));
+            );
+            if let (Some(declared), true) = (declared, stations::is_positional_intent(intent)) {
+                row.naming = intent
+                    .resource_spec
+                    .classified_as
+                    .get(1)
+                    .map(|gap| declared.naming_of(scope, gap));
+            }
+            assertions.push(row);
         }
     }
     for (cid, record) in records {
@@ -352,19 +372,33 @@ pub fn reconcile_declared(
         )
     });
     let mut historical_candidates = Vec::new();
-    // Positional `gap:*` records on this very version: history by their links (§7.3, §8).
+    // Positional records on this very version whose line is now a station: history by their links
+    // (§7.3, §8).
     for (cid, record) in records {
-        let current = match record {
-            FlowRecord::Intent(i) => i.in_scope_of == *scope,
-            FlowRecord::Commitment(c) => c.in_scope_of == *scope,
-            _ => false,
+        let here = |scoped: &Cid, slots: &[String]| {
+            *scoped == *scope
+                || slots
+                    .get(1)
+                    .is_some_and(|id| superseded_here.contains(id.as_str()))
+        };
+        let (current, own_scope) = match record {
+            FlowRecord::Intent(i) => (
+                here(&i.in_scope_of, &i.resource_spec.classified_as),
+                i.in_scope_of,
+            ),
+            FlowRecord::Commitment(c) => (
+                here(&c.in_scope_of, &c.resource_spec.classified_as),
+                c.in_scope_of,
+            ),
+            _ => (false, *scope),
         };
         if current && legacy.contains(cid) {
             historical_candidates.push(HistoricalCandidate {
                 record: cid.to_string(),
-                scope_cid: scope.to_string(),
+                scope_cid: own_scope.to_string(),
                 label: path.unwrap_or_default().into(),
-                linkage: "legacy positional station (gap-shaped); history, never a station",
+                linkage:
+                    "positional item whose line is now a named station; history, never a station",
             });
         }
     }
@@ -522,6 +556,7 @@ fn assertion(
         gap_id: slots.get(1).cloned(),
         authored_state: slots.first().cloned(),
         station: None,
+        naming: None,
         issues: Vec::new(),
         commitments,
         acceptance: acceptance.into(),
@@ -741,6 +776,9 @@ impl Reconciliation {
                     assertion.acceptance, assertion.remaining_action
                 ),
             };
+            if let Some(naming) = &assertion.naming {
+                let _ = writeln!(text, "      {naming}");
+            }
             for issue in &assertion.issues {
                 let _ = writeln!(text, "      {issue}");
             }

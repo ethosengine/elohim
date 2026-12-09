@@ -222,8 +222,8 @@ pub struct StationLine {
     pub span: String,
 }
 
-/// A checkbox line that cannot be a station: it has no name, or it cannot be placed under
-/// exactly one habit. Reported by line, never minted.
+/// A NAMED checkbox line that cannot be placed under exactly one habit. Reported by line, never
+/// minted as a station; it keeps its positional working item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnplacedLine {
     pub line: usize,
@@ -242,8 +242,8 @@ pub struct StationLines {
 /// [`decompose`] stays the working list the scope reconciler and the placement budget read; this
 /// returns only the lines that DECLARE a station. The grammar is `- [ ] **?<Name>**? — <title>…`;
 /// the habit is the line's `(serves <habit>)` suffix, else the frontmatter's `serves` when it names
-/// exactly one habit. Lines with no name are reported as unplaced, as are named lines with no
-/// habit or more than one.
+/// exactly one habit. A named line with no habit, or more than one, is reported as unplaced. A line
+/// with no name is not a station at all: it stays a positional working item (§5).
 pub fn stations(text: &str, frontmatter: &super::Frontmatter) -> StationLines {
     let lines: Vec<&str> = text.lines().collect();
     let lent = lent_habit(frontmatter);
@@ -253,11 +253,9 @@ pub fn stations(text: &str, frontmatter: &super::Frontmatter) -> StationLines {
             continue;
         };
         let line = index + 1;
+        // A checkbox with no name keeps today's behaviour (§5): it is a positional working item
+        // read through `decompose`, never a station and never an unplaced station.
         let Some(name) = station_name(body) else {
-            out.unplaced.push(UnplacedLine {
-                line,
-                reason: "checkbox has no station name (`- [ ] **<Name>** — <title>`)".into(),
-            });
             continue;
         };
         let habit = match serves_suffix(body) {

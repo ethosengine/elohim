@@ -130,13 +130,17 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
     let repo_scope = super::repository_scope(root)?;
     deriv.label(&repo_scope, &repository.0);
 
+    // The one declaration lookup, read before the recipes: a line that is now a placed station is
+    // minted as its station and never again as a positional item (station-identity design §5).
+    let declared = crate::flow::stations::declared_with(root, &registry);
+
     for recipe in &registry.recipes {
-        derive_recipe(root, recipe, &repo_scope, &mut deriv)?;
+        derive_recipe(root, recipe, &repo_scope, &declared.superseded, &mut deriv)?;
     }
 
     // The station plane: every named station the recipes' stage walk declares, as one intent per
     // `(habit, name)` (station-identity design §4, §8).
-    derive_stations(root, &registry, &mut deriv)?;
+    derive_stations(&declared, &mut deriv)?;
 
     // The STANDARD plane. Not a recipe stage: the habit register is one file at one path and is
     // read whether or not any recipe names it, because the WIP fence is a property of the
@@ -206,6 +210,7 @@ fn derive_recipe(
     root: &Path,
     recipe: &Recipe,
     repo_scope: &Cid,
+    superseded: &HashSet<(Cid, String)>,
     deriv: &mut Derivation,
 ) -> FlowResult<()> {
     // Knowledge plane: the ProcessSpec atom (paths excluded from the hash).
@@ -238,13 +243,28 @@ fn derive_recipe(
         }
     }
 
-    // Plan plane, part 2: the docs' OWN named stations are minted once for the whole repository in
-    // `derive_stations`, after every recipe, because a station's identity is `(habit, name)` and the
-    // collision rule (one name under one habit) is a repository-wide fact, not a per-document one.
+    // Plan plane, part 2: the docs' OWN checkbox lines. A line with no name keeps today's behaviour
+    // (station-identity design §5): it is a positional working item, minted exactly as before. A
+    // line that is now a placed station is minted once for the whole repository in
+    // `derive_stations`, because a station's identity is `(habit, name)` and the collision rule is
+    // a repository-wide fact; its positional twin is not minted here.
+    //
+    // The three stages below are the doc classes the cache actually covered — `spec`, `plan` and
+    // `architecture-seed`. `manifesto`, `epic` and `scenario` are excluded deliberately: a
+    // manifesto's checkboxes are prose, not a work register, and a `.feature` is one artifact rather
+    // than a station list.
+    for stage_name in ["spec", "plan", "architecture-seed"] {
+        let Some(stage) = recipe.stage(stage_name) else {
+            continue;
+        };
+        for (rel, abs) in stage_files(root, &stage.paths) {
+            derive_doc_positions(&rel, &abs, superseded, deriv)?;
+        }
+    }
 
     // Plan plane, part 2b: the gap-items FALLBACK. The cache answers only for a doc that could not
     // speak for itself — unreadable, or carrying no machine-extractable structure. Every other cache
-    // file is skipped, because the doc speaks for itself through its own declared stations.
+    // file is skipped, because the doc above already minted the same ids from the same lines.
     //
     // The FALLBACK STORE is read first from `.eprfs/status/gap-items/`, then from whatever the
     // recipe's `intent` stage names (today `.claude/memory-kit/gap-items/`). First basename wins.
@@ -966,10 +986,12 @@ pub fn adopt_gap_items(root: &Path, source: &Path) -> FlowResult<AdoptSummary> {
 ///
 /// The intent is a pure function of `(habit, name)`, so a re-run, an edit anywhere else in the plan,
 /// a tick or a move to `held/` re-stages the same CID and the dedupe in [`project`] appends nothing.
-/// No commitment is minted for a ticked box: a tool may raise an intent, never a promise (D7). A
-/// colliding or unplaceable line mints nothing; `epr flow context` names it.
-fn derive_stations(root: &Path, registry: &Registry, deriv: &mut Derivation) -> FlowResult<()> {
-    let declared = crate::flow::stations::declared_with(root, registry);
+/// No commitment is minted for a ticked station: a tool may raise an intent, never a promise (D7).
+/// A colliding or unplaceable line mints no station; `epr flow context` names it.
+fn derive_stations(
+    declared: &crate::flow::stations::Declared,
+    deriv: &mut Derivation,
+) -> FlowResult<()> {
     for station in &declared.stations {
         let (cid, intent) = station.intent()?;
         deriv.stage_record(
@@ -981,24 +1003,56 @@ fn derive_stations(root: &Path, registry: &Registry, deriv: &mut Derivation) -> 
     Ok(())
 }
 
-/// Mint one gap-items fallback entry's Intent in the old positional shape.
+/// One document's positional working items → Intents, plus a Commitment for each `CLAIMED` item,
+/// exactly as before the station-identity design. A line that is now a placed station is skipped:
+/// it is minted by [`derive_stations`], and its old positional records read as history (§7.3).
 ///
-/// Only the fallback store reaches this: an agent-decomposed station of a document whose own bytes
-/// carry no checkbox. Its record is legacy by its links (station-identity design §7.3), so readers
-/// list it as history and never as a station. The `tool:decompose-claim` commitment a `CLAIMED`
-/// entry used to mint is no longer minted: a tool never mints a commitment (D7).
-fn mint_legacy_intent(
-    id: &str,
-    state: &str,
-    scope_cid: &Cid,
+/// The atom shapes are byte-identical to the ones the gap-items reader minted — same `gap:<state>`
+/// classification, same `tool:decompose` / `tool:decompose-claim` provider strings, same id spelling
+/// — so an item already projected from the cache dedupes against its native twin instead of
+/// doubling. That equality is the whole reason the ids are transcribed rather than improved.
+fn derive_doc_positions(
+    rel: &str,
+    abs: &Path,
+    superseded: &HashSet<(Cid, String)>,
     deriv: &mut Derivation,
 ) -> FlowResult<()> {
+    let Ok(text) = std::fs::read_to_string(abs) else {
+        return Ok(());
+    };
+    let slug = crate::flow::gaps::slug_for(Path::new(rel));
+    let decomposition = crate::flow::gaps::decompose(&slug, &text, Vec::new());
+    if decomposition.items.is_empty() {
+        return Ok(());
+    }
+    let Some(scope_cid) = body_cid_of_file(abs) else {
+        deriv.unresolvable += 1;
+        return Ok(());
+    };
+    deriv.label(&scope_cid, rel.to_string());
+    for item in &decomposition.items {
+        if superseded.contains(&(scope_cid, item.id.clone())) {
+            continue;
+        }
+        mint_position(&item.id, item.state.as_str(), &scope_cid, deriv)?;
+    }
+    Ok(())
+}
+
+/// Mint one positional item's Intent, and its claim Commitment when the box is ticked, exactly as
+/// before the station-identity design (§5: a checkbox with no name keeps today's behaviour).
+///
+/// **CHECKED ≠ FULFILLED.** A ticked box mints an ACTIVE commitment awaiting evidence, never an
+/// event — the claim is the thing the verification gate then has something to test.
+fn mint_position(id: &str, state: &str, scope_cid: &Cid, deriv: &mut Derivation) -> FlowResult<()> {
+    let classified_as = vec![format!("gap:{}", state.to_lowercase()), id.to_string()];
+    let resource_spec = ResourceSpec {
+        classified_as,
+        quantity: None,
+    };
     let intent = Intent {
         action: ReaVerb::Produce,
-        resource_spec: ResourceSpec {
-            classified_as: vec![format!("gap:{}", state.to_lowercase()), id.to_string()],
-            quantity: None,
-        },
+        resource_spec: resource_spec.clone(),
         in_scope_of: *scope_cid,
         raised_by: AgentRef("tool:decompose".to_string()),
     };
@@ -1008,6 +1062,27 @@ fn mint_legacy_intent(
         intent_cid,
         format!("intent:{id}"),
     );
+
+    if state.eq_ignore_ascii_case("CLAIMED") {
+        let commitment = Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("tool:decompose-claim".to_string()),
+            receiver: deriv.repository.clone(),
+            resource_spec,
+            in_scope_of: *scope_cid,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent_cid],
+            bound: None,
+        };
+        let commitment_cid = atom_cid(&commitment)?;
+        deriv.stage_record(
+            FlowRecord::Commitment(commitment),
+            commitment_cid,
+            format!("commitment:claim:{id}"),
+        );
+    }
     Ok(())
 }
 
@@ -1045,7 +1120,7 @@ fn derive_gap_items(root: &Path, abs: &Path, deriv: &mut Derivation) -> FlowResu
     deriv.label(&scope_cid, gap.doc.clone());
 
     for item in &gap.items {
-        mint_legacy_intent(&item.id, &item.state, &scope_cid, deriv)?;
+        mint_position(&item.id, &item.state, &scope_cid, deriv)?;
     }
     Ok(())
 }

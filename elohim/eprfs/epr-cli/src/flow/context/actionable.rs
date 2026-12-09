@@ -26,6 +26,10 @@ pub struct WorkItem {
     pub source_cid: String,
     pub intent: Option<String>,
     pub gap_id: Option<String>,
+    /// For a positional working item: `unnamed`, with the naming hint, or why its named line is
+    /// not a station (station-identity design §5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub naming: Option<String>,
     pub habit: Option<String>,
     pub priority: Option<usize>,
     pub authored_line: Option<usize>,
@@ -198,6 +202,7 @@ pub fn derive(
             source_cid: reconciliation.scope_cid.clone(),
             intent: assertion.intent.clone(),
             gap_id: assertion.gap_id.clone(),
+            naming: assertion.naming.clone(),
             habit,
             priority,
             authored_line: station.map(|s| s.line).or_else(|| gap.map(|g| g.line)),
@@ -480,6 +485,9 @@ impl WorkQueue {
                         }
                     ));
                 }
+                if let Some(naming) = &row.naming {
+                    out.push_str(&format!("      {naming}\n"));
+                }
                 if let Some(path) = &row.source_path {
                     out.push_str(&format!("      source: {path}\n"));
                 }
@@ -516,6 +524,7 @@ mod tests {
             gap_id: Some(gap.into()),
             authored_state: Some("gap:open".into()),
             station: None,
+            naming: None,
             issues: vec![],
             commitments: vec![],
             acceptance: "acceptance-unestablished".into(),
