@@ -1779,7 +1779,9 @@ decisionPoints:
     by ledger order: `fulfill` takes it when it is a standing claim; a verdict, an appointment and an
     acceptance take it when it is fulfilled by its own pinned registered actor and not yet accepted.
     Anything else refuses the station form, naming the newest commitment and its state; older
-    commitments are history, reached only by exact commitment CID, which is taken as given; a station''s intent CID is refused for a verdict, naming the
+    commitments are history, reached by exact commitment CID for notes and reviews (a fulfil on
+    a station applies only to its newest commitment, by address or exact CID, and a `claim
+    --supersede` on a station always appends one naming the commitment it supersedes); a station''s intent CID is refused for a verdict, naming the
     commitment. Observations keep their targeting, found through the declaration lookup. A reworded
     (stale) station resolves exactly as before. A
     fulfil on a station appends only when the acting session holds the registered claim the commitment
@@ -1894,6 +1896,15 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: p2e_recovery_takes_the_role_from_an_unbound_claims_provider
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2f_the_printed_cure_after_a_takeover_fulfils_the_newest_commitment
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2f_a_fulfil_by_exact_cid_on_history_is_refused
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2f_a_supersede_on_a_station_always_appends
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: a_reworded_station_reads_stale_and_resolves_as_before

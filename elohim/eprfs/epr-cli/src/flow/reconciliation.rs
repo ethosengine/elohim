@@ -594,7 +594,7 @@ pub fn station_state_of(
 }
 
 /// The newest commitment satisfying `intent`, by ledger order: the one that decides a station.
-fn newest_commitment(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<Cid> {
+pub(crate) fn newest_commitment(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<Cid> {
     records.iter().rev().find_map(|(cid, record)| match record {
         FlowRecord::Commitment(c) if c.satisfies.contains(intent) => Some(*cid),
         _ => None,
@@ -764,28 +764,40 @@ pub fn station_commitment(
         StationSet::Standing => ("claimed", "a standing claim"),
         StationSet::FulfilledUnaccepted => ("fulfilled", "fulfilled and unaccepted"),
     };
-    let newest = records.iter().rev().find_map(|(cid, record)| match record {
-        FlowRecord::Commitment(c) if c.satisfies.contains(intent) => Some((*cid, c)),
-        _ => None,
-    });
-    let Some((cid, commitment)) = newest else {
+    let Some((cid, provider, state)) = station_newest(root, records, intent) else {
         return Err(super::FlowError::InvalidArguments(format!(
             "station `{address}` has no commitment, so the station form is refused; it needs its \
              newest commitment to be {}",
             wanted.1
         )));
     };
-    let evidence = commitment_evidence(root, &cid, commitment, records, Vec::new());
-    let state = commitment_state(root, &evidence, &cid, records);
     if state == wanted.0 {
         return Ok(cid);
     }
     Err(super::FlowError::InvalidArguments(format!(
-        "station `{address}`'s newest commitment {cid} (by {}) is {state}, so the station form is \
-         refused; it needs the newest commitment to be {}. Older commitments are history: \
+        "station `{address}`'s newest commitment {cid} (by {provider}) is {state}, so the station \
+         form is refused; it needs the newest commitment to be {}. Older commitments are history: \
          address one by its exact commitment CID",
-        commitment.provider.0, wanted.1
+        wanted.1
     )))
+}
+
+/// A station's newest commitment by ledger order, with its provider and its own state: the one
+/// commitment that decides the station (P2d ruling 1), resolves its address (P2e ruling 1) and
+/// alone takes a fulfil (P2f ruling 2).
+pub(crate) fn station_newest(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    intent: &Cid,
+) -> Option<(Cid, String, &'static str)> {
+    let cid = newest_commitment(records, intent)?;
+    let commitment = records.iter().find_map(|(id, record)| match record {
+        FlowRecord::Commitment(c) if *id == cid => Some(c),
+        _ => None,
+    })?;
+    let evidence = commitment_evidence(root, &cid, commitment, records, Vec::new());
+    let state = commitment_state(root, &evidence, &cid, records);
+    Some((cid, commitment.provider.0.clone(), state))
 }
 
 /// How a reader lists a station whose wording changed under its claim (P2b ruling 7).

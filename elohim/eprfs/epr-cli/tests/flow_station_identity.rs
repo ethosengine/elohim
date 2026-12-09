@@ -1864,7 +1864,7 @@ fn second_claim_on_a(fx: &Fixture, provider: &str) -> cid::Cid {
 }
 
 /// §11 Resolution, as P2e ruling 1 states it: with two standing claims on one station, fulfil by
-/// address takes the newest; the older is history, reached by its exact CID.
+/// address takes the newest; the older is history, which no fulfil reaches (P2f ruling 2).
 #[test]
 fn with_two_standing_claims_a_fulfil_by_station_takes_the_newest() {
     let fx = Fixture::new();
@@ -1882,8 +1882,15 @@ fn with_two_standing_claims_a_fulfil_by_station_takes_the_newest() {
         "{err}"
     );
     assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
-    // The exact CID is taken as given.
-    json(&fx.fulfil(&first, SESSION));
+    // The older claim is history: an exact CID reaches it for notes and reviews, never for a
+    // fulfil (P2f ruling 2).
+    let out = fx.fulfil(&first, SESSION);
+    assert!(
+        stderr(&out).contains(&format!("{first} is history")),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
 }
 
 /// §11 Resolution and Fulfil refusal: a fulfil whose actor is not the verified registered claim
@@ -3592,4 +3599,114 @@ fn p2e_recovery_takes_the_role_from_an_unbound_claims_provider() {
     let cid = claimed["commitment_cid"].as_str().unwrap();
     let fulfilled = json(&fx.shell(&steps[2].replace(CLAIMED_CID, cid)));
     assert!(fulfilled["appended"].as_bool().unwrap(), "{fulfilled}");
+}
+
+// ---------------------------------------------------------------------------
+// P2f: a supersede on a station always appends a new commitment (ruling 1), and a fulfil applies
+// only to the station's newest commitment, by address or by exact CID (ruling 2).
+// ---------------------------------------------------------------------------
+
+/// The review's scenario, end to end: A claims, B takes over with `--supersede` and leaves its
+/// claim standing, A resumes and fulfils by address. The refusal's printed cure is run as printed
+/// (only the claim's printed CID carried forward): A's reclaim appends a NEW commitment that names
+/// B's as superseded, and A's retry fulfils that newest commitment, so the station reads fulfilled
+/// and its box is ticked.
+#[test]
+fn p2f_the_printed_cure_after_a_takeover_fulfils_the_newest_commitment() {
+    let fx = Fixture::new();
+    let original = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    let takeover = session_b_takes_over(&fx);
+    let out = fx.fulfil(A, SESSION);
+    assert!(!out.status.success(), "B's claim is the newest");
+    let err = stderr(&out);
+    let steps = cure_steps(&err);
+    assert_eq!(
+        steps.len(),
+        2,
+        "A holds its claim, so no registration: {err}"
+    );
+    let claimed = json(&fx.shell(&steps[0]));
+    assert_eq!(claimed["appended"], true, "{claimed}");
+    let cid = claimed["commitment_cid"].as_str().unwrap();
+    assert_ne!(cid, original, "never A's history CID");
+    let (_, commitment) = commitment_of(&fx, &claimed);
+    assert!(
+        commitment
+            .resource_spec
+            .classified_as
+            .contains(&format!("supersedes:{takeover}")),
+        "{:?}",
+        commitment.resource_spec.classified_as
+    );
+    let fulfilled = json(&fx.shell(&steps[1].replace(CLAIMED_CID, cid)));
+    assert!(fulfilled["appended"].as_bool().unwrap(), "{fulfilled}");
+    assert_eq!(fulfilled["commitment"], cid);
+    assert_eq!(state_of(&fx, PLAN, A), "fulfilled");
+    assert!(
+        !std::fs::read_to_string(fx.root.join(PLAN))
+            .unwrap()
+            .contains(PARENT_A),
+        "the box is ticked"
+    );
+}
+
+/// P2f ruling 2: a fulfil naming a history commitment by exact CID is refused, naming the newest;
+/// nothing is appended and nothing is ticked. A note still reaches history by exact CID.
+#[test]
+fn p2f_a_fulfil_by_exact_cid_on_history_is_refused() {
+    let fx = Fixture::new();
+    let original = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    let takeover = session_b_takes_over(&fx);
+    let before = fx.ledger_bytes();
+    let out = fx.fulfil(&original, SESSION);
+    assert!(
+        !out.status.success(),
+        "history was fulfilled: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.contains(&format!("{original} is history"))
+            && err.contains(&format!("newest commitment is {takeover}")),
+        "{err}"
+    );
+    assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
+    assert!(std::fs::read_to_string(fx.root.join(PLAN))
+        .unwrap()
+        .contains(PARENT_A));
+    let note = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        &original,
+        "--kind",
+        "observation",
+        "--reason",
+        "history stays addressable",
+        "--json",
+    ]);
+    assert_eq!(note["resource"], original);
+}
+
+/// P2f ruling 1: a supersede on a station never returns an existing CID, even when the caller's
+/// own earlier claim would otherwise be reproduced byte for byte.
+#[test]
+fn p2f_a_supersede_on_a_station_always_appends() {
+    let fx = Fixture::new();
+    let original = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    let takeover = session_b_takes_over(&fx);
+    let again = fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        A,
+        "--supersede",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert_eq!(again["appended"], true, "{again}");
+    let cid = again["commitment_cid"].as_str().unwrap();
+    assert!(cid != original && cid != takeover, "{again}");
+    assert_eq!(state_of(&fx, PLAN, A), "claimed");
 }

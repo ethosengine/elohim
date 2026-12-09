@@ -51,6 +51,8 @@ const CLAIM_TAG: &str = "gap:claimed";
 
 /// Prefix on the optional slot carrying the brief's canonical body address.
 const BRIEF_SLOT_PREFIX: &str = "brief:";
+/// A station claim made with `--supersede` names the newest commitment it takes over (P2f).
+const SUPERSEDES_SLOT_PREFIX: &str = "supersedes:";
 
 /// Prefix on the optional slot naming the habit this work is accounted to.
 ///
@@ -266,6 +268,14 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     if let Some(station) = &station {
         classified_as.push(format!("{}{}", stations::WORDING_SLOT, station.wording));
         classified_as.push(format!("{}{}", stations::DECLARED_IN_SLOT, station.path));
+        // A supersede on a station always appends (P2f ruling 1): it names the newest commitment
+        // it takes over, so its bytes and CID are new and it becomes the newest. Idempotence can
+        // then never hand back a history CID for a supersede.
+        if request.supersede {
+            if let Some(newest) = super::reconciliation::newest_commitment(&records, &intent_cid) {
+                classified_as.push(format!("{SUPERSEDES_SLOT_PREFIX}{newest}"));
+            }
+        }
     }
     if let Some((session, _)) = &scope {
         classified_as.push(format!("session:{session}"));

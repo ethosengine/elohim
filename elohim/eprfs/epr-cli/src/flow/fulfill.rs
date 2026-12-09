@@ -587,7 +587,22 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     // malformed, and is not fulfilled as a commitment on no station.
     let station = match super::stations::station_join(&records, &commitment) {
         super::stations::StationJoin::None => None,
-        super::stations::StationJoin::Station { address, .. } => Some(address),
+        super::stations::StationJoin::Station { address, intent } => {
+            // A fulfil on a station applies only to its newest commitment, by address or by
+            // exact CID (P2f ruling 2): history is reached by exact CID for notes and reviews,
+            // never fulfilled, so nothing is appended and nothing is ticked.
+            match super::reconciliation::station_newest(root, &records, &intent) {
+                Some((newest, provider, state)) if newest != commit_cid => {
+                    return Err(FlowError::InvalidArguments(format!(
+                        "fulfil on station `{address}` refused: commitment {commit_cid} is \
+                         history; the station's newest commitment is {newest} (by {provider}), \
+                         which is {state}. A fulfil applies only to the newest commitment; \
+                         notes and reviews still reach history by exact CID"
+                    )))
+                }
+                _ => Some(address),
+            }
+        }
         super::stations::StationJoin::Disagrees { address, label, .. } => {
             return Err(FlowError::InvalidArguments(format!(
                 "not established: station label disagrees — commitment {commit_cid} satisfies \
