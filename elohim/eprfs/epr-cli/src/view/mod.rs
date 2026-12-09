@@ -277,7 +277,9 @@ fn project_checked(
                 "reconciliation",
                 concat!(
                     include_str!("../flow/reconciliation.rs"),
-                    include_str!("../flow/acceptance.rs")
+                    include_str!("../flow/acceptance.rs"),
+                    include_str!("../flow/stations.rs"),
+                    include_str!("../flow/gaps.rs")
                 ),
             ),
             ("measurements", include_str!("../flow/report.rs")),

@@ -8,6 +8,7 @@ use elohim_epr_rea::{Commitment, FlowEvent, FlowRecord, Magnitude, ReaVerb};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::stations::{self, Declared, Station};
 use super::{acceptance, Labels};
 
 #[derive(Debug, Serialize)]
@@ -18,22 +19,50 @@ pub struct Reconciliation {
     pub record_set_fingerprint: String,
     pub assertions: Vec<Assertion>,
     pub historical_candidates: Vec<HistoricalCandidate>,
+    /// Checkbox lines of this document that could not become stations (no name, or not exactly
+    /// one habit). Reported by line; never minted (station-identity design §5).
+    pub unplaced: Vec<stations::Unplaced>,
+    /// Names this document declares that another line also declares under the same habit: neither
+    /// line is a station, and both are named (§4).
+    pub collisions: Vec<stations::Collision>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Assertion {
     pub intent: Option<String>,
+    /// The assertion's subject: a station's `<habit>/<name>` address, or the older slot-1 id.
     pub gap_id: Option<String>,
+    /// For a station, its state computed from the ledger (`open`, `claimed`, `fulfilled`,
+    /// `accepted`, or `discharged, unattributed`); for any other assertion, its slot-0 tag.
     pub authored_state: Option<String>,
+    /// The declaring line, for a station.
+    pub station: Option<StationLocation>,
     pub issues: Vec<String>,
     pub commitments: Vec<CommitmentEvidence>,
     pub acceptance: String,
     pub remaining_action: String,
 }
 
+/// Where a station assertion is declared now.
+#[derive(Debug, Serialize)]
+pub struct StationLocation {
+    pub habit: String,
+    pub path: String,
+    pub line: usize,
+    pub title: String,
+    /// The line's own `@requires:` capabilities, so a blocker joins on the declaration and is
+    /// never lost to a renumbering.
+    pub requires_env: Vec<String>,
+    pub wording: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct CommitmentEvidence {
     pub commitment: String,
+    /// For a claim on a station: `ok` when its sealed `wording:` still matches the declaration's
+    /// span, `stale` (re-verify) when it does not, `unsealed` when the claim carries none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wording: Option<String>,
     pub attribution: acceptance::AttributionEligibility,
     pub fulfillments: Vec<String>,
     pub technical_reviews: Vec<String>,
@@ -115,13 +144,38 @@ pub fn reconcile(
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    reconcile_with(
+    let declared = path.and_then(|rel| stations::declared_for(root, rel));
+    reconcile_declared(
         root,
         scope,
         path,
         records,
         &labels,
         crate::govern::evaluator_identity(),
+        declared.as_ref(),
+    )
+}
+
+/// [`reconcile`] over declarations the caller already read, so one screen walks them once.
+pub fn reconcile_at(
+    root: &Path,
+    scope: &Cid,
+    path: Option<&str>,
+    records: &[(Cid, FlowRecord)],
+    declared: Option<&Declared>,
+) -> Reconciliation {
+    let labels: Labels = std::fs::read_to_string(root.join(".eprfs/status/labels.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    reconcile_declared(
+        root,
+        scope,
+        path,
+        records,
+        &labels,
+        crate::govern::evaluator_identity(),
+        declared,
     )
 }
 
@@ -133,6 +187,22 @@ pub fn reconcile_with(
     records: &[(Cid, FlowRecord)],
     labels: &Labels,
     evaluator: serde_json::Value,
+) -> Reconciliation {
+    reconcile_declared(root, scope, path, records, labels, evaluator, None)
+}
+
+/// [`reconcile_with`], joined to the repository's station declarations (station-identity design
+/// §5–§8). Each station declared in `path` is an assertion keyed on its computed intent, whether or
+/// not that intent is stored yet; a station whose line is gone reads `undeclared`; every record
+/// whose chain reaches a positional `gap:*` intent is history, never an assertion.
+pub fn reconcile_declared(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    scope: &Cid,
+    path: Option<&str>,
+    records: &[(Cid, FlowRecord)],
+    labels: &Labels,
+    evaluator: serde_json::Value,
+    declared: Option<&Declared>,
 ) -> Reconciliation {
     // The existing proposal names its source kind. A label is discovery metadata, never
     // substitute authority for private occurrence bytes (or permission to read them in a view).
@@ -155,13 +225,66 @@ pub fn reconcile_with(
             }),
         )
     };
+    let legacy = stations::legacy_records(records);
     let mut assertions = Vec::new();
     let mut linked = HashSet::new();
+    let declared_here: Vec<&Station> = match (declared, path) {
+        (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
+        _ => Vec::new(),
+    };
+    for station in &declared_here {
+        let Ok(id) = station.intent.parse::<Cid>() else {
+            continue;
+        };
+        let mut commitments = Vec::new();
+        for (cid, record) in records {
+            if let FlowRecord::Commitment(c) = record {
+                if c.satisfies.contains(&id) {
+                    linked.insert(*cid);
+                    let mut own_issues = issues.clone();
+                    let sealed =
+                        stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT);
+                    let wording = match sealed {
+                        None => "unsealed".to_string(),
+                        Some(sealed) => match station.wording_verdict(sealed) {
+                            super::edges::Verdict::Ok => "ok".to_string(),
+                            _ => {
+                                own_issues.push(format!(
+                                    "wording stale: station `{}` changed since this claim was made \
+                                     (sealed {sealed}, now {}); re-verify",
+                                    station.address, station.wording
+                                ));
+                                "stale".to_string()
+                            }
+                        },
+                    };
+                    let mut evidence = commitment_evidence(root, cid, c, records, own_issues);
+                    evidence.wording = Some(wording);
+                    commitments.push(evidence);
+                }
+            }
+        }
+        let state = station_state_of(&commitments, records);
+        let mut row = assertion(
+            Some(id.to_string()),
+            &[state.to_string(), station.address.clone()],
+            commitments,
+        );
+        row.station = Some(StationLocation {
+            habit: station.habit.clone(),
+            path: station.path.clone(),
+            line: station.line,
+            title: station.title.clone(),
+            requires_env: station.requires_env.clone(),
+            wording: station.wording.clone(),
+        });
+        assertions.push(row);
+    }
     for (id, record) in records {
         let FlowRecord::Intent(intent) = record else {
             continue;
         };
-        if intent.in_scope_of != *scope {
+        if intent.in_scope_of != *scope || legacy.contains(id) {
             continue;
         }
         let mut commitments = Vec::new();
@@ -177,15 +300,31 @@ pub fn reconcile_with(
                 }
             }
         }
-        assertions.push(assertion(
-            Some(id.to_string()),
-            &intent.resource_spec.classified_as,
-            commitments,
-        ));
+        if stations::is_station_intent(intent) {
+            // A station intent read by its habit scope: its state is computed, never slot 0.
+            let state = station_state_of(&commitments, records);
+            let address = intent
+                .resource_spec
+                .classified_as
+                .get(1)
+                .cloned()
+                .unwrap_or_default();
+            assertions.push(assertion(
+                Some(id.to_string()),
+                &[state.to_string(), address],
+                commitments,
+            ));
+        } else {
+            assertions.push(assertion(
+                Some(id.to_string()),
+                &intent.resource_spec.classified_as,
+                commitments,
+            ));
+        }
     }
     for (cid, record) in records {
         if let FlowRecord::Commitment(c) = record {
-            if c.in_scope_of == *scope && !linked.contains(cid) {
+            if c.in_scope_of == *scope && !linked.contains(cid) && !legacy.contains(cid) {
                 assertions.push(assertion(
                     None,
                     &c.resource_spec.classified_as,
@@ -213,6 +352,49 @@ pub fn reconcile_with(
         )
     });
     let mut historical_candidates = Vec::new();
+    // Positional `gap:*` records on this very version: history by their links (§7.3, §8).
+    for (cid, record) in records {
+        let current = match record {
+            FlowRecord::Intent(i) => i.in_scope_of == *scope,
+            FlowRecord::Commitment(c) => c.in_scope_of == *scope,
+            _ => false,
+        };
+        if current && legacy.contains(cid) {
+            historical_candidates.push(HistoricalCandidate {
+                record: cid.to_string(),
+                scope_cid: scope.to_string(),
+                label: path.unwrap_or_default().into(),
+                linkage: "legacy positional station (gap-shaped); history, never a station",
+            });
+        }
+    }
+    // A station whose declaring line is gone (Q2): it stays in the ledger by its identity and reads
+    // `undeclared`, naming the path from its newest claim's `declared-in:` slot.
+    if let (Some(declared), Some(rel)) = (declared, path) {
+        let mut seen = HashSet::new();
+        for (cid, record) in records {
+            let FlowRecord::Intent(intent) = record else {
+                continue;
+            };
+            if !stations::is_station_intent(intent) || !seen.insert(*cid) {
+                continue;
+            }
+            let Some(address) = intent.resource_spec.classified_as.get(1) else {
+                continue;
+            };
+            if declared.declares(address) {
+                continue;
+            }
+            if stations::last_declared_in(records, cid).as_deref() == Some(rel) {
+                historical_candidates.push(HistoricalCandidate {
+                    record: cid.to_string(),
+                    scope_cid: intent.in_scope_of.to_string(),
+                    label: format!("{address} (last declared in {rel})"),
+                    linkage: "undeclared",
+                });
+            }
+        }
+    }
     if let Some(path) = path {
         for (cid, record) in records {
             let old_scope = match record {
@@ -247,7 +429,63 @@ pub fn reconcile_with(
         record_set_fingerprint: format!("sha256:{:x}", hasher.finalize()),
         assertions,
         historical_candidates,
+        unplaced: match (declared, path) {
+            (Some(declared), Some(rel)) => declared.unplaced_in(rel).cloned().collect(),
+            _ => Vec::new(),
+        },
+        collisions: match (declared, path) {
+            (Some(declared), Some(rel)) => declared.collisions_in(rel).cloned().collect(),
+            _ => Vec::new(),
+        },
     }
+}
+
+/// A station's state, computed from the ledger and never copied from a slot (§6):
+/// `accepted` (an established acceptance), `fulfilled` (a fulfilment by an attributed actor),
+/// `claimed` (a standing claim), `discharged, unattributed` (a fulfilment with no attributed
+/// actor — the station may be claimed afresh), else `open`.
+pub fn station_state_of(
+    commitments: &[CommitmentEvidence],
+    records: &[(Cid, FlowRecord)],
+) -> &'static str {
+    if commitments.iter().any(|c| c.acceptance == "accepted") {
+        return "accepted";
+    }
+    if commitments
+        .iter()
+        .any(|c| !c.fulfillments.is_empty() && c.attribution.eligible)
+    {
+        return "fulfilled";
+    }
+    let standing = commitments.iter().any(|c| {
+        c.fulfillments.is_empty()
+            && records.iter().any(|(cid, record)| {
+                matches!(record, FlowRecord::Commitment(k)
+                    if cid.to_string() == c.commitment
+                        && k.state == elohim_epr_rea::CommitmentState::Active)
+            })
+    });
+    if standing {
+        return "claimed";
+    }
+    if commitments.iter().any(|c| !c.fulfillments.is_empty()) {
+        return "discharged, unattributed";
+    }
+    "open"
+}
+
+/// The state of one station intent, for readers that do not run a whole reconciliation.
+pub fn station_state(root: &Path, records: &[(Cid, FlowRecord)], intent: &Cid) -> &'static str {
+    let evidence: Vec<CommitmentEvidence> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Commitment(c) if c.satisfies.contains(intent) => {
+                Some(commitment_evidence(root, cid, c, records, Vec::new()))
+            }
+            _ => None,
+        })
+        .collect();
+    station_state_of(&evidence, records)
 }
 
 fn assertion(
@@ -283,6 +521,7 @@ fn assertion(
         intent,
         gap_id: slots.get(1).cloned(),
         authored_state: slots.first().cloned(),
+        station: None,
         issues: Vec::new(),
         commitments,
         acceptance: acceptance.into(),
@@ -463,6 +702,7 @@ fn commitment_evidence(
     acceptance_records.sort();
     CommitmentEvidence {
         commitment: id.to_string(),
+        wording: None,
         attribution: acceptance::attribution_eligibility(root, records, id),
         fulfillments,
         technical_reviews,
@@ -482,16 +722,25 @@ impl Reconciliation {
             self.assertions.len()
         );
         for assertion in self.assertions.iter().take(limit) {
-            let _ = writeln!(
-                text,
-                "    {} [{}] — {}",
-                assertion
-                    .gap_id
-                    .as_deref()
-                    .unwrap_or("(unlabelled assertion)"),
-                assertion.acceptance,
-                assertion.remaining_action
-            );
+            let subject = assertion
+                .gap_id
+                .as_deref()
+                .unwrap_or("(unlabelled assertion)");
+            let _ = match &assertion.station {
+                Some(station) => writeln!(
+                    text,
+                    "    {subject} ({}, line {}) [{}] — {}",
+                    assertion.authored_state.as_deref().unwrap_or("open"),
+                    station.line,
+                    assertion.acceptance,
+                    assertion.remaining_action
+                ),
+                None => writeln!(
+                    text,
+                    "    {subject} [{}] — {}",
+                    assertion.acceptance, assertion.remaining_action
+                ),
+            };
             for issue in &assertion.issues {
                 let _ = writeln!(text, "      {issue}");
             }
@@ -515,6 +764,38 @@ impl Reconciliation {
                 "    … and {} more assertions (--json for all)",
                 self.assertions.len() - limit
             );
+        }
+        if !self.collisions.is_empty() {
+            let _ = writeln!(
+                text,
+                "  COLLISIONS ({}; one name under one habit, so neither line is a station)",
+                self.collisions.len()
+            );
+            for collision in self.collisions.iter().take(limit) {
+                let _ = writeln!(
+                    text,
+                    "    {} — {}",
+                    collision.address,
+                    collision.at.join(", ")
+                );
+            }
+        }
+        if !self.unplaced.is_empty() {
+            let _ = writeln!(
+                text,
+                "  UNPLACED ({} checkbox line(s) that are not stations)",
+                self.unplaced.len()
+            );
+            for line in self.unplaced.iter().take(limit) {
+                let _ = writeln!(text, "    {}:{} — {}", line.path, line.line, line.reason);
+            }
+            if self.unplaced.len() > limit {
+                let _ = writeln!(
+                    text,
+                    "    … and {} more unplaced lines (--json for all)",
+                    self.unplaced.len() - limit
+                );
+            }
         }
         let _ = writeln!(
             text,

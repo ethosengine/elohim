@@ -356,11 +356,23 @@ pub fn participate_with(
                 "available"
             };
             let resolver = Resolver::new(&canonical_root, records, &labels, repo_scope);
+            // The one declaration lookup: a station nobody has claimed has no stored record, so
+            // only the declarations can show it (station-identity design §5).
+            let declared = super::stations::declared(&canonical_root);
+            let station_paths: HashMap<Cid, String> = declared
+                .stations
+                .iter()
+                .filter_map(|s| s.intent.parse::<Cid>().ok().map(|c| (c, s.path.clone())))
+                .collect();
+            let legacy = super::stations::legacy_records(records);
             let ctx = FlowCtx {
                 records,
                 resolver: &resolver,
                 scope: &scope,
                 base: &base,
+                declared: &declared,
+                station_paths: &station_paths,
+                legacy: &legacy,
             };
             let mut labelled = |name: &str, group: Option<(Vec<Item>, Vec<Excluded>)>| match group {
                 Some((items, excl)) => {
@@ -709,6 +721,11 @@ struct FlowCtx<'a> {
     resolver: &'a Resolver<'a>,
     scope: &'a Scoper,
     base: &'a ItemBase,
+    declared: &'a super::stations::Declared,
+    /// Station intent → the path that declares it now.
+    station_paths: &'a HashMap<Cid, String>,
+    /// Every record whose chain reaches a positional `gap:*` intent (§7.3).
+    legacy: &'a HashSet<Cid>,
 }
 
 impl FlowCtx<'_> {
@@ -775,6 +792,7 @@ fn no_link(role: &str, what: &str) -> Known<Vec<String>> {
 }
 
 const SUPERSEDED: &str = "scoped to a superseded version of its document";
+const LEGACY: &str = "legacy positional station (gap-shaped): history, never a station";
 
 /// Stations (P6): an unticked intent is open; a ticked one is a claim, not a fulfilment.
 fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
@@ -792,6 +810,15 @@ fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
             continue;
         };
         if !seen.insert(*cid) {
+            continue;
+        }
+        if ctx.legacy.contains(cid) {
+            if !matches!(
+                ctx.resolver.subject(&intent.in_scope_of, ctx.scope),
+                Subject::Outside
+            ) {
+                exclude(&mut tally, &mut order, LEGACY);
+            }
             continue;
         }
         let path = match ctx.resolver.subject(&intent.in_scope_of, ctx.scope) {
@@ -848,6 +875,71 @@ fn stations(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
             ),
         )));
     }
+    // Declared stations (station-identity design §5–§6): each read from its declaration and joined
+    // to the ledger on its computed intent, so an unclaimed station is listed with no stored record.
+    let root = ctx.resolver.root;
+    for station in &ctx.declared.stations {
+        if !ctx.scope.covers(&station.path) {
+            continue;
+        }
+        let Ok(cid) = station.intent.parse::<Cid>() else {
+            continue;
+        };
+        let state = super::reconciliation::station_state(root, ctx.records, &cid);
+        if state != "open" && state != "discharged, unattributed" {
+            exclude(
+                &mut tally,
+                &mut order,
+                &format!("station {state} — its claim is read under commitments"),
+            );
+            continue;
+        }
+        let mut state_text = format!(
+            "{state} — station {} declared at {}:{}",
+            station.address, station.path, station.line
+        );
+        if state == "discharged, unattributed" {
+            state_text.push_str("; an unattributed discharge stands, so it may be claimed afresh");
+        }
+        items.push(ctx.base.item(Parts(
+            station.address.clone(),
+            state_text,
+            Known::Known(vec![station.path.clone(), station.address.clone()]),
+            Roles {
+                stewards: no_link("steward", "station"),
+                gifters: no_link("gifter", "station"),
+                receivers: no_link("receiver", "station"),
+            },
+            Known::unknown("no recorded unit on a station"),
+            ctx.testimony_on(&cid),
+            format!(
+                "a claim commitment on station {} (`epr flow claim --on {}`) — a claim, not a \
+                 fulfilment",
+                station.address, station.address
+            ),
+        )));
+    }
+    for line in &ctx.declared.unplaced {
+        if ctx.scope.covers(&line.path) {
+            exclude(
+                &mut tally,
+                &mut order,
+                "checkbox line that is not a station (no name, or not exactly one habit)",
+            );
+        }
+    }
+    for collision in &ctx.declared.collisions {
+        for at in &collision.at {
+            let path = at.rsplit_once(':').map_or(at.as_str(), |(p, _)| p);
+            if ctx.scope.covers(path) {
+                exclude(
+                    &mut tally,
+                    &mut order,
+                    "station name declared twice under one habit: neither line is minted",
+                );
+            }
+        }
+    }
     (items, excluded_rows(STATIONS, &tally, &order))
 }
 
@@ -865,7 +957,24 @@ fn commitments(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
         if !seen.insert(*cid) {
             continue;
         }
-        let path = match ctx.resolver.subject(&commitment.in_scope_of, ctx.scope) {
+        // A claim on a station is scoped to its habit; its subject is the path that declares the
+        // station now.
+        let station_path = commitment
+            .satisfies
+            .iter()
+            .find_map(|i| ctx.station_paths.get(i).cloned());
+        let subject = match station_path {
+            Some(path) if ctx.scope.covers(&path) => Subject::Current(path),
+            Some(_) => Subject::Outside,
+            None => ctx.resolver.subject(&commitment.in_scope_of, ctx.scope),
+        };
+        if ctx.legacy.contains(cid) {
+            if !matches!(subject, Subject::Outside) {
+                exclude(&mut tally, &mut order, LEGACY);
+            }
+            continue;
+        }
+        let path = match subject {
             Subject::Outside => continue,
             Subject::Superseded => {
                 exclude(&mut tally, &mut order, SUPERSEDED);

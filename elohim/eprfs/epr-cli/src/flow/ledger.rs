@@ -88,6 +88,18 @@ pub struct LedgerResult {
     pub cid: String,
     /// Oldest first.
     pub entries: Vec<LedgerEntry>,
+    /// The stations this document declares now, each with its state computed from the ledger —
+    /// present whether or not anything was ever recorded on it (station-identity design §5).
+    pub stations: Vec<LedgerStation>,
+}
+
+/// One station the atom declares.
+#[derive(Debug, Serialize)]
+pub struct LedgerStation {
+    pub address: String,
+    pub line: usize,
+    pub intent: String,
+    pub state: String,
 }
 
 /// `epr flow ledger <path|cid>`.
@@ -100,6 +112,29 @@ pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
     let records = store.records()?;
     let (cid, label) = resolve_target(root, target, &records)?;
 
+    // A station's records are scoped to its habit, not to this document's body, so a filter on the
+    // body's scope alone would hide every claim on a station the document declares.
+    let declared = super::stations::declared_for(root, &label);
+    let station_intents: BTreeMap<Cid, String> = declared
+        .iter()
+        .flat_map(|d| d.in_path(&label))
+        .filter_map(|s| s.intent.parse::<Cid>().ok().map(|c| (c, s.address.clone())))
+        .collect();
+    let stations: Vec<LedgerStation> = declared
+        .iter()
+        .flat_map(|d| d.in_path(&label))
+        .map(|s| LedgerStation {
+            address: s.address.clone(),
+            line: s.line,
+            intent: s.intent.clone(),
+            state: s
+                .intent
+                .parse::<Cid>()
+                .map(|c| super::reconciliation::station_state(root, &records, &c).to_string())
+                .unwrap_or_else(|_| "open".into()),
+        })
+        .collect();
+
     // Pass 1: the commitments scoped by this atom, in append order. Each is a claim in the
     // story, and each is also an ADDRESS later records may have been made against.
     let mut vias: BTreeMap<Cid, String> = BTreeMap::new();
@@ -109,7 +144,12 @@ pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
         let FlowRecord::Commitment(commitment) = record else {
             continue;
         };
-        if commitment.in_scope_of != cid {
+        if commitment.in_scope_of != cid
+            && !commitment
+                .satisfies
+                .iter()
+                .any(|i| station_intents.contains_key(i))
+        {
             continue;
         }
         let slots = &commitment.resource_spec.classified_as;
@@ -160,6 +200,8 @@ pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
                 None
             } else if let Some(via) = vias.get(&event.resource) {
                 Some(via.clone())
+            } else if let Some(address) = station_intents.get(&event.resource) {
+                Some(address.clone())
             } else {
                 continue;
             };
@@ -264,6 +306,7 @@ pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
         label,
         cid: cid.to_string(),
         entries: staged.into_iter().map(|(_, _, entry)| entry).collect(),
+        stations,
     })
 }
 
@@ -334,6 +377,16 @@ impl LedgerResult {
     pub fn render(&self) {
         println!("## Ledger — {}", self.label);
         println!();
+        if !self.stations.is_empty() {
+            println!("Stations declared here:");
+            for station in &self.stations {
+                println!(
+                    "- {} (line {}) — {}",
+                    station.address, station.line, station.state
+                );
+            }
+            println!();
+        }
         if self.entries.is_empty() {
             println!("_No claims, fulfilments or notes recorded on this atom yet._");
             return;

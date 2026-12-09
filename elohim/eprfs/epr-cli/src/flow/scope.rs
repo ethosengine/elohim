@@ -41,7 +41,7 @@ use super::{parse_frontmatter, FlowError, FlowResult};
 
 /// `(live_dir, held_dir)`. The held dir is OUTSIDE the live scan/glob path, so a held doc is
 /// structurally invisible to the planner and the runner rather than merely flagged.
-const ZONES: [(&str, &str); 4] = [
+pub(crate) const ZONES: [(&str, &str); 4] = [
     (
         "genesis/docs/superpowers/specs",
         "genesis/docs/superpowers/held/specs",

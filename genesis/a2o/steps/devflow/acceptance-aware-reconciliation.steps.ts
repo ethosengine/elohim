@@ -21,6 +21,10 @@ interface Fixture {
 
 const fixtures = new WeakMap<object, Fixture>();
 const scope = 'plans/experience.md';
+// The promised experience is a named station seated in its habit's scope (station-identity design
+// §4–§5): its identity is `(habit, name)`, so the plan may be edited without orphaning its records.
+const habit = 'reader-finds-unresolved-work';
+const station = `${habit}/Experience`;
 const delivery = 'delivery.md';
 const workerPath = 'worker.json';
 // The host fixture uses the operator-selected toolchain, with no shell interpolation.
@@ -92,20 +96,18 @@ recipes:
       - name: plan
         artifactKind: "doc:plan"
         paths: ["plans/*.md"]
-      - name: intent
-        artifactKind: "gap:item"
-        paths: ["gap-items/*.json"]
     edges: []
 `
   );
-  write(root, scope, `---\nid: experience\n---\n\n${intent}\n`);
   write(
     root,
-    'gap-items/experience.json',
-    JSON.stringify({
-      doc: scope,
-      items: [{ id: 'experience#1', state: 'OPEN' }],
-    })
+    `.epr-meta/${habit}.habit.md`,
+    `---\nepr-habit-version: 1\nid: ${habit}\nstatus: red\nactive: false\ninvariant: A reader finds the next unresolved assertion\nretire-when: The reader retires\nchecks: [echo fixture]\n---\n`
+  );
+  write(
+    root,
+    scope,
+    `---\nid: experience\n---\n\n- [ ] **Experience** — ${intent} (serves ${habit})\n`
   );
   write(root, delivery, 'Implemented and verified the context reader.\n');
   const git = (args: string[]): string =>
@@ -115,7 +117,7 @@ recipes:
       env: isolatedEnv(),
     });
   git(['init', '-q']);
-  git(['add', '.claude/epr-meta/recipes.yaml', scope, 'gap-items/experience.json', delivery]);
+  git(['add', '.epr-meta', '.claude/epr-meta/recipes.yaml', scope, delivery]);
   git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'isolated fixture']);
   command(root, ['flow', 'project']);
   command(root, [
@@ -127,7 +129,7 @@ recipes:
     'implementer',
   ]);
   state.commitment = cid(
-    command(root, ['flow', 'claim', '--on', 'experience#1', '--session', 'implementer']),
+    command(root, ['flow', 'claim', '--on', station, '--session', 'implementer']),
     'commitment_cid'
   );
 }

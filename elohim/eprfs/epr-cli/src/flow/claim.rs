@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use super::note::{named_identity, non_empty, resolve_attribution, NoteActor};
 use super::registers;
+use super::stations;
 use super::{
     body_cid_of_file, confine_under, head_commit_provenance, rel_to_root, short_cid, FlowError,
     FlowResult,
@@ -154,18 +155,38 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     // an unknown habit id is a typo in the accounting, and accounting work to a habit that
     // does not exist is worse than not accounting it at all.
     let mut habit_evidence = Vec::new();
-    let habit = match request.serves {
-        Some(raw) => {
+    // A station address (`<habit>/<name>`) resolves through the one declaration lookup before any
+    // older shape: its intent is computed from the declaration, minted here when absent, and the
+    // claim records the wording it was made against and the path it was declared in (§6, §8).
+    let station = station_target(root, on)?;
+    let habit = match (request.serves, &station) {
+        (Some(raw), station) => {
             let id = non_empty(raw, "--serves")?;
+            if let Some(station) = station {
+                if station.habit != id {
+                    return Err(FlowError::InvalidArguments(format!(
+                        "station `{}` serves `{}`; --serves `{id}` names another habit",
+                        station.address, station.habit
+                    )));
+                }
+            }
             habit_evidence = registers::claim_habit(root, id)?;
             Some(id.to_string())
         }
-        None => None,
+        (None, Some(station)) => {
+            habit_evidence = registers::claim_habit(root, &station.habit)?;
+            Some(station.habit.clone())
+        }
+        (None, None) => None,
     };
 
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
-    let (intent_cid, intent) = resolve_intent(root, on, &records)?;
+    let (intent_cid, intent) = match &station {
+        Some(station) => station.intent()?,
+        None => resolve_intent(root, on, &records)?,
+    };
+    let mint_intent = station.is_some() && !records.iter().any(|(cid, _)| cid == &intent_cid);
 
     let brief = match request.brief {
         Some(raw) => {
@@ -202,6 +223,10 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         classified_as.push(format!("{HABIT_SLOT_PREFIX}{habit}"));
     }
     classified_as.extend(habit_evidence.iter().cloned());
+    if let Some(station) = &station {
+        classified_as.push(format!("{}{}", stations::WORDING_SLOT, station.wording));
+        classified_as.push(format!("{}{}", stations::DECLARED_IN_SLOT, station.path));
+    }
     if let Some((session, _)) = &scope {
         classified_as.push(format!("session:{session}"));
     }
@@ -271,11 +296,34 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         superseded_by,
     };
 
-    // ── Phase 2: append. One record, or none. ──
+    // ── Phase 2: append. The station intent when it is absent, then the one commitment. ──
     if appended {
-        store.append(record)?;
+        let mut batch = Vec::with_capacity(2);
+        if mint_intent {
+            batch.push(FlowRecord::Intent(intent));
+        }
+        batch.push(record);
+        store.append_batch(batch)?;
     }
     Ok(outcome)
+}
+
+/// The declared station `--on` names, when it names one. A name declared twice under one habit is
+/// refused naming both lines; anything that is not a declared station address returns `None` and
+/// resolves through the older shapes.
+fn station_target(root: &Path, on: &str) -> FlowResult<Option<stations::Station>> {
+    if on.parse::<Cid>().is_ok() || !on.contains('/') {
+        return Ok(None);
+    }
+    let declared = stations::declared(root);
+    if let Some(collision) = declared.collisions.iter().find(|c| c.address == on) {
+        return Err(FlowError::InvalidArguments(format!(
+            "station `{on}` is declared more than once under its habit, so neither line is a \
+             station: {} — rename one",
+            collision.at.join(", ")
+        )));
+    }
+    Ok(declared.find(on).cloned())
 }
 
 /// The brief's canonical body address, refusing an unreadable path rather than dropping the

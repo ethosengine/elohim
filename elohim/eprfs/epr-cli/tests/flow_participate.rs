@@ -98,6 +98,27 @@ fn event(resource: Cid, scope: Cid, unit: &str, slots: &[&str], fulfills: Vec<Ci
     })
 }
 
+/// The recipe stage walk the station lookup reads: plans are declared under `plans/`.
+const RECIPES: &str = "version: 1\nrecipes:\n  - id: participate-fixture\n    version: 1\n    description: fixture\n    stages:\n      - {name: plan, artifactKind: 'doc:plan', paths: ['plans/*.md']}\n    edges: []\n";
+
+/// A claim on a declared station, as `epr flow claim` writes it: scoped to the habit, satisfying
+/// the station's intent, with the station address in slot 1 (station-identity design §4).
+fn station_claim(habit: &str, name: &str, provider: &str) -> FlowRecord {
+    let (intent, _) = elohim_epr_cli::flow::stations::intent_for(habit, name).unwrap();
+    FlowRecord::Commitment(Commitment {
+        action: ReaVerb::Produce,
+        provider: AgentRef(provider.into()),
+        receiver: AgentRef("repo:fixture".into()),
+        resource_spec: spec(&["gap:claimed", &format!("{habit}/{name}")]),
+        in_scope_of: elohim_epr_cli::flow::habits::habit_resource(habit).unwrap(),
+        valid_from: None,
+        valid_until: None,
+        state: CommitmentState::Active,
+        satisfies: vec![intent],
+        bound: None,
+    })
+}
+
 /// A checkout with in-scope records under `plans/` and, when `outside`, records under `other/`.
 fn fixture(outside: bool) -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -107,7 +128,14 @@ fn fixture(outside: bool) -> TempDir {
         ".epr-meta/repository.yaml",
         "version: 1\nagent: repo:fixture/participate\n",
     );
-    write(root, "plans/epic.md", "# Epic\n\n- [ ] one\n- [x] two\n");
+    write(root, ".claude/epr-meta/recipes.yaml", RECIPES);
+    // Two named stations serving `plans-red`; the tick on `Two` is display only, and its state is
+    // `claimed` because a participant holds a claim on it (station-identity design §6).
+    write(
+        root,
+        "plans/epic.md",
+        "# Epic\n\n- [ ] **One** — one (serves plans-red)\n- [x] **Two** — two (serves plans-red)\n",
+    );
     write(
         root,
         "plans/.epr-meta/plans-red.habit.md",
@@ -140,19 +168,20 @@ fn fixture(outside: bool) -> TempDir {
     }
 
     let mut store = SidecarFlowStore::open(root).unwrap();
-    store
-        .append(station(epic, "gap:open", "plans__epic#1"))
-        .unwrap();
-    store
+    // A positional station of the old shape, and a tool claim on it: legacy by their links (§7.3),
+    // history and never a station.
+    let legacy = store
         .append(station(epic, "gap:claimed", "plans__epic#2"))
         .unwrap();
+    let FlowRecord::Commitment(mut tool_claim) =
+        commitment(epic, "plans__epic#2", "tool:decompose-claim", None)
+    else {
+        unreachable!()
+    };
+    tool_claim.satisfies = vec![legacy];
+    store.append(FlowRecord::Commitment(tool_claim)).unwrap();
     store
-        .append(commitment(
-            epic,
-            "plans__epic#2",
-            "tool:decompose-claim",
-            None,
-        ))
+        .append(station_claim("plans-red", "Two", "agent:claimer@model"))
         .unwrap();
     let bounded = commitment(
         epic,
@@ -476,30 +505,49 @@ fn each_source_keeps_its_own_meaning_of_open() {
     let json = as_json(&result);
 
     let stations = group(&json, "stations");
-    assert_eq!(stations.len(), 1, "only the unticked station is open");
+    assert_eq!(stations.len(), 1, "only the unclaimed station is open");
+    assert_eq!(stations[0]["ref"], "plans-red/One");
     assert!(stations[0]["state"]
         .as_str()
         .unwrap()
-        .starts_with("open — unticked intent"));
+        .starts_with("open — station plans-red/One declared at plans/epic.md:3"));
     let excluded = json["excluded"].as_array().unwrap();
     assert!(excluded.iter().any(|e| e["source"] == "stations"
         && e["count"] == 1
-        && e["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("ticked: claimed, not fulfilled")));
+        && e["reason"].as_str().unwrap().starts_with("station claimed")));
+    assert!(
+        excluded.iter().any(|e| e["source"] == "stations"
+            && e["count"] == 1
+            && e["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("legacy positional")),
+        "the positional intent is history, never a station: {excluded:?}"
+    );
 
-    // The ticked station's claim commitment is undischarged and owned: shown with its owner.
+    // The claimed station's commitment is undischarged and owned: shown with its owner, under the
+    // path that declares the station.
     let commitments = group(&json, "commitments");
     let claim = commitments
         .iter()
-        .find(|c| c["state"] == "undischarged (active); owned by tool:decompose-claim")
+        .find(|c| c["state"] == "undischarged (active); owned by agent:claimer@model")
         .expect("the owned commitment is shown, never hidden");
     assert!(claim["serves"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|s| s == "plans__epic#2"));
+        .any(|s| s == "plans-red/Two"));
+    assert!(
+        !commitments
+            .iter()
+            .any(|c| c["state"] == "undischarged (active); owned by tool:decompose-claim"),
+        "a tool claim on a positional station is legacy and never listed"
+    );
+    assert!(excluded.iter().any(|e| e["source"] == "commitments"
+        && e["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("legacy positional")));
     assert!(excluded
         .iter()
         .any(|e| e["source"] == "commitments" && e["reason"] == "discharged by a recorded event"));
@@ -617,7 +665,7 @@ fn a_bound_is_never_worth_order_is_source_order_and_there_is_no_score() {
         .collect();
     assert_eq!(
         order,
-        ["plans__epic#2", "plans__epic#3"],
+        ["plans-red/Two", "plans__epic#3"],
         "append order kept"
     );
     let bounded = &commitments[1];
@@ -772,14 +820,19 @@ fn the_item_cap_keeps_source_order_and_counts_only_what_is_seen() {
         ".epr-meta/repository.yaml",
         "version: 1\nagent: repo:fixture/participate\n",
     );
-    write(root, "plans/epic.md", "# Epic\n");
+    write(root, ".claude/epr-meta/recipes.yaml", RECIPES);
+    write(
+        root,
+        "plans/.epr-meta/plans-red.habit.md",
+        &habit("plans-red", "red"),
+    );
+    // Forty-five declared stations, none stored: each is listed from its declaration alone.
+    let lines: String = (0..45)
+        .map(|i| format!("- [ ] **S{i}** — task {i} (serves plans-red)\n"))
+        .collect();
+    write(root, "plans/epic.md", &format!("# Epic\n\n{lines}"));
     let epic = body_cid_of_file(&root.join("plans/epic.md")).unwrap();
     let mut store = SidecarFlowStore::open(root).unwrap();
-    for i in 0..45 {
-        store
-            .append(station(epic, "gap:open", &format!("plans__epic#{i}")))
-            .unwrap();
-    }
     for i in 0..3 {
         store
             .append(commitment(
@@ -801,8 +854,8 @@ fn the_item_cap_keeps_source_order_and_counts_only_what_is_seen() {
     let json = as_json(&result);
     let stations = group(&json, "stations");
     assert_eq!(stations.len(), 8);
-    assert_eq!(stations[0]["ref"], "plans__epic#0");
-    assert_eq!(stations[7]["ref"], "plans__epic#7");
+    assert_eq!(stations[0]["ref"], "plans-red/S0");
+    assert_eq!(stations[7]["ref"], "plans-red/S7");
     assert_eq!(group(&json, "commitments").len(), 3);
     let text = result.render_text();
     assert!(text.contains("  … 37 more in stations\n"), "{text}");

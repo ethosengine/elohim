@@ -4,7 +4,7 @@ use super::{
     declaration::{ArtifactReader, Declaration},
     invalid, Result,
 };
-use crate::flow::{acceptance, body_cid};
+use crate::flow::{acceptance, body_cid, gaps, parse_frontmatter, stations};
 use elohim_epr_rea::FlowRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ pub(super) fn capture(
     if declaration.evidence_roots.is_empty() {
         return Ok(());
     }
-    let scopes: BTreeSet<_> = files[&declaration.subjects]
+    let selected: Vec<&String> = files[&declaration.subjects]
         .iter()
         .filter(|path| {
             let fields = &metadata[&(declaration.subjects.clone(), (*path).clone())];
@@ -29,12 +29,28 @@ pub(super) fn capture(
                     .as_ref()
                     .is_some_and(|s| s.matches(fields))
         })
+        .collect();
+    let scopes: BTreeSet<_> = selected
+        .iter()
         .map(|path| {
-            std::str::from_utf8(&capture.bytes[path])
+            std::str::from_utf8(&capture.bytes[*path])
                 .map(body_cid)
                 .map_err(invalid)
         })
         .collect::<Result<_>>()?;
+    // A station's records are scoped to its habit, not to the document's body (station-identity
+    // design §5), so the stations each captured document declares are joined on their computed
+    // intents. Read from the captured bytes, never the working tree; habit resolution and the
+    // collision rule are not applied here, which can only widen the evidence read, never narrow it.
+    let mut station_intents: BTreeSet<cid::Cid> = BTreeSet::new();
+    for path in &selected {
+        let text = std::str::from_utf8(&capture.bytes[*path]).map_err(invalid)?;
+        for line in gaps::stations(text, &parse_frontmatter(text)).stations {
+            if let Ok((intent, _)) = stations::intent_for(&line.habit, &line.name) {
+                station_intents.insert(intent);
+            }
+        }
+    }
     let mut records = Vec::new();
     for (binding, spec) in &declaration.sources {
         if spec.reader != ArtifactReader::Flows {
@@ -52,7 +68,11 @@ pub(super) fn capture(
     let intents: BTreeSet<_> = records
         .iter()
         .filter_map(|(id, r)| match r {
-            FlowRecord::Intent(i) if scopes.contains(&i.in_scope_of) => Some(*id),
+            FlowRecord::Intent(i)
+                if scopes.contains(&i.in_scope_of) || station_intents.contains(id) =>
+            {
+                Some(*id)
+            }
             _ => None,
         })
         .collect();
@@ -60,7 +80,10 @@ pub(super) fn capture(
     let mut paths = BTreeMap::new();
     for (id, r) in &records {
         if let FlowRecord::Commitment(c) = r {
-            if scopes.contains(&c.in_scope_of) || c.satisfies.iter().any(|id| intents.contains(id))
+            if scopes.contains(&c.in_scope_of)
+                || c.satisfies
+                    .iter()
+                    .any(|id| intents.contains(id) || station_intents.contains(id))
             {
                 commitments.insert(*id);
                 if c.resource_spec

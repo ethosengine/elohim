@@ -71,11 +71,16 @@ pub fn derive(
     let cluster = cluster_state::load(&root.join("genesis/manifests/cluster-state.yaml"));
     let available = cluster.available_names();
     let known = cluster.all_names();
-    let served = fm
-        .scalars
-        .get("serves")
-        .cloned()
-        .or_else(|| habits.first().map(|h| h.id.clone()));
+    // `serves: a` is a scalar and `serves: [a, b]` a list; a list plan used to fall back to the
+    // covering habit because only the scalar was read. A document lends a habit only when it names
+    // exactly one (station-identity design §5).
+    let mut named_serves: Vec<String> = fm.list("serves").to_vec();
+    named_serves.extend(fm.get("serves").map(str::to_owned));
+    let served = match named_serves.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+    .or_else(|| habits.first().map(|h| h.id.clone()));
     if register.is_empty() {
         queue
             .unknowns
@@ -104,10 +109,15 @@ pub fn derive(
         let mut owners: Vec<_> = commitments.iter().map(|c| c.provider.0.clone()).collect();
         owners.sort();
         owners.dedup();
-        let habit = commitments
-            .iter()
-            .flat_map(|c| &c.resource_spec.classified_as)
-            .find_map(|s| s.strip_prefix("habit:").map(str::to_owned))
+        let station = assertion.station.as_ref();
+        let habit = station
+            .map(|s| s.habit.clone())
+            .or_else(|| {
+                commitments
+                    .iter()
+                    .flat_map(|c| &c.resource_spec.classified_as)
+                    .find_map(|s| s.strip_prefix("habit:").map(str::to_owned))
+            })
             .or_else(|| served.clone());
         let priority = habit
             .as_ref()
@@ -118,8 +128,13 @@ pub fn derive(
                 .iter()
                 .find(|g| Some(&g.id) == assertion.gap_id.as_ref())
         });
+        // A station joins on its own declaration, never on a positional id, so a per-line
+        // `@requires:` blocker cannot be lost to a renumbering.
         let required = env_scope::resolved_requires_env(
-            gap.map(|g| g.requires_env.as_slice()).unwrap_or(&[]),
+            station
+                .map(|s| s.requires_env.as_slice())
+                .or_else(|| gap.map(|g| g.requires_env.as_slice()))
+                .unwrap_or(&[]),
             &doc_env,
         );
         let mut blockers: Vec<String> = required
@@ -185,8 +200,10 @@ pub fn derive(
             gap_id: assertion.gap_id.clone(),
             habit,
             priority,
-            authored_line: gap.map(|g| g.line),
-            assertion: gap.map(|g| g.text.clone()),
+            authored_line: station.map(|s| s.line).or_else(|| gap.map(|g| g.line)),
+            assertion: station
+                .map(|s| s.title.clone())
+                .or_else(|| gap.map(|g| g.text.clone())),
             owners,
             action: action.into(),
             remaining_action: assertion.remaining_action.clone(),
@@ -290,8 +307,16 @@ pub fn for_habit(
         let Ok(cid) = cid.parse::<Cid>() else {
             continue;
         };
-        let reconciliation =
-            crate::flow::reconciliation::reconcile(root, &cid, path.as_deref(), records);
+        let declared = path
+            .as_deref()
+            .and_then(|rel| crate::flow::stations::declared_for(root, rel));
+        let reconciliation = crate::flow::reconciliation::reconcile_at(
+            root,
+            &cid,
+            path.as_deref(),
+            records,
+            declared.as_ref(),
+        );
         let walked = path
             .as_deref()
             .and_then(|p| crate::flow::walk::walk_with_records(root, p, records).ok());
@@ -490,6 +515,7 @@ mod tests {
             intent: Some(gap.into()),
             gap_id: Some(gap.into()),
             authored_state: Some("gap:open".into()),
+            station: None,
             issues: vec![],
             commitments: vec![],
             acceptance: "acceptance-unestablished".into(),
@@ -504,6 +530,8 @@ mod tests {
             record_set_fingerprint: "records".into(),
             assertions,
             historical_candidates: vec![],
+            unplaced: vec![],
+            collisions: vec![],
         }
     }
     #[test]
@@ -566,6 +594,7 @@ mod tests {
         let mut a = assertion("gap#1");
         a.commitments.push(CommitmentEvidence {
             commitment: "c".into(),
+            wording: None,
             attribution: crate::flow::acceptance::AttributionEligibility {
                 eligible: false,
                 actor_claim: None,

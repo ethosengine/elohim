@@ -1552,7 +1552,7 @@ decisionPoints:
   - path: elohim/eprfs/epr-cli/tests/flow_gap_parity.rs
     testName: a_ticked_station_is_claimed_not_done
     kind: integration
-- name: project::derive_doc_stations / project::derive_gap_items
+- name: project::derive_stations / project::derive_gap_items
   kind: state-transition
   sourceLocation:
     file: src/flow/project.rs
@@ -1561,6 +1561,10 @@ decisionPoints:
     cache. The document wins whenever it yields stations; the cache answers only for a doc that could
     not speak (unreadable, or carrying no machine-extractable structure). This is the surface the honesty
     clause named as pending; it is registered here because the station-two move changed what it decides.
+    Since station-identity P1 (spec 2026-12-08 §4–§7) the document arm mints one Intent per NAMED station
+    (`stations::declared`), scoped to its habit and pure in `(habit, name)`; it mints no commitment and
+    reads no tick. The cache arm still mints positional gap-shaped Intents, which every reader folds as
+    legacy history (§7.3).
 
     '
   concernIds:
@@ -1588,20 +1592,23 @@ decisionPoints:
       '
   - id: C6b
     status: answered
-    justification: 'The native and cache arms mint byte-identical atoms for the same station — same `gap:<state>`
-      classification, same `tool:decompose` / `tool:decompose-claim` provider — so a station already projected
-      from the cache dedupes against its native twin rather than doubling. Both arms route through one
-      `mint_station`, so the equality is structural rather than maintained by hand.
+    justification: 'A named station''s Intent is a pure function of `(habit, name)`, so re-projection is
+      a fixed point and every edit the graduation trigger names (journal append, tick, insert above,
+      reword another station, held/ and back) keeps the CID and its records. Pinned by
+      `every_edit_in_the_graduation_trigger_keeps_station_identity_and_records`.
 
       '
   - id: C5
     status: answered
-    justification: 'The CLAIMED predicate is unchanged in substance: a textually CLAIMED station mints
-      an ACTIVE Commitment awaiting evidence, never an Event. The gate between "a plan mentioned this"
-      and "the repo promised this" stays exactly where it was; only the source of the text moved.
+    justification: 'No tick mints a promise any more: `mint_station`''s `tool:decompose-claim` commitment is
+      gone, and a station''s state (open, claimed, fulfilled, accepted) is computed from the ledger. Pinned
+      by the same test, which asserts a ticked station reads `open` with no commitment.
 
       '
   contractTests:
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: every_edit_in_the_graduation_trigger_keeps_station_identity_and_records
+    kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_edges.rs
     testName: a_claim_mints_exactly_one_commitment_and_the_second_is_refused_until_superseded
     kind: integration
@@ -1622,6 +1629,57 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_gap_fallback.rs
     testName: the_relocated_store_is_tracked_and_every_other_sidecar_is_not
+    kind: integration
+- name: stations::declared
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: src/flow/stations.rs
+    modulePath: elohim_epr_cli::flow::stations
+  summary: 'Decides which lines of the repository''s specs, plans and architecture seeds (and their held/
+    counterparts) declare a station, under which habit, and whether the declaration may be minted. A
+    station is `- [ ] **<Name>** — <title> (serves <habit>)`; its identity is `(habit, name)`, its scope
+    the habit''s resource, its wording the station paragraph plus its first following `Verify:` paragraph
+    (spec 2026-12-08 §4–§6). A name declared twice under one habit mints for neither line; lines that
+    cannot be placed are reported by line, never guessed.
+
+    '
+  concernIds:
+  - id: C4
+    status: answered
+    justification: 'Three outcomes are kept apart: a station, an unplaced line (no name, two habits, an
+      unresolved habit) and a collision (both lines named). None collapses into an empty list. Pinned by
+      `names_are_read_from_both_real_plan_forms` and `a_collision_mints_neither_line_and_a_removed_line_reads_undeclared`.
+
+      '
+  - id: C5
+    status: answered
+    justification: 'A removed line keeps its records and reads `undeclared` with the path it was last
+      declared in; a reworded check reads `stale` on the claim and never orphans it. Old positional
+      records are folded as history by their links and change no station reading. Pinned by
+      `a_collision_mints_neither_line_and_a_removed_line_reads_undeclared` and
+      `old_shape_records_appended_after_new_ones_change_no_station_reading`.
+
+      '
+  - id: C9
+    status: partial
+    justification: 'A qualified habit (`<gitlink>#<id>`) resolves through `registers::claim_habit`, pinned
+      by `a_qualified_suffix_parses_and_resolves_through_claim_habit`. The immutable view reads stations
+      from captured bytes without habit resolution (`declared_unresolved`), so a view can show a station
+      whose habit the working tree would refuse.
+
+      '
+  contractTests:
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: names_are_read_from_both_real_plan_forms
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: the_wording_span_is_the_declaration_and_its_check
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: a_collision_mints_neither_line_and_a_removed_line_reads_undeclared
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: an_unclaimed_station_appears_in_every_reader
     kind: integration
 - name: placement::budget_state
   kind: verdict-fn

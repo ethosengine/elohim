@@ -5,9 +5,15 @@
 //! projector then read back. That indirection is the thing station two removes: the doc is the
 //! source, so `epr flow project` reads the doc.
 //!
-//! **CHECKED ≠ VERIFIED.** A ticked box is a CLAIM awaiting the verification gate, never evidence of
-//! done — which is why `[x]` mints `CLAIMED` rather than a fulfilment. The iroh gates proved the
-//! distinction the expensive way.
+//! **CHECKED ≠ VERIFIED.** A ticked box is never evidence of done. [`decompose`] still reads `[x]` as
+//! `CLAIMED` for the working list the scope reconciler and placement budget count, but nothing is
+//! minted from a tick any more: a station's state is computed from the ledger (station-identity
+//! design §6), and [`stations`] reads the box as display only.
+//!
+//! **Two readings of one document.** [`decompose`] is the positional working list (`<slug>#n`).
+//! [`stations`] returns only the NAMED lines, `- [ ] **<Name>** — <title> (serves <habit>)`, whose
+//! identity is `(habit, name)` and survives every edit to the plan; that is what `epr flow project`
+//! mints and every reader joins on (`super::stations`).
 //!
 //! Extraction is heading-agnostic on purpose: every checkbox in the document is a station, wherever
 //! it sits. The `## Delivery stations` heading this repository's plans use is a convention, not a
@@ -185,6 +191,271 @@ pub fn decompose(slug: &str, text: &str, doc_requires_env: Vec<String>) -> Decom
         items,
         doc_requires_env,
     }
+}
+
+/// One NAMED checkbox line: a station declaration (station-identity design §5).
+///
+/// Unlike a [`Gap`], a station carries no position and no state in its identity: its address is
+/// `<habit>/<name>`, read off the line itself, so appending, ticking, inserting or rewording
+/// elsewhere in the document never moves it. `ticked` is the box as typed, kept for display and
+/// the tick guard only; the state a reader shows is computed from the ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationLine {
+    /// The token before the first ` — `, `**` stripped, in `[A-Za-z0-9][A-Za-z0-9.-]*`.
+    pub name: String,
+    /// The habit as written: the line's own `(serves …)` suffix, else the frontmatter's single
+    /// `serves` habit. Not yet resolved against any declaration — [`super::stations`] does that.
+    pub habit: String,
+    /// 1-based source line.
+    pub line: usize,
+    /// The box as typed. Never state: a tick is display only.
+    pub ticked: bool,
+    /// The title after the dash, cleaned, without the `(serves …)` suffix.
+    pub title: String,
+    /// Per-line `@requires:<cap>` tags.
+    pub requires_env: Vec<String>,
+    /// The short digest of the station's declaration and check (its paragraph and the first
+    /// following `Verify:` paragraph), the cite seal's short form over that span (§6).
+    pub wording: String,
+    /// The span the digest covers, kept so a reader can judge a sealed digest against it with
+    /// the cite seal's own verdict rule.
+    pub span: String,
+}
+
+/// A checkbox line that cannot be a station: it has no name, or it cannot be placed under
+/// exactly one habit. Reported by line, never minted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnplacedLine {
+    pub line: usize,
+    pub reason: String,
+}
+
+/// Every named station of one document, plus the checkbox lines that could not be placed.
+#[derive(Debug, Clone, Default)]
+pub struct StationLines {
+    pub stations: Vec<StationLine>,
+    pub unplaced: Vec<UnplacedLine>,
+}
+
+/// The named checkbox lines of one document (station-identity design §5).
+///
+/// [`decompose`] stays the working list the scope reconciler and the placement budget read; this
+/// returns only the lines that DECLARE a station. The grammar is `- [ ] **?<Name>**? — <title>…`;
+/// the habit is the line's `(serves <habit>)` suffix, else the frontmatter's `serves` when it names
+/// exactly one habit. Lines with no name are reported as unplaced, as are named lines with no
+/// habit or more than one.
+pub fn stations(text: &str, frontmatter: &super::Frontmatter) -> StationLines {
+    let lines: Vec<&str> = text.lines().collect();
+    let lent = lent_habit(frontmatter);
+    let mut out = StationLines::default();
+    for (index, raw) in lines.iter().enumerate() {
+        let Some((ticked, body)) = checkbox(raw) else {
+            continue;
+        };
+        let line = index + 1;
+        let Some(name) = station_name(body) else {
+            out.unplaced.push(UnplacedLine {
+                line,
+                reason: "checkbox has no station name (`- [ ] **<Name>** — <title>`)".into(),
+            });
+            continue;
+        };
+        let habit = match serves_suffix(body) {
+            Err(reason) => {
+                out.unplaced.push(UnplacedLine { line, reason });
+                continue;
+            }
+            Ok(Some(habit)) => habit,
+            Ok(None) => match &lent {
+                Ok(habit) => habit.clone(),
+                Err(reason) => {
+                    out.unplaced.push(UnplacedLine {
+                        line,
+                        reason: format!("station `{name}` has no `(serves …)` suffix and {reason}"),
+                    });
+                    continue;
+                }
+            },
+        };
+        let span = wording_span(&lines, index);
+        out.stations.push(StationLine {
+            title: station_title(body),
+            requires_env: env_scope::requires_tags(raw),
+            wording: wording_digest(&span),
+            span,
+            name,
+            habit,
+            line,
+            ticked,
+        });
+    }
+    out
+}
+
+/// The frontmatter's `serves`, lent to suffix-less lines only when it names exactly one habit.
+fn lent_habit(frontmatter: &super::Frontmatter) -> Result<String, String> {
+    let mut named: Vec<String> = frontmatter.list("serves").to_vec();
+    if let Some(scalar) = frontmatter.get("serves") {
+        named.push(scalar.to_string());
+    }
+    named.retain(|h| !h.trim().is_empty());
+    match named.as_slice() {
+        [one] => Ok(one.trim().to_string()),
+        [] => Err("the frontmatter names no `serves` habit".into()),
+        many => Err(format!(
+            "the frontmatter `serves` names {} habits, so it lends none",
+            many.len()
+        )),
+    }
+}
+
+/// The name: the token before the first ` — ` (space, em dash, space), `**` stripped.
+fn station_name(body: &str) -> Option<String> {
+    let (token, _) = body.split_once(" — ")?;
+    let name = token.replace("**", "");
+    let name = name.trim();
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphanumeric() {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// The title after the dash, with the `(serves …)` suffix and markup removed. Display only.
+fn station_title(body: &str) -> String {
+    let rest = body.split_once(" — ").map_or(body, |(_, rest)| rest);
+    let rest = match rest.rfind("(serves ") {
+        Some(at) => match rest[at..].find(')') {
+            Some(close) => format!("{}{}", &rest[..at], &rest[at + close + 1..]),
+            None => rest.to_string(),
+        },
+        None => rest.to_string(),
+    };
+    clean(&env_scope::strip_requires_tags(&rest))
+}
+
+/// The line's own `(serves <habit>)` suffix. Its own parser, because `requires_tags` stops at `/`
+/// and `#`, and both are significant in `<gitlink-path>#<id>`.
+///
+/// `Ok(None)` is no suffix; an `Err` names why the suffix cannot place the line under exactly one
+/// habit (two suffixes, an unterminated one, an empty one, or a list).
+fn serves_suffix(body: &str) -> Result<Option<String>, String> {
+    const OPEN: &str = "(serves ";
+    let count = body.matches(OPEN).count();
+    if count == 0 {
+        return Ok(None);
+    }
+    if count > 1 {
+        return Err("the line carries more than one `(serves …)` suffix".into());
+    }
+    let at = body.find(OPEN).unwrap_or_default() + OPEN.len();
+    let Some(close) = body[at..].find(')') else {
+        return Err("the `(serves …)` suffix is not closed".into());
+    };
+    let habit = body[at..at + close].trim();
+    if habit.is_empty() {
+        return Err("the `(serves …)` suffix names no habit".into());
+    }
+    if habit.contains(|c: char| c == ',' || c.is_whitespace()) {
+        return Err(format!(
+            "the `(serves {habit})` suffix names more than one habit; a station serves exactly one"
+        ));
+    }
+    if !habit
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./#".contains(c))
+    {
+        return Err(format!(
+            "the `(serves {habit})` suffix is not a habit id or `<gitlink-path>#<id>`"
+        ));
+    }
+    Ok(Some(habit.to_string()))
+}
+
+/// Whether a line is a heading (any ATX depth) — a paragraph and a span both stop at one.
+fn is_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    hashes > 0 && trimmed[hashes..].starts_with([' ', '\t'])
+}
+
+/// Whether a line opens a `Verify:` paragraph, bold or not, at any indent.
+fn opens_verify(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let trimmed = trimmed.strip_prefix("**").unwrap_or(trimmed);
+    trimmed.starts_with("Verify:") || trimmed.starts_with("Verify**:")
+}
+
+/// The paragraph that starts at `start` (inclusive): it runs to the first blank line, the next
+/// checkbox line, or the next heading.
+fn paragraph_end(lines: &[&str], start: usize) -> usize {
+    let mut end = start + 1;
+    while end < lines.len() {
+        let line = lines[end];
+        if line.trim().is_empty() || checkbox(line).is_some() || is_heading(line) {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// The span the wording digest covers (§6): the station's own paragraph, from just after the
+/// box, plus the first paragraph after it that opens with `Verify:` and lies before the next
+/// station declaration or heading. Nothing else — `State:` paragraphs, journals and neighbouring
+/// stations are outside it, and so is the box character.
+pub fn wording_span(lines: &[&str], station: usize) -> String {
+    let mut span: Vec<String> = Vec::new();
+    let first = checkbox(lines[station]).map_or("", |(_, body)| body);
+    span.push(first.to_string());
+    let end = paragraph_end(lines, station);
+    span.extend(
+        lines[station + 1..end]
+            .iter()
+            .map(|l| l.trim_end().to_string()),
+    );
+    let mut at = end;
+    let mut paragraph_start = true;
+    while at < lines.len() {
+        let line = lines[at];
+        if is_heading(line) {
+            break;
+        }
+        if let Some((_, body)) = checkbox(line) {
+            if station_name(body).is_some() {
+                break;
+            }
+        }
+        if line.trim().is_empty() {
+            paragraph_start = true;
+            at += 1;
+            continue;
+        }
+        if paragraph_start && opens_verify(line) {
+            let verify_end = paragraph_end(lines, at);
+            span.push(String::new());
+            span.extend(
+                lines[at..verify_end]
+                    .iter()
+                    .map(|l| l.trim_end().to_string()),
+            );
+            break;
+        }
+        paragraph_start = false;
+        at += 1;
+    }
+    span.join("\n")
+}
+
+/// The cite seal's short form over a span: `BlobCid::compute_raw(canonical_body(span))`, short.
+pub fn wording_digest(span: &str) -> String {
+    eprfs_core::BlobCid::compute_raw(super::canonical_body(span).as_bytes())
+        .short_fingerprint()
+        .unwrap_or_default()
 }
 
 /// Where the meta filter sits relative to the `@requires:` tag strip.

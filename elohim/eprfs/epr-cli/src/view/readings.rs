@@ -120,16 +120,21 @@ impl<'a> Inputs<'a> {
             .get(&spec.input)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let scope = flow::body_cid(&self.read_text(path).map_err(invalid)?);
+        let text = self.read_text(path).map_err(invalid)?;
+        let scope = flow::body_cid(&text);
         let value = match spec.reader {
             NativeReader::Reconciliation => {
-                let result = flow::reconciliation::reconcile_with(
+                // The stations the captured document declares, read from its captured bytes; a
+                // station's records are scoped to its habit and would otherwise be invisible here.
+                let declared = flow::stations::declared_unresolved(path, &text);
+                let result = flow::reconciliation::reconcile_declared(
                     self,
                     &scope,
                     Some(path),
                     records,
                     &self.labels,
-                    json!({"id":"native-acceptance-reconciliation", "version":"acceptance-reconciliation-v1", "source_cid": eprfs_core::BlobCid::compute_raw(concat!(include_str!("../flow/reconciliation.rs"), include_str!("../flow/acceptance.rs")).as_bytes()).to_string()}),
+                    json!({"id":"native-acceptance-reconciliation", "version":"acceptance-reconciliation-v1", "source_cid": eprfs_core::BlobCid::compute_raw(concat!(include_str!("../flow/reconciliation.rs"), include_str!("../flow/acceptance.rs"), include_str!("../flow/stations.rs"), include_str!("../flow/gaps.rs")).as_bytes()).to_string()}),
+                    Some(&declared),
                 );
                 if result.assertions.is_empty() && result.historical_candidates.is_empty() {
                     return unavailable(

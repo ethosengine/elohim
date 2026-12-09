@@ -164,6 +164,24 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
 
     let labels = load_label(root, &cid);
 
+    // The one declaration lookup (station-identity design §5): the stations this document declares
+    // are read now and joined to the ledger on their computed intents, storing nothing (§8).
+    let declared = path
+        .as_deref()
+        .and_then(|rel| super::stations::declared_for(root, rel));
+    let declared_here: Vec<&super::stations::Station> = match (&declared, &path) {
+        (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
+        _ => Vec::new(),
+    };
+    let legacy = super::stations::legacy_records(&records);
+    let reconciliation = super::reconciliation::reconcile_at(
+        root,
+        &cid,
+        path.as_deref(),
+        &records,
+        declared.as_ref(),
+    );
+
     // Sections 2 and 3 come from `walk` itself when there is a path to walk — its scoped-intents
     // and unfulfilled-commitments derivations are the ones every other reader already trusts. A
     // bare address has no path, so the same two predicates are applied to the records directly.
@@ -173,12 +191,13 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         None => None,
     };
 
-    let (intents, commitments) = match &walked {
+    let (mut intents, mut commitments) = match &walked {
         Some(result) => (
             result
                 .frontier
                 .scoped_intents
                 .iter()
+                .filter(|view| !is_legacy(&legacy, &view.intent.cid))
                 .map(|view| ContextIntent {
                     cid: view.intent.cid.clone(),
                     state: view.classified_as.first().cloned(),
@@ -190,6 +209,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
                 .frontier
                 .unfulfilled_commitments
                 .iter()
+                .filter(|view| !is_legacy(&legacy, &view.commitment.cid))
                 .map(|view| {
                     commitment_row(
                         &view.commitment.cid,
@@ -201,8 +221,51 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
                 })
                 .collect(),
         ),
-        None => scoped_from_records(&cid, &records),
+        None => scoped_from_records(root, &cid, &records),
     };
+
+    // The stations' own rows: each intent with its state COMPUTED from the ledger (never slot 0),
+    // and each standing claim on it. Their scope is the habit, so `walk` never reaches them.
+    let discharged: std::collections::HashSet<Cid> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(e) => Some(e.fulfills.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    for station in &declared_here {
+        let state = reconciliation
+            .assertions
+            .iter()
+            .find(|a| a.intent.as_deref() == Some(station.intent.as_str()))
+            .and_then(|a| a.authored_state.clone());
+        intents.push(ContextIntent {
+            cid: station.intent.clone(),
+            gap_id: Some(station.address.clone()),
+            state,
+            raised_by: super::stations::RAISED_BY.to_string(),
+        });
+        let Ok(intent_cid) = station.intent.parse::<Cid>() else {
+            continue;
+        };
+        for (record_cid, record) in &records {
+            if let FlowRecord::Commitment(c) = record {
+                if c.satisfies.contains(&intent_cid)
+                    && matches!(c.state, CommitmentState::Proposed | CommitmentState::Active)
+                    && !discharged.contains(record_cid)
+                {
+                    commitments.push(commitment_row(
+                        &record_cid.to_string(),
+                        &c.provider.0,
+                        &format!("{:?}", c.state),
+                        &c.resource_spec.classified_as,
+                        &records,
+                    ));
+                }
+            }
+        }
+    }
 
     // Section 4. The atom's own notes, PLUS the notes recorded on the commitments scoped by it.
     // A review seat records its verdict ON the commitment it reviewed, so a screen that showed
@@ -214,9 +277,24 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         resource: cid,
         via: None,
     }];
+    let station_intents: std::collections::HashMap<Cid, String> = declared_here
+        .iter()
+        .filter_map(|s| s.intent.parse::<Cid>().ok().map(|c| (c, s.address.clone())))
+        .collect();
+    for (intent, address) in &station_intents {
+        sources.push(NoteSource {
+            resource: *intent,
+            via: Some(address.clone()),
+        });
+    }
     for (record_cid, record) in &records {
         if let FlowRecord::Commitment(commitment) = record {
-            if commitment.in_scope_of == cid {
+            if commitment.in_scope_of == cid
+                || commitment
+                    .satisfies
+                    .iter()
+                    .any(|i| station_intents.contains_key(i))
+            {
                 sources.push(NoteSource {
                     resource: *record_cid,
                     via: Some(
@@ -264,7 +342,6 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             .to_string()
     });
 
-    let reconciliation = super::reconciliation::reconcile(root, &cid, path.as_deref(), &records);
     let mut actionable = actionable::derive(
         root,
         path.as_deref(),
@@ -334,9 +411,16 @@ fn slot(classified_as: &[String], prefix: &str) -> Option<String> {
         .find_map(|s| s.strip_prefix(prefix).map(str::to_string))
 }
 
+/// Whether a CID string names a legacy (positional, gap-shaped) record.
+fn is_legacy(legacy: &std::collections::HashSet<Cid>, cid: &str) -> bool {
+    cid.parse::<Cid>()
+        .is_ok_and(|parsed| legacy.contains(&parsed))
+}
+
 /// Sections 2 and 3 for a bare-address target, by `walk`'s own two predicates: an intent scoped
 /// by the atom, and a Proposed/Active commitment scoped by it that no event has discharged.
 fn scoped_from_records(
+    root: &Path,
     cid: &Cid,
     records: &[(Cid, FlowRecord)],
 ) -> (Vec<ContextIntent>, Vec<ContextCommitment>) {
@@ -355,7 +439,14 @@ fn scoped_from_records(
         match record {
             FlowRecord::Intent(i) if &i.in_scope_of == cid => intents.push(ContextIntent {
                 cid: record_cid.to_string(),
-                state: i.resource_spec.classified_as.first().cloned(),
+                // A station's state is computed from the ledger; slot 0 is only its tag.
+                state: if super::stations::is_station_intent(i) {
+                    Some(
+                        super::reconciliation::station_state(root, records, record_cid).to_string(),
+                    )
+                } else {
+                    i.resource_spec.classified_as.first().cloned()
+                },
                 gap_id: i.resource_spec.classified_as.get(1).cloned(),
                 raised_by: i.raised_by.0.clone(),
             }),

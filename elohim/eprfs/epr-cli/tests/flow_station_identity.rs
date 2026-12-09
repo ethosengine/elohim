@@ -1,0 +1,761 @@
+//! A station is seated in its habit's scope: identity that survives every edit to a plan
+//! (`genesis/docs/superpowers/specs/2026-12-08-station-seated-in-habit-scope-design.md`, §11).
+//!
+//! Identity, Grammar, Wording, Collision and removal, Old shape, and Lookup. Station lines are
+//! copied verbatim from the two plans the design was written against.
+#![cfg(unix)]
+use elohim_epr_cli::flow::{self, gaps, stations};
+use elohim_epr_rea::{
+    AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude,
+    ReaVerb, ResourceSpec, SidecarFlowStore,
+};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+/// Parent plan `2026-10-29-native-dev-tooling-over-peers-plan.md`, lines 421–444, verbatim.
+const PARENT_A: &str = "- [ ] **A — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired** (serves push-gate-pays-once)";
+const PARENT_A_STATE: &str = "State: `walk_spine`, `project_view` and `derive_or_reuse` exist in eprfs-core (`walk.rs`,
+`derive.rs`). ark's `material.rs` still builds its view from the closure's field names over one
+metadata node. Since `c71f584f8` (2026-11-22) `ark task source-root` projects a listed set of real source
+files, and `GATE_SOURCE_VIEW=shadow` (default off) prints that candidate beside the present key
+for the orchestrator gate. First two-device reading at that commit: the candidate root was equal
+on shem and ethosengine (812 files) and the present key was not. The gate still keys on closure
+metadata; the shadow decides nothing.";
+const PARENT_A_VERIFY: &str =
+    "Verify: the `P` vectors are green, and ark keys one task on a projected root of real source trees.";
+const PARENT_B: &str = "- [x] **B — gate selection resolves through `brit build affected`, with no `rakia` name left on the reuse path** (serves push-gate-pays-once)";
+const PARENT_B_VERIFY: &str = "Verify: a reuse hit on a device with no `rakia` on PATH; with sibling worktrees present, a `sophia`
+change selects `elohim:build-angular`.";
+
+/// Carry plan `2026-12-02-unattended-gate-carry-plan.md`, lines 27 and 37, verbatim.
+const CARRY_X1: &str = "- [x] **X1** — Use one machinery inventory for row 141’s recipe key and the governance check. Verify coverage of imports, spawned programs, recipe paths and policies. An unresolved lookup withholds an equality result.";
+const CARRY_F3B: &str = "- [ ] **F3b** — Give the remaining long gates the same execution-root coverage as `eprfs`: an audited inventory for each, in the form F3 set. Three inventories are complete. Split from F3 on 2026-12-06, when F3 was ticked on its own “Met means” sentence.";
+
+const PLAN: &str = "genesis/docs/superpowers/plans/parent.md";
+const HELD_PLAN: &str = "genesis/docs/superpowers/held/plans/parent.md";
+const SESSION: &str = "station-fixture";
+
+fn parent_text(a_verify: &str, extra_between: &str) -> String {
+    format!(
+        "---\nid: parent\nkind: work\nstatus: open\nserves: [push-gate-pays-once, sprint-lands-each-closure-once]\n---\n\n# Parent\n\n## Stations\n\n{PARENT_A}\n\n{PARENT_A_STATE}\n{extra_between}\n{a_verify}\n\n{PARENT_B}\n\n{PARENT_B_VERIFY}\n"
+    )
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let mut command = elohim_epr_cli::process::build_command("git", args, root, &[]);
+    let out = command
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn habit(id: &str) -> String {
+    format!("---\nepr-habit-version: 1\nid: {id}\nstatus: red\nactive: false\ninvariant: Stations keep their records\nretire-when: The design retires\nchecks: [echo fixture]\n---\n")
+}
+
+const RECIPES: &str = "version: 1\nrecipes:\n  - id: fixture\n    version: 1\n    description: Station fixture\n    stages:\n      - {name: spec, artifactKind: 'doc:spec', paths: ['genesis/docs/superpowers/specs/*.md']}\n      - {name: plan, artifactKind: 'doc:plan', paths: ['genesis/docs/superpowers/plans/*.md']}\n    edges: []\n";
+
+struct Fixture {
+    temporary: TempDir,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-q"]);
+        write(
+            &root,
+            ".epr-meta/repository.yaml",
+            "version: 1\nagent: repo:fixture/stations\n",
+        );
+        for id in [
+            "push-gate-pays-once",
+            "sprint-lands-each-closure-once",
+            "acts-attributed-to-participants",
+        ] {
+            write(&root, &format!(".epr-meta/{id}.habit.md"), &habit(id));
+        }
+        write(&root, ".claude/epr-meta/recipes.yaml", RECIPES);
+        write(&root, PLAN, &parent_text(PARENT_A_VERIFY, ""));
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "fixture"]);
+        let fixture = Self { temporary, root };
+        fixture.ok(&["flow", "project", "--json"]);
+        fixture.ok(&[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@claude-opus-5-5",
+            "--session",
+            SESSION,
+            "--json",
+        ]);
+        fixture
+    }
+
+    fn epr(&self, args: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
+        for (name, _) in std::env::vars().filter(|(name, _)| {
+            name.starts_with("ELOHIM_") || name.starts_with("EPR_") || name.starts_with("GIT_")
+        }) {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(&self.root)
+            .env("EPR_UNDER_TEST", "1")
+            .env("XDG_CONFIG_HOME", self.temporary.path().join("config"))
+            .env("XDG_CACHE_HOME", self.temporary.path().join("cache-home"))
+            .env(
+                "ELOHIM_DEVICE_KEY_FILE",
+                self.temporary.path().join("absent-device"),
+            )
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let out = self.epr(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {} {}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn claim(&self, on: &str) -> Value {
+        self.ok(&["flow", "claim", "--on", on, "--session", SESSION, "--json"])
+    }
+
+    fn records(&self) -> Vec<(cid::Cid, FlowRecord)> {
+        SidecarFlowStore::open(&self.root)
+            .unwrap()
+            .records()
+            .unwrap()
+    }
+
+    fn context(&self, path: &str) -> flow::context::ContextResult {
+        flow::context::context(&self.root, path).unwrap()
+    }
+
+    fn commit_all(&self, message: &str) {
+        git(&self.root, &["add", "-A"]);
+        git(&self.root, &["commit", "-qm", message]);
+    }
+}
+
+/// `(address, intent, state, commitment CIDs)` for every station assertion of a reading.
+fn station_rows(
+    result: &flow::reconciliation::Reconciliation,
+) -> Vec<(String, String, String, Vec<String>)> {
+    let mut rows: Vec<_> = result
+        .assertions
+        .iter()
+        .filter(|a| a.station.is_some())
+        .map(|a| {
+            (
+                a.gap_id.clone().unwrap_or_default(),
+                a.intent.clone().unwrap_or_default(),
+                a.authored_state.clone().unwrap_or_default(),
+                a.commitments.iter().map(|c| c.commitment.clone()).collect(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn fm(text: &str) -> flow::Frontmatter {
+    flow::parse_frontmatter(text)
+}
+
+// ── Grammar ─────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn names_are_read_from_both_real_plan_forms() {
+    let parent = parent_text(PARENT_A_VERIFY, "");
+    let lines = gaps::stations(&parent, &fm(&parent));
+    let names: Vec<_> = lines
+        .stations
+        .iter()
+        .map(|s| (s.name.as_str(), s.habit.as_str(), s.ticked))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("A", "push-gate-pays-once", false),
+            ("B", "push-gate-pays-once", true)
+        ],
+        "the whole-title-in-bold form gives the token before the dash, and the suffix is read off"
+    );
+    assert!(lines.stations[0].title.starts_with("eprfs-core slice 4"));
+    assert!(!lines.stations[0].title.contains("serves"));
+
+    // The carry plan's lines carry no suffix; one frontmatter habit is lent to them.
+    let carry =
+        format!("---\nserves: [sprint-lands-each-closure-once]\n---\n\n{CARRY_X1}\n{CARRY_F3B}\n");
+    let lines = gaps::stations(&carry, &fm(&carry));
+    let names: Vec<_> = lines
+        .stations
+        .iter()
+        .map(|s| (s.name.as_str(), s.habit.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("X1", "sprint-lands-each-closure-once"),
+            ("F3b", "sprint-lands-each-closure-once")
+        ]
+    );
+    let scalar = format!("---\nserves: sprint-lands-each-closure-once\n---\n\n{CARRY_X1}\n");
+    assert_eq!(
+        gaps::stations(&scalar, &fm(&scalar)).stations[0].habit,
+        "sprint-lands-each-closure-once"
+    );
+
+    // As the carry plan stands (two habits in its frontmatter), no habit is lent: unplaced.
+    let two = format!(
+        "---\nserves: [sprint-lands-each-closure-once, acts-attributed-to-participants]\n---\n\n{CARRY_X1}\n"
+    );
+    let lines = gaps::stations(&two, &fm(&two));
+    assert!(lines.stations.is_empty());
+    assert_eq!(lines.unplaced.len(), 1);
+    assert!(lines.unplaced[0].reason.contains("names 2 habits"));
+
+    // A checkbox with no name, and a named line serving two habits, are reported by line.
+    let odd =
+        "- [ ] a plain checkbox\n- [ ] **Z** — two (serves a, b)\n- [ ] **Y** — ok (serves a)\n";
+    let lines = gaps::stations(odd, &fm(odd));
+    assert_eq!(lines.stations.len(), 1);
+    assert_eq!(lines.stations[0].name, "Y");
+    let unplaced: Vec<_> = lines.unplaced.iter().map(|u| u.line).collect();
+    assert_eq!(unplaced, vec![1, 2]);
+    // A name outside the grammar is no name.
+    let bad = "- [ ] **_x** — title (serves a)\n";
+    assert!(gaps::stations(bad, &fm(bad)).stations.is_empty());
+}
+
+#[test]
+fn a_qualified_suffix_parses_and_resolves_through_claim_habit() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path().join("parent");
+    let source = temporary.path().join("source");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    write(
+        &source,
+        ".epr-meta/repository.yaml",
+        "version: 1\nagent: repo:fixture/tool\n",
+    );
+    write(&source, ".epr-meta/native.habit.md", &habit("native"));
+    git(&source, &["add", ".epr-meta"]);
+    git(&source, &["commit", "-qm", "owner"]);
+    git(&root, &["init", "-q"]);
+    write(
+        &root,
+        ".epr-meta/repository.yaml",
+        "version: 1\nagent: repo:fixture/parent\n",
+    );
+    write(&root, ".epr-meta/local.habit.md", &habit("local"));
+    write(&root, ".claude/epr-meta/recipes.yaml", RECIPES);
+    write(
+        &root,
+        PLAN,
+        "# Q\n\n- [ ] **Q1** — qualified (serves modules/tool#native)\n- [ ] **Q2** — absent (serves modules/tool#absent)\n- [ ] **Q3** — local (serves local)\n",
+    );
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "modules/tool",
+        ],
+    );
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "parent"]);
+
+    let text = std::fs::read_to_string(root.join(PLAN)).unwrap();
+    let lines = gaps::stations(&text, &fm(&text));
+    assert_eq!(lines.stations[0].habit, "modules/tool#native");
+
+    let declared = stations::declared(&root);
+    let q1 = declared
+        .find("modules/tool#native/Q1")
+        .expect("Q1 declared");
+    let (cid, intent) = q1.intent().unwrap();
+    assert_eq!(cid.to_string(), q1.intent);
+    assert_eq!(
+        intent.in_scope_of,
+        flow::habits::habit_resource("modules/tool#native").unwrap()
+    );
+    assert!(declared.find("local/Q3").is_some());
+    assert!(declared.find("modules/tool#absent/Q2").is_none());
+    assert!(declared
+        .unplaced
+        .iter()
+        .any(|u| u.line == 4 && u.reason.contains("does not resolve")));
+}
+
+// ── Wording ─────────────────────────────────────────────────────────────────────────────────
+
+fn wording_of(text: &str, name: &str) -> (String, String) {
+    let lines = gaps::stations(text, &fm(text));
+    let station = lines.stations.iter().find(|s| s.name == name).unwrap();
+    (station.wording.clone(), station.span.clone())
+}
+
+#[test]
+fn the_wording_span_is_the_declaration_and_its_check() {
+    let base = parent_text(PARENT_A_VERIFY, "");
+    let (a, _) = wording_of(&base, "A");
+
+    // Editing A's column-zero Verify reads stale.
+    let reverified = parent_text(
+        "Verify: the `P` vectors are green, and ark keys two tasks on a projected root.",
+        "",
+    );
+    let (_, span) = wording_of(&reverified, "A");
+    assert_eq!(
+        stations::wording_verdict(&a, &span),
+        flow::edges::Verdict::Stale
+    );
+
+    // Ticking A, editing station B below it, or adding a State paragraph under A does not.
+    let ticked = base.replacen("- [ ] **A —", "- [x] **A —", 1);
+    let edited_b = base.replace("no `rakia` name left", "no `rakia` name anywhere");
+    let more_state = parent_text(PARENT_A_VERIFY, "\nState: a second state paragraph.\n");
+    for (label, text) in [
+        ("tick", ticked),
+        ("edit B", edited_b),
+        ("state", more_state),
+    ] {
+        let (_, span) = wording_of(&text, "A");
+        assert_eq!(
+            stations::wording_verdict(&a, &span),
+            flow::edges::Verdict::Ok,
+            "{label} must not stale A"
+        );
+    }
+
+    // On carry station F3b, appending a journal entry to the running journal does not.
+    let carry = format!(
+        "---\nserves: [sprint-lands-each-closure-once]\n---\n\n## Delivery stations\n\n{CARRY_X1}\n{CARRY_F3B}\n\nA checked item means its checks passed.\n\n## Journal\n\n2026-12-06: F3 split.\n"
+    );
+    let (f3b, _) = wording_of(&carry, "F3b");
+    let journaled = format!("{carry}\n2026-12-08: another entry. Verify: nothing here.\n");
+    let (_, span) = wording_of(&journaled, "F3b");
+    assert_eq!(
+        stations::wording_verdict(&f3b, &span),
+        flow::edges::Verdict::Ok
+    );
+
+    // A nested named checkbox does not stale its parent.
+    let nested = "- [ ] **P** — parent (serves h)\n  - [ ] **P1** — child (serves h)\n\nVerify: parent check.\n";
+    let (p, _) = wording_of(nested, "P");
+    let child_edit = nested.replace("child", "renamed child");
+    let (_, span) = wording_of(&child_edit, "P");
+    assert_eq!(
+        stations::wording_verdict(&p, &span),
+        flow::edges::Verdict::Ok
+    );
+}
+
+// ── Identity ────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn every_edit_in_the_graduation_trigger_keeps_station_identity_and_records() {
+    let fx = Fixture::new();
+    let a = fx.claim("push-gate-pays-once/A");
+    assert_eq!(a["gap_id"], "push-gate-pays-once/A");
+    let records = fx.records();
+    let commitment = records
+        .iter()
+        .find_map(|(cid, r)| match r {
+            FlowRecord::Commitment(c) if cid.to_string() == a["commitment_cid"] => Some(c.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let slots = &commitment.resource_spec.classified_as;
+    assert!(slots.contains(&format!("declared-in:{PLAN}")), "{slots:?}");
+    assert!(
+        slots.iter().any(|s| s.starts_with("wording:sha256:")),
+        "{slots:?}"
+    );
+    assert!(slots.contains(&"habit:push-gate-pays-once".to_string()));
+    assert_eq!(
+        commitment.in_scope_of,
+        flow::habits::habit_resource("push-gate-pays-once").unwrap()
+    );
+    assert!(
+        records
+            .iter()
+            .any(|(cid, r)| matches!(r, FlowRecord::Intent(_)) && cid.to_string() == a["intent"]),
+        "the intent is stored by the projector or minted at claim"
+    );
+    // No tick mints a promise: the ticked B has no commitment.
+    assert!(!records
+        .iter()
+        .any(|(_, r)| matches!(r, FlowRecord::Commitment(c)
+        if c.provider.0 == "tool:decompose-claim")));
+
+    let baseline = station_rows(&fx.context(PLAN).reconciliation);
+    assert_eq!(baseline.len(), 2);
+    assert_eq!(baseline[0].0, "push-gate-pays-once/A");
+    assert_eq!(baseline[0].2, "claimed");
+    assert_eq!(
+        baseline[0].3,
+        vec![a["commitment_cid"].as_str().unwrap().to_string()]
+    );
+    assert_eq!(baseline[1].2, "open", "a typed tick is not state");
+
+    let original = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    let edits: Vec<(&str, String)> = vec![
+        (
+            "append a journal section",
+            format!("{original}\n## Journal\n\n2026-12-08: progress.\n"),
+        ),
+        (
+            "tick a box",
+            original.replacen("- [ ] **A —", "- [x] **A —", 1),
+        ),
+        (
+            "insert a station above",
+            original.replacen(
+                PARENT_A,
+                &format!(
+                    "- [ ] **A0 — a new first station** (serves push-gate-pays-once)\n\n{PARENT_A}"
+                ),
+                1,
+            ),
+        ),
+        (
+            "reword another station",
+            original.replace(
+                "no `rakia` name left on the reuse path",
+                "no other oracle on the path",
+            ),
+        ),
+    ];
+    for (label, text) in edits {
+        write(&fx.root, PLAN, &text);
+        let rows: Vec<_> = station_rows(&fx.context(PLAN).reconciliation)
+            .into_iter()
+            .filter(|r| r.0 != "push-gate-pays-once/A0")
+            .collect();
+        assert_eq!(
+            rows, baseline,
+            "{label} moved a station's identity or records"
+        );
+        write(&fx.root, PLAN, &original);
+    }
+
+    // Move the plan to held/ and back.
+    std::fs::create_dir_all(fx.root.join(HELD_PLAN).parent().unwrap()).unwrap();
+    std::fs::rename(fx.root.join(PLAN), fx.root.join(HELD_PLAN)).unwrap();
+    let held = stations::declared(&fx.root);
+    assert_eq!(
+        held.find("push-gate-pays-once/A").map(|s| s.path.as_str()),
+        Some(HELD_PLAN),
+        "a held plan's stations are found"
+    );
+    assert_eq!(
+        station_rows(&fx.context(HELD_PLAN).reconciliation),
+        baseline
+    );
+    std::fs::rename(fx.root.join(HELD_PLAN), fx.root.join(PLAN)).unwrap();
+    assert_eq!(station_rows(&fx.context(PLAN).reconciliation), baseline);
+
+    // The claim's sealed wording reads `ok` until A's own check changes; then `stale`, and the
+    // claim is still A's (a reworded check asks for a re-verify, it never orphans).
+    let wording = |reading: &flow::reconciliation::Reconciliation| {
+        reading
+            .assertions
+            .iter()
+            .find(|r| r.gap_id.as_deref() == Some("push-gate-pays-once/A"))
+            .and_then(|r| r.commitments.first())
+            .and_then(|c| c.wording.clone())
+    };
+    assert_eq!(
+        wording(&fx.context(PLAN).reconciliation).as_deref(),
+        Some("ok")
+    );
+    write(
+        &fx.root,
+        PLAN,
+        &original.replace(PARENT_A_VERIFY, "Verify: a different check entirely."),
+    );
+    let reworded = fx.context(PLAN).reconciliation;
+    assert_eq!(wording(&reworded).as_deref(), Some("stale"));
+    assert_eq!(station_rows(&reworded)[0].3, baseline[0].3);
+}
+
+// ── Collision and removal ───────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_collision_mints_neither_line_and_a_removed_line_reads_undeclared() {
+    let fx = Fixture::new();
+    let other = "genesis/docs/superpowers/plans/other.md";
+    write(
+        &fx.root,
+        other,
+        "# Other\n\n- [ ] **A — the same name under the same habit** (serves push-gate-pays-once)\n",
+    );
+    let declared = stations::declared(&fx.root);
+    assert!(declared.find("push-gate-pays-once/A").is_none());
+    let collision = declared
+        .collisions
+        .iter()
+        .find(|c| c.address == "push-gate-pays-once/A")
+        .expect("collision named");
+    assert_eq!(collision.at.len(), 2);
+    assert!(collision.at.iter().any(|at| at.starts_with(PLAN)));
+    assert!(collision.at.iter().any(|at| at.starts_with(other)));
+    let reading = fx.context(PLAN).reconciliation;
+    assert_eq!(reading.collisions.len(), 1);
+    assert!(reading
+        .assertions
+        .iter()
+        .all(|a| a.gap_id.as_deref() != Some("push-gate-pays-once/A")));
+    let claim = fx.epr(&[
+        "flow",
+        "claim",
+        "--on",
+        "push-gate-pays-once/A",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert!(
+        !claim.status.success(),
+        "a colliding name cannot be claimed"
+    );
+    std::fs::remove_file(fx.root.join(other)).unwrap();
+
+    // Removal: claim B, then delete its line.
+    let b = fx.claim("push-gate-pays-once/B");
+    let original = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    write(&fx.root, PLAN, &original.replace(PARENT_B, ""));
+    let reading = fx.context(PLAN).reconciliation;
+    let undeclared = reading
+        .historical_candidates
+        .iter()
+        .find(|c| c.linkage == "undeclared")
+        .expect("the removed station reads undeclared");
+    assert_eq!(undeclared.record, b["intent"].as_str().unwrap());
+    assert!(undeclared.label.contains(PLAN), "{}", undeclared.label);
+    assert!(fx
+        .records()
+        .iter()
+        .any(|(cid, _)| cid.to_string() == b["commitment_cid"]));
+}
+
+// ── Old shape ───────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn old_shape_records_appended_after_new_ones_change_no_station_reading() {
+    let fx = Fixture::new();
+    fx.claim("push-gate-pays-once/A");
+    let before = station_rows(&fx.context(PLAN).reconciliation);
+    let scope = flow::body_cid_of_file(&fx.root.join(PLAN)).unwrap();
+    let mut store = SidecarFlowStore::open(&fx.root).unwrap();
+    let legacy_spec = |tag: &str| ResourceSpec {
+        classified_as: vec![tag.to_string(), "plans__parent#1".into()],
+        quantity: None,
+    };
+    let intent = store
+        .append(FlowRecord::Intent(Intent {
+            action: ReaVerb::Produce,
+            resource_spec: legacy_spec("gap:open"),
+            in_scope_of: scope,
+            raised_by: AgentRef("tool:decompose".into()),
+        }))
+        .unwrap();
+    let commitment = |provider: &str, tag: &str| {
+        FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef(provider.into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource_spec: legacy_spec(tag),
+            in_scope_of: scope,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent],
+            bound: None,
+        })
+    };
+    let tool_claim = store
+        .append(commitment("tool:decompose-claim", "gap:claimed"))
+        .unwrap();
+    let human_claim = store
+        .append(commitment("human:fixture", "gap:claimed"))
+        .unwrap();
+    let report = store
+        .append(FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Produce,
+            provider: AgentRef("human:fixture".into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource: flow::body_cid("report"),
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "task-report".into(),
+            },
+            process: None,
+            in_scope_of: scope,
+            fulfills: vec![human_claim],
+            satisfies: vec![],
+            occurred_at: "2026-12-08T00:00:00Z".into(),
+            classified_as: vec!["report:DONE".into(), "plans__parent#1".into()],
+        }))
+        .unwrap();
+    drop(store);
+    let reading = fx.context(PLAN);
+    assert_eq!(station_rows(&reading.reconciliation), before);
+    let history: Vec<_> = reading
+        .reconciliation
+        .historical_candidates
+        .iter()
+        .map(|c| c.record.clone())
+        .collect();
+    for legacy in [intent, tool_claim, human_claim] {
+        assert!(
+            history.contains(&legacy.to_string()),
+            "{legacy} listed as history"
+        );
+    }
+    assert!(stations::legacy_records(&fx.records()).contains(&report));
+    assert!(
+        reading.intents.iter().all(|i| i.cid != intent.to_string()),
+        "a legacy intent is never listed as a live intent"
+    );
+    assert!(
+        reading
+            .actionable
+            .ranked
+            .iter()
+            .chain(&reading.actionable.blocked)
+            .all(|w| w.gap_id.as_deref() != Some("plans__parent#1")),
+        "a legacy record is never actionable"
+    );
+}
+
+// ── Lookup ──────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn an_unclaimed_station_appears_in_every_reader() {
+    let fx = Fixture::new();
+    // context
+    let reading = fx.context(PLAN);
+    let a = reading
+        .reconciliation
+        .assertions
+        .iter()
+        .find(|a| a.gap_id.as_deref() == Some("push-gate-pays-once/A"))
+        .expect("context lists the unclaimed station");
+    assert_eq!(a.authored_state.as_deref(), Some("open"));
+    assert!(reading
+        .intents
+        .iter()
+        .any(|i| i.gap_id.as_deref() == Some("push-gate-pays-once/A")
+            && i.state.as_deref() == Some("open")));
+    assert!(
+        reading
+            .actionable
+            .ranked
+            .iter()
+            .chain(&reading.actionable.blocked)
+            .any(|w| w.gap_id.as_deref() == Some("push-gate-pays-once/A")
+                && w.authored_line.is_some())
+    );
+
+    // participate
+    let probes = flow::participate::Probes {
+        berth: Some(fx.root.join("no-berth")),
+        device_key: Some(fx.root.join("no-device-key")),
+    };
+    let participation =
+        flow::participate::participate_with(&fx.root, "genesis", 20, &probes).unwrap();
+    let group = participation
+        .groups
+        .iter()
+        .find(|g| g.source == flow::participate::STATIONS)
+        .unwrap();
+    assert!(group
+        .items
+        .iter()
+        .any(|i| i.reference == "push-gate-pays-once/A"));
+
+    // ledger
+    let ledger = flow::ledger::ledger(&fx.root, PLAN).unwrap();
+    assert!(ledger
+        .stations
+        .iter()
+        .any(|s| s.address == "push-gate-pays-once/A" && s.state == "open"));
+
+    // the immutable view capture
+    let declaration = serde_json::json!({
+        "version":1, "purpose":"Read a plan's stations from captured bytes",
+        "sources": {
+            "subjects":{"path": PLAN,"reader":"frontmatter"},
+            "flows":{"path":".eprfs/status/flows.jsonl","reader":"flows"},
+            "actors":{"path":".eprfs/status/actors.jsonl","reader":"actors"}
+        },
+        "subjects":"subjects", "identity":"id", "select":{"op":"eq","field":"kind","value":"work"},
+        "fields":["status"], "readings":{"stations":{"reader":"reconciliation","input":"flows"}},
+        "bounds":{"max_files":100,"max_bytes":1048576,"max_depth":8}, "capture":"selected"
+    });
+    write(&fx.root, "view.json", &declaration.to_string());
+    let captured = elohim_epr_cli::view::project(&fx.root, "view.json").unwrap();
+    let assertions = &captured.projection.subjects[0].readings["stations"]["value"]["assertions"];
+    assert!(
+        assertions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["gap_id"] == "push-gate-pays-once/A"),
+        "{assertions}"
+    );
+
+    // A station declared in a spec, or in a held plan, is found.
+    write(
+        &fx.root,
+        "genesis/docs/superpowers/specs/design.md",
+        "- [ ] **S1** — a spec station (serves sprint-lands-each-closure-once)\n",
+    );
+    write(
+        &fx.root,
+        "genesis/docs/superpowers/held/plans/parked.md",
+        "- [ ] **H1** — a held station (serves sprint-lands-each-closure-once)\n",
+    );
+    let declared = stations::declared(&fx.root);
+    assert!(declared.find("sprint-lands-each-closure-once/S1").is_some());
+    assert!(declared.find("sprint-lands-each-closure-once/H1").is_some());
+    fx.commit_all("lookup");
+}

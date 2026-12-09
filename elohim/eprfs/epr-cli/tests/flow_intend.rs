@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use elohim_epr_cli::flow::{project, walk};
-use elohim_epr_rea::{atom_cid, FlowEvent, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
+use elohim_epr_rea::{
+    atom_cid, AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, ReaVerb,
+    SidecarFlowStore,
+};
 use eprfs_peer::{fold_events, ChannelEvent, CrossingAllowList};
 use tempfile::TempDir;
 
@@ -701,6 +704,32 @@ fn landing_records_leave_the_plan_frontier_unchanged() {
     )
     .unwrap();
     project::project(fixture.root.path(), &recipes).unwrap();
+    // The plan frontier holds one standing promise. A CLAIMED gap-item no longer mints a tool
+    // commitment (station-identity design D7), so the promise is a participant's claim on the
+    // projected intent, appended as the store would hold it.
+    let (intent_cid, intent) = fixture
+        .records()
+        .into_iter()
+        .find_map(|(cid, row)| match row {
+            FlowRecord::Intent(intent) => Some((cid, intent)),
+            _ => None,
+        })
+        .expect("the gap-item projects an intent");
+    SidecarFlowStore::open(fixture.root.path())
+        .unwrap()
+        .append(FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("human:fixture".to_string()),
+            receiver: AgentRef("repo:fixture/landing".to_string()),
+            resource_spec: intent.resource_spec.clone(),
+            in_scope_of: intent.in_scope_of,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent_cid],
+            bound: None,
+        }))
+        .unwrap();
     let before = walk::status(fixture.root.path()).unwrap();
     assert!(before.unfulfilled_total > 0);
     let raised = fixture.raise(CHANGE);

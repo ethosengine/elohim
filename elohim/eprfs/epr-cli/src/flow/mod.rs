@@ -46,6 +46,7 @@ pub mod scope;
 pub mod seal;
 pub mod sense;
 pub mod stasis;
+pub mod stations;
 pub mod stocks;
 pub mod walk;
 
