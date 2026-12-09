@@ -20,10 +20,10 @@ use std::path::Path;
 use eprfs_core::{BlobCid, DerivationKey, DerivationRecord, EprRef, Witness};
 use serde::Deserialize;
 
-/// The CID a derivation key is filed under: the byte-profile CID of its dag-cbor encoding.
+/// The CID a derivation key is filed under: the byte-profile CID of its JSON encoding (a struct of
+/// fixed field order holding CIDs, so the bytes are a function of the key).
 pub fn key_cid(key: &DerivationKey) -> Result<String, String> {
-    let bytes =
-        serde_ipld_dagcbor::to_vec(key).map_err(|error| format!("derivation key: {error}"))?;
+    let bytes = serde_json::to_vec(key).map_err(|error| format!("derivation key: {error}"))?;
     Ok(BlobCid::compute(&bytes).to_string())
 }
 
@@ -176,37 +176,23 @@ mod tests {
         assert!(admit(&body(&key(b"m", b"other"), AGENT), MULTIKEY, "n", &k).is_err());
     }
 
-    #[derive(serde::Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Extended<'a, X: serde::Serialize> {
-        key: &'a DerivationKey,
-        output: BlobCid,
-        computed_by: &'a str,
-        basis: DerivationBasis,
-        deterministic: bool,
-        #[serde(flatten)]
-        extra: X,
-    }
-
-    fn extended<X: serde::Serialize>(k: &DerivationKey, extra: X) -> Vec<u8> {
-        serde_ipld_dagcbor::to_vec(&Extended {
-            key: k,
-            output: BlobCid::compute_raw(b"out"),
-            computed_by: AGENT,
-            basis: DerivationBasis::Computed,
-            deterministic: true,
-            extra,
-        })
-        .unwrap()
+    /// The canonical body with one more top-level entry `name: 1`: a five-entry CBOR map (`0xa5`)
+    /// becomes six, and the entry is appended (the decoder does not depend on key order).
+    fn extended(k: &DerivationKey, name: &str) -> Vec<u8> {
+        let mut bytes = body(k, AGENT);
+        assert_eq!(bytes[0], 0xa5, "the canonical body is a five-entry map");
+        bytes[0] = 0xa6;
+        bytes.push(0x60 | u8::try_from(name.len()).unwrap());
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0x01);
+        bytes
     }
 
     #[test]
     fn a_top_level_field_outside_ext_is_refused_and_ext_is_carried() {
         let k = key(b"m", b"i");
-        let ext = std::collections::BTreeMap::from([("ext", 1u8)]);
-        assert!(admit(&extended(&k, ext), MULTIKEY, "n", &k).is_ok());
-        let narrows = std::collections::BTreeMap::from([("narrows", 1u8)]);
-        assert!(admit(&extended(&k, narrows), MULTIKEY, "n", &k).is_err());
+        assert!(admit(&extended(&k, "ext"), MULTIKEY, "n", &k).is_ok());
+        assert!(admit(&extended(&k, "narrows"), MULTIKEY, "n", &k).is_err());
     }
 
     #[test]
