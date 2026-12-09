@@ -351,8 +351,9 @@ Append only; nothing is rewritten.
    - **`genesis/agentic/bin/worktree-retire <path> [--dry-run]`** is the path for every other
      linked worktree: the ones under `.worktrees/`, which pool cleanup never visits, and any hand
      prune. It refuses the main checkout, a path that is not a registered and unlocked worktree of
-     this repository, a worktree with tracked changes, and one a running process works in, and it
-     prints the archive path. Correction (2026-12-09): this section first named pool cleanup as the
+     this repository, a worktree with tracked changes or with untracked files that are not
+     ignored, a detached HEAD that no ref holds, one a running process works in, and a store on
+     another filesystem than the archive; it prints the archive path. Correction (2026-12-09): this section first named pool cleanup as the
      one removal path, but pool cleanup never sees `.worktrees/`, which held 383 directories on
      shem, removed only by hand prunes.
 

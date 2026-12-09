@@ -21,7 +21,7 @@ worktrees whose branches have already merged to dev.
   | Classification | Action |
   |---|---|
   | **process CWD inside** (any classification) | `active-subagent` → left alone (race-safe override) |
-  | branch merged to dev, clean status | `git worktree remove --force` |
+  | branch merged to dev, clean status (`git status --porcelain` empty; ignored files do not count) | removed, after its flow store (the worktree's `.eprfs/status/` records) is archived; ignored files such as `target/` are deleted. What survives and what a failure leaves: "Retiring a worktree" below |
   | branch merged to dev, dirty status | log to `orphan-worktrees.tsv` (deduped by wt+branch+class) |
   | branch active on origin | left alone |
   | branch not merged + not on origin | left alone (conservative; can't tell `deleted-upstream` from `never-pushed`) |
@@ -220,22 +220,106 @@ spike), one feature-set clippy at a time while conductors are up.
 
 ## Retiring a worktree (`worktree-retire`)
 
-Pool cleanup archives a worktree's flow store (`.eprfs/status/`) before it removes the worktree, but it
-walks only `POOL_WORKTREES_DIR` (default `.claude/worktrees/`). For any other linked worktree, the
-ones under `.worktrees/` and any hand prune, use:
+A worktree's **flow store** is its `.eprfs/status/` directory. It holds the records `epr flow`
+wrote while work ran there (claims, fulfilments, verdicts and notes), and Git does not track it.
+Removing a worktree deletes the store, so those records are lost unless it is archived first.
+Archived stores live in the main checkout under `.eprfs/status/retired/<worktree>-<time>/`. The
+design is section 7.1 ("Archiving at removal") of
+`genesis/docs/superpowers/specs/2026-12-08-station-seated-in-habit-scope-design.md`.
+
+Two paths archive a store before they remove its worktree:
+
+- **Pool cleanup** (the pre-flight and post-flight hooks above) does it without being asked, but
+  only for worktrees under `POOL_WORKTREES_DIR` (default `.claude/worktrees/`) whose branch is
+  merged to dev, whose status is clean and that no process works in. It leaves every other
+  worktree alone, including unmerged or dirty ones in its own directory.
+- **`worktree-retire`** does it for one linked worktree you name, wherever it lives. Hand-made
+  worktrees in this repository live under `.worktrees/`, which pool cleanup never visits, so a
+  finished `.worktrees/` worktree is retired with this command; nothing removes it otherwise. It
+  also works on a pool worktree that pool cleanup leaves alone.
+
+A bare `brit worktree remove` (or `git worktree remove`) still deletes the store unread.
+
+**What survives, and what is deleted** (for both paths). Committed work survives on its branch. The store survives
+in the archive, and so do the report and evidence files its records name: records name a file by
+its path (`report-path:`) or by the content hash of its text (`evidence:`, `report-cid:`), and the
+matching files in the worktree are copied into the archive's `files/` under the same relative
+paths. Every other ignored file (`target/`, `node_modules/`, scratch output) is deleted, by design.
+`worktree-retire` refuses rather than delete anything else: tracked changes, untracked files that
+are not ignored, and commits on a detached HEAD that no ref holds each stop it. Pool cleanup leaves
+such worktrees in place. When archiving fails, a failure at step 1 leaves the worktree untouched and
+a later failure leaves a tombstone, for both paths (see "After exit 3").
+
+**Prerequisites.** You need `bash`, `git` and `python3` on PATH. The worktree must be on the same
+filesystem as the main checkout. Give the worktree's path relative to where you run the command,
+or absolute; the command finds the main checkout itself.
+
+**Rehearse first, then retire.** The example runs from the main checkout only so the relative paths
+resolve; any directory works if the paths do:
 
 ```bash
-genesis/agentic/bin/worktree-retire <path> [--dry-run]
+genesis/agentic/bin/worktree-retire .worktrees/my-branch --dry-run
+genesis/agentic/bin/worktree-retire .worktrees/my-branch
 ```
 
-It runs the same archiving steps (station-identity design §7.1): it renames the worktree to a
-tombstone, renames its store into the main checkout's `.eprfs/status/retired/<name>-<time>/`,
-copies the report and evidence files the store's records name into `files/`, then deletes the
-tombstone and prunes the registration. It prints the archive path. A worktree with no store is
-still removed. It refuses, with the reason and exit 1, the main checkout, a path that is not a
-registered and unlocked worktree of this repository, a worktree with tracked changes, and one a
-running process works in. A failure after the tombstone rename keeps the tombstone whole and exits 3.
-A bare `brit worktree remove` still loses the store.
+Each prints one line. Illustrative output (the archive's name carries the time of the run):
+
+```text
+would-retire /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225033Z
+retired /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225041Z
+```
+
+`--dry-run` runs every refusal check and names the archive it would create, but moves and deletes
+nothing. A worktree with no store prints `archive=none` and is still removed. Unlike pool cleanup,
+it does not check whether the branch is merged: the branch and its commits are kept and only the
+checkout goes, so unmerged committed work stays reachable by its branch name.
+
+**What it does, in order:**
+1. It renames the worktree to a **tombstone** beside it, `.<name>.tombstone-<time>`. From that
+   moment the old path is no longer a usable checkout, and an interruption leaves one whole
+   directory instead of a half-deleted worktree.
+2. It renames the tombstone's store, in one rename, into the archive.
+3. It copies the named report and evidence files from the tombstone into the archive's `files/`.
+4. It deletes the tombstone and drops the worktree's registration.
+
+**Exit codes, and what to do next:**
+
+| Exit | Meaning | Next step |
+|---|---|---|
+| 0 | Retired (with `--dry-run`: it would retire). | Nothing. The printed archive holds the store. |
+| 1 | `refused <path>: <reason>`. Nothing changed. This includes a failure at step 1. | See "Refusals" below. |
+| 2 | Usage error. | Run it as `worktree-retire <path> [--dry-run]`. |
+| 3 | `tombstone <path>: step <n>: …`. It failed at step 2, 3 or 4. | See "After exit 3" below. |
+
+**Refusals** (exit 1), and the cure for each:
+- *the main checkout* or *not a registered worktree*: give the top directory of a linked worktree
+  of this repository, not the main checkout or a subdirectory.
+- *locked*: run `git worktree unlock <path>` if the work is truly finished.
+- *tracked changes*: commit or discard them.
+- *untracked files that are not ignored*: commit, move or delete them.
+- *detached HEAD that no ref holds*: create a branch at it (`git branch <name>` inside the
+  worktree), then retire.
+- *a running process works inside it*: stop the process the line names (its pid and command).
+- *another filesystem*: the store cannot be moved in one rename. Copy `.eprfs/status/` into the main
+  checkout's `.eprfs/status/retired/<name>-<time>/` by hand, delete it from the worktree, then run
+  the command again (with no store left, it only removes the worktree).
+- *step 1*: the worktree could not be renamed beside itself (permissions, or a full disk). Fix
+  that and run it again.
+
+**After exit 3**, the line names the step that failed and the tombstone, which keeps the rest of
+the worktree whole:
+- *Step 2* failed: the store is still in the tombstone, at `<tombstone>/.eprfs/status/`. Fix the
+  reason, move that directory to `.eprfs/status/retired/<name>-<time>/` in the main checkout,
+  then delete the tombstone and run `git worktree prune`. The report and evidence files are still
+  in the tombstone if you want to copy them into the archive's `files/` first.
+- *Step 3 or 4* failed: the store is already archived, and the line names the archive. Copy any
+  report or evidence file you need from the tombstone into the archive's `files/`, then delete the
+  tombstone and run `git worktree prune`.
+
+Only tombstones under pool cleanup's own directory are named again by its later passes; a
+tombstone under `.worktrees/` is reported only by that one line. To find any left behind, run
+`find .worktrees .claude/worktrees -maxdepth 1 -name '.*.tombstone-*'` from the main checkout.
+`git worktree list` shows each registered worktree, and marks a locked one `locked`.
 
 ## Env vars
 
@@ -263,15 +347,22 @@ bash genesis/agentic/bin/cargo-pool status
 
 ## Safety notes
 
-- Preflight stewardship will REMOVE worktrees whose branches have
-  merged to dev. This is destructive but mostly recoverable
-  (`git worktree add` reconstitutes any worktree from history).
-- "Cleaned-dirty" worktrees (merged + uncommitted) are NOT removed;
+- Preflight and postflight stewardship REMOVE worktrees whose branches
+  have merged to dev and whose `git status --porcelain` is empty
+  (ignored files such as `target/` do not count, and are deleted). What
+  survives, and what a failed archive leaves, is stated once in
+  "Retiring a worktree" ("What survives, and what is deleted", and
+  "After exit 3"): pool cleanup runs the same steps, prints
+  `cargo-pool: <worktree>: step <n>: …` on a failure and records it in
+  `steward.log`.
+- Merged-dirty worktrees (merged + uncommitted or untracked, not counting ignored files) are NOT removed;
   they get logged to orphan-worktrees.tsv for operator review.
 - Branches not merged + not on origin are LEFT ALONE. Conservative.
-- To inhibit stewardship for one session, set
-  `CARGO_TARGET_POOL_PREFLIGHT_DRY=1` in your shell before launching
-  Claude Code.
+- To inhibit stewardship for one session, set both
+  `CARGO_TARGET_POOL_PREFLIGHT_DRY=1` and
+  `CARGO_TARGET_POOL_POSTFLIGHT_DRY=1` in your shell before launching
+  Claude Code: postflight stewards worktrees too, so the preflight
+  switch alone does not stop removal at session end.
 
 ## Files
 

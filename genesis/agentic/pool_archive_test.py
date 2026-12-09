@@ -250,6 +250,27 @@ class WorktreeRetireTest(ScratchRepo):
         self.assert_untouched()
         self.assertEqual((self.wt / '.gitignore').read_text(), 'changed\n')
 
+    def test_untracked_files_that_are_not_ignored_are_refused(self):
+        (self.wt / 'new-work.rs').write_text('fn main() {}\n')
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('untracked files that are not ignored', out.stdout)
+        self.assertIn('new-work.rs', out.stdout)
+        self.assert_untouched()
+        self.assertTrue((self.wt / 'new-work.rs').is_file())
+
+    def test_a_detached_head_no_ref_holds_is_refused_and_one_a_branch_holds_is_not(self):
+        self.git(self.wt, 'checkout', '-q', '--detach')
+        self.git(self.wt, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                 'commit', '-q', '--allow-empty', '-m', 'only here')
+        out = self.retire(self.wt, '--dry-run')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('detached', out.stdout)
+        self.git(self.wt, 'checkout', '-q', '--detach', 'feat/two')
+        out = self.retire(self.wt, '--dry-run')
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assert_untouched()
+
     def test_a_running_process_inside_the_worktree_is_refused(self):
         holder = subprocess.Popen(['sleep', '30'], cwd=self.wt / 'local-dev')
         self.addCleanup(holder.wait)
@@ -259,6 +280,23 @@ class WorktreeRetireTest(ScratchRepo):
         self.assertIn('running process', out.stdout)
         self.assertIn(str(holder.pid), out.stdout)
         self.assert_untouched()
+
+    def test_a_store_on_another_filesystem_is_refused_before_the_tombstone(self):
+        shm = Path('/dev/shm')
+        if not shm.is_dir() or os.stat(shm).st_dev == os.stat(self.main).st_dev:
+            self.skipTest('no second filesystem to place a worktree on')
+        far_root = Path(tempfile.mkdtemp(dir=shm))
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(far_root)]))
+        far = far_root / 'far'
+        self.git(self.main, 'worktree', 'add', '-q', '-b', 'feat/far', str(far))
+        (far / '.eprfs' / 'status').mkdir(parents=True)
+        (far / '.eprfs' / 'status' / 'flows.jsonl').write_text(row(['run:verdict', 'h/A', 'reason:far']))
+        out = self.retire(far)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn('another filesystem', out.stdout)
+        self.assertTrue((far / '.eprfs' / 'status' / 'flows.jsonl').is_file())
+        self.assertEqual(list(far_root.glob('.*tombstone*')), [])
+        self.assertTrue(self.registered(far))
 
     def test_a_worktree_with_no_store_is_still_removed(self):
         for p in sorted(self.store.parent.rglob('*'), reverse=True):

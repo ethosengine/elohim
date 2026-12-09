@@ -14,8 +14,11 @@
 # A worktree with no store is removed as before.
 #
 # It refuses, naming the reason and exiting 1, when the path is the main checkout, is not a
-# registered (unlocked) worktree of this repository, has tracked changes (staged or unstaged), or
-# is the working directory of a running process. Removal never forces a tree with tracked changes:
+# registered (unlocked) worktree of this repository, has tracked changes (staged or unstaged) or
+# untracked files that are not ignored, has a detached HEAD no ref holds, is the working directory
+# of a running process, or holds a store on another filesystem than the archive. It does not check
+# whether the branch is merged: the branch and its commits are kept. Ignored files other than the
+# store and the files its records name (build output, dependencies) are deleted. Removal never forces a tree with tracked changes:
 # such a tree is refused before anything moves. A failure after step 1 keeps the tombstone whole,
 # names it and exits 3; pool cleanup names it again on its next pass when it lies in its directory.
 #
@@ -32,7 +35,7 @@ target="" dry_run=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) usage ;;
     *) [ -z "$target" ] || usage; target="$arg" ;;
   esac
@@ -70,6 +73,19 @@ fi
 if [ -n "$changes" ]; then
   refuse "it has tracked changes ($(printf '%s\n' "$changes" | wc -l) path(s), first: $(printf '%s\n' "$changes" | head -1 | cut -c4-)); commit or discard them first"
 fi
+# Untracked files that are not ignored are new work nobody has added yet (pool cleanup counts them
+# as dirty too). Ignored files (build output, dependencies, the flow store) are not.
+untracked="$(git -C "$wt" status --porcelain --untracked-files=normal 2>/dev/null | grep '^?? ' || true)"
+if [ -n "$untracked" ]; then
+  refuse "it has untracked files that are not ignored ($(printf '%s\n' "$untracked" | wc -l) path(s), first: $(printf '%s\n' "$untracked" | head -1 | cut -c4-)); commit, move or delete them first"
+fi
+# A detached HEAD whose commit no branch, tag or remote ref holds would become unreachable once the
+# worktree, and its HEAD reflog, are gone.
+if ! git -C "$wt" symbolic-ref -q HEAD >/dev/null 2>&1; then
+  if [ -z "$(git -C "$wt" for-each-ref --contains HEAD --count=1 refs/heads refs/tags refs/remotes 2>/dev/null)" ]; then
+    refuse "its HEAD is detached at $(git -C "$wt" rev-parse --short HEAD 2>/dev/null) and no branch, tag or remote ref holds that commit; create a branch there first"
+  fi
+fi
 
 # A running process whose working directory is inside the worktree.
 holders=""
@@ -83,6 +99,16 @@ for cwd_link in /proc/[0-9]*/cwd; do
 done
 [ -z "$holders" ] || refuse "a running process works inside it: $holders"
 
+# Step 2 is one rename into the main checkout's archive, which needs one filesystem. Refused here,
+# before step 1, rather than discovered after the tombstone exists.
+if pool_store_held "$wt"; then
+  archive_parent="$main/.eprfs/status"
+  [ -d "$archive_parent" ] || archive_parent="$main/.eprfs"
+  [ -d "$archive_parent" ] || archive_parent="$main"
+  [ "$(stat -c %d -- "$wt/.eprfs/status" 2>/dev/null)" = "$(stat -c %d -- "$archive_parent" 2>/dev/null)" ] ||
+    refuse "its store is on another filesystem than the main checkout's archive ($archive_parent), so it cannot be moved in one rename"
+fi
+
 if [ "$dry_run" = 1 ]; then
   if pool_store_held "$wt"; then
     printf 'would-retire %s archive=%s/.eprfs/status/retired/%s-%s\n' "$wt" "$main" "$(basename -- "$wt")" "$(pool_stamp)"
@@ -93,8 +119,8 @@ if [ "$dry_run" = 1 ]; then
 fi
 
 if ! pool_store_held "$wt"; then
-  # No store to keep: removed as before. Only untracked or ignored files remain (tracked changes
-  # were refused above), so --force here never discards a tracked change.
+  # No store to keep: removed as before. Only ignored files remain (tracked changes and untracked
+  # files were refused above), so --force here never discards a tracked change or new work.
   if git -C "$POOL_PARENT_REPO" worktree remove --force "$wt" >/dev/null 2>&1; then
     printf 'retired %s archive=none\n' "$wt"
     exit 0
