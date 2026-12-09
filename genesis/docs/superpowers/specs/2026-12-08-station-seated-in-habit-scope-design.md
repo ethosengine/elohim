@@ -312,7 +312,7 @@ Append only; nothing is rewritten.
    | tick guard (warn) | a fulfilment passes | a fulfilment passes, named `in worktree` | a fulfilment passes, named `in retired` |
    | acceptance replay | read | read, CID-verified | read, CID-verified |
 
-   **Acceptance is always the main ledger's.** `epr flow accept` (and `--appoint`) run only in the
+   **Acceptance is always the main ledger's.** Acceptance (`epr flow note --purpose acceptance`) and `--appoint` run only in the
    main checkout. Run from a worktree, they refuse and print the same command for the main
    checkout. Replay may read the claim, the fulfilment and the review from any store, verified by
    CID, so work done in a worktree is accepted in main without being merged. The station then
@@ -589,7 +589,8 @@ In `epr-cli/tests/flow_station_identity.rs` unless named otherwise:
     by following links from the matched records.
   - An archived acceptance whose report was never committed reads `accepted in <name>` when the
     report was copied into `files/`, and `unverifiable here` when it was not.
-  - `epr flow accept` run in a worktree refuses and prints the main-checkout form.
+  - acceptance (`epr flow note --purpose acceptance`) run in a worktree refuses and prints the
+    main-checkout form; an unreadable `commondir` refuses too (the guard fails closed).
   - A station whose claim and fulfilment are in an archive, and whose acceptance is in main, reads
     `accepted` with no qualifier.
   - The same legacy intent present in two archives is one mapping target, not an ambiguity.
