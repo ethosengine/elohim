@@ -10,7 +10,7 @@ context-tier: disclosed
 steward: orchestrator
 graduation-trigger: decompose-complete OR superseded-by-implementation
 cites:
-  - "epr-rea-valueflow-fabric | the three-layer fabric (knowledge, plan, observation) this spec adds a fourth standard layer to and whose Intent/Commitment/FlowEvent atoms the new verbs mint | sha256:1cec32527dbff6d7 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | the three-layer fabric (knowledge, plan, observation) this spec adds a fourth standard layer to and whose Intent/Commitment/FlowEvent atoms the new verbs mint | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - "run-plane-projection-observation-events | the note event this spec extends by two kinds (ruling, verdict) without moving any existing note content address | sha256:0781aecc53d8a0d0 | path: genesis/docs/superpowers/specs/2026-08-13-run-plane-projection-observation-events-design.md"
   - "actor-plane-inflight-identity-claims-design | the three-arm actor resolution (--as, session claim, git author) and the steward slot that claim and fulfill both reuse unchanged | sha256:6a6dee8249ae76ef | path: genesis/docs/superpowers/specs/2026-08-15-actor-plane-inflight-identity-claims-design.md"
   - "dev-system-equilibrium-stocks | the habit this slice serves: its outflow classifier keys on fulfills, which is why only DONE and DONE_WITH_CONCERNS discharge | sha256:5306c437d02200f2 | path: genesis/docs/superpowers/specs/2026-08-13-dev-system-equilibrium-stocks-design.md"

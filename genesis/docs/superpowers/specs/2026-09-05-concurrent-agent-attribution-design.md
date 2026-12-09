@@ -11,7 +11,7 @@ serves: dev-system-equilibrium
 cites:
   - "imagodei-surfaces | The stated and revealed self-knowledge model reused for shared agent understanding and contextual model-task fit. | sha256:e0abac6f6a6a0906 | path: genesis/docs/content/elohim-protocol/architecture/imagodei-surfaces-design.md"
   - "requisite-variety-guidestar-epr-family-composition | The composition law and primitive admission rule that exclude a parallel agent ontology from this design. | sha256:e1cf9e52fbe95c11 | path: genesis/docs/superpowers/specs/2026-08-12-requisite-variety-guidestar-epr-family-composition.md"
-  - "epr-rea-valueflow-fabric | The existing agents, promises, resources and event edges through which concurrent attribution must flow. | sha256:1cec32527dbff6d7 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | The existing agents, promises, resources and event edges through which concurrent attribution must flow. | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - "actor-plane-inflight-identity-claims-design | The current session-scoped actor claim and explicit concurrency limitation this design extends. | sha256:6a6dee8249ae76ef | path: genesis/docs/superpowers/specs/2026-08-15-actor-plane-inflight-identity-claims-design.md"
   - "valueflow-authoring-surface-design | The existing claim, fulfill, note and context verbs that gain attribution automatically. | sha256:3036ad9306270f5a | path: genesis/docs/superpowers/specs/2026-09-05-valueflow-authoring-surface-design.md"
 ---

@@ -25,3 +25,11 @@ Write the task report using exactly one of five statuses: `DONE`, `DONE_WITH_CON
 Every `task-*-brief.md` carries `gap: <gap-id>` and `actor: agent:<role>@<model>` in YAML frontmatter. Every `task-*-report.md` carries those same fields plus `status: DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED|HOLD` and optional `commits: [sha, ...]`. The PostToolUse observer mints the claim or fulfilment when the file is written (and an observation note for a non-discharging status). The seat's terminal verb is therefore a no-op fallback when the observer already recorded it.
 
 End the seat by executing exactly one terminal valueflow verb. For `DONE` or `DONE_WITH_CONCERNS`, execute `epr flow fulfill --on <gap-id> --report <path> --status <DONE|DONE_WITH_CONCERNS> --as agent:implementer@<model>`. For `NEEDS_CONTEXT`, `BLOCKED`, or `HOLD`, execute `epr flow note --on <gap-id> --kind observation --reason '<status and blocker>' --as agent:implementer@<model>`. Never execute both.
+
+## Stations
+
+A named plan line is a station, addressed `<habit>/<name>`; an unnamed checkbox is a positional item addressed by its gap id, as above. A station is fulfilled only by the actor that claimed it: run the fulfil with the claiming session, never with `--as`:
+
+`epr flow fulfill --on <habit>/<name> --report <path> --status <DONE|DONE_WITH_CONCERNS> --session <id>`
+
+If the fulfil is refused because the session holds no registered actor claim, or another actor's claim is pinned, the refusal prints the cure: `epr actor claim --as agent:implementer@<model> --session <id>`, then the same fulfil. If the station has several standing claims, the station form is refused and names them; pass the exact commitment CID instead. The verb writes `[x]` on the station's line in the checkout where it runs; never type that tick yourself. A box means fulfilled by a registered actor, and acceptance is read from `epr flow context`, not from the box. The observation verb for a non-discharging status keeps its targeting on a station: `--on <habit>/<name>`.

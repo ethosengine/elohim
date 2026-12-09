@@ -212,7 +212,7 @@ unfulfilled commitment with a declared earn-path; the gauge is fulfillment ratio
 ## 6. P2P Design Gate output (summary)
 
 - ProcessSpec: **A (existing)** — EPR content atom, CID; standing via `Mishpat::Precedent` lift. No new entry type.
-- Intent: floor **C** (reconstructable from gap-items); graduation reuses existing DNA REA/proposal types — **verify headroom + existing types before ANY mint** (open verification item).
+- Intent: floor **C** (reconstructable from its declaration); graduation reuses existing DNA REA/proposal types — **verify headroom + existing types before ANY mint** (open verification item).
 - Commitment: **A (existing)** — `Mishpat::Commitment`, cid = entry_hash (never action_hash); Slice-2a graduation rails.
 - FlowEvent→EconomicEvent: **B2 via the D2 observation↔attestation split** — granular stays sidecar/local (never DHT; ~3000-entry budget), crystallizes per recipe-declared graduation policy into existing `EconomicEvent` (`bounded_by`) or `Attestation`.
 - Process instance: **A2** — links anchored on the container EPR; no standalone entry type.

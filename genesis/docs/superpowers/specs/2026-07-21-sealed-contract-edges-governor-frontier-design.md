@@ -15,7 +15,7 @@ refines:
   - genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md
   - genesis/docs/superpowers/specs/2026-06-02-semantic-computable-links-design.md
 cites:
-  - epr-rea-valueflow-fabric | the spec this REFINES — supplies EdgeSpec/walk/Frontier, edges-in-hashed-bytes, the three-plane floor/ceiling table and fractal scope this promotes to sealed contract edges | sha256:1cec32527dbff6d7 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md
+  - epr-rea-valueflow-fabric | the spec this REFINES — supplies EdgeSpec/walk/Frontier, edges-in-hashed-bytes, the three-plane floor/ceiling table and fractal scope this promotes to sealed contract edges | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md
   - semantic-computable-links-design | the spec this REFINES — the cite envelope, seal/propagate/refresh tooling, tool-managed status:, and FRONT-soft/BACK-hard enforcement generalized here beyond the doc graph | sha256:1460bc102580ab0d | path: genesis/docs/superpowers/specs/2026-06-02-semantic-computable-links-design.md
   - cite-fingerprint-cid-convergence | one digest two renderings — licenses machine-facing sidecar edges to seal full CIDv1 (bafkrei) while doc envelopes stay short-form; eprfs cid stays the single encoder | sha256:0a657c9c1b0c43e7 | path: genesis/docs/superpowers/specs/2026-07-12-cite-fingerprint-cid-convergence-design.md
   - epr-meta-policy-registry-measure | define-once-bind-many + the content/standing two-plane split that governor policies reuse verbatim and that translates byte-level force to social standing | sha256:474eee1686e3123b | path: genesis/docs/superpowers/specs/2026-07-02-epr-meta-policy-registry-measure-design.md

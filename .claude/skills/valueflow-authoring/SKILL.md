@@ -20,10 +20,10 @@ There is no parameter ABI. The brief path, commitment, rulings in force, and bas
 Each verb is one command or one dispatch. Do not combine verbs into an opaque script.
 
 1. **Intend.** Decompose the plan into gap items, then run `epr flow project` once so those intents enter the valueflow.
-2. **Claim.** For appointed acceptance, use the registered-session sequence below. Direct named attribution remains `epr flow claim --on <gap-id> --as agent:implementer@<model> --brief <path>`; its provider name alone does not establish an actor-claim binding.
+2. **Claim.** A named plan line is a station: claim it by its address, `epr flow claim --on <habit>/<name> --session <session> --brief <path>`, under a registered session (below). An unnamed checkbox is a positional item: its gap id still claims it, with a warning that its records will not survive an edit to the document. For appointed acceptance, use the registered-session sequence below. Direct named attribution remains `epr flow claim --on <gap-id> --as agent:implementer@<model> --brief <path>`; its provider name alone does not establish an actor-claim binding, and a station refuses a fulfil made that way.
 3. **Produce.** Dispatch one implementer with the `valueflow-implementer` skill and the exact dispatch prompt shape above.
 4. **Verify.** Dispatch one reviewer with the `valueflow-reviewer` skill, the same brief and commitment, the rulings in force, and the base SHA.
-5. **Fulfil.** For a discharging status, run `epr flow fulfill --on <gap-id> --report <path> --status <DONE|DONE_WITH_CONCERNS>` once.
+5. **Fulfil.** For a discharging status, run `epr flow fulfill --on <gap-id> --report <path> --status <DONE|DONE_WITH_CONCERNS>` once. On a station, run it as the claimant: `--on <habit>/<name> --session <session>`. A session with no registered actor claim is refused, and the refusal prints `epr actor claim --as agent:<role>@<model> --session <id>` and the fulfil to repeat. The verb ticks the station's box in the checkout where it runs; a box means fulfilled by a registered actor, so never type the tick.
 6. **Rule.** Record a binding decision once with `epr flow note --on <gap-id|plan> --kind ruling --reason '...'`.
 7. **Ratchet.** Append one evidence delta line to the habit atom, then re-project the habit register once.
 
@@ -57,6 +57,10 @@ CID, so a later binding cannot validate an earlier invalid appointment. Never
 supersede the original commitment, rewrite its report, or record a fulfillment to
 repair attribution. The bounded shift launcher also checks this native eligibility
 before starting work; see `genesis/agentic/SHIFT.md`.
+
+## Resolving a station address
+
+`<habit>/<name>` names one station. Each verb then reads its own set of that station's commitments: `fulfill` takes the one standing claim; a verdict, an appointment and an acceptance take the one fulfilled, unaccepted commitment. When the set has none or several, or when a fulfilled commitment and a newer standing claim both exist, the verb refuses and names the candidates; pass the exact commitment CID. Observations keep their targeting, including an unclaimed station's intent. A station's acceptance also requires that its fulfilment was the pinned claimant's own act and that the approving review came from another actor and session; otherwise it reads `not established` with the reason. Appointments and acceptances are recorded only in the main checkout's ledger: from a linked worktree they refuse and print the command with `--root <main checkout>`.
 
 ## Brief and report frontmatter
 

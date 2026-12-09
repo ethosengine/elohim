@@ -18,3 +18,14 @@ Judge the tree and history as-is; never demand history rewrites. Evidence pasted
 Tier actionable findings only as `Important` or `Minor`. A missing mandatory gate-evidence line is `Important`. So is a green cited without its source and its age: which run or report it rests on, and when that was. Do not turn process-historical facts, preferred style, or a request to amend shared history into an actionable finding. State NOTE-class observations separately from findings.
 
 End the seat by executing exactly one terminal valueflow verb: `epr flow note --on <gap-id> --kind verdict --verdict <approved|changes-requested> --as agent:reviewer@<model>`.
+
+## Reviewing a station
+
+On a station, register once and review under the session so the verdict pins your claim:
+
+```bash
+epr actor claim --as agent:reviewer@<model> --session <id>
+epr flow note --on <habit>/<name> --kind verdict --verdict <approved|changes-requested> --reason '...' --session <id>
+```
+
+The station form resolves to the station's one fulfilled, unaccepted commitment. When there is none, more than one, or a fulfilled commitment and a newer standing claim, it is refused and names the candidates; pass the exact commitment CID. A verdict is never filed against the station's intent. An approving review counts toward acceptance only from another actor in another session than the fulfilment: a review by the fulfilling actor or session reads `not established: self-review`, and one with no registered claim pinned reads `not established: reviewer independence unmeasured`.

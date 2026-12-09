@@ -14,7 +14,7 @@ cites:
   - "glossary | glossary | sha256:b7c64d8426c97ef6 | path: genesis/docs/content/elohim-protocol/glossary.md"
   - "succession | succession | sha256:663c98c4b4e5af87 | path: genesis/docs/content/elohim-protocol/succession.md"
   - "commons-pool-as-collective-party-design | A commons pool is a collective that is party to its members' commitments | sha256:0f5f91ec5681b780 | path: genesis/docs/superpowers/specs/2026-10-04-commons-pool-as-collective-party-design.md"
-  - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:1cec32527dbff6d7 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - "private-thought-governed-fruit | private-thought-governed-fruit | sha256:5b6f5cdb858277e4 | path: genesis/docs/architecture/private-thought-governed-fruit.md"
   - COVENANT.md
   - "sealed-contract-edges-governor-frontier | Sealed Contract Edges | sha256:ace1788fa44a293f | path: genesis/docs/superpowers/specs/2026-07-21-sealed-contract-edges-governor-frontier-design.md"
