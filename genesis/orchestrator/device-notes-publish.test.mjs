@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { destinationOf, devicePrefix, noteRetentionDays, patternRefspec, plan, publish, retentionLine } from './device-notes-publish.mjs';
+import { derivationRef, destinationOf, devicePrefix, noteRetentionDays, patternRefspec, plan, publish, retentionLine } from './device-notes-publish.mjs';
 
 const SHEM = 'did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj';
 const OTHER = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
@@ -246,4 +246,29 @@ test('the note retention is a declared positive integer, printed as declared and
   assert.equal(noteRetentionDays(repo, { read: () => '{"ci_note_retention_days": 0}' }), null);
   assert.equal(noteRetentionDays(repo, { read: () => 'not json' }), null);
   assert.match(retentionLine(null), /retention undeclared/);
+});
+
+test("this device's derivation ref publishes to itself, fast-forward only, beside its build notes", () => {
+  const { forge, clones: [a, b] } = world('shem', 'other');
+  const ref = derivationRef(SHEM);
+  assert.equal(ref, 'refs/notes/brit/devices/did%3Akey%3Az6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj/derivation');
+  assert.equal(destinationOf(ref, SHEM), ref);
+  // Another device's derivation ref is not this device's to publish.
+  assert.throws(() => destinationOf(derivationRef(OTHER), SHEM), /not a build-notes ref/);
+  git(a, 'update-ref', ref, git(a, 'rev-parse', 'HEAD'));
+  git(b, 'update-ref', derivationRef(OTHER), git(b, 'rev-parse', 'HEAD'));
+  const first = run(a, { did: SHEM });
+  assert.equal(first.code, 0, first.text);
+  assert.match(first.text, /device-notes: new \S+\/derivation/);
+  assert.equal(refAt(forge, ref), refAt(a, ref));
+  assert.equal(refAt(forge, derivationRef(OTHER)), null, "only this device's derivation ref is published");
+  git(a, 'commit', '--allow-empty', '-m', 'append');
+  git(a, 'update-ref', ref, git(a, 'rev-parse', 'HEAD'));
+  const ff = run(a, { did: SHEM });
+  assert.equal(ff.code, 0, ff.text);
+  assert.match(ff.text, /fast-forward \S+\/derivation/);
+  git(a, 'update-ref', ref, git(a, 'rev-parse', 'HEAD~1'));
+  const rewound = run(a, { did: SHEM });
+  assert.equal(rewound.code, 2, rewound.text);
+  assert.match(rewound.text, /REFUSED rewound \S+\/derivation/);
 });

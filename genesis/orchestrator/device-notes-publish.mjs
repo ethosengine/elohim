@@ -75,8 +75,18 @@ export function devicePrefix(did) {
   return `${DEVICES_PREFIX}${encodeRefSegment(did)}/build/`;
 }
 
-/** The forge ref a local build-notes ref publishes to. */
+/**
+ * The device's derivation ref (brit `derivation put`, station C). brit writes it under the same
+ * name it has on the forge, one fast-forward-only ref per device, so it publishes to itself.
+ */
+export function derivationRef(did) {
+  if (!DID.test(String(did || ''))) throw new Error(`not a device DID: ${JSON.stringify(did)}`);
+  return `${DEVICES_PREFIX}${encodeRefSegment(did)}/derivation`;
+}
+
+/** The forge ref a local build-notes ref (or this device's derivation ref) publishes to. */
 export function destinationOf(localRef, did) {
+  if (localRef === derivationRef(did)) return localRef;
   if (!localRef.startsWith(LOCAL_PREFIX)) throw new Error(`not a build-notes ref: ${localRef}`);
   return devicePrefix(did) + localRef.slice(LOCAL_PREFIX.length);
 }
@@ -119,9 +129,17 @@ export function localNotes(root, opts) {
     .split('\n').filter(Boolean).map(line => { const [ref, sha] = line.split(' '); return { ref, sha }; });
 }
 
+/** This device's local derivation ref, if brit has written one: [{ ref, sha }]. */
+export function localDerivation(root, did, opts) {
+  const ref = derivationRef(did);
+  return mustGit(root, ['for-each-ref', '--format=%(refname) %(objectname)', ref], opts)
+    .split('\n').filter(Boolean).map(line => { const [name, sha] = line.split(' '); return { ref: name, sha }; })
+    .filter(({ ref: name }) => name === ref);
+}
+
 /** The device's mirror on the forge: Map(destination ref → sha). */
 export function forgeMirror(root, remote, did, opts) {
-  const out = mustGit(root, ['ls-remote', '--refs', remote, `${devicePrefix(did)}*`], opts);
+  const out = mustGit(root, ['ls-remote', '--refs', remote, `${devicePrefix(did)}*`, derivationRef(did)], opts);
   const held = new Map();
   for (const line of out.split('\n').filter(Boolean)) {
     const [sha, ref] = line.split('\t');
@@ -187,7 +205,7 @@ export function publish({ root, remote = 'origin', did: explicit, dryRun = false
   const check = git(root, ['check-ref-format', `${prefix}x`], opts);
   if (check.status !== 0) { log(`device-notes: REFUSED ${prefix} is not a valid ref name`); return 1; }
 
-  const locals = localNotes(root, opts);
+  const locals = [...localNotes(root, opts), ...localDerivation(root, who.did, opts)];
   log(`device-notes: device ${who.did} (via ${who.via}) → ${prefix}*`);
   log(`device-notes: legacy ${LEGACY_PREFIX}* on the forge is frozen; this publish never writes it`);
   log(retentionLine(noteRetentionDays(root)));
