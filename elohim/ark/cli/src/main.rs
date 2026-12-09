@@ -2,6 +2,7 @@
 
 mod brit_index;
 mod declared_trust;
+mod derivation_notes;
 mod host;
 mod material;
 mod source_view;

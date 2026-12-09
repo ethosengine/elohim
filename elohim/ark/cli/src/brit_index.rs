@@ -24,7 +24,7 @@ use crate::declared_trust::DeclaredTrust;
 use async_trait::async_trait;
 use eprfs_core::{
     BlobCid, DerivationBasis, DerivationIndex, DerivationKey, DerivationLookup, DerivationRecord,
-    DerivationUnanswered, EprfsError, KeyInput, MethodDescriptor, ProjectedRoot, Requester,
+    DerivationUnanswered, EprRef, EprfsError, KeyInput, MethodDescriptor, ProjectedRoot, Requester,
     TreeView, Witness,
 };
 use seam_contracts::{ComeBack, Meanwhile, Unanswered};
@@ -696,7 +696,10 @@ impl BritIndex {
     }
 
     /// A brit row as the derivation record it is: (method, projected input) → the stored verdict
-    /// node, computed by the row's signer, witnessed by its signature.
+    /// node, computed by the row's signer. The build note's signature covers the build body, not
+    /// this record (D1), so the converted record carries no signature: its witness points at the
+    /// original note, and it stands only as far as [`reusable`] admits it — this workspace's own
+    /// signer, at most `self`.
     fn record_of(&self, row: &Row) -> Result<DerivationRecord, String> {
         let output = cid::Cid::try_from(row.attestation.output_cid.as_slice())
             .map_err(|error| format!("attested output: {error}"))?;
@@ -706,8 +709,13 @@ impl BritIndex {
             computed_by: row.attestation.agent_id.clone().unwrap_or_default(),
             basis: DerivationBasis::Computed,
             deterministic: self.method.deterministic,
-            witness: Witness::Signature {
-                sig: row.attestation.witness_sig(),
+            witness: Witness::Attestation {
+                epr: EprRef::new(format!(
+                    "brit-build-note:{}@{}#{}",
+                    build_ref_name(&self.step),
+                    row.commit.as_deref().unwrap_or(""),
+                    row.attestation.witness_sig()
+                )),
             },
         })
     }
