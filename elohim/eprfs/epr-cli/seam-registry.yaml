@@ -1789,7 +1789,16 @@ decisionPoints:
     (`acceptance::station_acceptance`) requires the examined fulfilment to be the bound claimant''s own
     act and judges the review''s independence on its pinned registered claim. Appointments and
     acceptances are refused in a linked worktree, and where the main checkout cannot be established
-    (`acceptance::linked_worktree_main`).
+    (`acceptance::linked_worktree_main`). Every verb and reader joins a commitment to its station by one
+    function (`stations::station_join`): the station its `satisfies` names, and a slot 1 that disagrees
+    is malformed (`not established: station label disagrees`). Fulfil applies `claim`''s owner check
+    (`session_envelope::live_guard`) and compares sessions with the envelope''s normaliser
+    (`session_envelope::same_session`); its tick runs under the ledger''s transaction and refuses a plan
+    path that is not its own canonical form. An incomplete declaration set keeps no station, and claim,
+    resolution and the tick refuse `declarations incomplete: <path>`. A verdict is refused on any CID a
+    declared station or a record names as a station intent (`stations::station_address_at`). State
+    follows the newest cycle: an acceptance older than a standing claim is history, `accepted (earlier
+    wording)`. Station state is this device''s ledger (`stations::LEDGER_SCOPE`).
 
     '
   concernIds:
@@ -1891,6 +1900,45 @@ decisionPoints:
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: placement_reads_unavailable_when_the_declarations_cannot_be_read
     kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_a_label_disagreeing_with_satisfies_does_not_establish_acceptance
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_a_claim_newer_than_an_acceptance_decides_the_station
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_an_incomplete_set_refuses_claim_resolution_and_the_tick
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_a_verdict_on_an_intent_known_only_by_an_observation_is_refused
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_the_printed_cure_runs_as_printed
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2c_context_says_station_state_is_this_devices_ledger_once
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/session_envelope.rs
+    testName: p2c_a_fulfil_naming_a_session_the_caller_does_not_own_is_refused
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/session_envelope.rs
+    testName: p2c_a_successor_generation_fulfils_its_own_station_claim
+    kind: integration
+  - path: elohim/eprfs/epr-cli/src/flow/stations.rs
+    testName: a_label_disagreeing_with_satisfies_joins_as_malformed
+    kind: unit
+  - path: elohim/eprfs/epr-cli/src/flow/stations.rs
+    testName: unreadable_metadata_on_a_matched_path_makes_the_set_incomplete
+    kind: unit
+  - path: elohim/eprfs/epr-cli/src/flow/stations.rs
+    testName: a_document_read_failure_keeps_no_partial_declarations
+    kind: unit
+  - path: elohim/eprfs/epr-cli/src/flow/fulfill.rs
+    testName: a_plan_under_a_symlinked_directory_is_refused_and_named_for_a_hand_tick
+    kind: unit
+  - path: elohim/eprfs/epr-cli/src/flow/fulfill.rs
+    testName: a_tick_holds_the_ledger_lock_through_its_rename
+    kind: unit
 - name: placement::budget_state
   kind: verdict-fn
   sourceLocation:

@@ -1754,16 +1754,13 @@ fn resolve_target(
 ) -> FlowResult<(Cid, String)> {
     if let Ok(cid) = on.parse::<Cid>() {
         // A verdict, an appointment and an acceptance name one commitment, never a station's
-        // intent (§6, P2b): the refusal names the commitments the caller may pass instead.
-        let station_address = records.iter().find_map(|(id, record)| match record {
-            FlowRecord::Intent(intent)
-                if *id == cid && super::stations::is_station_intent(intent) =>
-            {
-                intent.resource_spec.classified_as.get(1).cloned()
-            }
-            _ => None,
-        });
-        if let (true, Some(address)) = (needs_commitment, station_address) {
+        // intent (§6, P2b): the refusal names the commitments the caller may pass instead. A CID
+        // is a station intent when a declared station's `intent_for` is it, or any record names
+        // it so, whether or not its Intent row is stored (P2c ruling 6).
+        let station_address = needs_commitment
+            .then(|| super::stations::station_address_at(root, records, &cid))
+            .flatten();
+        if let Some(address) = station_address {
             let candidates = match super::reconciliation::station_commitment(
                 root,
                 records,

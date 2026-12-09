@@ -753,6 +753,8 @@ fn plain_context_is_unchanged_and_participate_refuses_its_windows() {
         "habit_scope",
         "governance",
         "scope_note",
+        // Where station state is read from (P2c item 10); null when no station is shown.
+        "scope",
     ];
     expected.sort_unstable();
     assert_eq!(keys, expected);

@@ -623,6 +623,7 @@ mod tests {
             acceptance_records: vec![],
             unrecognized_records: vec![],
             acceptance: "acceptance-unestablished".into(),
+            history: None,
             issues: vec![],
         });
         assert_eq!(action_for(&a, false), "resume-with-owner");

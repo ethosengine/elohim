@@ -146,6 +146,10 @@ pub struct ContextResult {
     pub governance: Option<Governance>,
     /// One line saying why the path-only sections are absent, when they are.
     pub scope_note: Option<String>,
+    /// Where a station's state is read from, present whenever the station group is shown:
+    /// [`super::stations::LEDGER_SCOPE`]. Station records do not cross between devices yet
+    /// (spec §14), so a station claimed on another device reads open here.
+    pub scope: Option<&'static str>,
 }
 
 /// `epr flow context <path|cid>` with the default note window.
@@ -367,6 +371,14 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     if let Some(scope) = &habit_scope {
         actionable = actionable::for_habit(root, scope, &records, &habits, &register);
     }
+    // Said once for the whole output, whenever any station is shown (P2c item 10).
+    let scope = (!declared_here.is_empty()
+        || reconciliation.stations_unavailable.is_some()
+        || reconciliation
+            .assertions
+            .iter()
+            .any(|a| a.station.is_some()))
+    .then_some(super::stations::LEDGER_SCOPE);
     Ok(ContextResult {
         repository_agent,
         repository_identity_issue,
@@ -387,6 +399,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         habit_scope,
         governance,
         scope_note,
+        scope,
     })
 }
 
@@ -750,6 +763,9 @@ impl ContextResult {
 
         print!("{}", self.actionable.render_text(RENDER_ROWS));
         print!("{}", self.reconciliation.render_text(RENDER_ROWS));
+        if let Some(scope) = self.scope {
+            println!("    {scope}");
+        }
         if let Some(issue) = &self.habit_read_issue {
             println!("\n  HABIT EVIDENCE UNKNOWN — {issue}");
         }

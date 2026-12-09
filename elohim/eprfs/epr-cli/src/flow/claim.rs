@@ -213,6 +213,7 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     // collision) is not claimed through an older shape, which would carry no wording seal and no
     // declaration path (P2b): it refuses, naming the address.
     if station.is_none() && stations::is_station_intent(&intent) {
+        stations::require_complete(&stations::declared(root))?;
         return Err(FlowError::InvalidArguments(format!(
             "station `{}` is not declared in this checkout now, so it cannot be claimed; declare \
              its line (or name a station that is declared) and claim it by its address",
@@ -371,6 +372,11 @@ fn station_target(root: &Path, on: &str) -> FlowResult<Option<stations::Station>
         return Ok(None);
     }
     let declared = stations::declared(root);
+    // A station is never claimed over an incomplete set (P2c ruling 5): a hidden document may
+    // declare the same name.
+    if stations::address_shaped(root, on) {
+        stations::require_complete(&declared)?;
+    }
     if let Some(collision) = declared.collisions.iter().find(|c| c.address == on) {
         return Err(FlowError::InvalidArguments(format!(
             "station `{on}` is declared more than once under its habit, so neither line is a \

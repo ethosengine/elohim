@@ -839,3 +839,169 @@ fn retire_authorizes_by_the_acting_sessions_own_generation_namespace() {
     let closed = cli.ok(4201, &args, &env);
     assert!(closed["retirement"].is_string());
 }
+
+// ---------------------------------------------------------------------------
+// P2c: a station fulfil under real envelopes — the owner check `claim` applies (ruling 2), and a
+// successor generation fulfilling its own claim (ruling 7).
+// ---------------------------------------------------------------------------
+
+const STATION_LINE: &str = "- [ ] **S — a station under an envelope** (serves h)";
+
+/// Declare habit `h` and station `h/S` in the fixture repository, with a report to fulfil it by.
+fn declare_station(cli: &Cli) {
+    let repo = cli.base.path().join("repo");
+    std::fs::write(
+        repo.join(".epr-meta/h.habit.md"),
+        "---\nepr-habit-version: 1\nid: h\nstatus: red\nactive: false\ninvariant: Stations keep their records\nretire-when: The design retires\nchecks: [echo fixture]\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("docs/plan.md"),
+        format!("---\nid: plan\ntitle: Plan\n---\n\n{STATION_LINE}\n\nVerify: it holds.\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(repo.join("reports")).unwrap();
+    std::fs::write(repo.join("reports/s.md"), "# S\n\nDone.\n").unwrap();
+    for args in [
+        &["add", ".epr-meta", "docs", "reports"][..],
+        &["commit", "-qm", "declare a station"],
+    ] {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+const FULFIL_S: [&str; 11] = [
+    "flow",
+    "fulfill",
+    "--on",
+    "h/S",
+    "--report",
+    "reports/s.md",
+    "--status",
+    "DONE",
+    "--session",
+    CLAUDE_ID,
+    "--json",
+];
+
+fn flows(cli: &Cli) -> Vec<u8> {
+    std::fs::read(cli.base.path().join("repo/.eprfs/status/flows.jsonl")).unwrap_or_default()
+}
+
+fn plan(cli: &Cli) -> String {
+    std::fs::read_to_string(cli.base.path().join("repo/docs/plan.md")).unwrap()
+}
+
+/// P2c ruling 2: fulfil applies `claim`'s owner check. Another live caller naming the claimant's
+/// session label is refused before anything is read or written; the owner fulfils.
+#[test]
+fn p2c_a_fulfil_naming_a_session_the_caller_does_not_own_is_refused() {
+    let cli = Cli::new();
+    declare_station(&cli);
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.ok(
+        4101,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.ok(
+        4101,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "h/S",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.ok(4102, &["session", "open", "--json"], &[]);
+    let before = flows(&cli);
+    let out = cli.epr(4102, &FULFIL_S, &[]);
+    assert!(
+        !out.status.success(),
+        "another caller fulfilled the claimant's station: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(before, flows(&cli), "nothing is recorded");
+    assert!(plan(&cli).contains(STATION_LINE), "nothing is ticked");
+    let done = cli.ok(4101, &FULFIL_S, &[]);
+    assert_eq!(done["appended"], true, "{done}");
+}
+
+/// P2c ruling 7: a successor generation registers its claim under `<id>/generations/2`; sessions
+/// compare the way the envelope compares them, so it fulfils its own station claim.
+#[test]
+fn p2c_a_successor_generation_fulfils_its_own_station_claim() {
+    let cli = Cli::new();
+    declare_station(&cli);
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    let cid = cli.record_cid();
+    std::fs::remove_dir_all(cli.proc(4101)).unwrap();
+    cli.ok(
+        4102,
+        &cli.retire_args("1", &cid, "human:matthew", "the container is gone"),
+        &[],
+    );
+    cli.successor_process();
+    let env = Cli::successor_env();
+    assert_eq!(
+        cli.ok(4201, &["session", "open", "--json"], &env)["generation"],
+        2
+    );
+    let claim = cli.ok(
+        4201,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &env,
+    );
+    assert_eq!(claim["session"], format!("{CLAUDE_ID}/generations/2"));
+    cli.ok(
+        4201,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "h/S",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &env,
+    );
+    let done = cli.ok(4201, &FULFIL_S, &env);
+    assert_eq!(done["appended"], true, "{done}");
+    assert!(!plan(&cli).contains(STATION_LINE), "its box is ticked");
+}

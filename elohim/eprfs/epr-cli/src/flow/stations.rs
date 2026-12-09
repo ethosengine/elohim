@@ -280,20 +280,154 @@ pub fn legacy_records(records: &[(Cid, FlowRecord)], declared: &Declared) -> Has
     legacy
 }
 
-/// A slot value on a classification list.
-/// The station a commitment is a claim on, read from its own slots and never from whether its
-/// intent record is present (P2b ruling 3): slot 1 is `<habit>/<name>`, and the commitment
-/// satisfies that address's deterministic intent. Returns `(address, intent)`.
-pub fn station_of(commitment: &elohim_epr_rea::Commitment) -> Option<(String, Cid)> {
-    let address = commitment.resource_spec.classified_as.get(1)?;
-    let (habit, name) = address.rsplit_once('/')?;
-    let (intent, _) = intent_for(habit, name).ok()?;
-    commitment
-        .satisfies
-        .contains(&intent)
-        .then(|| (address.clone(), intent))
+/// How a commitment joins the station ledger: one function for every reader and every verb
+/// (P2c ruling 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StationJoin {
+    /// The commitment satisfies no station intent.
+    None,
+    /// It satisfies station `address`'s intent, and its slot 1 says so.
+    Station { address: String, intent: Cid },
+    /// It satisfies station `address`'s intent, but its slot 1 says `label`: malformed, and read
+    /// `not established: station label disagrees`, never as a commitment on no station.
+    Disagrees {
+        address: String,
+        intent: Cid,
+        label: Option<String>,
+    },
 }
 
+/// Where a station's state comes from, said once wherever the station group is shown (P2c item
+/// 10): station records do not cross between devices in this slice (spec §14).
+pub const LEDGER_SCOPE: &str =
+    "station state is this device's ledger; records on other devices do not cross yet";
+
+/// The refusal every writing verb gives over an incomplete declaration set (P2c ruling 5).
+pub fn require_complete(declared: &Declared) -> FlowResult<()> {
+    match &declared.read_issue {
+        Some(issue) => Err(super::FlowError::InvalidArguments(format!(
+            "declarations incomplete: {issue}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Whether `on` is shaped like a station address (`<habit>/<name>`) rather than a path in this
+/// checkout: the incomplete-set refusal applies to the station form only, so a path or a gap id
+/// still resolves as before.
+pub fn address_shaped(root: &Path, on: &str) -> bool {
+    on.parse::<Cid>().is_err()
+        && on
+            .rsplit_once('/')
+            .is_some_and(|(habit, name)| !habit.is_empty() && intent_for(habit, name).is_ok())
+        && !root.join(on).exists()
+}
+
+impl StationJoin {
+    /// The station's address and intent, when the commitment joins one by its label too.
+    pub fn station(&self) -> Option<(&str, &Cid)> {
+        match self {
+            Self::Station { address, intent } => Some((address, intent)),
+            _ => None,
+        }
+    }
+    /// Whether the commitment's `satisfies` names a station at all.
+    pub fn is_station(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+/// The address of the station whose intent `cid` is: one of the `known` addresses that
+/// `intent_for` maps to `cid`, or a stored station Intent with that CID. `None` when neither
+/// shows `cid` to be a station intent.
+pub fn station_address_of(
+    records: &[(Cid, FlowRecord)],
+    cid: &Cid,
+    known: &[&str],
+) -> Option<String> {
+    if let Some(address) = known.iter().find(|address| address_maps_to(address, cid)) {
+        return Some((*address).to_string());
+    }
+    records.iter().find_map(|(id, record)| match record {
+        FlowRecord::Intent(intent) if id == cid && is_station_intent(intent) => {
+            intent.resource_spec.classified_as.get(1).cloned()
+        }
+        _ => None,
+    })
+}
+
+fn address_maps_to(address: &str, cid: &Cid) -> bool {
+    address.rsplit_once('/').is_some_and(|(habit, name)| {
+        intent_for(habit, name).is_ok_and(|(intent, _)| intent == *cid)
+    })
+}
+
+/// [`station_address_of`], widened to every record that names an address: a commitment's slot 1
+/// or an event's label (an observation filed on a station before projection). The verdict guard
+/// uses it, so a station intent is refused whether or not its Intent row is stored (P2c ruling 6).
+pub fn station_address_anywhere(
+    records: &[(Cid, FlowRecord)],
+    cid: &Cid,
+    known: &[&str],
+) -> Option<String> {
+    station_address_of(records, cid, known).or_else(|| {
+        records.iter().find_map(|(_, record)| {
+            let slots = match record {
+                FlowRecord::Commitment(c) => &c.resource_spec.classified_as,
+                FlowRecord::Event(e) => &e.classified_as,
+                _ => return None,
+            };
+            slots
+                .iter()
+                .find(|s| s.contains('/') && !s.contains(':') && address_maps_to(s, cid))
+                .cloned()
+        })
+    })
+}
+
+/// [`station_address_anywhere`] in a checkout: a station declared here counts too.
+pub fn station_address_at(root: &Path, records: &[(Cid, FlowRecord)], cid: &Cid) -> Option<String> {
+    let declared = declared(root);
+    let known: Vec<&str> = declared
+        .stations
+        .iter()
+        .map(|s| s.address.as_str())
+        .collect();
+    station_address_anywhere(records, cid, &known)
+}
+
+/// The one station join (P2c ruling 1): a commitment belongs to the station its `satisfies`
+/// names, exactly as reconciliation joins it, and its slot 1 must agree. Evidence that a satisfied
+/// CID is a station intent is the commitment's own slot 1, the stored station Intent, or any
+/// record naming that address, so a ledger without the intent record still joins (P2b ruling 3).
+pub fn station_join(
+    records: &[(Cid, FlowRecord)],
+    commitment: &elohim_epr_rea::Commitment,
+) -> StationJoin {
+    let label = commitment.resource_spec.classified_as.get(1);
+    let known: Vec<&str> = label.map(String::as_str).into_iter().collect();
+    for intent in &commitment.satisfies {
+        let address = station_address_of(records, intent, &known)
+            .or_else(|| station_address_anywhere(records, intent, &[]));
+        if let Some(address) = address {
+            return if label == Some(&address) {
+                StationJoin::Station {
+                    address,
+                    intent: *intent,
+                }
+            } else {
+                StationJoin::Disagrees {
+                    address,
+                    intent: *intent,
+                    label: label.cloned(),
+                }
+            };
+        }
+    }
+    StationJoin::None
+}
+
+/// A slot value on a classification list.
 pub fn slot<'a>(classified_as: &'a [String], prefix: &str) -> Option<&'a str> {
     classified_as.iter().find_map(|s| s.strip_prefix(prefix))
 }
@@ -384,10 +518,21 @@ pub(crate) fn documents_from(
     let mut out: BTreeSet<String> = BTreeSet::new();
     for entry in traversal {
         match entry {
-            Ok(path) if path.is_file() => {
-                out.insert(super::rel_to_root(root, &path));
-            }
-            Ok(_) => {}
+            // A matched path whose metadata cannot be read may be a declaring document: the set
+            // is incomplete, never silently smaller (P2c ruling 5).
+            Ok(path) => match std::fs::metadata(&path) {
+                Ok(meta) if meta.is_file() => {
+                    out.insert(super::rel_to_root(root, &path));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return Err(format!(
+                        "{} could not be read ({error}), so the station declaration set is \
+                         incomplete",
+                        super::rel_to_root(root, &path)
+                    ))
+                }
+            },
             Err((path, error)) => {
                 return Err(format!(
                     "{} could not be traversed ({error}), so the station declaration set is \
@@ -442,13 +587,21 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
         );
         texts.push((rel, text));
     }
-    let (stations, collisions) = refuse_collisions(found);
+    let (mut stations, mut collisions) = refuse_collisions(found);
     let (superseded, named_not_station) = positions(&texts, &stations, &unplaced, &collisions);
+    let read_issue = unread.or(resolver.issue);
+    // Partial declarations are never used (P2c ruling 5): an incomplete set carries its reason
+    // and no station, so no reader or verb can act on a line a hidden document may collide with.
+    if read_issue.is_some() {
+        stations.clear();
+        collisions.clear();
+        unplaced.clear();
+    }
     Declared {
         stations,
         unplaced,
         collisions,
-        read_issue: unread.or(resolver.issue),
+        read_issue,
         superseded,
         named_not_station,
         current_bodies: texts
@@ -725,5 +878,108 @@ mod tests {
             "{issue}"
         );
         assert!(issue.contains("incomplete"), "{issue}");
+    }
+
+    /// P2c ruling 5: a matched path whose metadata cannot be read (a dangling link, say) makes
+    /// the set incomplete; it is never silently skipped as a non-file.
+    #[test]
+    fn unreadable_metadata_on_a_matched_path_makes_the_set_incomplete() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("plans")).unwrap();
+        std::os::unix::fs::symlink(root.join("plans/missing.md"), root.join("plans/ghost.md"))
+            .unwrap();
+        let issue = documents_from(root, [Ok(root.join("plans/ghost.md"))]).unwrap_err();
+        assert!(
+            issue.contains("plans/ghost.md could not be read"),
+            "{issue}"
+        );
+        assert!(issue.contains("incomplete"), "{issue}");
+    }
+
+    /// P2c ruling 5: when one document cannot be read, the set carries its reason and no station
+    /// from the documents that could: partial declarations are never used.
+    #[test]
+    fn a_document_read_failure_keeps_no_partial_declarations() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/h.habit.md"),
+            "---\nepr-habit-version: 1\nid: h\nstatus: red\nactive: false\ninvariant: I\n\
+             retire-when: R\nchecks: [echo fixture]\n---\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("plan.md"), "- [ ] **S — a station** (serves h)\n").unwrap();
+        let whole = declared_from(root, vec!["plan.md".into()]);
+        assert_eq!(whole.read_issue, None);
+        assert_eq!(whole.stations.len(), 1, "the fixture declares S");
+        let partial = declared_from(root, vec!["plan.md".into(), "gone.md".into()]);
+        assert!(
+            partial
+                .read_issue
+                .as_deref()
+                .is_some_and(|i| i.contains("gone.md")),
+            "{:?}",
+            partial.read_issue
+        );
+        assert!(partial.stations.is_empty(), "no station from a partial set");
+        assert!(require_complete(&partial)
+            .unwrap_err()
+            .to_string()
+            .contains("declarations incomplete: gone.md"));
+    }
+
+    /// P2c ruling 1: the one join. A commitment satisfying a station's intent joins that station;
+    /// with a slot 1 that says otherwise it is malformed, never a commitment on no station.
+    #[test]
+    fn a_label_disagreeing_with_satisfies_joins_as_malformed() {
+        let (intent, _) = intent_for("h", "S").unwrap();
+        let commitment = |label: &str| elohim_epr_rea::Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("agent:x@y".into()),
+            receiver: AgentRef("repo:fixture/stations".into()),
+            resource_spec: ResourceSpec {
+                classified_as: vec!["gap:claimed".into(), label.into()],
+                quantity: None,
+            },
+            in_scope_of: intent,
+            valid_from: None,
+            valid_until: None,
+            state: elohim_epr_rea::CommitmentState::Active,
+            satisfies: vec![intent],
+            bound: None,
+        };
+        assert_eq!(
+            station_join(&[], &commitment("h/S")),
+            StationJoin::Station {
+                address: "h/S".into(),
+                intent
+            }
+        );
+        // The intent's own record, or any record naming the address, shows `satisfies` to be a
+        // station's intent whatever the label says.
+        let (_, record) = intent_for("h", "S").unwrap();
+        let records = vec![(intent, FlowRecord::Intent(record))];
+        assert!(matches!(
+            station_join(&records, &commitment("h/Z")),
+            StationJoin::Disagrees { .. }
+        ));
+        let named = vec![(
+            atom_cid(&"another claim".to_string()).unwrap(),
+            FlowRecord::Commitment(commitment("h/S")),
+        )];
+        assert!(matches!(
+            station_join(&named, &commitment("h/Z")),
+            StationJoin::Disagrees { .. }
+        ));
+        assert_eq!(
+            station_join(&records, &commitment("gap#3")),
+            StationJoin::Disagrees {
+                address: "h/S".into(),
+                intent,
+                label: Some("gap#3".into())
+            }
+        );
     }
 }

@@ -505,6 +505,16 @@ pub(crate) fn covenant_envelope_id(scope: &str) -> Option<&str> {
     .then_some(id)
 }
 
+/// Whether two session labels name one session, compared the way the envelope compares them: a
+/// successor generation's covenant namespace (`<id>/generations/N`) is the session `<id>`. Labels
+/// that are neither form compare as written.
+pub(crate) fn same_session(a: &str, b: &str) -> bool {
+    match (covenant_envelope_id(a), covenant_envelope_id(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// Resolve once, validate that destination, and retain it for the facet writer.
 /// Existing standalone facet stores remain usable without an envelope.
 pub fn live_guard(id: Option<&str>, destination: &Path) -> Result<FacetGuard> {

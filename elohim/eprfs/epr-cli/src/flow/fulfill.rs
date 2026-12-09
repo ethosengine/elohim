@@ -51,6 +51,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use cid::Cid;
+use elohim_epr_rea::store::SidecarFlowTransaction;
 use elohim_epr_rea::{
     AgentRef, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
     SidecarFlowStore,
@@ -559,6 +560,11 @@ fn gate_status(raw: &str) -> FlowResult<String> {
 /// Two phases, the idiom this family uses everywhere: Phase 1 resolves and refuses, Phase 2
 /// appends exactly one record or none.
 pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<FulfillOnOutcome> {
+    // The owner check `claim` applies (P2c ruling 2): a session label the caller does not own is
+    // refused here, before any read, by the same function.
+    let envelope = crate::session_envelope::live_guard(request.actor.session.as_deref(), root)
+        .map_err(FlowError::InvalidArguments)?;
+    let root = envelope.root.as_path();
     // Current attribution reads the envelope; take its scope before the flow lock,
     // matching closure's sessions-before-flow order.
     let _scope = request
@@ -576,8 +582,20 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let (commit_cid, commitment) = resolve_commitment(root, on, &records)?;
-    // Read from the commitment's own station slots, never from its intent record (P2b ruling 3).
-    let station = super::stations::station_of(&commitment).map(|(address, _)| address);
+    // The one station join (P2c ruling 1), read from the commitment and never from whether its
+    // intent record is present (P2b ruling 3). A label that disagrees with `satisfies` is
+    // malformed, and is not fulfilled as a commitment on no station.
+    let station = match super::stations::station_join(&records, &commitment) {
+        super::stations::StationJoin::None => None,
+        super::stations::StationJoin::Station { address, .. } => Some(address),
+        super::stations::StationJoin::Disagrees { address, label, .. } => {
+            return Err(FlowError::InvalidArguments(format!(
+                "not established: station label disagrees — commitment {commit_cid} satisfies \
+                 station `{address}`'s intent, but its label reads `{}`",
+                label.as_deref().unwrap_or("(none)")
+            )))
+        }
+    };
 
     let canonical_root = std::fs::canonicalize(root).map_err(|source| FlowError::Read {
         path: root.to_path_buf(),
@@ -678,12 +696,13 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     if appended {
         store.append(record)?;
     }
-    drop(store);
     let mut outcome = outcome;
     // The box means fulfilled by a registered actor (§6): it is ticked only when this verified
-    // fulfilment is on record, never over a discharge some other record made.
+    // fulfilment is on record, never over a discharge some other record made. The ledger's
+    // transaction stays held through the tick (P2c ruling 3), so two fulfils on one plan tick one
+    // after the other and neither rename restores the other's empty box.
     if let Some(address) = station.as_ref().filter(|_| appended || already_recorded) {
-        match tick_station_line(root, address, &mut || {}) {
+        match tick_station_line(root, address, &store, &mut || {}) {
             Ok(at) => outcome.ticked = Some(at),
             Err(why) => outcome.tick_missing = Some(why),
         }
@@ -694,6 +713,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
                 .into(),
         );
     }
+    drop(store);
     Ok(outcome)
 }
 
@@ -711,12 +731,21 @@ fn verified_station_actor(
     attribution: &super::note::Attribution,
 ) -> FlowResult<()> {
     use super::acceptance::EvidenceResources;
+    use crate::session_envelope::same_session;
     let bound = super::acceptance::bound_claim(root, records, commitment);
     let session = request.actor.session.as_deref();
-    let holds = |bound: &Cid, session: &str| {
-        root.actor_session(bound).is_ok_and(|held| held == session)
-            && attribution.claim_cid().as_ref() == Some(bound)
+    // Sessions compare the way the envelope compares them (P2c ruling 7): a successor generation
+    // holds the claims registered under `<id>/generations/N`.
+    let of_session = |claim: &Cid, session: &str| {
+        root.actor_session(claim)
+            .is_ok_and(|held| same_session(&held, session))
     };
+    let holds = |bound: &Cid, session: &str| {
+        of_session(bound, session) && attribution.claim_cid().as_ref() == Some(bound)
+    };
+    let held = attribution
+        .claim_cid()
+        .filter(|held| session.is_some_and(|session| of_session(held, session)));
     let why = match (&bound, session) {
         _ if request.actor.as_ref.is_some() => {
             "a named --as pins no registered actor claim".to_string()
@@ -728,50 +757,105 @@ fn verified_station_actor(
             format!("the commitment is bound to no registered actor claim ({error})")
         }
         (Ok(bound), Some(session)) if holds(bound, session) => return Ok(()),
-        (Ok(bound), Some(session)) => match attribution.claim_cid() {
-            Some(held) if root.actor_session(&held).is_ok_and(|s| s == session) => format!(
+        (Ok(bound), Some(session)) => match &held {
+            Some(held) => format!(
                 "it is bound to actor claim {bound}, and session `{session}` holds {held}; the \
                  session holding its claim fulfils it"
             ),
-            _ => format!(
+            None => format!(
                 "it is bound to actor claim {bound}, which session `{session}` does not hold \
                  (the session holds no registered actor claim of its own)"
             ),
         },
     };
     let session = session.unwrap_or("<id>");
+    // Registration is printed only for a session holding no claim, as the actor the commitment
+    // is bound to when that is known.
+    let register = held.is_none().then(|| {
+        bound
+            .as_ref()
+            .ok()
+            .and_then(|bound| root.actor_identity(bound).ok())
+            .map_or_else(
+                || "agent:<role>@<model>".to_string(),
+                |a| super::shell_quote(&a),
+            )
+    });
+    let pinned = records.iter().any(|(id, record)| match record {
+        FlowRecord::Commitment(c) if id == commitment => {
+            super::stations::slot(&c.resource_spec.classified_as, "actor-claim:").is_some()
+        }
+        _ => false,
+    });
     Err(FlowError::InvalidArguments(format!(
         "fulfil on station `{address}` refused: {why}. A box means fulfilled by a registered \
          actor, so a station is fulfilled only by the session holding the claim it is bound \
-         to.\n\
-         Register this session:\n  \
-         epr actor claim --as agent:<role>@<model> --session {session}\n\
-         then bind the commitment to that claim, by either form:\n  \
-         a direct pin: claim it again from this session, \
-         epr flow claim --on {address} --supersede --session {session}\n  \
-         a --bind-actor ruling on the commitment: \
-         epr flow note --on {commitment} --kind ruling --bind-actor <actor-claim-cid> \
-         --session {session} --reason '<why>'\n\
-         and repeat the fulfil with every argument kept:\n  {}",
-        retry_command(request, session)
+         to.\n{}",
+        cure(request, address, commitment, register, pinned, session)
     )))
 }
 
+/// The sequence that succeeds as printed (P2c ruling 8, as amended): register this session (when
+/// `register` names the actor to register), claim the station again from it, then fulfil the
+/// exact commitment that claim printed, every other original argument kept. Exact CIDs resolve
+/// without the ambiguity a second standing claim gives the address. A `--bind-actor` ruling is
+/// offered only when the commitment carries no direct pin, the one case where it can bind.
+fn cure(
+    request: &FulfillOnRequest,
+    address: &str,
+    commitment: &Cid,
+    register: Option<String>,
+    pinned: bool,
+    session: &str,
+) -> String {
+    let quoted = super::shell_quote(session);
+    let mut steps = Vec::new();
+    if let Some(actor) = register {
+        steps.push(format!("epr actor claim --as {actor} --session {quoted}"));
+    }
+    steps.push(format!(
+        "epr flow claim --on {} --supersede --session {quoted} --json",
+        super::shell_quote(address)
+    ));
+    steps.push(retry_command(request, session, Some(CLAIMED_CID)));
+    let mut text = format!(
+        "Bind it to this session, in this order:\n  {}\n(`{CLAIMED_CID}` is the \
+         `commitment_cid` that claim prints; the earlier claim still stands, so the address \
+         alone is ambiguous until it is discharged.)",
+        steps.join("\n  ")
+    );
+    if !pinned {
+        text.push_str(&format!(
+            "\nOr, as the commitment carries no direct pin, bind it with a --bind-actor ruling and \
+             repeat the fulfil:\n  epr flow note --on {commitment} --kind ruling --bind-actor \
+             <actor-claim-cid> --session {quoted} --reason '<why>'\n  {}",
+            retry_command(request, session, None)
+        ));
+    }
+    text
+}
+
+/// The placeholder the cure names for the commitment CID its claim step prints.
+pub const CLAIMED_CID: &str = "<commitment-cid>";
+
 /// The fulfil to repeat: the original arguments, every one kept (`--commit`, `--root`, `--json`
-/// and the rest), with `--as` dropped and `--session` set to the acting session.
-fn retry_command(request: &FulfillOnRequest, session: &str) -> String {
+/// and the rest), with `--as` dropped, `--session` set to the acting session, and `--on` replaced
+/// when `on` names another target.
+fn retry_command(request: &FulfillOnRequest, session: &str, on: Option<&str>) -> String {
     let mut form = vec!["epr".to_string(), "flow".into(), "fulfill".into()];
+    let target = on.unwrap_or(request.on);
+    let quote = |arg: &str| {
+        if arg == CLAIMED_CID {
+            arg.to_string()
+        } else {
+            super::shell_quote(arg)
+        }
+    };
     if request.argv.is_empty() {
+        form.push("--on".into());
+        form.push(quote(target));
         form.extend(
-            [
-                "--on",
-                request.on,
-                "--report",
-                request.report,
-                "--status",
-                request.status,
-            ]
-            .map(super::shell_quote),
+            ["--report", request.report, "--status", request.status].map(super::shell_quote),
         );
         for sha in request.commits {
             form.push("--commit".into());
@@ -782,6 +866,16 @@ fn retry_command(request: &FulfillOnRequest, session: &str) -> String {
         while i < request.argv.len() {
             match request.argv[i].as_str() {
                 "--as" | "--session" => i += 2,
+                "--on" => {
+                    form.push("--on".into());
+                    form.push(quote(target));
+                    i += 2;
+                }
+                arg if arg.starts_with("--on=") => {
+                    form.push("--on".into());
+                    form.push(quote(target));
+                    i += 1;
+                }
                 arg => {
                     form.push(super::shell_quote(arg));
                     i += 1;
@@ -806,9 +900,14 @@ fn retry_command(request: &FulfillOnRequest, session: &str) -> String {
 fn tick_station_line(
     root: &Path,
     address: &str,
+    ledger: &SidecarFlowTransaction,
     before_rename: &mut dyn FnMut(),
 ) -> Result<String, String> {
     let declared = super::stations::declared(root);
+    // An incomplete set authorises no write (P2c ruling 5).
+    if let Some(issue) = &declared.read_issue {
+        return Err(format!("declarations incomplete: {issue}"));
+    }
     let station = declared
         .find(address)
         .ok_or_else(|| format!("station `{address}` has no declaring line in this checkout"))?;
@@ -817,17 +916,21 @@ fn tick_station_line(
         &station.path,
         &station.habit,
         &station.name,
+        ledger,
         before_rename,
     )
 }
 
 /// [`tick_station_line`] on one document: `rel`'s `habit`/`name` line, found on its bytes as they
 /// stand at each attempt.
+/// `_ledger` is the flow ledger's transaction, held by the caller across the whole read, compare
+/// and rename (P2c ruling 3): the existing exclusive lock, so no second fulfil ticks between them.
 fn tick_file(
     root: &Path,
     rel: &str,
     habit: &str,
     name: &str,
+    _ledger: &SidecarFlowTransaction,
     before_rename: &mut dyn FnMut(),
 ) -> Result<String, String> {
     let canonical_root = root
@@ -837,10 +940,17 @@ fn tick_file(
         .join(rel)
         .canonicalize()
         .map_err(|e| format!("{} could not be resolved: {e}", rel))?;
-    if !path.starts_with(&canonical_root) {
+    // A plan path is ticked only as itself (P2c ruling 3, as amended): a path whose canonical form
+    // differs from the path as given (a symlink anywhere on it, into another checkout or not) is
+    // refused, and the report names the line to tick by hand.
+    if path != canonical_root.join(rel) {
+        let by_hand = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| tick_in(&text, habit, name).ok())
+            .map_or_else(|| rel.to_string(), |(line, _)| format!("{rel}:{line}"));
         return Err(format!(
-            "{} resolves to {}, outside this checkout; only this checkout's box is ticked",
-            rel,
+            "{rel} resolves to {}, not to itself in this checkout, so it was not written; the \
+             record stands — tick {by_hand} by hand",
             path.display()
         ));
     }
@@ -1034,6 +1144,11 @@ mod tests {
         dir
     }
 
+    /// The flow ledger's transaction on `root`: the lock a tick is held under.
+    fn ledger(root: &Path) -> SidecarFlowTransaction {
+        SidecarFlowStore::open(root).unwrap().transaction().unwrap()
+    }
+
     /// P2b ruling 5: the line is found on the bytes as they stand at the rename, so a reorder
     /// between the read and the rename ticks the named station, never the line number read first.
     #[test]
@@ -1041,7 +1156,8 @@ mod tests {
         let dir = repo(&format!("{STAR}\n{DASH}\n"));
         let path = dir.path().join("plan.md");
         let mut once = true;
-        let at = tick_file(dir.path(), "plan.md", "h", "S", &mut || {
+        let held = ledger(dir.path());
+        let at = tick_file(dir.path(), "plan.md", "h", "S", &held, &mut || {
             if std::mem::take(&mut once) {
                 std::fs::write(&path, format!("{DASH}\n{STAR}\n")).unwrap();
             }
@@ -1058,7 +1174,8 @@ mod tests {
         let dir = repo(&format!("{STAR}\n"));
         let path = dir.path().join("plan.md");
         let mut n = 0;
-        let err = tick_file(dir.path(), "plan.md", "h", "S", &mut || {
+        let held = ledger(dir.path());
+        let err = tick_file(dir.path(), "plan.md", "h", "S", &held, &mut || {
             n += 1;
             std::fs::write(&path, format!("{STAR}\n{}\n", "x".repeat(n))).unwrap();
         })
@@ -1173,7 +1290,11 @@ mod tests {
             .to_string();
             assert!(err.contains("--commit abc1234"), "{err}");
             assert!(err.contains("--json"), "{err}");
-            assert!(err.contains("--bind-actor"), "{err}");
+            // P2c ruling 8: the commitment carries a direct pin, so only the sequence that
+            // succeeds is printed: claim again, then fulfil the exact CID the claim prints.
+            assert!(!err.contains("--bind-actor"), "{err}");
+            assert!(err.contains("epr flow claim --on h/S --supersede"), "{err}");
+            assert!(err.contains(&format!("--on {CLAIMED_CID}")), "{err}");
         }
         // The session that holds the bound claim is verified.
         let actor = NoteActor {
@@ -1200,11 +1321,58 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         std::os::unix::fs::symlink(outside.path().join("plan.md"), root.path().join("plan.md"))
             .unwrap();
-        let err = tick_file(root.path(), "plan.md", "h", "S", &mut || {}).unwrap_err();
-        assert!(err.contains("outside this checkout"), "{err}");
+        let held = ledger(root.path());
+        let err = tick_file(root.path(), "plan.md", "h", "S", &held, &mut || {}).unwrap_err();
+        assert!(err.contains("not to itself"), "{err}");
         assert!(!std::fs::read_to_string(outside.path().join("plan.md"))
             .unwrap()
             .contains("[x]"));
+    }
+
+    /// P2c ruling 3 (as amended): a plan reached through a symlinked directory inside the checkout
+    /// (`.worktrees/<other>` linked in, say) is not ticked, even though its canonical form stays
+    /// under this checkout; the refusal names the line to tick by hand.
+    #[test]
+    fn a_plan_under_a_symlinked_directory_is_refused_and_named_for_a_hand_tick() {
+        let root = tempfile::TempDir::new().unwrap();
+        let other = root.path().join(".worktrees/other/docs");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("plan.md"), format!("{DASH}\n{STAR}\n")).unwrap();
+        std::os::unix::fs::symlink(&other, root.path().join("docs")).unwrap();
+        let held = ledger(root.path());
+        let err = tick_file(root.path(), "docs/plan.md", "h", "S", &held, &mut || {}).unwrap_err();
+        assert!(err.contains("not to itself"), "{err}");
+        assert!(err.contains("tick docs/plan.md:2 by hand"), "{err}");
+        assert!(!std::fs::read_to_string(other.join("plan.md"))
+            .unwrap()
+            .contains("[x]"));
+    }
+
+    /// P2c ruling 3: the tick runs under the flow ledger's exclusive lock, held across the read,
+    /// compare and rename, so a second fulfil cannot take the ledger (and tick) in between.
+    #[test]
+    fn a_tick_holds_the_ledger_lock_through_its_rename() {
+        let dir = repo(&format!("{STAR}\n{DASH}\n"));
+        let root = dir.path().to_path_buf();
+        let held = ledger(&root);
+        let (sent, taken) = std::sync::mpsc::channel();
+        let mut second = None;
+        tick_file(&root, "plan.md", "h", "S", &held, &mut || {
+            let (root, sent) = (root.clone(), sent.clone());
+            second = Some(std::thread::spawn(move || {
+                let _lock = ledger(&root);
+                let _ = sent.send(());
+            }));
+            assert!(
+                taken
+                    .recv_timeout(std::time::Duration::from_millis(300))
+                    .is_err(),
+                "a second fulfil took the ledger between the read and the rename"
+            );
+        })
+        .unwrap();
+        drop(held);
+        second.unwrap().join().unwrap();
     }
 
     /// Pinned so canonical dag-cbor encoding of the fulfillment `FlowEvent` can never

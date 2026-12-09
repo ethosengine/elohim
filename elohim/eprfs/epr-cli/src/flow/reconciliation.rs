@@ -77,6 +77,10 @@ pub struct CommitmentEvidence {
     pub acceptance_records: Vec<String>,
     pub unrecognized_records: Vec<String>,
     pub acceptance: String,
+    /// `accepted (earlier wording)` on an acceptance older than its station's newest cycle: it is
+    /// history, and the newer work decides the station's state (P2c ruling 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<String>,
     pub issues: Vec<String>,
 }
 
@@ -293,6 +297,7 @@ pub fn reconcile_declared(
                 }
             }
         }
+        mark_earlier_acceptances(&mut commitments, &state_evidence, records);
         let state = station_state_of(root, &state_evidence, records);
         let state = if station_stale(records, station) {
             format!("{state}, {STALE_READING}")
@@ -351,6 +356,8 @@ pub fn reconcile_declared(
                 }
             }
             // A station intent read by its habit scope: its state is computed, never slot 0.
+            let decided = commitments.clone();
+            mark_earlier_acceptances(&mut commitments, &decided, records);
             let state = station_state_of(root, &commitments, records);
             let address = intent
                 .resource_spec
@@ -384,7 +391,7 @@ pub fn reconcile_declared(
             if c.in_scope_of == *scope
                 && !linked.contains(cid)
                 && !legacy.contains(cid)
-                && !(incomplete && stations::station_of(c).is_some())
+                && !(incomplete && stations::station_join(records, c).is_station())
             {
                 assertions.push(assertion(
                     None,
@@ -554,13 +561,13 @@ pub fn station_state_of(
     commitments: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
-    if commitments.iter().any(|c| c.acceptance == "accepted") {
+    // State follows the newest cycle (P2c ruling 4): an acceptance decides the station only
+    // while no commitment newer than it is open. A claim made after it, under changed wording or
+    // not, is new work, and the older acceptance is history.
+    let parsed: Vec<(&CommitmentEvidence, Cid)> = current_cycle(commitments, records);
+    if parsed.iter().any(|(c, _)| c.acceptance == "accepted") {
         return "accepted";
     }
-    let parsed: Vec<(&CommitmentEvidence, Cid)> = commitments
-        .iter()
-        .filter_map(|c| c.commitment.parse::<Cid>().ok().map(|cid| (c, cid)))
-        .collect();
     // Fulfilled (§6, §7.5): a Produce fulfilment whose OWN actor is the registered actor claim
     // pinned to that commitment: its provider is that claim's actor and it carries that pin. A
     // report by anyone else does not lend it the claimant's standing, even with the pin copied.
@@ -599,6 +606,64 @@ pub fn station_state_of(
     "open"
 }
 
+/// The commitments of a station's newest cycle, with their CIDs: those appended after its newest
+/// accepted commitment, when any is; otherwise every commitment (P2c ruling 4).
+fn current_cycle<'a>(
+    commitments: &'a [CommitmentEvidence],
+    records: &[(Cid, FlowRecord)],
+) -> Vec<(&'a CommitmentEvidence, Cid)> {
+    let position = |cid: &Cid| records.iter().position(|(id, _)| id == cid);
+    let parsed: Vec<(&CommitmentEvidence, Cid, Option<usize>)> = commitments
+        .iter()
+        .filter_map(|c| {
+            let cid = c.commitment.parse::<Cid>().ok()?;
+            Some((c, cid, position(&cid)))
+        })
+        .collect();
+    let newest_accepted = parsed
+        .iter()
+        .filter(|(c, ..)| c.acceptance == "accepted")
+        .filter_map(|(.., at)| *at)
+        .max();
+    let after: Vec<_> = parsed
+        .iter()
+        .filter(|(.., at)| matches!((newest_accepted, at), (Some(n), Some(at)) if at > &n))
+        .map(|(c, cid, _)| (*c, *cid))
+        .collect();
+    if after.is_empty() {
+        parsed.into_iter().map(|(c, cid, _)| (c, cid)).collect()
+    } else {
+        after
+    }
+}
+
+/// How an acceptance older than the station's newest cycle is listed (P2c ruling 4).
+pub const EARLIER_ACCEPTANCE: &str = "accepted (earlier wording)";
+
+/// Mark each acceptance older than the station's newest cycle as history, on the listed
+/// commitments, deciding by the evidence the state is computed from (`decided`), so a reworded
+/// acceptance listed with its stale wording is still recognised as the acceptance it was.
+fn mark_earlier_acceptances(
+    listed: &mut [CommitmentEvidence],
+    decided: &[CommitmentEvidence],
+    records: &[(Cid, FlowRecord)],
+) {
+    let current: HashSet<String> = current_cycle(decided, records)
+        .into_iter()
+        .map(|(c, _)| c.commitment.clone())
+        .collect();
+    let earlier: HashSet<&str> = decided
+        .iter()
+        .filter(|c| c.acceptance == "accepted" && !current.contains(&c.commitment))
+        .map(|c| c.commitment.as_str())
+        .collect();
+    for c in listed.iter_mut() {
+        if earlier.contains(c.commitment.as_str()) {
+            c.history = Some(EARLIER_ACCEPTANCE.to_string());
+        }
+    }
+}
+
 /// Whether a Produce event fulfils `commitment` as the pinned actor claim itself: it carries
 /// `actor-claim:<pinned>` and its provider is that registered claim's actor. An unregistered or
 /// unreadable claim establishes no actor, so nothing is attributed to it.
@@ -635,12 +700,6 @@ pub enum StationSet {
     FulfilledUnaccepted,
 }
 
-/// The station intent a commitment satisfies, read from the commitment's own station slots and
-/// never from whether the intent record is present (P2b ruling 3).
-pub fn station_intent_of(commitment: &Commitment) -> Option<Cid> {
-    stations::station_of(commitment).map(|(_, intent)| intent)
-}
-
 /// Whether a commitment is fulfilled by its own pinned registered actor.
 pub fn attributed(
     root: &(impl acceptance::EvidenceResources + ?Sized),
@@ -668,6 +727,10 @@ pub fn station_intent_on(
         return Ok(None);
     }
     let declared = stations::declared(root);
+    // A station address never resolves over an incomplete set (P2c ruling 5).
+    if stations::address_shaped(root, on) {
+        stations::require_complete(&declared)?;
+    }
     if let Some(collision) = declared.collisions.iter().find(|c| c.address == on) {
         return Err(super::FlowError::InvalidArguments(format!(
             "station `{on}` is declared more than once under its habit, so neither line is a \
@@ -1039,6 +1102,7 @@ fn commitment_evidence(
         acceptance_records,
         unrecognized_records,
         acceptance: status.into(),
+        history: None,
         issues,
     }
 }
@@ -1092,6 +1156,9 @@ impl Reconciliation {
                     c.technical_reviews.len(),
                     c.acceptance_records.len()
                 );
+                if let Some(history) = &c.history {
+                    let _ = writeln!(text, "      history: {history}");
+                }
                 for issue in &c.issues {
                     let _ = writeln!(text, "      {issue}");
                 }

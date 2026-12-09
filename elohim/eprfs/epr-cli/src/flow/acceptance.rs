@@ -691,8 +691,15 @@ fn station_acceptance(
     review: &FlowEvent,
 ) -> FlowResult<()> {
     let promise = commitment(records, target)?;
-    if super::stations::station_of(promise).is_none() {
-        return Ok(());
+    // The one station join reconciliation uses (P2c ruling 1): a commitment whose `satisfies`
+    // names a station is checked as a station commitment, and one whose slot 1 says otherwise is
+    // malformed, never a commitment on no station.
+    match super::stations::station_join(records, promise) {
+        super::stations::StationJoin::None => return Ok(()),
+        super::stations::StationJoin::Disagrees { .. } => {
+            return Err(refused("not established: station label disagrees"))
+        }
+        super::stations::StationJoin::Station { .. } => {}
     }
     let unattributed = || refused("not established: fulfilment unattributed");
     let (bound, _) = implementer_attribution(root, records, target).map_err(|_| unattributed())?;
@@ -723,7 +730,7 @@ fn station_acceptance(
     ) else {
         return Err(unmeasured());
     };
-    if fulfilling_session == reviewing_session {
+    if crate::session_envelope::same_session(&fulfilling_session, &reviewing_session) {
         return Err(self_review());
     }
     Ok(())
