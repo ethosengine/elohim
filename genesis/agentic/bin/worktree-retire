@@ -6,24 +6,28 @@
 # POOL_WORKTREES_DIR (`.claude/worktrees/`); this is the path for every other linked worktree
 # (`.worktrees/`, and any hand prune). It runs pool-lib.sh's own archiving function, so the steps
 # are the same:
+#   0. copy every non-empty record folder (pool-lib.sh POOL_RECORD_DIRS: any `local-dev/`, and
+#      `genesis/a2o/reports/`) into the archive's `kept/`, under the same relative path;
 #   1. rename the worktree to a tombstone beside it;
 #   2. rename its `.eprfs/status/` in one rename to the main checkout's
 #      `.eprfs/status/retired/<name>-<time>/`;
 #   3. copy into the archive's `files/` the report and evidence files its records name;
 #   4. delete the tombstone and prune the registration.
-# A worktree with no store is removed as before.
+# A worktree with neither a store nor a record folder is removed as before. The main checkout is
+# resolved once, before step 1, from the target's own common git directory.
 #
 # It refuses, naming the reason and exiting 1, when the path is the main checkout, is not a
 # registered (unlocked) worktree of this repository, has tracked changes (staged or unstaged) or
 # untracked files that are not ignored, has a detached HEAD no ref holds, is the working directory
 # of a running process, or holds a store on another filesystem than the archive. It does not check
 # whether the branch is merged: the branch and its commits are kept. Ignored files other than the
-# store and the files its records name (build output, dependencies) are deleted. Removal never forces a tree with tracked changes:
-# such a tree is refused before anything moves. A failure after step 1 keeps the tombstone whole,
+# store, the record folders and the files its records name (build output, dependencies) are
+# deleted. Removal never forces a tree with tracked changes: such a tree is refused before anything
+# moves. A record folder that cannot be copied is refused too, with nothing changed. A failure after step 1 keeps the tombstone whole,
 # names it and exits 3; pool cleanup names it again on its next pass when it lies in its directory.
 #
-# Output: one line, `retired <path> archive=<archive dir>` (or `archive=none` when there was no
-# store), `would-retire <path> archive=<dir>/<name>-<time>` under --dry-run, or
+# Output: one line, `retired <path> archive=<archive dir>` (or `archive=none` when there was
+# neither a store nor a record folder), `would-retire <path> archive=<dir>/<name>-<time>` under --dry-run, or
 # `refused <path>: <reason>`.
 set -uo pipefail
 
@@ -54,13 +58,15 @@ refuse() { printf 'refused %s: %s\n' "$target" "$1"; exit 1; }
 
 [ -d "$target" ] && ! [ -L "$target" ] || refuse "not a directory"
 wt="$(cd -P -- "$target" && pwd -P)" || refuse "cannot be resolved"
-main="$(cd -P -- "$(pool_main_checkout)" 2>/dev/null && pwd -P)" || refuse "this repository's main checkout cannot be found"
+# The main checkout, resolved once, before anything moves, from the target's own common git
+# directory. Steps 2 to 4 use this value; nothing re-reads it from a path step 1 renames.
+main="$(pool_main_checkout_of "$wt")" || refuse "the main checkout cannot be resolved from its git directory"
+# This repository: the one the checkout running this script belongs to.
+repo_main="$(pool_main_checkout_of "$POOL_PARENT_REPO")" || refuse "this script's repository cannot be resolved"
+[ "$repo_main" = "$main" ] || refuse "not a worktree of this repository ($repo_main)"
 [ "$wt" != "$main" ] || refuse "this is the main checkout, which is never retired"
-
-repo_common="$(git -C "$POOL_PARENT_REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || repo_common=""
-wt_common="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || wt_common=""
-[ -n "$repo_common" ] && [ "$wt_common" = "$repo_common" ] || refuse "not a worktree of this repository ($main)"
-case "$(pool_worktree_registration "$wt")" in
+POOL_PARENT_REPO="$main"
+case "$(pool_worktree_registration "$wt" "$main")" in
   registered) ;;
   locked) refuse "the worktree is locked; unlock it first if it is truly finished" ;;
   *) refuse "not a registered worktree of this repository (give the worktree's top directory)" ;;
@@ -109,26 +115,28 @@ if pool_store_held "$wt"; then
     refuse "its store is on another filesystem than the main checkout's archive ($archive_parent), so it cannot be moved in one rename"
 fi
 
+records="$(pool_record_dirs "$wt" | wc -l)"
 if [ "$dry_run" = 1 ]; then
-  if pool_store_held "$wt"; then
-    printf 'would-retire %s archive=%s/.eprfs/status/retired/%s-%s\n' "$wt" "$main" "$(basename -- "$wt")" "$(pool_stamp)"
+  if pool_store_held "$wt" || [ "$records" -gt 0 ]; then
+    printf 'would-retire %s archive=%s/.eprfs/status/retired/%s-%s kept=%s\n' \
+      "$wt" "$main" "$(basename -- "$wt")" "$(pool_stamp)" "$records"
   else
     printf 'would-retire %s archive=none\n' "$wt"
   fi
   exit 0
 fi
 
-if ! pool_store_held "$wt"; then
-  # No store to keep: removed as before. Only ignored files remain (tracked changes and untracked
+if ! pool_store_held "$wt" && [ "$records" -eq 0 ]; then
+  # Nothing to keep: removed as before. Only ignored files remain (tracked changes and untracked
   # files were refused above), so --force here never discards a tracked change or new work.
-  if git -C "$POOL_PARENT_REPO" worktree remove --force "$wt" >/dev/null 2>&1; then
+  if git -C "$main" worktree remove --force "$wt" >/dev/null 2>&1; then
     printf 'retired %s archive=none\n' "$wt"
     exit 0
   fi
-  refuse "the worktree could not be removed; nothing was archived because it holds no store"
+  refuse "the worktree could not be removed; it holds no store and no record folder"
 fi
 
-pool_archive_and_remove "$wt"
+pool_archive_and_remove "$wt" "$main"
 case "$POOL_ARCHIVE_ACTION" in
   removed)
     printf 'retired %s archive=%s\n' "$wt" "$POOL_ARCHIVE_DEST"

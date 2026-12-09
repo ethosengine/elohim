@@ -80,8 +80,8 @@
     },
     "genesis/agentic/bin/pool-lib.sh": {
       "mode": "100644",
-      "sha256": "ad60ff890cf30d5e073a05a911925d27594a6858d2271f3fa624e336cbdc85c9",
-      "site": "normal detect_family and slot_path; pool-policy default at 1478; worktree store archiving at removal"
+      "sha256": "4bd4a9aebe8b9d7c20abd9a6efc6855ccd3ef1902284df2945139a2cd9457fc4",
+      "site": "normal detect_family and slot_path; pool-policy default at 1582; worktree store archiving at removal"
     },
     "genesis/agentic/native-epr-bootstrap.mjs": {
       "mode": "100644",

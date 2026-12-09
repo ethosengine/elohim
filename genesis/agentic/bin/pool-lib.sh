@@ -281,8 +281,8 @@ steward_worktree() {
 
   local archive_ctx=""
   if [ "$dry_run" != "1" ] && [ "$action" = "removed" ]; then
-    if pool_store_held "$wt"; then
-      # Its flow store is archived before anything is deleted (station-identity design §7.1).
+    if pool_store_held "$wt" || pool_records_held "$wt"; then
+      # Its flow store and record folders are archived before anything is deleted (design §7.1).
       pool_archive_and_remove "$wt"
       action="$POOL_ARCHIVE_ACTION" archive_ctx="$POOL_ARCHIVE_CTX"
     else
@@ -312,12 +312,16 @@ steward_worktree() {
 # A worktree's `.eprfs/status/` is its own flow ledger: claims, fulfilments and verdicts made there.
 # Removal archives it into the main checkout's `.eprfs/status/retired/<worktree>-<time>/`, where
 # `epr flow context` reads it with its provenance; nothing in an archive is rewritten or merged.
-# Nothing that may hold a record is ever force-deleted. The steps, each refusing to go on after a
-# failure:
+# Nothing that may hold a record is ever force-deleted. The main checkout is resolved once, before
+# anything moves, from the worktree's own common git directory, and steps 2 to 4 use it. The steps,
+# each refusing to go on after a failure:
+#   0. every non-empty record folder (POOL_RECORD_DIRS) is copied into the archive's `kept/`, under
+#      the same relative path; if the copy fails nothing has changed and the worktree is left;
 #   1. the worktree is renamed to a tombstone beside it (`.<name>.tombstone-<time>`), so its path no
 #      longer exists; if this fails nothing has changed and the worktree is left in place;
 #   2. the tombstone's `.eprfs/status/` is renamed, in one atomic rename on one filesystem, into
-#      the archive (a batch already holding a file open appends into the archive);
+#      the archive (a batch already holding a file open appends into the archive); a worktree with
+#      record folders but no store gets an archive holding only `kept/`;
 #   3. the report and evidence files the store's records name are copied from the tombstone into
 #      the archive's `files/`, under the same relative paths;
 #   4. the tombstone is deleted and `git worktree prune` drops the registration.
@@ -330,20 +334,67 @@ pool_store_held() {
   [ -d "$1/.eprfs/status" ] && ! [ -L "$1/.eprfs" ] && ! [ -L "$1/.eprfs/status" ]
 }
 
-# The main checkout: the directory holding the parent repository's common git directory.
-pool_main_checkout() {
-  local common
-  common="$(git -C "$POOL_PARENT_REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
-  if [ "${common##*/}" = ".git" ] && [ -d "${common%/.git}" ]; then
-    printf '%s\n' "${common%/.git}"
-  else
-    printf '%s\n' "$POOL_PARENT_REPO"
-  fi
+# Ignored folders that hold campaign records and durable receipts (the homes CLAUDE.md names for
+# work that must survive: `genesis/local-dev/<campaign>/` and any other `local-dev/`, and
+# `genesis/a2o/reports/`). Removal copies each non-empty one into the archive's `kept/` first. A
+# `**/` entry matches that folder name at any depth; any other entry is a path from the worktree's
+# top. This list is the only place these folders are named.
+POOL_RECORD_DIRS=('**/local-dev' 'genesis/a2o/reports')
+
+# The record folders under a worktree, as relative paths, outermost only, and only those holding
+# something git ignores (a wholly tracked folder, such as `scripts/local-dev/`, is in history).
+pool_record_dirs() {
+  local wt="$1" entry
+  {
+    for entry in "${POOL_RECORD_DIRS[@]}"; do
+      case "$entry" in
+        '**/'*)
+          (cd -- "$wt" 2>/dev/null && find . -mindepth 1 \( -name .git -o -name .eprfs -o -name node_modules \
+              -o -name target -o -name .cargo-pool -o -path ./.claude/worktrees -o -path ./.worktrees \) -prune \
+              -o -type d -name "${entry#\*\*/}" -print 2>/dev/null) | sed 's#^\./##' ;;
+        *) [ -d "$wt/$entry" ] && ! [ -L "$wt/$entry" ] && printf '%s\n' "$entry" ;;
+      esac
+    done
+  } | LC_ALL=C sort -u | awk '{ if (kept != "" && index($0, kept "/") == 1) next; print; kept = $0 }' |
+    while IFS= read -r entry; do
+      [ -n "$(git -C "$wt" ls-files --others --ignored --exclude-standard --directory -- "$entry" 2>/dev/null | head -1)" ] &&
+        printf '%s\n' "$entry"
+    done
 }
 
-# How the parent repository registers a directory: `registered`, `locked` or `none`.
+pool_records_held() { [ -n "$(pool_record_dirs "$1" | head -1)" ]; }
+
+# Step 0: copy every record folder of <wt> into <staging>/<relative path> with `cp -a`. Sets
+# POOL_KEEP_COUNT; returns 1 on the first failed copy (the caller removes the partial staging).
+pool_keep_records() {
+  local wt="$1" staging="$2" rel n=0
+  POOL_KEEP_COUNT=0
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    mkdir -p -- "$staging/$rel" 2>/dev/null || return 1
+    cp -a -- "$wt/$rel/." "$staging/$rel/" 2>/dev/null || return 1
+    n=$((n + 1))
+  done < <(pool_record_dirs "$wt")
+  POOL_KEEP_COUNT=$n
+}
+
+# The main checkout of the repository <dir> belongs to: the directory holding its common git
+# directory, read from <dir> itself. Fails, printing nothing, when that cannot be resolved; it never
+# falls back to <dir>.
+pool_main_checkout_of() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "${common##*/}" = ".git" ] && [ -d "${common%/.git}" ] || return 1
+  (cd -P -- "${common%/.git}" 2>/dev/null && pwd -P)
+}
+
+# The parent repository's main checkout.
+pool_main_checkout() { pool_main_checkout_of "$POOL_PARENT_REPO"; }
+
+# How a repository (default: the parent repository) registers a directory: `registered`,
+# `locked` or `none`. An unreadable worktree list reads as `none`.
 pool_worktree_registration() {
-  local want real path state=none line
+  local want real path state=none line repo="${2:-$POOL_PARENT_REPO}"
   want="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || { echo none; return; }
   while IFS= read -r line; do
     case "$line" in
@@ -354,7 +405,7 @@ pool_worktree_registration() {
       locked|"locked "*) [ "$state" = registered ] && { echo locked; return; } ;;
       "") [ "$state" = registered ] && { echo registered; return; } ;;
     esac
-  done < <(git -C "$POOL_PARENT_REPO" worktree list --porcelain 2>/dev/null; echo)
+  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null; echo)
   echo none
 }
 
@@ -369,19 +420,29 @@ pool_rename() {
 
 pool_stamp() { date -u +%Y%m%dT%H%M%SZ; }
 
-# Step 2: rename <holder>/.eprfs/status into the main checkout's archive as <name>-<time>.
-# Sets POOL_ARCHIVE_DEST, or POOL_ARCHIVE_ERR and returns 1.
-pool_archive_store() {
-  local holder="$1" name="$2" retired dest n=0 stamp
-  POOL_ARCHIVE_DEST="" POOL_ARCHIVE_ERR=""
-  retired="$(pool_main_checkout)/.eprfs/status/retired"
+# The archive path for <name> under <main>'s `.eprfs/status/retired/`, unused (and with no staging
+# beside it). Sets POOL_ARCHIVE_NEXT, or POOL_ARCHIVE_ERR and returns 1.
+pool_archive_dest() {
+  local main="$1" name="$2" retired dest n=0 stamp
+  POOL_ARCHIVE_ERR="" POOL_ARCHIVE_NEXT=""
+  retired="$main/.eprfs/status/retired"
   if ! mkdir -p -- "$retired" 2>/dev/null; then
     POOL_ARCHIVE_ERR="the archive directory $retired cannot be created"
     return 1
   fi
   stamp="$(pool_stamp)"
   dest="$retired/$name-$stamp"
-  while [ -e "$dest" ] || [ -L "$dest" ]; do n=$((n + 1)); dest="$retired/$name-$stamp-$n"; done
+  while [ -e "$dest" ] || [ -L "$dest" ] || [ -e "$dest.kept-staging" ]; do
+    n=$((n + 1)); dest="$retired/$name-$stamp-$n"
+  done
+  POOL_ARCHIVE_NEXT="$dest"
+}
+
+# Step 2: rename <holder>/.eprfs/status, in one rename, to <dest>. Sets POOL_ARCHIVE_DEST, or
+# POOL_ARCHIVE_ERR and returns 1.
+pool_archive_store() {
+  local holder="$1" dest="$2"
+  POOL_ARCHIVE_DEST="" POOL_ARCHIVE_ERR=""
   if ! pool_rename "$holder/.eprfs/status" "$dest"; then
     POOL_ARCHIVE_ERR="the store $holder/.eprfs/status could not be renamed to $dest in one rename (another filesystem, or the rename failed)"
     return 1
@@ -491,68 +552,111 @@ print(f'copied={copied} not-found={len(wanted) + sum(1 for p in paths if not rea
 PY
 }
 
-# Steps 1 to 4 for one registered worktree that cleanup classifies `cleaned`. Sets
-# POOL_ARCHIVE_ACTION (removed | left | tombstone) and POOL_ARCHIVE_CTX (what happened).
+# Steps 0 to 4 for one registered worktree that holds a store or record folders. <main> is the main
+# checkout, resolved before anything moves; when not given it is read from the worktree's own
+# common git directory. Sets POOL_ARCHIVE_ACTION (removed | left | tombstone), POOL_ARCHIVE_CTX
+# (what happened) and, once removed, POOL_ARCHIVE_DEST.
 pool_archive_and_remove() {
-  local wt="$1" name tomb n=0 stamp registration copied
+  local wt="$1" main="${2:-}" name real tomb n=0 stamp registration copied="no store" dest staging
   name="$(basename -- "$wt")"
-  POOL_ARCHIVE_ACTION=left POOL_ARCHIVE_CTX=""
-  registration="$(pool_worktree_registration "$wt")"
+  POOL_ARCHIVE_ACTION=left POOL_ARCHIVE_CTX="" POOL_ARCHIVE_DEST=""
+  real="$(cd -P -- "$wt" 2>/dev/null && pwd -P)" || {
+    POOL_ARCHIVE_CTX="not archived: the worktree cannot be resolved, so it is left in place"; return 0; }
+  if [ -z "$main" ] && ! main="$(pool_main_checkout_of "$real")"; then
+    POOL_ARCHIVE_CTX="not archived: the main checkout cannot be resolved from the worktree's git directory, so it is left in place"
+    return 0
+  fi
+  if [ "$main" = "$real" ]; then
+    POOL_ARCHIVE_CTX="not archived: the main checkout resolves to the worktree itself, so it is left in place"
+    return 0
+  fi
+  registration="$(pool_worktree_registration "$real" "$main")"
   if [ "$registration" != registered ]; then
     POOL_ARCHIVE_CTX="not archived: the worktree is $([ "$registration" = locked ] && echo locked || echo 'not registered'), so it is left in place"
+    return 0
+  fi
+  if ! pool_archive_dest "$main" "$name"; then
+    POOL_ARCHIVE_CTX="not archived: $POOL_ARCHIVE_ERR; the worktree is left in place"
+    return 0
+  fi
+  dest="$POOL_ARCHIVE_NEXT"
+  staging="$dest.kept-staging"
+  if ! pool_keep_records "$wt" "$staging"; then
+    rm -rf -- "$staging" 2>/dev/null
+    POOL_ARCHIVE_CTX="step 0: copying the record folders into kept/ failed; nothing changed and the worktree is left in place"
     return 0
   fi
   stamp="$(pool_stamp)"
   tomb="$(dirname -- "$wt")/.$name.tombstone-$stamp"
   while [ -e "$tomb" ] || [ -L "$tomb" ]; do n=$((n + 1)); tomb="$(dirname -- "$wt")/.$name.tombstone-$stamp-$n"; done
   if ! pool_rename "$wt" "$tomb"; then
+    rm -rf -- "$staging" 2>/dev/null
     POOL_ARCHIVE_CTX="step 1: the worktree could not be renamed to a tombstone; nothing changed and it is left in place"
     return 0
   fi
   POOL_ARCHIVE_ACTION=tombstone
-  if ! pool_archive_store "$tomb" "$name"; then
-    POOL_ARCHIVE_CTX="step 2: $POOL_ARCHIVE_ERR; the tombstone $tomb is kept whole"
+  if pool_store_held "$tomb"; then
+    if ! pool_archive_store "$tomb" "$dest"; then
+      rm -rf -- "$staging" 2>/dev/null
+      POOL_ARCHIVE_CTX="step 2: $POOL_ARCHIVE_ERR; the tombstone $tomb is kept whole"
+      return 0
+    fi
+  elif ! mkdir -- "$dest" 2>/dev/null; then
+    rm -rf -- "$staging" 2>/dev/null
+    POOL_ARCHIVE_CTX="step 2: the archive $dest cannot be created; the tombstone $tomb is kept whole"
     return 0
   fi
-  if ! copied="$(pool_archive_files "$tomb" "$POOL_ARCHIVE_DEST" 2>&1)"; then
-    POOL_ARCHIVE_CTX="step 3: copying the named files failed (${copied##*$'\n'}); the store is archived at $POOL_ARCHIVE_DEST and the tombstone $tomb is kept"
+  if [ -d "$staging" ] && ! pool_rename "$staging" "$dest/kept"; then
+    POOL_ARCHIVE_CTX="step 2: the kept record folders could not be moved into $dest/kept (they are at $staging); the tombstone $tomb is kept"
+    return 0
+  fi
+  if [ -f "$dest/flows.jsonl" ] && ! copied="$(pool_archive_files "$tomb" "$dest" 2>&1)"; then
+    POOL_ARCHIVE_CTX="step 3: copying the named files failed (${copied##*$'\n'}); the store is archived at $dest and the tombstone $tomb is kept"
     return 0
   fi
   if ! rm -rf -- "$tomb" 2>/dev/null; then
-    POOL_ARCHIVE_CTX="step 4: the tombstone $tomb could not be deleted; the store is archived at $POOL_ARCHIVE_DEST"
+    POOL_ARCHIVE_CTX="step 4: the tombstone $tomb could not be deleted; the store is archived at $dest"
     return 0
   fi
-  git -C "$POOL_PARENT_REPO" worktree prune >/dev/null 2>&1 || true
-  POOL_ARCHIVE_ACTION=removed
-  POOL_ARCHIVE_CTX="store archived at $POOL_ARCHIVE_DEST ($copied)"
+  git -C "$main" worktree prune >/dev/null 2>&1 || true
+  POOL_ARCHIVE_ACTION=removed POOL_ARCHIVE_DEST="$dest"
+  POOL_ARCHIVE_CTX="archived at $dest (${copied}; kept ${POOL_KEEP_COUNT} record folder(s))"
 }
 
 # Step 5, every pass: archive the store of any directory under the pool's worktree directory that no
-# repository registers as a worktree and that is not a checkout of its own (an orphan a late batch
-# recreated at a removed worktree's path), and name every tombstone a failed pass kept.
+# repository registers as a worktree and that has no `.git` entry at all (an orphan a late batch
+# recreated at a removed worktree's path), and name every tombstone a failed pass kept. When the
+# worktree list cannot be read (git refuses the repository as dubious ownership after a workspace
+# restart, and every live worktree would read as unregistered), the pass is skipped with one line.
 pool_archive_orphan_stores() {
-  local dry_run="${1:-0}" dir top
+  local dry_run="${1:-0}" dir listing main
   [ -d "$POOL_WORKTREES_DIR" ] || return 0
   for dir in "$POOL_WORKTREES_DIR"/.*.tombstone-*; do
     [ -d "$dir" ] || continue
     printf '%s\t%s\t%s\t%s\n' "tombstone" "left" "$dir" "-"
   done
+  if ! listing="$(git -C "$POOL_PARENT_REPO" worktree list --porcelain 2>/dev/null)" || [ -z "$listing" ]; then
+    printf '%s\t%s\t%s\t%s\n' "orphan-store" "skipped" "$POOL_WORKTREES_DIR" \
+      "the worktree list of $POOL_PARENT_REPO cannot be read (dubious ownership after a restart?), so no directory is judged unregistered"
+    return 0
+  fi
+  if ! main="$(pool_main_checkout)"; then
+    printf '%s\t%s\t%s\t%s\n' "orphan-store" "skipped" "$POOL_WORKTREES_DIR" "the main checkout cannot be resolved"
+    return 0
+  fi
   for dir in "$POOL_WORKTREES_DIR"/*; do
     [ -d "$dir" ] && ! [ -L "$dir" ] || continue
     pool_store_held "$dir" || continue
     [ "$(pool_worktree_registration "$dir")" = none ] || continue
-    if [ -e "$dir/.git" ]; then
-      top="$(git -C "$dir" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || top=""
-      if [ -n "$top" ] && [ "$top" = "$(cd -P -- "$dir" && pwd -P)" ]; then
-        printf '%s\t%s\t%s\t%s\n' "orphan-store" "left" "$dir" "a checkout of its own"
-        continue
-      fi
+    if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then
+      printf '%s\t%s\t%s\t%s\n' "orphan-store" "left" "$dir" "it has a .git entry"
+      continue
     fi
     if [ "$dry_run" = "1" ]; then
       printf '%s\t%s\t%s\t%s\n' "orphan-store" "would-archive" "$dir" "-"
       continue
     fi
-    if pool_archive_store "$dir" "$(basename -- "$dir")"; then
+    if pool_archive_dest "$main" "$(basename -- "$dir")" && pool_archive_store "$dir" "$POOL_ARCHIVE_NEXT"; then
       log_steward_event "orphan-store" "archived" "$dir" "" "$POOL_ARCHIVE_DEST"
       printf '%s\t%s\t%s\t%s\n' "orphan-store" "archived" "$dir" "$POOL_ARCHIVE_DEST"
     else

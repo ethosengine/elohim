@@ -358,7 +358,13 @@ Append only; nothing is rewritten.
      shem, removed only by hand prunes.
 
    The landing settle leaves its worktree usable, so it does not archive. Nothing is ever
-   force-deleted while it may hold a record:
+   force-deleted while it may hold a record. The main checkout is resolved once, before anything
+   moves, from the worktree's own common git directory, and steps 2–4 use that value; a removal
+   that cannot resolve it, or that resolves it to the worktree itself, is refused.
+   0. Every record folder (`POOL_RECORD_DIRS` in `pool-lib.sh`: any `local-dev/` and
+      `genesis/a2o/reports/` holding ignored files) is copied into the archive's `kept/`, under the
+      same relative path. A worktree with record folders but no store still gets an archive. If the
+      copy fails, nothing has changed and the worktree is left.
    1. The whole worktree directory is renamed to a tombstone beside it, on the same filesystem.
       From that instant the original path no longer exists. A batch that reopens it
       (`store.rs:301,450`) either fails or recreates an orphan `.eprfs/status/` at the old path,
@@ -370,7 +376,9 @@ Append only; nothing is rewritten.
       from the tombstone into the archive's `files/`, under the same relative paths.
    4. The tombstone is deleted, and `git worktree prune` drops the registration.
    5. Every cleanup pass also archives, by step 2, any unregistered directory under the pool's
-      worktree directory that holds an `.eprfs/status/`. That includes an orphan recreated at
+      worktree directory that holds an `.eprfs/status/` and has no `.git` entry at all. When the
+      worktree list cannot be read (git refuses the repository as dubious ownership after a
+      workspace restart), the pass is skipped with one line. That includes an orphan recreated at
       step 1. `worktree-retire` is one-shot and has no such pass: an orphan recreated at a path it
       retired stays until someone retires or archives it.
 

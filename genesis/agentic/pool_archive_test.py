@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -55,7 +56,7 @@ class ScratchRepo(unittest.TestCase):
         (self.root / 'pool').mkdir()
         self.main.mkdir()
         self.git(self.main, 'init', '-q', '-b', 'dev')
-        (self.main / '.gitignore').write_text('.eprfs/\n.claude/\nlocal-dev/\n')
+        (self.main / '.gitignore').write_text('.eprfs/\n.claude/\nlocal-dev/\ngenesis/a2o/reports/\n')
         self.git(self.main, 'add', '.gitignore')
         self.git(self.main, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'root')
         self.worktrees.mkdir(parents=True)
@@ -75,6 +76,21 @@ class ScratchRepo(unittest.TestCase):
     def archives(self):
         retired = self.main / '.eprfs' / 'status' / 'retired'
         return sorted(retired.iterdir()) if retired.is_dir() else []
+
+    def plant_records(self, wt):
+        # Campaign records in ignored folders: the durable homes CLAUDE.md names.
+        records = {
+            'genesis/local-dev/campaign/journal.md': 'journal\n',
+            'app/sub/local-dev/notes.txt': 'notes\n',
+            'genesis/a2o/reports/recovery/receipt.json': '{"ok": true}\n',
+        }
+        for rel, body in records.items():
+            (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+            (wt / rel).write_text(body)
+        return records
+
+    def drop_store(self, wt):
+        shutil.rmtree(wt / '.eprfs')
 
 
 class PoolArchiveTest(ScratchRepo):
@@ -149,13 +165,65 @@ class PoolArchiveTest(ScratchRepo):
         self.assertTrue(any('reason:orphan' in (a / 'flows.jsonl').read_text() for a in self.archives()))
 
     def test_a_worktree_with_no_store_is_removed_as_before(self):
-        for p in sorted(self.store.parent.rglob('*'), reverse=True):
-            p.rmdir() if p.is_dir() else p.unlink()
-        self.store.parent.rmdir()
+        self.drop_store(self.wt)
+        shutil.rmtree(self.wt / 'local-dev')  # and no record folder
         rows, _ = self.steward()
         self.assertIn(['cleaned', 'removed', str(self.wt), 'feat/one'], rows)
         self.assertFalse(self.wt.exists())
         self.assertEqual(self.archives(), [])
+
+    def test_record_folders_are_kept_in_the_archive(self):
+        records = self.plant_records(self.wt)
+        rows, err = self.steward()
+        self.assertIn(['cleaned', 'removed', str(self.wt), 'feat/one'], rows, err)
+        [archive] = self.archives()
+        for rel, body in records.items():
+            self.assertEqual((archive / 'kept' / rel).read_text(), body, rel)
+        self.assertEqual((archive / 'kept' / 'local-dev' / 'a-report.md').read_text(), REPORT)
+        self.assertIn('evidence:', (archive / 'flows.jsonl').read_text())
+
+    def test_record_folders_of_a_worktree_with_no_store_are_archived_too(self):
+        self.drop_store(self.wt)
+        records = self.plant_records(self.wt)
+        rows, err = self.steward()
+        self.assertIn(['cleaned', 'removed', str(self.wt), 'feat/one'], rows, err)
+        self.assertFalse(self.wt.exists())
+        [archive] = self.archives()
+        for rel, body in records.items():
+            self.assertEqual((archive / 'kept' / rel).read_text(), body, rel)
+
+    def test_a_failed_record_copy_changes_nothing(self):
+        self.plant_records(self.wt)
+        rows, err = self.steward('cp() { return 1; }')
+        self.assertIn(['cleaned', 'left', str(self.wt), 'feat/one'], rows)
+        self.assertIn('kept', err)
+        self.assertTrue((self.store / 'flows.jsonl').is_file())
+        self.assertTrue((self.wt / 'genesis' / 'local-dev' / 'campaign' / 'journal.md').is_file())
+        self.assertTrue(self.registered())
+        self.assertEqual(self.archives(), [])
+
+    def test_the_orphan_pass_is_skipped_when_the_worktree_list_cannot_be_read(self):
+        # After a workspace restart git refuses the repository as dubious ownership: `worktree list`
+        # and `rev-parse --show-toplevel` fail, so every live worktree reads as unregistered.
+        dubious = ('git() { case " $* " in *" worktree list "*|*" --show-toplevel "*) '
+                   'echo "fatal: detected dubious ownership" >&2; return 128 ;; esac; command git "$@"; }')
+        rows, _ = self.steward(dubious)
+        self.assertTrue((self.store / 'flows.jsonl').is_file(), 'a live worktree keeps its store')
+        self.assertTrue(self.registered())
+        self.assertEqual(self.archives(), [])
+        skipped = [r for r in rows if r[0] == 'orphan-store']
+        self.assertEqual([r[1] for r in skipped], ['skipped'], rows)
+
+    def test_the_orphan_pass_never_archives_a_directory_with_a_git_entry(self):
+        stray = self.worktrees / 'half-gone'
+        (stray / '.eprfs' / 'status').mkdir(parents=True)
+        (stray / '.eprfs' / 'status' / 'flows.jsonl').write_text(row(['run:verdict', 'h/A', 'reason:x']))
+        (stray / '.git').write_text('gitdir: /nonexistent/worktrees/half-gone\n')
+        rows, _ = self.steward()
+        self.assertIn(['orphan-store', 'left', str(stray), 'it has a .git entry'], rows)
+        self.assertTrue((stray / '.eprfs' / 'status' / 'flows.jsonl').is_file())
+        self.assertFalse(any('reason:x' in (a / 'flows.jsonl').read_text()
+                             for a in self.archives() if (a / 'flows.jsonl').is_file()))
 
     def test_a_dry_run_moves_nothing(self):
         out = subprocess.run(['bash', '-c', 'source "$1" && steward_all_worktrees 1', '_', str(POOL_LIB)],
@@ -205,7 +273,7 @@ class WorktreeRetireTest(ScratchRepo):
     def test_a_dry_run_names_the_archive_and_moves_nothing(self):
         out = self.retire(self.wt, '--dry-run')
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-        self.assertRegex(out.stdout.strip(), rf'^would-retire {self.wt} archive={self.main}/\.eprfs/status/retired/landing-two-\d{{8}}T\d{{6}}Z$')
+        self.assertRegex(out.stdout.strip(), rf'^would-retire {self.wt} archive={self.main}/\.eprfs/status/retired/landing-two-\d{{8}}T\d{{6}}Z kept=1$')
         self.assert_untouched()
 
     def test_the_main_checkout_is_refused(self):
@@ -298,11 +366,42 @@ class WorktreeRetireTest(ScratchRepo):
         self.assertEqual(list(far_root.glob('.*tombstone*')), [])
         self.assertTrue(self.registered(far))
 
+    def test_retire_keeps_record_folders_with_or_without_a_store(self):
+        records = self.plant_records(self.wt)
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [archive] = self.archives()
+        for rel, body in records.items():
+            self.assertEqual((archive / 'kept' / rel).read_text(), body, rel)
+        other = self.main / '.worktrees' / 'no-store'
+        self.git(self.main, 'worktree', 'add', '-q', '-b', 'feat/three', str(other))
+        self.plant_records(other)
+        out = self.retire(other)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertFalse(other.exists())
+        kept = [a for a in self.archives() if a.name.startswith('no-store-')]
+        self.assertEqual(len(kept), 1, self.archives())
+        self.assertEqual(out.stdout.strip(), f'retired {other} archive={kept[0]}')
+        self.assertEqual((kept[0] / 'kept' / 'genesis' / 'local-dev' / 'campaign' / 'journal.md').read_text(), 'journal\n')
+
+    def test_retire_run_from_the_targets_own_copy_archives_into_the_main_checkout(self):
+        own = self.wt / 'local-dev' / 'bin'
+        own.mkdir(parents=True)
+        shutil.copy2(RETIRE, own / 'worktree-retire')
+        shutil.copy2(POOL_LIB, own / 'pool-lib.sh')
+        env = {k: v for k, v in self.env.items() if k not in ('POOL_PARENT_REPO', 'CLAUDE_PROJECT_DIR')}
+        out = subprocess.run([str(own / 'worktree-retire'), str(self.wt)], env=env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertFalse(self.wt.exists(), 'nothing is recreated at the removed path')
+        [archive] = self.archives()
+        self.assertEqual(out.stdout.strip(), f'retired {self.wt} archive={archive}')
+        self.assertIn('evidence:', (archive / 'flows.jsonl').read_text())
+
     def test_a_worktree_with_no_store_is_still_removed(self):
-        for p in sorted(self.store.parent.rglob('*'), reverse=True):
-            p.rmdir() if p.is_dir() else p.unlink()
-        self.store.parent.rmdir()
-        out = self.retire(self.wt)  # local-dev/ is untracked and ignored, not a tracked change
+        self.drop_store(self.wt)
+        shutil.rmtree(self.wt / 'local-dev')  # and no record folder
+        out = self.retire(self.wt)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(out.stdout.strip(), f'retired {self.wt} archive=none')
         self.assertFalse(self.wt.exists())

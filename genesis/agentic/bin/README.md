@@ -21,7 +21,7 @@ worktrees whose branches have already merged to dev.
   | Classification | Action |
   |---|---|
   | **process CWD inside** (any classification) | `active-subagent` → left alone (race-safe override) |
-  | branch merged to dev, clean status (`git status --porcelain` empty; ignored files do not count) | removed, after its flow store (the worktree's `.eprfs/status/` records) is archived; ignored files such as `target/` are deleted. What survives and what a failure leaves: "Retiring a worktree" below |
+  | branch merged to dev, clean status (`git status --porcelain` empty; ignored files do not count) | removed, after its flow store (the worktree's `.eprfs/status/` records) and its record folders (below) are archived; other ignored files such as `target/` are deleted. What survives and what a failure leaves: "Retiring a worktree" below |
   | branch merged to dev, dirty status | log to `orphan-worktrees.tsv` (deduped by wt+branch+class) |
   | branch active on origin | left alone |
   | branch not merged + not on origin | left alone (conservative; can't tell `deleted-upstream` from `never-pushed`) |
@@ -244,7 +244,11 @@ A bare `brit worktree remove` (or `git worktree remove`) still deletes the store
 in the archive, and so do the report and evidence files its records name: records name a file by
 its path (`report-path:`) or by the content hash of its text (`evidence:`, `report-cid:`), and the
 matching files in the worktree are copied into the archive's `files/` under the same relative
-paths. Every other ignored file (`target/`, `node_modules/`, scratch output) is deleted, by design.
+paths. The **record folders**, any `local-dev/` and `genesis/a2o/reports/` that hold ignored files
+(campaign state and durable receipts), are copied whole into the archive's `kept/` under the same
+relative paths before anything moves; if that copy fails, nothing changes. The list is
+`POOL_RECORD_DIRS` in `pool-lib.sh`. Every other ignored file (`target/`, `node_modules/`, other
+scratch output) is deleted, by design.
 `worktree-retire` refuses rather than delete anything else: tracked changes, untracked files that
 are not ignored, and commits on a detached HEAD that no ref holds each stop it. Pool cleanup leaves
 such worktrees in place. When archiving fails, a failure at step 1 leaves the worktree untouched and
@@ -265,16 +269,18 @@ genesis/agentic/bin/worktree-retire .worktrees/my-branch
 Each prints one line. Illustrative output (the archive's name carries the time of the run):
 
 ```text
-would-retire /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225033Z
+would-retire /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225033Z kept=1
 retired /projects/elohim/.worktrees/my-branch archive=/projects/elohim/.eprfs/status/retired/my-branch-20261209T225041Z
 ```
 
 `--dry-run` runs every refusal check and names the archive it would create, but moves and deletes
-nothing. A worktree with no store prints `archive=none` and is still removed. Unlike pool cleanup,
+nothing; `kept=` counts the record folders it would copy. A worktree with neither a store nor a
+record folder prints `archive=none` and is still removed. Unlike pool cleanup,
 it does not check whether the branch is merged: the branch and its commits are kept and only the
 checkout goes, so unmerged committed work stays reachable by its branch name.
 
 **What it does, in order:**
+0. It copies the record folders into the archive's `kept/`. A failure here is a refusal (exit 1).
 1. It renames the worktree to a **tombstone** beside it, `.<name>.tombstone-<time>`. From that
    moment the old path is no longer a usable checkout, and an interruption leaves one whole
    directory instead of a half-deleted worktree.
