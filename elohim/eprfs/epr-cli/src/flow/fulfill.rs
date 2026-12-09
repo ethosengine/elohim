@@ -772,19 +772,25 @@ fn verified_station_actor(
     // Registration is printed only for a session holding no claim. It registers THIS session's
     // actor (P2d ruling 2): the role the commitment's claim was made in, and the model this
     // session's own envelope declares, never the previous claimant's model.
+    // The role is the registered claim's when the commitment is bound to one, else the claim's own
+    // provider's (`agent:<role>@…`, P2e ruling 3), read through the parser registration validates
+    // with, so a printed role always registers.
     let register = held.is_none().then(|| {
+        let provider = records.iter().find_map(|(id, record)| match record {
+            FlowRecord::Commitment(c) if id == commitment => Some(c.provider.0.clone()),
+            _ => None,
+        });
         let role = bound
             .as_ref()
             .ok()
             .and_then(|bound| root.actor_identity(bound).ok())
-            .and_then(|actor| {
-                let role = actor.strip_prefix("agent:")?.split_once('@')?.0.to_string();
-                (!role.is_empty()).then_some(role)
-            });
-        Registration {
-            role: role.unwrap_or_else(|| "<role>".into()),
-            model: crate::session_envelope::envelope_model(session),
-        }
+            .or(provider)
+            .and_then(|actor| elohim_epr_rea::parse_agent_ref(&actor).ok())
+            .map(|(role, _)| role);
+        // A model registration would refuse is no model to print: the operator supplies it.
+        let model = crate::session_envelope::envelope_model(session)
+            .filter(|model| elohim_epr_rea::parse_agent_ref(&format!("agent:r@{model}")).is_ok());
+        Registration { role, model }
     });
     let pinned = records.iter().any(|(id, record)| match record {
         FlowRecord::Commitment(c) if id == commitment => {
@@ -805,7 +811,7 @@ fn verified_station_actor(
 /// The actor a cure registers for the acting session: the role of the claim being taken over and
 /// this session's own model (`None` when its envelope declares none).
 struct Registration {
-    role: String,
+    role: Option<String>,
     model: Option<String>,
 }
 
@@ -842,6 +848,14 @@ fn cure(
     let mut steps = Vec::new();
     let mut notes = Vec::new();
     if let Some(Registration { role, model }) = register {
+        let role = role.unwrap_or_else(|| {
+            notes.push(
+                "the claim names no agent role: replace `<role>` with the role this session \
+                 acts in"
+                    .to_string(),
+            );
+            "<role>".into()
+        });
         let model = model.unwrap_or_else(|| {
             notes.push(
                 "this session's envelope declares no model: replace `<model>` with the model \
@@ -861,8 +875,8 @@ fn cure(
     ));
     steps.push(retry_command(request, session, Some(CLAIMED_CID), root));
     notes.push(format!(
-        "`{CLAIMED_CID}` is the `commitment_cid` that claim prints; the earlier claim still \
-         stands, so fulfil the exact CID as printed"
+        "`{CLAIMED_CID}` is the `commitment_cid` that claim prints; the earlier claim stays as \
+         history"
     ));
     let mut text = format!(
         "Bind it to this session, in this order:\n  {}\n({}.)",

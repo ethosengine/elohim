@@ -85,6 +85,15 @@ pub struct CommitmentEvidence {
     pub issues: Vec<String>,
 }
 
+impl CommitmentEvidence {
+    /// Whether this commitment decides its assertion and its ACTIONABLE row: every commitment but
+    /// a station's history (P2e ruling 2). History is listed with its own state and never sets the
+    /// assertion's acceptance or the action it asks for.
+    pub fn decides(&self) -> bool {
+        self.history.is_none()
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct HistoricalCandidate {
     pub record: String,
@@ -695,20 +704,6 @@ pub enum StationSet {
     FulfilledUnaccepted,
 }
 
-/// Whether a commitment is fulfilled by its own pinned registered actor.
-pub fn attributed(
-    root: &(impl acceptance::EvidenceResources + ?Sized),
-    records: &[(Cid, FlowRecord)],
-    commitment: &Cid,
-) -> bool {
-    let eligibility = acceptance::attribution_eligibility(root, records, commitment);
-    eligibility.eligible
-        && eligibility
-            .actor_claim
-            .as_deref()
-            .is_some_and(|pinned| attributed_fulfilment(root, records, commitment, pinned))
-}
-
 /// Step 1 of the resolver (§6): the station intent a `<habit>/<name>` address names, when it names
 /// one. A declared station resolves to its deterministic intent; a name declared twice is refused
 /// naming both lines; a station only the ledger still holds (its line removed) resolves to that
@@ -752,9 +747,12 @@ pub fn station_intent_on(
     }))
 }
 
-/// The one commitment a verb given a station address targets (§6, step 2). With none, several,
-/// or a fulfilled commitment and a newer standing claim both present, the station form is refused,
-/// naming every candidate, and the caller passes an exact commitment CID instead.
+/// The one commitment a verb given a station address targets (§6, step 2; P2e ruling 1): the
+/// station's newest commitment by ledger order, the one that decides its state, and only when it
+/// is in the verb's set. `fulfill` takes it when it is a standing claim; a verdict, an appointment
+/// and an acceptance take it when it is fulfilled by its own pinned actor and not yet accepted.
+/// Anything else refuses, naming the newest commitment and its state. Older commitments are
+/// history, reachable only by exact CID.
 pub fn station_commitment(
     root: &Path,
     records: &[(Cid, FlowRecord)],
@@ -762,70 +760,31 @@ pub fn station_commitment(
     address: &str,
     set: StationSet,
 ) -> super::FlowResult<Cid> {
-    let discharged: HashSet<Cid> = records
-        .iter()
-        .filter_map(|(_, record)| match record {
-            FlowRecord::Event(e) => Some(e.fulfills.iter().copied()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let mut standing: Vec<(usize, Cid, String)> = Vec::new();
-    let mut fulfilled: Vec<(usize, Cid, String)> = Vec::new();
-    for (index, (cid, record)) in records.iter().enumerate() {
-        let FlowRecord::Commitment(c) = record else {
-            continue;
-        };
-        if !c.satisfies.contains(intent) {
-            continue;
-        }
-        if c.state == elohim_epr_rea::CommitmentState::Active && !discharged.contains(cid) {
-            standing.push((index, *cid, c.provider.0.clone()));
-        } else if attributed(root, records, cid)
-            && commitment_evidence(root, cid, c, records, Vec::new()).acceptance != "accepted"
-        {
-            fulfilled.push((index, *cid, c.provider.0.clone()));
-        }
-    }
-    // Mixed is judged over the full sets (P2b ruling 6): any fulfilled commitment older than any
-    // standing claim, wherever each falls, refuses the station form.
-    let mixed = match (
-        fulfilled.iter().map(|(i, ..)| *i).min(),
-        standing.iter().map(|(i, ..)| *i).max(),
-    ) {
-        (Some(oldest_fulfilled), Some(newest_standing)) => newest_standing > oldest_fulfilled,
-        _ => false,
+    let wanted = match set {
+        StationSet::Standing => ("claimed", "a standing claim"),
+        StationSet::FulfilledUnaccepted => ("fulfilled", "fulfilled and unaccepted"),
     };
-    let (chosen, wanted) = match set {
-        StationSet::Standing => (&standing, "one standing claim"),
-        StationSet::FulfilledUnaccepted => (&fulfilled, "one fulfilled, unaccepted commitment"),
+    let newest = records.iter().rev().find_map(|(cid, record)| match record {
+        FlowRecord::Commitment(c) if c.satisfies.contains(intent) => Some((*cid, c)),
+        _ => None,
+    });
+    let Some((cid, commitment)) = newest else {
+        return Err(super::FlowError::InvalidArguments(format!(
+            "station `{address}` has no commitment, so the station form is refused; it needs its \
+             newest commitment to be {}",
+            wanted.1
+        )));
     };
-    if chosen.len() == 1 && !mixed {
-        return Ok(chosen[0].1);
-    }
-    let mut candidates: Vec<String> = standing
-        .iter()
-        .map(|(_, cid, by)| format!("  {cid}  standing claim by {by}"))
-        .chain(
-            fulfilled
-                .iter()
-                .map(|(_, cid, by)| format!("  {cid}  fulfilled, unaccepted, by {by}")),
-        )
-        .collect();
-    let why = if mixed {
-        "has a fulfilled commitment and a newer standing claim".to_string()
-    } else if chosen.is_empty() {
-        format!("has no {}", &wanted[4..])
-    } else {
-        format!("has {} candidates where {wanted} is needed", chosen.len())
-    };
-    if candidates.is_empty() {
-        candidates.push("  (none)".into());
+    let evidence = commitment_evidence(root, &cid, commitment, records, Vec::new());
+    let state = commitment_state(root, &evidence, &cid, records);
+    if state == wanted.0 {
+        return Ok(cid);
     }
     Err(super::FlowError::InvalidArguments(format!(
-        "station `{address}` {why}, so the station form is refused; pass an exact commitment \
-         CID instead:\n{}",
-        candidates.join("\n")
+        "station `{address}`'s newest commitment {cid} (by {}) is {state}, so the station form is \
+         refused; it needs the newest commitment to be {}. Older commitments are history: \
+         address one by its exact commitment CID",
+        commitment.provider.0, wanted.1
     )))
 }
 
@@ -870,6 +829,8 @@ fn assertion(
     mut commitments: Vec<CommitmentEvidence>,
 ) -> Assertion {
     commitments.sort_by(|a, b| a.commitment.cmp(&b.commitment));
+    // History commitments are listed but never decide (P2e ruling 2).
+    let deciding: Vec<&CommitmentEvidence> = commitments.iter().filter(|c| c.decides()).collect();
     let acceptance = [
         "contested",
         "revalidation-required",
@@ -877,8 +838,8 @@ fn assertion(
         "acceptance-unestablished",
     ]
     .into_iter()
-    .find(|state| commitments.iter().any(|c| c.acceptance == *state))
-    .unwrap_or(if commitments.is_empty() {
+    .find(|state| deciding.iter().any(|c| c.acceptance == *state))
+    .unwrap_or(if deciding.is_empty() {
         "acceptance-unestablished"
     } else {
         "accepted"
@@ -890,7 +851,7 @@ fn assertion(
             "inspect changed or contrary evidence and obtain a fresh acceptance"
         }
         "changes-requested" => "address the acceptor's requested changes",
-        _ if commitments.is_empty() => "claim and implement the assertion, then review and accept",
+        _ if deciding.is_empty() => "claim and implement the assertion, then review and accept",
         _ => "complete missing fulfillment, technical review, or independent acceptance",
     };
     Assertion {

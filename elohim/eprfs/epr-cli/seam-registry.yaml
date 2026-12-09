@@ -1775,13 +1775,13 @@ decisionPoints:
     modulePath: elohim_epr_cli::flow::reconciliation
   summary: 'Resolves a station address in two steps (spec 2026-12-08 §6). Step 1, `station_intent_on`:
     `<habit>/<name>` names the one deterministic station intent (a declared name, refused when declared
-    twice; else a station only the ledger holds). Step 2: each verb names the set it reads. `fulfill`
-    takes the one standing claim; a verdict, an appointment and an acceptance take the one commitment
-    fulfilled by its own pinned registered actor and not yet accepted. None, several, or a fulfilled
-    commitment beside a newer standing claim refuses the station form and names every candidate; an
-    exact commitment CID is taken as given; a station''s intent CID is refused for a verdict, naming the
-    commitment. Observations keep their targeting, found through the declaration lookup. The sets are
-    the station''s full commitment sets, and a reworded (stale) station resolves exactly as before. A
+    twice; else a station only the ledger holds). Step 2 reads only the station''s newest commitment
+    by ledger order: `fulfill` takes it when it is a standing claim; a verdict, an appointment and an
+    acceptance take it when it is fulfilled by its own pinned registered actor and not yet accepted.
+    Anything else refuses the station form, naming the newest commitment and its state; older
+    commitments are history, reached only by exact commitment CID, which is taken as given; a station''s intent CID is refused for a verdict, naming the
+    commitment. Observations keep their targeting, found through the declaration lookup. A reworded
+    (stale) station resolves exactly as before. A
     fulfil on a station appends only when the acting session holds the registered claim the commitment
     is bound to, by direct pin or one `--bind-actor` ruling (`fulfill::verified_station_actor`), and
     ticks the station''s line, re-found on the current bytes, in the checkout it runs in
@@ -1798,18 +1798,20 @@ decisionPoints:
     resolution and the tick refuse `declarations incomplete: <path>`. A verdict is refused on any CID a
     declared station or a record names as a station intent (`stations::station_address_at`). The
     newest commitment on a station, by ledger order, decides its state, and only its seal is judged
-    stale; every older commitment is history with its own state (`reconciliation::station_state_of`).
-    A refused fulfil''s cure registers the acting session''s own model and names the failing command''s
-    root on every line. Station state is this device''s ledger (`stations::LEDGER_SCOPE`).
+    stale; every older commitment is history with its own state (`reconciliation::station_state_of`) and
+    never sets the assertion''s acceptance or its ACTIONABLE action (`CommitmentEvidence::decides`).
+    A refused fulfil''s cure registers the acting session''s own model, with the role of the bound
+    claim or else of the claim''s provider, and names the failing command''s root on every line. Station state is this device''s ledger (`stations::LEDGER_SCOPE`).
 
     '
   concernIds:
   - id: C4
     status: answered
-    justification: 'One, none, several and mixed are kept apart: only exactly one member of the verb''s set
-      resolves, and every refusal names the candidates with the exact-CID cure
-      (`with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both`,
-      `a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment`). A verdict on an unclaimed
+    justification: 'One rule: only the newest commitment resolves, and only when it is in the verb''s set;
+      every refusal names it and its state with the exact-CID cure for history
+      (`with_two_standing_claims_a_fulfil_by_station_takes_the_newest`,
+      `a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment`,
+      `p2e_a_resumed_claimant_cannot_fulfil_its_history_by_address`). A verdict on an unclaimed
       station is refused rather than filed against the intent; an observation still lands there.
 
       '
@@ -1837,7 +1839,7 @@ decisionPoints:
       '
   contractTests:
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
-    testName: with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both
+    testName: with_two_standing_claims_a_fulfil_by_station_takes_the_newest
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: a_fulfil_without_the_verified_claimant_is_refused_with_the_cure
@@ -1879,7 +1881,19 @@ decisionPoints:
     testName: a_bind_actor_ruling_binds_a_station_and_the_cure_keeps_every_argument
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
-    testName: fulfilled_standing_fulfilled_is_refused_as_mixed
+    testName: fulfilled_standing_fulfilled_refuses_on_the_newest
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2e_a_resumed_claimant_cannot_fulfil_its_history_by_address
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2e_an_unfulfilled_history_claim_leaves_an_accepted_station_accepted
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2e_a_report_updated_at_its_path_leaves_the_revalidation_accepted
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
+    testName: p2e_recovery_takes_the_role_from_an_unbound_claims_provider
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_station_identity.rs
     testName: a_reworded_station_reads_stale_and_resolves_as_before

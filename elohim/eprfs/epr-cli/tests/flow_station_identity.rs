@@ -1863,21 +1863,24 @@ fn second_claim_on_a(fx: &Fixture, provider: &str) -> cid::Cid {
         .unwrap()
 }
 
-/// §11 Resolution: with two standing claims on one station, fulfil is refused and names both.
+/// §11 Resolution, as P2e ruling 1 states it: with two standing claims on one station, fulfil by
+/// address takes the newest; the older is history, reached by its exact CID.
 #[test]
-fn with_two_standing_claims_a_fulfil_by_station_is_refused_naming_both() {
+fn with_two_standing_claims_a_fulfil_by_station_takes_the_newest() {
     let fx = Fixture::new();
     let first = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
     let second = second_claim_on_a(&fx, "agent:other@claude-opus-5-5");
     let before = fx.ledger_bytes();
     let out = fx.fulfil(A, SESSION);
-    assert!(!out.status.success(), "the station form is refused");
+    assert!(
+        !out.status.success(),
+        "the newest is not this session's claim"
+    );
     let err = stderr(&out);
     assert!(
-        err.contains(&first) && err.contains(&second.to_string()),
+        err.contains(&second.to_string()) && !err.contains(&first),
         "{err}"
     );
-    assert!(err.contains("exact commitment CID"), "{err}");
     assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
     // The exact CID is taken as given.
     json(&fx.fulfil(&first, SESSION));
@@ -2000,8 +2003,9 @@ fn a_fulfil_on_a_station_ticks_its_line_here_and_reports_a_missing_line() {
     );
 }
 
-/// §11 Resolution: with a fulfilled commitment and a newer standing claim, a verdict by station
-/// form is refused; a verdict by exact CID binds to the CID given. A verdict on an unclaimed
+/// §11 Resolution, as P2e ruling 1 states it: with a fulfilled commitment and a newer standing
+/// claim, a verdict by station form is refused on the newest; a verdict by exact CID binds to the
+/// CID given. A verdict on an unclaimed
 /// station is refused rather than filed against the intent; an observation still lands there.
 #[test]
 fn a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment() {
@@ -2013,7 +2017,7 @@ fn a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment() {
     let out = fx.verdict(A, REVIEW_SESSION);
     assert!(!out.status.success(), "a verdict never lands on the intent");
     assert!(
-        stderr(&out).contains("has no fulfilled, unaccepted commitment"),
+        stderr(&out).contains("has no commitment"),
         "{}",
         stderr(&out)
     );
@@ -2039,9 +2043,9 @@ fn a_verdict_by_station_needs_one_fulfilled_unaccepted_commitment() {
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(
-        err.contains("a fulfilled commitment and a newer standing claim")
-            && err.contains(&fulfilled)
-            && err.contains(&newer.to_string()),
+        err.contains(&format!("newest commitment {newer}"))
+            && err.contains("is claimed")
+            && err.contains("Older commitments are history"),
         "{err}"
     );
     assert_eq!(before, fx.ledger_bytes());
@@ -2181,11 +2185,11 @@ fn end_to_end_a_station_is_claimed_fulfilled_reviewed_appointed_and_accepted() {
         "the station form resolves"
     );
     assert_eq!(state_of(&fx, PLAN, A), "accepted");
-    // Accepted, the station has no fulfilled, unaccepted commitment left to accept.
+    // Accepted, the station's newest commitment is not fulfilled and unaccepted.
     let out = fx.epr(&accept_args(A, &a));
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("no fulfilled, unaccepted commitment"),
+        stderr(&out).contains("is accepted, so the station form is refused"),
         "{}",
         stderr(&out)
     );
@@ -2308,11 +2312,11 @@ fn a_fresh_claim_or_a_review_of_another_commitment_cannot_carry_an_acceptance() 
     fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
     let a = accepting(&fx, None, (REVIEW_SESSION, None));
     let fresh = second_claim_on_a(&fx, "agent:other@claude-opus-5-5").to_string();
-    // By station form: a fulfilled commitment and a newer standing claim are both present.
+    // By station form: the newest commitment is the fresh standing claim.
     let out = fx.epr(&accept_args(A, &a));
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("newer standing claim"),
+        stderr(&out).contains(&format!("newest commitment {fresh}")),
         "{}",
         stderr(&out)
     );
@@ -2634,11 +2638,11 @@ fn another_claim_like(fx: &Fixture, commitment: &Commitment, at: &str) -> cid::C
         .unwrap()
 }
 
-/// P2b ruling 6: the sets are computed over all of a station's commitments. Fulfilled A, standing
-/// B, fulfilled C: a fulfilled commitment is older than a standing claim, so the station form is
-/// refused rather than selecting B.
+/// P2e ruling 1 (replacing P2b ruling 6): only the newest commitment is read. Fulfilled A, standing
+/// B, fulfilled C: the newest, C, is fulfilled, so fulfil by station form is refused rather than
+/// selecting B, which is history and reachable by its exact CID.
 #[test]
-fn fulfilled_standing_fulfilled_is_refused_as_mixed() {
+fn fulfilled_standing_fulfilled_refuses_on_the_newest() {
     let fx = Fixture::new();
     let claim = fx.claim(A);
     let (_, first) = commitment_of(&fx, &claim);
@@ -2653,7 +2657,8 @@ fn fulfilled_standing_fulfilled_is_refused_as_mixed() {
         String::from_utf8_lossy(&out.stdout)
     );
     assert!(
-        stderr(&out).contains("a fulfilled commitment and a newer standing claim"),
+        stderr(&out).contains(&format!("newest commitment {third}"))
+            && stderr(&out).contains("is fulfilled"),
         "{}",
         stderr(&out)
     );
@@ -3391,4 +3396,200 @@ fn p2d_context_on_a_habit_scope_cid_says_the_device_scope() {
             .count(),
         1
     );
+}
+
+// ---------------------------------------------------------------------------
+// P2e: ruling 1 applied everywhere. Address resolution reads only the newest commitment (ruling
+// 1), only the newest drives the assertion and ACTIONABLE (ruling 2), and recovery takes the role
+// from an unbound claim's provider (ruling 3).
+// ---------------------------------------------------------------------------
+
+const SESSION_B: &str = "station-b";
+
+/// Fulfil `commitment` by exact CID as `session`, review it, appoint an independent acceptor, and
+/// write the acceptance report: an `Accepting` for a commitment the fixture did not claim itself.
+fn accepting_exact(fx: &Fixture, commitment: &str, session: &str) -> Accepting {
+    let acceptor = fx.actor("agent:acceptor@claude-opus-5-5", ACCEPT_SESSION);
+    let done = json(&fx.fulfil(commitment, session));
+    assert!(done["appended"].as_bool().unwrap(), "{done}");
+    let fulfillment = done["record_cid"].as_str().unwrap().to_string();
+    let resource = done["evidence"].as_str().unwrap().to_string();
+    let review = json(&fx.verdict(commitment, REVIEW_SESSION))["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let appointment = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        commitment,
+        "--kind",
+        "ruling",
+        "--reason",
+        "appoint an independent acceptor",
+        "--appoint",
+        &acceptor,
+        "--json",
+    ])["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    write_acceptance_report(fx, &resource, "it holds");
+    Accepting {
+        acceptor,
+        commitment: commitment.to_string(),
+        fulfillment,
+        review,
+        appointment,
+    }
+}
+
+fn write_acceptance_report(fx: &Fixture, resource: &str, observed: &str) {
+    let report = serde_json::json!({
+        "intent": "the station does what it says", "revision": "fixture",
+        "environment": "isolated repository", "actions": ["read the report"],
+        "observations": [observed], "limitations": [],
+        "evidence": [{"path": "reports/a.md", "cid": resource}],
+    });
+    write(&fx.root, "acceptance.json", &report.to_string());
+}
+
+/// Session B takes station A over through the printed cure: registers, claims with
+/// `--supersede`, and returns the new commitment's CID.
+fn session_b_takes_over(fx: &Fixture) -> String {
+    fx.actor("agent:implementer@claude-opus-5-5", SESSION_B);
+    fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        A,
+        "--supersede",
+        "--session",
+        SESSION_B,
+        "--json",
+    ])["commitment_cid"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Whether ACTIONABLE lists station A, ranked or blocked.
+fn actionable_lists_a(context: &Value) -> bool {
+    ["ranked", "blocked"].iter().any(|list| {
+        context["actionable"][list]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["gap_id"] == A))
+    })
+}
+
+/// P2e ruling 1, the review's P1 scenario: A claims, B cures and fulfils its replacement by exact
+/// CID, then A resumes and runs the documented `fulfill --on <habit>/<name>`. The newest
+/// commitment is B's, fulfilled, so the address is refused and nothing is appended against A's
+/// claim, which is history.
+#[test]
+fn p2e_a_resumed_claimant_cannot_fulfil_its_history_by_address() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let replacement = session_b_takes_over(&fx);
+    assert!(json(&fx.fulfil(&replacement, SESSION_B))["appended"]
+        .as_bool()
+        .unwrap());
+    let before = fx.ledger_bytes();
+    let out = fx.fulfil(A, SESSION);
+    assert!(
+        !out.status.success(),
+        "a second Produce landed on history: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.contains(&format!("newest commitment {replacement}"))
+            && err.contains("is fulfilled")
+            && err.contains("exact commitment CID"),
+        "{err}"
+    );
+    assert_eq!(before, fx.ledger_bytes(), "nothing is appended");
+    assert_eq!(state_of(&fx, PLAN, A), "fulfilled");
+}
+
+/// P2e ruling 2, the review's first P2 scenario: after B's replacement is accepted, A's older,
+/// unfulfilled claim is history. It never sets `acceptance-unestablished` or asks for
+/// `resume-with-owner`.
+#[test]
+fn p2e_an_unfulfilled_history_claim_leaves_an_accepted_station_accepted() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let first = fx.claim(A)["commitment_cid"].as_str().unwrap().to_string();
+    let replacement = session_b_takes_over(&fx);
+    let b = accepting_exact(&fx, &replacement, SESSION_B);
+    fx.ok(&accept_args(&replacement, &b));
+    assert_eq!(state_of(&fx, PLAN, A), "accepted");
+    let row = row_of_a(&fx);
+    assert_eq!(row["acceptance"], "accepted", "{row}");
+    assert_eq!(listed(&row, &first)["history"], "claimed", "{row}");
+    let context = serde_json::to_value(fx.context(PLAN)).unwrap();
+    assert!(!actionable_lists_a(&context), "{}", context["actionable"]);
+}
+
+/// P2e ruling 2, the review's second P2 scenario: the acceptance report is updated at its path
+/// during revalidation. The older acceptance's pin no longer matches, but it is history: the
+/// freshly accepted station stays accepted and is not sent back to `revalidate`.
+#[test]
+fn p2e_a_report_updated_at_its_path_leaves_the_revalidation_accepted() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let first = accepting(&fx, None, (REVIEW_SESSION, None));
+    fx.ok(&accept_args(A, &first));
+    fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
+    let second = accepting(&fx, None, (REVIEW_SESSION, None));
+    let resource = fx
+        .records()
+        .into_iter()
+        .find_map(|(cid, record)| match record {
+            FlowRecord::Event(e) if cid.to_string() == second.fulfillment => {
+                Some(e.resource.to_string())
+            }
+            _ => None,
+        })
+        .unwrap();
+    write_acceptance_report(&fx, &resource, "it holds under the new wording");
+    // By exact CID, so this pins the reading alone (the address form is ruling 1's, pinned above).
+    fx.ok(&accept_args(&second.commitment, &second));
+    assert_eq!(state_of(&fx, PLAN, A), "accepted");
+    let row = row_of_a(&fx);
+    assert_eq!(row["acceptance"], "accepted", "{row}");
+    let context = serde_json::to_value(fx.context(PLAN)).unwrap();
+    assert!(!actionable_lists_a(&context), "{}", context["actionable"]);
+}
+
+/// P2e ruling 3: a claim made with `--as agent:<role>@…` carries no registered pin. Recovery takes
+/// the role from that provider, and the printed registration passes role validation: the whole
+/// cure runs as printed, with only the session's model filled in.
+#[test]
+fn p2e_recovery_takes_the_role_from_an_unbound_claims_provider() {
+    let fx = Fixture::new();
+    fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        A,
+        "--as",
+        "agent:implementer@claude-opus-5-5",
+        "--json",
+    ]);
+    let out = fx.fulfil(A, "fresh-session");
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    let steps = cure_steps(&err);
+    assert_eq!(steps.len(), 3, "{err}");
+    assert!(
+        steps[0].starts_with("epr actor claim --as 'agent:implementer@<model>' "),
+        "{err}"
+    );
+    let registered = fx.shell(&steps[0].replace("<model>", "claude-opus-5-5"));
+    assert!(registered.status.success(), "{}", stderr(&registered));
+    let claimed = json(&fx.shell(&steps[1]));
+    let cid = claimed["commitment_cid"].as_str().unwrap();
+    let fulfilled = json(&fx.shell(&steps[2].replace(CLAIMED_CID, cid)));
+    assert!(fulfilled["appended"].as_bool().unwrap(), "{fulfilled}");
 }

@@ -110,6 +110,7 @@ pub fn derive(
         let commitments: Vec<_> = assertion
             .commitments
             .iter()
+            .filter(|e| e.decides())
             .filter_map(|e| {
                 records.iter().find_map(|(cid, record)| match record {
                     FlowRecord::Commitment(c) if cid.to_string() == e.commitment => Some(c),
@@ -202,6 +203,7 @@ pub fn derive(
             assertion
                 .commitments
                 .iter()
+                .filter(|c| c.decides())
                 .flat_map(|c| c.issues.iter().cloned()),
         );
         let item = WorkItem {
@@ -392,7 +394,7 @@ fn review_action(
     assertion: &crate::flow::reconciliation::Assertion,
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
-    for commitment in &assertion.commitments {
+    for commitment in assertion.commitments.iter().filter(|c| c.decides()) {
         let produced = records
             .iter()
             .enumerate()
@@ -443,18 +445,18 @@ fn action_for(assertion: &crate::flow::reconciliation::Assertion, ownerless: boo
         "contested" => "resolve-conflict",
         "revalidation-required" => "revalidate",
         "changes-requested" => "revise-with-owner",
-        _ if assertion.commitments.is_empty() && ownerless => "claim",
+        _ if !assertion.commitments.iter().any(|c| c.decides()) && ownerless => "claim",
         _ if assertion
             .commitments
             .iter()
-            .any(|c| c.fulfillments.is_empty()) =>
+            .any(|c| c.decides() && c.fulfillments.is_empty()) =>
         {
             "resume-with-owner"
         }
         _ if assertion
             .commitments
             .iter()
-            .any(|c| c.technical_reviews.is_empty()) =>
+            .any(|c| c.decides() && c.technical_reviews.is_empty()) =>
         {
             "independent-review"
         }
