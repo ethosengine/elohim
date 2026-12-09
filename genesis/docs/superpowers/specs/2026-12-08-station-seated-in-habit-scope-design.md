@@ -704,6 +704,11 @@ The steward ruled that station records cross between devices. Two independent re
 this, and one store per repository, reach past the flow verbs. So they get their own design with
 its own review. These are its requirements, as the reviews found them.
 
+Until then, a station's state is this device's reading. A station claimed, fulfilled or reviewed on
+a sibling reads open here. `epr flow context` says so once per output, and the authoring skill
+says to claim, fulfil and review a station on the device where it will be accepted. The first real
+case is parent-plan station C, which ethosengine will claim after landing 1 (2026-12-09).
+
 **One store per repository.**
 - `--root` names both the checkout and the store, and must be split. Otherwise a worktree claim
   fails with `envelope-checkout-mismatch` (`session_envelope.rs:536`), and `fulfill` reads the
@@ -768,6 +773,15 @@ its own review. These are its requirements, as the reviews found them.
   Fable (session 0e8227cb) shaped the design and is not an independent reviewer of it.
 - **What implementation must do.** If a §11 test cannot be written as stated, the spec is
   corrected before the code goes around it.
+
+**Code review of landing 1 (2026-12-09).** Four read-only Codex code reviews have run so far, and
+their P1 counts were 8, 4, 7 and 6. The count did not fall. The six P1s of the fourth review all
+sit in surfaces the resolver, fulfilment and acceptance rounds added (P2, P2b), not in the identity
+and naming code. That count is itself a finding: each fix round opened a neighbouring path. So the
+fifth round (P2c) refuses or reuses instead of building. One station join is used everywhere, and
+the existing owner and session checks are reused. Symlinked plans are refused, and supersede
+semantics are left unchanged. What it does not cover is listed as residuals in the P2 report and
+put to the steward.
 
 ## 16. Not decided here
 
