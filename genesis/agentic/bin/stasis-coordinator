@@ -49,6 +49,9 @@ LIMITS = {'keeperCalls': 4, 'elapsedS': 1800, 'tokens': 200000}
 SHIFT_LIMITS = {'seconds': 7200, 'tokens': 2000000}
 # The spec has no per-call number: divide the incident ceiling among four rungs.
 CONSULTATION_SECONDS = LIMITS['elapsedS'] / LIMITS['keeperCalls']
+# A quiet session (unchanged journal, every incident closed) is re-folded at most this often,
+# as a backstop for inputs the fingerprint does not see (the flow sidecar's pin and rulings).
+QUIET_REFRESH_S = 6 * 3600
 
 
 def wall(value=None):
@@ -337,6 +340,10 @@ class Coordinator:
         self.skill = load_json(REPO / '.epr-meta/elohim/packages/skills/stasis-keeper-brief.json')['instructions']['body']
         self.live_requested = getattr(args, 'live', False) or control.mode() == 'live'
         self.modes = {}
+        # Sessions whose last pass left nothing to advance, keyed by journal directory:
+        # (journal fingerprint, monotonic time of that pass). In memory only, so `once`
+        # and a restarted daemon always fold everything afresh.
+        self.quiet = {}
 
     def log(self, message):
         self.store.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -399,6 +406,42 @@ class Coordinator:
             raise ValueError('incidents must be a list')
         return data
 
+    @staticmethod
+    def fingerprint(repo, directory):
+        """What a quiet session's fold depends on that this process can see cheaply.
+
+        Each native fold re-reads the whole flow sidecar (twice, for the policy pin and the
+        away rulings), so re-folding hundreds of finished sessions every tick held a core busy
+        and re-read gigabytes a minute (2026-12-09: ~59 MB of reads per epr call, three calls
+        per session, ~550 sessions). A journal that has not changed, under an unchanged
+        policy file, folds to the same closed incidents."""
+        parts = []
+        for path in [*segments(directory), Path(repo) / control.POLICY]:
+            try:
+                stat = path.stat()
+            except OSError:
+                parts.append((str(path), None))
+                continue
+            parts.append((str(path), stat.st_size, stat.st_mtime_ns))
+        return tuple(parts)
+
+    @staticmethod
+    def quiescent(full):
+        """True when no incident in the fold can be advanced: all are Closed, none by park."""
+        return full is None or all(i.get('state') == 'Closed' and i.get('closedBy') != 'parked'
+                                   for i in full['incidents'])
+
+    def still_quiet(self, repo, directory):
+        held = self.quiet.get(str(directory))
+        if not held:
+            return False
+        fingerprint, at = held
+        refresh = getattr(self.args, 'quiet_refresh', QUIET_REFRESH_S)
+        # Spread the safety re-fold so every quiet session does not expire on one tick.
+        spread = 1 + (sum(str(directory).encode()) % 1000) / 2000
+        return (time.monotonic() - at < refresh * spread
+                and fingerprint == self.fingerprint(repo, directory))
+
     def tick(self):
         self.heartbeat()
         if os.environ.get('STASIS_LADDER') == 'off':
@@ -413,12 +456,17 @@ class Coordinator:
         for repo, root, directory in self.sessions():
             if self.stop.is_set():
                 break
+            if self.still_quiet(repo, directory):
+                continue
+            self.quiet.pop(str(directory), None)
             try:
                 with locked(directory) as journal:
                     before = journal.seq
                 full = self.fold(repo, root, directory.name)
                 current = self.fold(repo, root, directory.name, True) if full is not None else None
                 if current is None:
+                    if full is None:
+                        self.quiet[str(directory)] = (self.fingerprint(repo, directory), time.monotonic())
                     continue
                 activation = self.activation(repo, root, directory.name)
                 budget = shift_budget(current)
@@ -434,6 +482,9 @@ class Coordinator:
                     incidents = self.delivery_incidents(journal, full['incidents']) if activation else full['incidents']
                     for incident in incidents:
                         self.advance(repo, journal, session, presence, incident, budget)
+                    if self.quiescent(full):
+                        # Taken under the write lock, after any record this pass appended.
+                        self.quiet[str(directory)] = (self.fingerprint(repo, directory), time.monotonic())
             except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
                 self.log(f'{directory.name}: fold/session skipped ({type(exc).__name__}: {exc if isinstance(exc, ValueError) else "unavailable evidence"})')
 
@@ -1139,7 +1190,8 @@ def start(args, coordinator):
         print(f'stasis-coordinator: running (pid {pid})')
         return 0
     argv = [sys.executable, str(Path(__file__).resolve()), 'run', '--tick', str(args.tick),
-            '--fold-timeout', str(args.fold_timeout), '--consultation-timeout', str(args.consultation_timeout)]
+            '--fold-timeout', str(args.fold_timeout), '--consultation-timeout', str(args.consultation_timeout),
+            '--quiet-refresh', str(args.quiet_refresh)]
     for repo in args.repo:
         argv += ['--repo', str(Path(repo).resolve())]
     if args.keeper_cmd_override:
@@ -1187,6 +1239,8 @@ def main(argv=None):
     parser.add_argument('--session')
     parser.add_argument('--live', action='store_true', help='deliver only under a native pinned-match policy status')
     parser.add_argument('--start-wait', type=positive, default=5, help='bounded wait for the daemon flock')
+    parser.add_argument('--quiet-refresh', type=positive, default=QUIET_REFRESH_S,
+                        help='seconds before an unchanged, all-closed session is folded again')
     args = parser.parse_args(argv)
     if args.command == 'compare' and not args.session:
         parser.error('compare requires --session')

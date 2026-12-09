@@ -423,6 +423,16 @@ commands:
         # Claude Code's per-workspace auto-memory → .claude/memory/device/ (gitignored) so the
         # device's own fold indexes it and nothing tracked ever carries it.
         bash genesis/agentic/bin/device-memory-sync || true
+  - id: setup-editor-watcher
+    exec:
+      component: tools
+      workingDir: /projects/elohim
+      commandLine: |
+        # The editor opens /projects/.code-workspace (outside the repository) and its file watcher
+        # crawls every folder in it. Copy the tracked `files.watcherExclude` list there so a fresh
+        # volume's first window skips .worktrees, the cargo pool and build output; without it each
+        # window's watcher grew to 16-17 GB (2026-12-09). Idempotent and fail-open.
+        python3 genesis/agentic/bin/editor-watcher-excludes || true
 
   # DORMANT: not in postStart. The shift launcher runs only when invoked (`just dev shift ...`);
   # see genesis/data/timeline/backlog/shift-launcher-lease-and-session-adaptation.md.
@@ -456,4 +466,5 @@ events:
     - setup-claude-mcp
     - setup-embed-model
     - setup-device-memory
+    - setup-editor-watcher
  #   - setup-mempalace

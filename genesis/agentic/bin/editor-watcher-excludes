@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""editor-watcher-excludes: the editor's file watcher skips the trees that are not source.
+
+The workspace editor (che-code) opens `/projects/.code-workspace`, a file outside the repository
+that it generates once per volume, and its file watcher crawls every folder of that workspace
+before it watches anything. On 2026-12-09 the checkout held 387 directories under `.worktrees/`
+(about 28,000 directories and 150,000 files each), the crawl passed the inotify limit of 1,048,576
+watches, and each connected editor window's watcher process held 16-17 GB of heap; two windows put
+the workspace at ram-guard's hard line and a landing's cargo builds were shed. A crawl that has
+started is not cancelled by a later settings change, so the exclusions have to be in the workspace
+file before a window loads.
+
+The list has one home: `files.watcherExclude` in the checkout's tracked `.vscode/settings.json`.
+This copies it into the workspace file's `settings` and changes nothing else there. With no
+workspace file it writes one whose single folder is the checkout, which is what the editor
+generates. It is idempotent, writes only when the result differs, and fails open: a missing or
+unparsable source leaves the workspace file as it is and exits 0, so a postStart never blocks on
+it.
+
+  genesis/agentic/bin/editor-watcher-excludes [--root DIR] [--workspace-file FILE] [--check]
+
+--check writes nothing and exits 1 when the workspace file lacks the list.
+"""
+import argparse
+import json
+import os
+import sys
+import tempfile
+
+KEY = "files.watcherExclude"
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def wanted_excludes(root):
+    """The tracked list, or None when the checkout declares none."""
+    try:
+        value = read_json(os.path.join(root, ".vscode", "settings.json")).get(KEY)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or not value:
+        return None
+    return value
+
+
+def merged(workspace, root, excludes):
+    """The workspace document with the list in place; every other key is kept as it was."""
+    if not isinstance(workspace, dict):
+        workspace = {}
+    out = dict(workspace)
+    if not isinstance(out.get("folders"), list) or not out["folders"]:
+        out["folders"] = [{"name": os.path.basename(root.rstrip("/")), "path": root}]
+    settings = dict(out.get("settings") or {}) if isinstance(out.get("settings"), dict) else {}
+    settings[KEY] = excludes
+    out["settings"] = settings
+    return out
+
+
+def write_atomic(path, document):
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".code-workspace.", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(document, indent="\t") + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv=None):
+    here = os.path.dirname(os.path.abspath(__file__))
+    default_root = os.path.abspath(os.path.join(here, "..", "..", ".."))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root", default=default_root)
+    ap.add_argument("--workspace-file", default=None)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args(argv)
+    root = os.path.abspath(args.root)
+    target = args.workspace_file or os.path.join(os.path.dirname(root), ".code-workspace")
+
+    excludes = wanted_excludes(root)
+    if excludes is None:
+        print(f"editor-watcher-excludes: no {KEY} in {root}/.vscode/settings.json; nothing to do")
+        return 0
+    try:
+        current = read_json(target)
+    except FileNotFoundError:
+        current = None
+    except (OSError, ValueError) as e:
+        print(f"editor-watcher-excludes: {target} is unreadable ({e}); left as it is")
+        return 1 if args.check else 0
+
+    wanted = merged(current, root, excludes)
+    if current == wanted:
+        print(f"editor-watcher-excludes: {target} already carries {len(excludes)} exclusions")
+        return 0
+    if args.check:
+        print(f"editor-watcher-excludes: {target} lacks the exclusions; run this without --check, "
+              f"then reload each editor window")
+        return 1
+    try:
+        write_atomic(target, wanted)
+    except OSError as e:
+        print(f"editor-watcher-excludes: could not write {target} ({e}); left as it is")
+        return 0
+    print(f"editor-watcher-excludes: wrote {len(excludes)} exclusions to {target}; "
+          f"a window that is already open keeps its old list until it reloads")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

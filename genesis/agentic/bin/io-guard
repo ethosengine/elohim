@@ -153,6 +153,42 @@ def action_level(rate_level, psi_level, policy):
     return psi_level
 
 
+def acting_psi(host_full10, own_full10, suspended_pools):
+    """Pure. The PSI `full avg10` the guard acts on, and why.
+
+    Host PSI is the primary axis. But a task blocked on a SUSPENDED ZFS pool waits forever and
+    counts as I/O stall in the host's PSI while no disk is busy: on 2026-12-09 the host's
+    `backup` pool had been SUSPENDED for 6 h (its txg stuck in sync), zfs-zed.service sat at
+    ~99% io `full` and a besteffort pod at ~17%, host `full avg10` held 5-27%, this container's
+    own io.pressure read 0.00-0.82%, and the guard paused an eprfs gate's `cargo test` for
+    ~30 min at a time, failing its wall-clock fixture timeouts. That is a number the disk does
+    not feel (operator ruling 2026-09-03, pool-policy.json io._dont_restrain_by_accident).
+    While a pool is suspended, act on this container's own cgroup PSI instead — our tasks stall
+    when the disk we share is busy — and say so. With no own reading, keep the host's."""
+    if suspended_pools and own_full10 is not None:
+        return own_full10, (f"host PSI {host_full10}% discounted: zfs pool(s) "
+                            f"{','.join(suspended_pools)} SUSPENDED; acting on own cgroup PSI {own_full10}%")
+    return host_full10, None
+
+
+def suspended_zfs_pools(kstat_dir=None):
+    """Names of ZFS pools whose kstat `state` reads SUSPENDED (none when ZFS is not visible)."""
+    kstat_dir = kstat_dir or os.environ.get("IO_GUARD_ZFS_KSTAT", "/proc/spl/kstat/zfs")
+    out = []
+    try:
+        names = sorted(os.listdir(kstat_dir))
+    except Exception:
+        return out
+    for name in names:
+        try:
+            with open(os.path.join(kstat_dir, name, "state")) as f:
+                if f.read().strip() == "SUSPENDED":
+                    out.append(name)
+        except Exception:
+            continue
+    return out
+
+
 def we_are_writing(write_mb_s, policy):
     """Pure. Pausing OUR compile when WE are not the writer relieves nothing and restrains us for nothing."""
     return write_mb_s >= policy["write_min_actionable_mb_s"]
@@ -165,6 +201,7 @@ class WriteSensor:
 
     def __init__(self, cgroup_dir, window_s):
         self.path = os.path.join(cgroup_dir, "io.stat") if cgroup_dir else None
+        self.pressure_path = os.path.join(cgroup_dir, "io.pressure") if cgroup_dir else None
         self.window_s = window_s
         self.samples = deque()
 
@@ -208,6 +245,12 @@ class WriteSensor:
         except Exception:
             pass
         return out
+
+    def read_own_full10(self):
+        """This container's own cgroup io.pressure `full avg10`, or None when unreadable."""
+        if not self.pressure_path or not os.path.exists(self.pressure_path):
+            return None
+        return self.read_psi(self.pressure_path)["full_avg10"]
 
     def sample(self, now=None):
         now = now or time.time()
@@ -371,6 +414,14 @@ class Daemon:
         now = time.time()
         write_mb_s = self.sensor.sample(now)
         psi = WriteSensor.read_psi()
+        psi["host_full_avg10"] = psi["full_avg10"]
+        psi["own_full_avg10"] = self.sensor.read_own_full10()
+        pools = suspended_zfs_pools()
+        psi["full_avg10"], psi["discount"] = acting_psi(psi["host_full_avg10"], psi["own_full_avg10"], pools)
+        if getattr(self, "_discount_logged", None) != (pools if psi["discount"] else None):
+            # once per change of the suspended set, not once per tick
+            self.store.log(psi["discount"] or "host PSI acted on again: no suspended zfs pool")
+            self._discount_logged = pools if psi["discount"] else None
         rate_level = level_for(write_mb_s, 0.0, self.policy)
         psi_level = level_for(0.0, psi["full_avg10"], self.policy)
         shown = level_for(write_mb_s, psi["full_avg10"], self.policy)      # what status displays
@@ -418,6 +469,8 @@ class Daemon:
     def _write_state(self, shown, level, write_mb_s, psi, dwell):
         s = {"ts": time.time(), "level": shown, "action_level": level, "write_mb_s": round(write_mb_s, 1), "window_s": self.policy["window_s"],
              "psi_full_avg10": psi["full_avg10"], "psi_some_avg60": psi["some_avg60"], "dwell_s": round(dwell),
+             "psi_host_full_avg10": psi.get("host_full_avg10"), "psi_own_full_avg10": psi.get("own_full_avg10"),
+             "psi_discount": psi.get("discount"),
              "mode": self.policy["guard_mode"], "paused": [{"root": r, **v} for r, v in self.paused.items()],
              "top_writers": self.top_writers, "soft": self.policy["write_soft_mb_s"], "high": self.policy["write_high_mb_s"],
              "hard": self.policy["write_hard_mb_s"], "pid": os.getpid(), "measures_rate": self.sensor.path is not None}
@@ -489,9 +542,12 @@ def status_line(state, brief=False):
         return "IO-GUARD: no state — `genesis/agentic/bin/io-guard start`"
     age = time.time() - state.get("ts", 0)
     stale = " (STALE — daemon not running?)" if age > 30 else ""
-    line = (f"IO-GUARD {state['level'].upper()}: host psi_full10={state['psi_full_avg10']}% (acts at 10/20) · "
+    axis = "own" if state.get("psi_discount") else "host"
+    line = (f"IO-GUARD {state['level'].upper()}: {axis} psi_full10={state['psi_full_avg10']}% (acts at 10/20) · "
             f"our writes {state['write_mb_s']}MB/s over {state['window_s']}s (advisory {state['soft']}/{state['high']}/{state['hard']}) "
             f"· mode {state['mode']} · paused {len(state.get('paused', []))}{stale}")
+    if state.get("psi_discount"):
+        line += f"\n  {state['psi_discount']}"
     if brief:
         return line
     tw = state.get("top_writers") or []

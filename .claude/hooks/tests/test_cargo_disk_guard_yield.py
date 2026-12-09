@@ -30,6 +30,9 @@ class YieldTest(unittest.TestCase):
             mock.patch.object(guard, 'disk_pct', return_value=50),
             mock.patch.object(guard, 'read_policy', return_value=(85, 75)),
             mock.patch.object(guard, 'host_psi_io', return_value=None),
+            # Rule 3 reads the machine's ZFS pool states; a suspended pool on the host running
+            # these tests must not decide them.
+            mock.patch.object(guard, 'suspended_zfs_pools', return_value=[]),
             mock.patch.object(guard, 'read_io_policy', return_value=dict(guard.IO_DEFAULTS)),
             mock.patch.dict(os.environ, {'CARGO_BUILD_JOBS': '1'}),
         ):

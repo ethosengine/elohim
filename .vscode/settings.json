@@ -10,6 +10,23 @@
   "github.gitAuthentication": false,
   "git.terminalAuthentication": false,
   "search.followSymlinks": false,
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/*/**": true,
+    "**/.hg/store/**": true,
+    "**/.git/modules/**/objects/**": true,
+    "**/.git/worktrees/*/modules/**": true,
+    "**/.git/lfs/**": true,
+    ".worktrees/**": true,
+    "**/.worktrees/**": true,
+    ".claude/worktrees/**": true,
+    ".cargo-pool/**": true,
+    ".eprfs/**": true,
+    "genesis/local-dev/**": true,
+    "genesis/a2o/reports/**": true,
+    "**/target/**": true
+  },
   "search.exclude": {
     ".worktrees/**": true,
     ".cargo-pool/**": true

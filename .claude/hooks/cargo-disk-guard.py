@@ -25,6 +25,12 @@ Two deterministic rules (policy: genesis/agentic/pool-policy.json):
    45 procs in D-state, md2 queue depth 218-277 at 155ms write latency —
    two worn QLC NVMes (past rated TBW) that cannot absorb concurrent builds.
    Starting another build into that is the proximate trigger.
+   While a host ZFS pool reads SUSPENDED the host number is not a disk
+   reading (tasks blocked on that pool count as stall with no disk busy;
+   2026-12-09, pool `backup`, host full avg10 15-33% for 6 h while this
+   container's own io.pressure read about 1%). Then the rule reads this
+   container's own cgroup io.pressure against the same thresholds, as
+   io-guard does (`acting_psi`), and with no own reading the host's stands.
 
 4. BUILD SEATS — a heavy cargo (or `just gate`) while `io.max_concurrent_heavy`
    builds are already running in this container is DENIED, naming each
@@ -146,13 +152,15 @@ PSI_FILE = os.environ.get("CARGO_GUARD_PSI_FILE", "/proc/pressure/io")
 PROC_DIR = os.environ.get("CARGO_GUARD_PROC_DIR", "/proc")
 
 
-def host_psi_io():
-    """{'some_avg10','some_avg60','full_avg10','full_avg60'} floats, or None.
-    /proc/pressure/io inside the pod reports the HOST's global PSI (verified
-    2026-08-29 against the operator's sar on the same node)."""
+OWN_PSI_FILE = os.environ.get("CARGO_GUARD_OWN_PSI_FILE", "")
+ZFS_KSTAT_DIR = os.environ.get("CARGO_GUARD_ZFS_KSTAT", "/proc/spl/kstat/zfs")
+
+
+def read_psi(path):
+    """{'some_avg10','some_avg60','full_avg10','full_avg60'} floats from one PSI file, or None."""
     try:
         out = {}
-        with open(PSI_FILE) as f:
+        with open(path) as f:
             for line in f:
                 parts = line.split()
                 if not parts or parts[0] not in ("some", "full"):
@@ -164,6 +172,59 @@ def host_psi_io():
         return out or None
     except Exception:
         return None
+
+
+def host_psi_io():
+    """The HOST's I/O PSI, or None. /proc/pressure/io inside the pod reports the host's
+    global PSI (verified 2026-08-29 against the operator's sar on the same node)."""
+    return read_psi(PSI_FILE)
+
+
+def own_psi_io():
+    """This container's own cgroup io.pressure, or None when it cannot be read."""
+    path = OWN_PSI_FILE
+    if not path:
+        try:
+            with open("/proc/self/cgroup") as f:
+                rel = f.read().strip().split(":", 2)[-1]
+        except Exception:
+            return None
+        if not rel or rel == "/":
+            return None  # the root cgroup's file is the host's, not ours
+        path = f"/sys/fs/cgroup{rel}/io.pressure"
+    return read_psi(path)
+
+
+def suspended_zfs_pools():
+    """Names of ZFS pools whose kstat `state` reads SUSPENDED (none when ZFS is not visible)."""
+    out = []
+    try:
+        names = sorted(os.listdir(ZFS_KSTAT_DIR))
+    except Exception:
+        return out
+    for name in names:
+        try:
+            with open(os.path.join(ZFS_KSTAT_DIR, name, "state")) as f:
+                if f.read().strip() == "SUSPENDED":
+                    out.append(name)
+        except Exception:
+            continue
+    return out
+
+
+def acting_psi_io():
+    """(psi, axis, suspended pools): the reading rule 3 judges. The host's is primary. Only
+    while a ZFS pool is SUSPENDED and this container's own reading exists is the own one used;
+    io-guard's `acting_psi` makes the same choice for the running builds."""
+    host = host_psi_io()
+    if not host:
+        return None, "host", []
+    pools = suspended_zfs_pools()
+    if pools:
+        own = own_psi_io()
+        if own:
+            return own, "own", pools
+    return host, "host", []
 
 
 def proc_argv(pid):
@@ -809,15 +870,23 @@ def main():
 
     io_pol = read_io_policy()
 
-    # Rule 3 — host I/O pressure: don't start a build into a stalled disk.
-    psi = host_psi_io()
+    # Rule 3 — I/O pressure: don't start a build into a stalled disk.
+    psi, axis, pools = acting_psi_io()
     if psi:
         full10, some60 = psi.get("full_avg10", 0.0), psi.get("some_avg60", 0.0)
         if full10 >= float(io_pol["psi_full_avg10_deny_pct"]) or some60 >= float(io_pol["psi_some_avg60_deny_pct"]):
+            limits = (f"(deny at full10>={io_pol['psi_full_avg10_deny_pct']} / "
+                      f"some60>={io_pol['psi_some_avg60_deny_pct']}, genesis/agentic/pool-policy.json `io`)")
+            if axis == "own":
+                deny(
+                    f"OWN I/O PRESSURE: this container's io.pressure full avg10={full10:.0f}% "
+                    f"some avg60={some60:.0f}% {limits}. The host reading is set aside while zfs pool(s) "
+                    f"{','.join(pools)} read SUSPENDED, so this is our own tasks stalling on the disk we share. "
+                    f"Wait and re-check with `genesis/agentic/bin/io-guard status`; light commands are never gated."
+                )
             deny(
                 f"HOST I/O PRESSURE: /proc/pressure/io full avg10={full10:.0f}% some avg60={some60:.0f}% "
-                f"(deny at full10>={io_pol['psi_full_avg10_deny_pct']} / some60>={io_pol['psi_some_avg60_deny_pct']}, "
-                f"genesis/agentic/pool-policy.json `io`). The control-plane host's NVMe mirror is "
+                f"{limits}. The control-plane host's NVMe mirror is "
                 f"saturated — starting another build now is the pattern that preceded the 2026-08-29 "
                 f"hard resets. Wait and re-check with `cat /proc/pressure/io`; light commands are never gated."
             )

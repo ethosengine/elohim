@@ -742,6 +742,35 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0)
         self.assertIn('unknown', self.run_cmd('status').stdout)
 
+    def fold_calls(self):
+        path = self.base / 'fold-calls'
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def test_quiet_session_is_not_refolded_until_its_journal_changes(self):
+        # 2026-12-09: the daemon re-folded every finished session on every pass; each native
+        # fold re-reads the whole flow sidecar, so ~550 quiet sessions kept a core busy.
+        self.incident.update(state='Closed', closedBy='approved', closedAt=moment(100)['wall'])
+        self.save_fold()
+        process = self.spawn('run')
+        self.wait_for(lambda: self.fold_calls() >= 2)
+        time.sleep(1.0)  # five more ticks at --tick 0.2
+        self.assertEqual(self.fold_calls(), 2)  # one full and one --shift-current fold, once
+        with (self.directory / 'events.jsonl').open('a') as stream:
+            stream.write(json.dumps({**self.events()[0], 'seq': 2}) + '\n')
+        self.wait_for(lambda: self.fold_calls() >= 4)
+        time.sleep(1.0)
+        self.assertEqual(self.fold_calls(), 4)
+        self.assertEqual(self.run_cmd('stop').returncode, 0)
+        process.communicate(timeout=5)
+
+    def test_open_incident_is_refolded_every_tick(self):
+        self.incident.update(question='uncertain')  # open, but advance() acts on nothing
+        self.save_fold()
+        process = self.spawn('run')
+        self.wait_for(lambda: self.fold_calls() >= 6, seconds=8)
+        self.assertEqual(self.run_cmd('stop').returncode, 0)
+        process.communicate(timeout=5)
+
     def test_probed_invocation_uses_binding_and_read_only_argv(self):
         claude = self.base / 'claude'
         claude.write_text(KEEPER_STUB)
