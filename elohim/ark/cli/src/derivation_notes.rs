@@ -36,9 +36,10 @@ fn signed_by(computed_by: &str, signer_key_hex: &str) -> bool {
     agent == signer || signer.strip_prefix("ed01").is_some_and(|raw| raw == agent)
 }
 
-/// Admit one verified note: decode its body under D7, then bind it to the key looked up and to
-/// its signer. The witness is a pointer to the note that carries the signature.
-pub fn admit(
+/// Admit one note brit verified: decode its body under D7, then bind it to the key looked up and
+/// to its signer. `body` and `signer_key_hex` must both come from brit's verified answer ([`read`]);
+/// this function checks no signature itself. The witness points at the note that carries it.
+fn admit(
     body: &[u8],
     signer_key_hex: &str,
     note_cid: &str,
@@ -70,10 +71,12 @@ pub fn admit(
 struct Shown {
     cid: String,
     signer_key: String,
+    body_hex: String,
 }
 
 /// `brit-build-ref derivation show` for one note, then [`admit`]. brit refuses (non-zero exit) a
-/// note whose signature, canonical form or CID does not hold, and one in an epoch it holds.
+/// note whose signature, canonical form or CID does not hold, and one in an epoch it holds. The
+/// body comes back in the same answer as the signer brit verified it with, never through a file.
 pub fn read(
     bin: &Path,
     repo: &Path,
@@ -82,8 +85,6 @@ pub fn read(
     note_cid: &str,
 ) -> Result<DerivationRecord, String> {
     let key = key_cid(expected)?;
-    let dir = tempfile_dir()?;
-    let body_path = dir.join("body.bin");
     let output = std::process::Command::new(bin)
         .arg("--repo")
         .arg(repo)
@@ -95,37 +96,26 @@ pub fn read(
             "--key",
             &key,
             note_cid,
-            "--body-out",
         ])
-        .arg(&body_path)
         .output()
         .map_err(|error| format!("{}: {error}", bin.display()))?;
-    let result = (|| {
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        let shown: Shown = serde_json::from_slice(&output.stdout)
-            .map_err(|error| format!("derivation show output: {error}"))?;
-        if shown.cid != note_cid {
-            return Err(format!("brit showed {} for {note_cid}", shown.cid));
-        }
-        let body = std::fs::read(&body_path).map_err(|error| error.to_string())?;
-        admit(&body, &shown.signer_key, note_cid, expected)
-    })();
-    let _ = std::fs::remove_dir_all(&dir);
-    result
-}
-
-fn tempfile_dir() -> Result<std::path::PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "ark-derivation-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    Ok(dir)
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let shown: Shown = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("derivation show output: {error}"))?;
+    if shown.cid != note_cid {
+        return Err(format!("brit showed {} for {note_cid}", shown.cid));
+    }
+    // An Ed25519 multikey: `ed01` and a 32-byte key.
+    if shown.signer_key.len() != 68
+        || !shown.signer_key.starts_with("ed01")
+        || !shown.signer_key.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(format!("brit named no Ed25519 signer for {note_cid}"));
+    }
+    let body = hex::decode(&shown.body_hex).map_err(|error| format!("derivation body: {error}"))?;
+    admit(&body, &shown.signer_key, note_cid, expected)
 }
 
 #[cfg(test)]
