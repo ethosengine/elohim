@@ -190,12 +190,12 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "d2783ac0587b255f24d8de1e613f861539d796c088aaf7677fddac554020fef9",
+      "sha256": "e729fd2e07f84b0ef9b309fff61d96f8c077c19da4c2f3458bad55d23dca0185",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
       "mode": "100644",
-      "sha256": "58af08cddecd5567e0af218926a60dc89042d2e7f19ffc00f302ffe4aea78697",
+      "sha256": "04deb7731b0234e52dfad4956d6250c1bae89dce875792ba94f60cde393db3c0",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grant.mjs": {
@@ -225,8 +225,8 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "5fd8fa5d81c6d7465a26e56d4259e189cb85311b4dba1508e2cb33046495bc1b",
-      "site": "literal fleet and document imports; registry, attested list and policy data"
+      "sha256": "5574efdf6f76ae42b1e777abe78d166df3628624f9ed3c3219c442cfe213384d",
+      "site": "literal fleet, document and station-tick imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
       "mode": "100644",
@@ -366,6 +366,11 @@
     "genesis/orchestrator/scripts/brit-attest.mjs": {
       "mode": "100644",
       "sha256": "f21d5a6567e841c01f00e374d09cb05dbc82a717d6f05fab55b05770cc23d396",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/station-tick-guard.mjs": {
+      "mode": "100644",
+      "sha256": "d818a375db8d6fd840694b18e1d68c205666ba7e5b974d6e148f9640bf7269f0",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/suite-env.mjs": {

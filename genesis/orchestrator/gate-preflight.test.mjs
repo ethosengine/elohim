@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, runPreflight, checkSubmodulePins,
+  fleetRollRows, docCutRows, stationTickRows, runPreflight, checkSubmodulePins,
 } from './gate-preflight.mjs';
 import { orderByCost } from './gate-runner.mjs';
 import { appendEvent, closeRun, formatEvent, formatHarvest, harvest, openRun, outlook } from './gate-live.mjs';
@@ -578,6 +578,42 @@ test('doc-cut: a guard module that cannot load still gives a row, red on a prote
   assert.equal(red.level, 'REFUSED');
   assert.match(red.why, /^the doc-cut check could not load: Cannot find module x$/);
   assert.equal(docCutRows({ GATE_PUSH_TARGETS: 'refs/heads/self/a' }, {}, null, error).level, 'WARN');
+});
+
+test('station-tick: an unfulfilled tick on a dev push is a WARN preflight row, never a red, and the mark skips it', (t) => {
+  const { dir, spawn } = fleetRepo(t);
+  const plan = 'genesis/docs/superpowers/plans/p.md';
+  const git = (...args) => { const r = spawn('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  put(dir, plan, '# P\n\n- [ ] **A** — a station (serves h)\n');
+  git('add', '-A'); git('commit', '--quiet', '-m', 'plan');
+  const base = git('rev-parse', 'HEAD');
+  put(dir, plan, '# P\n\n- [x] **A** — a station (serves h)\n');
+  git('add', '-A'); git('commit', '--quiet', '-m', 'tick A by hand');
+  const tip = git('rev-parse', 'HEAD');
+  const answer = { reconciliation: { assertions: [{ gap_id: 'h/A', authored_state: 'open', station: { path: plan, line: 3 } }], unplaced: [] } };
+  const eprSpawn = (cmd, args, opts) => (cmd === 'fake-epr' ? { status: 0, stdout: JSON.stringify(answer), stderr: '' } : spawn(cmd, args, opts));
+  const env = { GATE_PUSH_TARGETS: 'refs/heads/dev', GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` };
+  const run = extra => runPreflight({ root: dir, projects: [], env: { ...env, ...extra }, spawn, registry: new Map(), changed: null, fleet: { root: dir, spawn }, docCut: { root: dir, spawn }, stationTick: { root: dir, spawn: eprSpawn, epr: 'fake-epr' } });
+  const rows = run({});
+  const tick = rows.find(r => r.check === 'station-tick');
+  assert.equal(tick?.level, 'WARN', JSON.stringify(rows));
+  assert.match(tick.why, /ticks station h\/A, which this checkout's ledger reads as open; a box means fulfilled by a registered actor$/);
+  assert.equal(rows.some(r => r.level === 'REFUSED'), false);
+  const appended = [];
+  emitLive(rows, { GATE_LIVE_RUN: '/run.jsonl' }, (path, event) => appended.push(event));
+  assert.equal(appended.some(e => e.failure?.class === 'station-tick'), false, 'a WARN is never a live red');
+  const mark = join(dir, 'st-mark');
+  writeFileSync(mark, env.GATE_PUSH_REFS);
+  assert.equal(run({ GATE_STATION_TICK_MARK: mark }).some(r => r.check === 'station-tick'), false);
+  assert.equal(run({ GATE_STATION_TICK: 'off' }).some(r => r.check === 'station-tick'), false);
+});
+
+test('station-tick: a guard module that cannot load gives one WARN, never a red, and nothing under off', () => {
+  const error = new Error('Cannot find module y');
+  const warn = stationTickRows({ GATE_PUSH_TARGETS: 'refs/heads/dev', GATE_PUSH_REFS: 'refs/heads/dev a b' }, {}, null, error);
+  assert.equal(warn.level, 'WARN');
+  assert.match(warn.why, /^the station-tick check could not load, so it is unmeasured: Cannot find module y$/);
+  assert.deepEqual(stationTickRows({ GATE_STATION_TICK: 'off' }, {}, null, error), []);
 });
 
 test('fleet-roll: a guard module that cannot load still gives a row, red on a protected push in every mode', () => {

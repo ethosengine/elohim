@@ -76,7 +76,7 @@ const LEDGER_PATHS = Object.freeze(['genesis/manifests/habits.yaml']);
 // that declare a gate, the toolchain pins, and this reader with its table.
 export const GRADE_GOVERNANCE = Object.freeze([
   /^\.husky\//,
-  /^genesis\/orchestrator\/(gate-[^/]*|run-local-gate\.sh|gate-steps\.sh|cargo-lint\.mjs|handover-[^/]*|device-[^/]*|attested-[^/]*|doc-cut-guard\.mjs|suite-[^/]*|pipeline-registry\.mjs|graph-walker\.mjs|manifest-utils\.mjs)$/,
+  /^genesis\/orchestrator\/(gate-[^/]*|run-local-gate\.sh|gate-steps\.sh|cargo-lint\.mjs|handover-[^/]*|device-[^/]*|attested-[^/]*|doc-cut-guard\.mjs|station-tick-guard\.mjs|suite-[^/]*|pipeline-registry\.mjs|graph-walker\.mjs|manifest-utils\.mjs)$/,
   /^genesis\/orchestrator\/scripts\/brit-attest\.mjs$/,
   /^genesis\/agentic\/(pool-policy\.json|bin\/pool-lib\.sh)$/,
   /(^|\/)build-manifest\.json$/,

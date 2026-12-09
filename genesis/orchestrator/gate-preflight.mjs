@@ -36,6 +36,9 @@ try { fleetGuard = await import('./fleet-roll-guard.mjs'); } catch (error) { fle
 let docCutGuard = null;
 let docCutGuardError = null;
 try { docCutGuard = await import('./doc-cut-guard.mjs'); } catch (error) { docCutGuardError = error; }
+let stationTickGuard = null;
+let stationTickGuardError = null;
+try { stationTickGuard = await import('./station-tick-guard.mjs'); } catch (error) { stationTickGuardError = error; }
 
 const ROOT = process.env.GATE_ROOT
   ? resolve(process.env.GATE_ROOT)
@@ -725,7 +728,7 @@ export function checkEvidenceRecordable({ root, projects, env = process.env, reu
   return rows;
 }
 
-export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {} }) {
+export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {} }) {
   const read = memoRead(readSet);
   let reuse = [];
   try { reuse = JSON.parse(readFileSync(join(root, 'genesis/agentic/pool-policy.json'), 'utf8')).gate_reuse?.projects || []; }
@@ -765,6 +768,8 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),
     // Same shape: pre-push runs it alone first (`--doc-cut`), since a documents-only push selects no project.
     ...(docCutGuard?.docCutMarkHonoured(env) ? [] : timed(() => docCutRows(env, { root, ...docCut }))),
+    // Same shape again (`--station-tick`), warn only: a tick the ledger does not read as fulfilled.
+    ...(stationTickGuard?.stationTickMarkHonoured(env) ? [] : timed(() => stationTickRows(env, { root, ...stationTick }))),
   ];
 }
 
@@ -793,6 +798,18 @@ export function docCutRows(env, options = {}, guard = docCutGuard, loadError = d
   return row('doc-cut', deploys ? 'REFUSED' : 'WARN',
     `the doc-cut check could not load: ${String(loadError?.message || loadError).split('\n')[0]}`,
     'node genesis/orchestrator/doc-cut-guard.mjs names the load error; fix it and push again');
+}
+
+/**
+ * The station-tick rows, from station-tick-guard.mjs, or when that module cannot load, one WARN
+ * saying so. It is warn only in every case (station-identity design §6), and `off` adds nothing.
+ */
+export function stationTickRows(env, options = {}, guard = stationTickGuard, loadError = stationTickGuardError) {
+  if (String(env.GATE_STATION_TICK ?? '').trim() === 'off') return [];
+  if (guard) return guard.checkStationTick({ env, ...options });
+  return row('station-tick', 'WARN',
+    `the station-tick check could not load, so it is unmeasured: ${String(loadError?.message || loadError).split('\n')[0]}`,
+    'node genesis/orchestrator/station-tick-guard.mjs names the load error');
 }
 
 /**
@@ -947,6 +964,16 @@ export function main(argv, env = process.env) {
       try { writeFileSync(process.env.GATE_DOC_CUT_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
     }
     return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
+  }
+  if (argv.includes('--station-tick')) {
+    // As --doc-cut, with its own mark, but warn only: it exits 0 whatever it finds.
+    const rows = [].concat(stationTickRows(process.env, { root: ROOT }) ?? []);
+    for (const r of rows) process.stdout.write(`${formatRow(r)}\n`);
+    emitLive(rows);
+    if (process.env.GATE_STATION_TICK_MARK && process.env.GATE_PUSH_REFS) {
+      try { writeFileSync(process.env.GATE_STATION_TICK_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
+    }
+    return 0;
   }
   const index = argv.indexOf('--projects');
   const names = index >= 0 ? argv.slice(index + 1).filter(a => !a.startsWith('--')) : [];

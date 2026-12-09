@@ -182,7 +182,7 @@ test('everything that selects, runs, keys, records or enforces a gate is governa
     'genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-evidence.mjs', 'genesis/orchestrator/gate-grade.mjs',
     'genesis/orchestrator/gate-grade.test.mjs', 'genesis/orchestrator/gate-input-audit.mjs',
     'genesis/orchestrator/handover-record.mjs', 'genesis/orchestrator/device-notes-publish.mjs',
-    'genesis/orchestrator/attested-pins.mjs', 'genesis/orchestrator/doc-cut-guard.mjs',
+    'genesis/orchestrator/attested-pins.mjs', 'genesis/orchestrator/doc-cut-guard.mjs', 'genesis/orchestrator/station-tick-guard.mjs',
     'genesis/orchestrator/suite-reads.json', 'genesis/agentic/pool-policy.json', 'genesis/agentic/bin/pool-lib.sh',
     'elohim/eprfs/build-manifest.json', 'build-manifest.json', 'justfile', 'elohim/eprfs/justfile',
     'elohim/epr/rust-toolchain.toml', 'rust-toolchain',

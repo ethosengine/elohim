@@ -142,12 +142,12 @@ gate_step_reading
   const rows = readFileSync(fx.rows, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const steps = rows.map(row => row.step);
   const outcomes = rows.map(row => row.outcome);
-  assert.equal(steps.length, 28);
-  assert.equal(new Set(steps).size, 28);
+  assert.equal(steps.length, 29); // station-tick joined the legs (station-identity landing 2, 2026-12-09)
+  assert.equal(new Set(steps).size, 29);
   assert.equal(steps.filter(step => step === 'leg:submodules').length, 1);
   assert.equal(outcomes.filter(outcome => outcome === 'ran').length, 1);
-  assert.equal(outcomes.filter(outcome => outcome === 'skipped').length, 27);
-  assert.equal(rows.filter(row => row.synthesized).length, 27);
+  assert.equal(outcomes.filter(outcome => outcome === 'skipped').length, 28);
+  assert.equal(rows.filter(row => row.synthesized).length, 28);
   assert.equal(rows.find(row => row.step === 'leg:submodules').synthesized, false);
 });
 
