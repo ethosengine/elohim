@@ -342,12 +342,22 @@ Append only; nothing is rewritten.
    - §11 records a before/after timing of `context` on a plan with five worktree stores present.
      If the added time exceeds 0.3 s on Shem, the read moves behind `--worktrees`.
 
-   *Archiving at removal.* Pool cleanup (`genesis/agentic/bin/pool-lib.sh:283`) is the one removal
-   path that archives a worktree's store first. Today it runs `git worktree remove --force` and
-   deletes the store unread. Archiving runs at actual removal only, and only for a worktree that
-   cleanup already classifies as `cleaned` (merged and inactive). The landing settle leaves its
-   worktree usable, so it does not archive. Nothing is ever force-deleted while it may hold a
-   record:
+   *Archiving at removal.* Two removal paths archive a worktree's store first, and both run the
+   same steps (`pool_archive_and_remove` in `genesis/agentic/bin/pool-lib.sh`):
+   - **Pool cleanup** (`pool-lib.sh:286`, `steward_worktree`) walks only the pool's worktree
+     directory, `POOL_WORKTREES_DIR`, whose default is `.claude/worktrees/`. It archives a worktree
+     at actual removal only, and only one that cleanup already classifies as `cleaned` (merged and
+     inactive). Before landing 2 it ran `git worktree remove --force` and deleted the store unread.
+   - **`genesis/agentic/bin/worktree-retire <path> [--dry-run]`** is the path for every other
+     linked worktree: the ones under `.worktrees/`, which pool cleanup never visits, and any hand
+     prune. It refuses the main checkout, a path that is not a registered and unlocked worktree of
+     this repository, a worktree with tracked changes, and one a running process works in, and it
+     prints the archive path. Correction (2026-12-09): this section first named pool cleanup as the
+     one removal path, but pool cleanup never sees `.worktrees/`, which held 383 directories on
+     shem, removed only by hand prunes.
+
+   The landing settle leaves its worktree usable, so it does not archive. Nothing is ever
+   force-deleted while it may hold a record:
    1. The whole worktree directory is renamed to a tombstone beside it, on the same filesystem.
       From that instant the original path no longer exists. A batch that reopens it
       (`store.rs:301,450`) either fails or recreates an orphan `.eprfs/status/` at the old path,
@@ -358,16 +368,19 @@ Append only; nothing is rewritten.
    3. The report and evidence files that the store's fulfilments and verdicts name are copied
       from the tombstone into the archive's `files/`, under the same relative paths.
    4. The tombstone is deleted, and `git worktree prune` drops the registration.
-   5. Every cleanup pass also archives, by step 2, any unregistered directory under `.worktrees/`
-      that holds an `.eprfs/status/`. That includes an orphan recreated at step 1.
+   5. Every cleanup pass also archives, by step 2, any unregistered directory under the pool's
+      worktree directory that holds an `.eprfs/status/`. That includes an orphan recreated at
+      step 1. `worktree-retire` is one-shot and has no such pass: an orphan recreated at a path it
+      retired stays until someone retires or archives it.
 
    If step 1 fails, nothing has changed. If a later step fails, the tombstone stays whole and
    cleanup reports it; a tombstone is never a usable checkout. Nothing in an archive is rewritten
    or merged.
 
    The five stores preserved on 2026-12-08 are placed in the archive as they are. A worktree
-   removed any other way, such as a hand-run `brit worktree remove`, loses its records as it does
-   today. That residual is named here and goes away with §14.
+   removed any other way, such as a bare `brit worktree remove` (as
+   `genesis/local-dev/worktree-prune-2026-12-09/prune.sh` runs it) or `git worktree remove`, still
+   loses its records as before. That residual is named here and goes away with §14.
 
 2. **One mapping per old intent:** a `run:ruling` note on the old intent CID, carrying
    `station:<habit>/<name>` and a reason that says it was reconstructed after the fact.

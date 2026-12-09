@@ -5,7 +5,9 @@ pool-lib.sh steward_worktree renames a cleaned worktree to a tombstone, renames 
 `.eprfs/status/` into the main checkout's `.eprfs/status/retired/<worktree>-<time>/`, copies the
 report and evidence files its records name into the archive's `files/`, then deletes the tombstone
 and prunes the registration. Every pass also archives an orphan store recreated at a removed path.
-Scratch repositories only; nothing here reads a real store.
+`bin/worktree-retire` runs the same archiving for one linked worktree anywhere else (`.worktrees/`,
+a hand prune) and refuses the main checkout, an unregistered path, tracked changes and a tree a
+running process works in. Scratch repositories only; nothing here reads a real store.
 
 Run: python3 -m unittest genesis.agentic.pool_archive_test
 """
@@ -20,6 +22,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 POOL_LIB = HERE / 'bin' / 'pool-lib.sh'
+RETIRE = HERE / 'bin' / 'worktree-retire'
 REPORT = '---\ngap: h/A\n---\n# Report\n\nDone, with evidence.\n'
 
 
@@ -36,7 +39,7 @@ def row(slots, fulfills=False):
     return json.dumps({'cid': 'bafyfixture', 'record': record}) + '\n'
 
 
-class PoolArchiveTest(unittest.TestCase):
+class ScratchRepo(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -69,15 +72,17 @@ class PoolArchiveTest(unittest.TestCase):
         return subprocess.run(['git', '-C', str(cwd), *args], env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
+    def archives(self):
+        retired = self.main / '.eprfs' / 'status' / 'retired'
+        return sorted(retired.iterdir()) if retired.is_dir() else []
+
+
+class PoolArchiveTest(ScratchRepo):
     def steward(self, prelude=''):
         out = subprocess.run(['bash', '-c', f'source "$1" && {prelude}\nsteward_all_worktrees 0', '_', str(POOL_LIB)],
                              env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         return [line.split('\t') for line in out.stdout.splitlines()], out.stderr
-
-    def archives(self):
-        retired = self.main / '.eprfs' / 'status' / 'retired'
-        return sorted(retired.iterdir()) if retired.is_dir() else []
 
     def registered(self):
         return str(self.wt) in self.git(self.main, 'worktree', 'list', '--porcelain')
@@ -157,6 +162,113 @@ class PoolArchiveTest(unittest.TestCase):
                              env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertTrue((self.store / 'flows.jsonl').is_file())
+        self.assertEqual(self.archives(), [])
+
+
+class WorktreeRetireTest(ScratchRepo):
+    """worktree-retire: the archiving path for a linked worktree outside the pool's directory."""
+
+    def setUp(self):
+        super().setUp()
+        self.wt = self.main / '.worktrees' / 'landing-two'
+        self.git(self.main, 'worktree', 'add', '-q', '-b', 'feat/two', str(self.wt))
+        self.store = self.wt / '.eprfs' / 'status'
+        self.store.mkdir(parents=True)
+        (self.store / 'flows.jsonl').write_text(row(['report:DONE', 'h/A', f'evidence:{body_cid(REPORT)}'], fulfills=True))
+        (self.wt / 'local-dev').mkdir()
+        (self.wt / 'local-dev' / 'a-report.md').write_text(REPORT)
+
+    def retire(self, path, *flags):
+        return subprocess.run([str(RETIRE), str(path), *flags], env=self.env, capture_output=True, text=True, timeout=60)
+
+    def registered(self, path=None):
+        return str(path or self.wt) in self.git(self.main, 'worktree', 'list', '--porcelain')
+
+    def assert_untouched(self):
+        self.assertTrue((self.store / 'flows.jsonl').is_file())
+        self.assertTrue(self.registered())
+        self.assertEqual(self.archives(), [])
+        self.assertEqual(list(self.wt.parent.glob('.*tombstone*')), [])
+
+    def test_retire_archives_the_store_copies_the_report_and_removes_the_worktree(self):
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        [archive] = self.archives()
+        self.assertEqual(out.stdout.strip(), f'retired {self.wt} archive={archive}')
+        self.assertTrue(archive.name.startswith('landing-two-'), archive.name)
+        self.assertIn('evidence:', (archive / 'flows.jsonl').read_text())
+        self.assertEqual((archive / 'files' / 'local-dev' / 'a-report.md').read_text(), REPORT)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.registered(), 'the registration is pruned')
+        self.assertEqual(list(self.wt.parent.glob('.*tombstone*')), [])
+
+    def test_a_dry_run_names_the_archive_and_moves_nothing(self):
+        out = self.retire(self.wt, '--dry-run')
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex(out.stdout.strip(), rf'^would-retire {self.wt} archive={self.main}/\.eprfs/status/retired/landing-two-\d{{8}}T\d{{6}}Z$')
+        self.assert_untouched()
+
+    def test_the_main_checkout_is_refused(self):
+        out = self.retire(self.main)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('main checkout', out.stdout)
+        self.assertTrue(self.main.is_dir())
+
+    def test_a_path_that_is_not_a_registered_worktree_is_refused(self):
+        stray = self.main / '.worktrees' / 'stray'
+        (stray / '.eprfs' / 'status').mkdir(parents=True)
+        for path in (stray, self.wt / 'local-dev'):
+            out = self.retire(path)
+            self.assertEqual(out.returncode, 1, out.stdout)
+            self.assertIn('refused', out.stdout)
+        self.assertTrue((stray / '.eprfs' / 'status').is_dir())
+        other = self.root / 'other'
+        other.mkdir()
+        self.git(other, 'init', '-q', '-b', 'dev')
+        out = self.retire(other)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('not a worktree of this repository', out.stdout)
+        self.assert_untouched()
+
+    def test_a_locked_worktree_is_refused(self):
+        self.git(self.main, 'worktree', 'lock', str(self.wt))
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('locked', out.stdout)
+        self.assertTrue((self.store / 'flows.jsonl').is_file())
+
+    def test_tracked_changes_are_refused_staged_or_not(self):
+        (self.wt / '.gitignore').write_text('changed\n')
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('tracked changes', out.stdout)
+        self.assertIn('.gitignore', out.stdout)
+        self.git(self.wt, 'add', '.gitignore')
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('tracked changes', out.stdout)
+        self.assert_untouched()
+        self.assertEqual((self.wt / '.gitignore').read_text(), 'changed\n')
+
+    def test_a_running_process_inside_the_worktree_is_refused(self):
+        holder = subprocess.Popen(['sleep', '30'], cwd=self.wt / 'local-dev')
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        out = self.retire(self.wt)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('running process', out.stdout)
+        self.assertIn(str(holder.pid), out.stdout)
+        self.assert_untouched()
+
+    def test_a_worktree_with_no_store_is_still_removed(self):
+        for p in sorted(self.store.parent.rglob('*'), reverse=True):
+            p.rmdir() if p.is_dir() else p.unlink()
+        self.store.parent.rmdir()
+        out = self.retire(self.wt)  # local-dev/ is untracked and ignored, not a tracked change
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.strip(), f'retired {self.wt} archive=none')
+        self.assertFalse(self.wt.exists())
+        self.assertFalse(self.registered())
         self.assertEqual(self.archives(), [])
 
 

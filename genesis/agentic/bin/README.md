@@ -218,6 +218,25 @@ Tests: `python3 .claude/hooks/tests/test_ram_guard.py`. Cheapest lever while
 a build runs hot: `CARGO_BUILD_JOBS=4` (seven concurrent linkers was the
 spike), one feature-set clippy at a time while conductors are up.
 
+## Retiring a worktree (`worktree-retire`)
+
+Pool cleanup archives a worktree's flow store (`.eprfs/status/`) before it removes the worktree, but it
+walks only `POOL_WORKTREES_DIR` (default `.claude/worktrees/`). For any other linked worktree, the
+ones under `.worktrees/` and any hand prune, use:
+
+```bash
+genesis/agentic/bin/worktree-retire <path> [--dry-run]
+```
+
+It runs the same archiving steps (station-identity design §7.1): it renames the worktree to a
+tombstone, renames its store into the main checkout's `.eprfs/status/retired/<name>-<time>/`,
+copies the report and evidence files the store's records name into `files/`, then deletes the
+tombstone and prunes the registration. It prints the archive path. A worktree with no store is
+still removed. It refuses, with the reason and exit 1, the main checkout, a path that is not a
+registered and unlocked worktree of this repository, a worktree with tracked changes, and one a
+running process works in. A failure after the tombstone rename keeps the tombstone whole and exits 3.
+A bare `brit worktree remove` still loses the store.
+
 ## Env vars
 
 | Variable | Default | Purpose |
