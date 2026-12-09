@@ -366,7 +366,7 @@ because it is the miss that left dev red and its shadow should print first; then
 remove repeated work; then the soundness station, which saves no seconds but without which a reused
 verdict can be wrong; then the fence; last, Jenkins as a carrier. Integrity-class is as under Terms.
 
-- [ ] **CD-reading — the per-step reading of section 4 exists and has been read for ten landings on two devices** (serves push-gate-pays-once)
+- CD-reading — the per-step reading of section 4 exists and has been read for ten landings on two devices. Tracked as station `CD-reading` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: nothing writes the rows. The pieces exist apart: closure keys, cycle records and ceilings,
 the input shadow and the recipe shadow (section 2 and 3.1). This first rung covers gates and pre-push
@@ -379,7 +379,7 @@ Verify: on shem and on ethosengine, for ten landings each, the reading prints on
 and pre-push leg the landing ran, reused or skipped, with a key or a reason in every row, and lists
 the steps that ran with an unchanged key.
 
-- [ ] **CD-read-selects — a file a gate declares it reads selects that gate** (serves push-gate-pays-once)
+- CD-read-selects — a file a gate declares it reads selects that gate. Tracked as station `CD-read-selects` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: the read audit (`genesis/orchestrator/gate-input-audit.mjs:117`) feeds the closure key, not
 selection (`genesis/orchestrator/gate-runner.mjs:103`), and `.ci-ignore` filters `.claude/` before
@@ -389,7 +389,7 @@ real selection. Integrity-class: it changes selection.
 
 Verify: replayed against landing `cecab9d08`'s diff, the shadow names eprfs.
 
-- [ ] **CD-rust-style-once — within one gate run, the Rust style comparison for one baseline and one tree is computed once and read by every cargo gate** (serves push-gate-pays-once)
+- CD-rust-style-once — within one gate run, the Rust style comparison for one baseline and one tree is computed once and read by every cargo gate. Tracked as station `CD-rust-style-once` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: the repeats are those of 1a. In a push, the mandatory per-ref scan runs before any
 changed-file filtering (`.husky/pre-push.bash:994–1004`), a selected `rust-style` gate adds a full
@@ -415,7 +415,7 @@ Verify: one gate run that selects two or more cargo gates logs one rust-style co
 and tree, each cargo gate's log names the comparison it read, and the findings equal today's
 per-gate scans on the same commit.
 
-- [ ] **CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when in one registry beside the withheld list, and a test fails for a leg with neither a key nor a reason** (serves push-gate-pays-once)
+- CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when in one registry beside the withheld list, and a test fails for a leg with neither a key nor a reason. Tracked as station `CD-always-run` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: the U legs of 3.2 (submodules, security paydown, rust-style, input policy, the compose gate,
 the T2 receipt) and the stages of 3.3 have no written reason. The withheld list in
@@ -426,7 +426,7 @@ keeps running and says why. Not integrity-class: it changes no selection and no 
 Verify: the test fails on a fixture leg with neither key nor reason, and passes on the current hook
 and Jenkinsfiles once each U leg and each unconditional stage has its row.
 
-- [ ] **CD-no-fingerprint — a gate that declares inputs and no steps gets a fingerprint over its declared inputs, so the gates withheld only for "no fingerprint" can be judged for reuse** (serves push-gate-pays-once)
+- CD-no-fingerprint — a gate that declares inputs and no steps gets a fingerprint over its declared inputs, so the gates withheld only for "no fingerprint" can be judged for reuse. Tracked as station `CD-no-fingerprint` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: for `rust-style` the scoping receipt shows the cause. The gate declares inputs but no steps,
 and `stepFingerprints()` returns `"gate-only inputs, no step fingerprint"`, so the whole input set
@@ -443,7 +443,7 @@ Verify: the classification table is in this paragraph; in shadow, each gate it l
 declared with no steps" prints the fingerprint it would carry, two runs on an unchanged tree print
 the same value, and a change to one declared input moves it. Only those gates are counted.
 
-- [ ] **CD-ci-stage-selection — the orchestrator's Rust style stage and the other unconditional stages select on their whole comparison closure, running when evidence is missing** (serves push-gate-pays-once)
+- CD-ci-stage-selection — the orchestrator's Rust style stage and the other unconditional stages select on their whole comparison closure, running when evidence is missing. Tracked as station `CD-ci-stage-selection` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: the `Rust Style Gate` stage has no `when` (1a), and 3.3 lists the other stages with no input
 test. The scoping receipt judges selecting the rust-style stage on `*.rs` alone unsound, because a
@@ -458,7 +458,7 @@ would-run or would-skip and its reason, and replays of a documentation-only, a C
 configuration-only commit show would-run for the last two. The Verify reads a Jenkins log and needs
 no path to a device.
 
-- [ ] **CD-key-moves — for each enrolled gate, a test mutates one declared input and one declared read and shows the key moves; a periodic run re-executes a sample of reused verdicts and compares** (serves push-gate-pays-once)
+- CD-key-moves — for each enrolled gate, a test mutates one declared input and one declared read and shows the key moves; a periodic run re-executes a sample of reused verdicts and compares. Tracked as station `CD-key-moves` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 State: `gate-evidence.test.mjs` exists and the scoping receipt's plan extends it to every
 independently mutated input; whether today's tests cover every enrolled gate is not established. Nothing re-executes reused verdicts. The industry research found no source for either
@@ -503,7 +503,7 @@ would have accepted the sibling's verdict; across ten such landings, no gate it 
 differs in result from the run that was paid. If the window supplies fewer, the station stays open
 and says how many it has seen; it is not closed on fewer.
 
-- [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
+- CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing. Tracked as station `CD-jenkins-shadow` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 In short: Jenkins already runs some quality checks in gate-only mode, and nothing shows a lander
 whether such a run matches its own closure. This station prints that comparison and decides nothing.
