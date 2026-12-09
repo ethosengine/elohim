@@ -236,10 +236,31 @@ pub(crate) fn walk_with_records(
         .collect();
     let mut seen_commitments: HashSet<Cid> = frontier.unfulfilled.iter().map(|(c, _)| *c).collect();
 
+    // The plan's declared stations are scoped to their habits, not to the plan's body, so they
+    // join the frontier through the declaration lookup (P2b): each station's intent, and the
+    // claims on it, read here as the plan's own.
+    let declared = stations::declared(root);
+    let station_intents: HashSet<Cid> = if declared.read_issue.is_none() {
+        declared
+            .in_path(&target)
+            .filter_map(|station| station.intent.parse::<Cid>().ok())
+            .collect()
+    } else {
+        HashSet::new()
+    };
     for (rcid, record) in store.records()? {
         match record {
-            FlowRecord::Intent(i) if i.in_scope_of == cid => {
+            FlowRecord::Intent(i) if i.in_scope_of == cid || station_intents.contains(&rcid) => {
                 scoped_intents.push(intent_view(&labels, &rcid, &i));
+            }
+            FlowRecord::Commitment(c)
+                if c.in_scope_of != cid
+                    && c.satisfies.iter().any(|i| station_intents.contains(i))
+                    && matches!(c.state, CommitmentState::Proposed | CommitmentState::Active)
+                    && !discharged.contains(&rcid)
+                    && seen_commitments.insert(rcid) =>
+            {
+                scoped_unfulfilled.push(commitment_view(&labels, &rcid, &c));
             }
             FlowRecord::Commitment(c)
                 if c.in_scope_of == cid

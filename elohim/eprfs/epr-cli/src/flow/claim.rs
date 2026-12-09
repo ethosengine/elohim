@@ -209,6 +209,21 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         Some(station) => station.intent()?,
         None => resolve_intent(root, on, &records)?,
     };
+    // A station intent the one lookup does not declare now (its line removed, renamed or in
+    // collision) is not claimed through an older shape, which would carry no wording seal and no
+    // declaration path (P2b): it refuses, naming the address.
+    if station.is_none() && stations::is_station_intent(&intent) {
+        return Err(FlowError::InvalidArguments(format!(
+            "station `{}` is not declared in this checkout now, so it cannot be claimed; declare \
+             its line (or name a station that is declared) and claim it by its address",
+            intent
+                .resource_spec
+                .classified_as
+                .get(1)
+                .map(String::as_str)
+                .unwrap_or(on)
+        )));
+    }
     let mint_intent = station.is_some() && !records.iter().any(|(cid, _)| cid == &intent_cid);
 
     let brief = match request.brief {
@@ -344,7 +359,15 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
 /// refused naming both lines; anything that is not a declared station address returns `None` and
 /// resolves through the older shapes.
 fn station_target(root: &Path, on: &str) -> FlowResult<Option<stations::Station>> {
-    if on.parse::<Cid>().is_ok() || !on.contains('/') {
+    // An exact station intent CID goes through the same lookup (P2b), so the claim carries the
+    // wording seal, `declared-in:` and the habit exactly as a claim by address does.
+    if on.parse::<Cid>().is_ok() {
+        return Ok(stations::declared(root)
+            .stations
+            .into_iter()
+            .find(|station| station.intent == on));
+    }
+    if !on.contains('/') {
         return Ok(None);
     }
     let declared = stations::declared(root);

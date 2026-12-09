@@ -90,6 +90,13 @@ pub fn derive(
             .unknowns
             .push("no habit declarations available; delivery readiness cannot be inferred".into());
     }
+    // An incomplete declaration set reads no station and attaches no claim; say which path could
+    // not be read rather than letting the plan read as having no stations (P2b ruling 1).
+    if let Some(reason) = &reconciliation.stations_unavailable {
+        queue.unknowns.push(format!(
+            "station declarations unavailable: {reason}; no station is read and no claim attached"
+        ));
+    }
     if reconciliation.assertions.is_empty() {
         queue.unknowns.push("no current projected assertions; inspect source and historical candidates before projecting work".into());
     }

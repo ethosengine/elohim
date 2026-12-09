@@ -466,6 +466,10 @@ pub struct FulfillOnRequest<'a> {
     pub status: &'a str,
     pub commits: &'a [String],
     pub actor: &'a NoteActor,
+    /// The arguments the verb was given, after `fulfill`, so a refusal can print the exact command
+    /// to repeat with every one of them kept. Empty for a library caller; the refusal then builds
+    /// the command from the fields above.
+    pub argv: &'a [String],
 }
 
 /// The machine-facing result of one task-report fulfilment.
@@ -572,14 +576,8 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let (commit_cid, commitment) = resolve_commitment(root, on, &records)?;
-    let station = super::reconciliation::station_intent_of(&records, &commitment).and_then(|cid| {
-        records.iter().find_map(|(id, record)| match record {
-            FlowRecord::Intent(intent) if *id == cid => {
-                intent.resource_spec.classified_as.get(1).cloned()
-            }
-            _ => None,
-        })
-    });
+    // Read from the commitment's own station slots, never from its intent record (P2b ruling 3).
+    let station = super::stations::station_of(&commitment).map(|(address, _)| address);
 
     let canonical_root = std::fs::canonicalize(root).map_err(|source| FlowError::Read {
         path: root.to_path_buf(),
@@ -607,7 +605,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     })?;
     let attribution = resolve_attribution(root, named, request.actor.session.as_deref(), &author);
     if let Some(address) = &station {
-        verified_station_actor(root, request, address, &commitment, &attribution)?;
+        verified_station_actor(root, request, address, &commit_cid, &records, &attribution)?;
     }
 
     let gap_id = commitment
@@ -685,7 +683,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     // The box means fulfilled by a registered actor (§6): it is ticked only when this verified
     // fulfilment is on record, never over a discharge some other record made.
     if let Some(address) = station.as_ref().filter(|_| appended || already_recorded) {
-        match tick_station_line(root, address) {
+        match tick_station_line(root, address, &mut || {}) {
             Ok(at) => outcome.ticked = Some(at),
             Err(why) => outcome.tick_missing = Some(why),
         }
@@ -699,88 +697,231 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     Ok(outcome)
 }
 
-/// A fulfilment on a station appends only for a verified actor (§6): the session's registered
-/// actor claim is the one pinned on the commitment, and the commitment's provider is that claim's
-/// actor. A named `--as`, a session without a claim, or a claim other than the pinned one would
-/// produce a `fulfills` link nobody can attribute, so each is refused with the cure.
+/// A fulfilment on a station appends only for a verified actor (§6): the ACTING session holds the
+/// registered actor claim the commitment is bound to, by its direct pin or by one `--bind-actor`
+/// ruling (P2b ruling 4). The device's standing fallback never satisfies this: a claim the session
+/// does not hold would produce a `fulfills` link the session cannot answer for. Each refusal names
+/// both ways to bind the commitment and repeats the full original command.
 fn verified_station_actor(
     root: &Path,
     request: &FulfillOnRequest,
     address: &str,
-    commitment: &elohim_epr_rea::Commitment,
+    commitment: &Cid,
+    records: &[(Cid, FlowRecord)],
     attribution: &super::note::Attribution,
 ) -> FlowResult<()> {
-    let pinned = super::stations::slot(&commitment.resource_spec.classified_as, "actor-claim:");
-    let held = attribution.claim_cid();
-    let verified = match (pinned, held) {
-        (Some(pinned), Some(held)) if pinned == held.to_string() => {
-            super::acceptance::EvidenceResources::actor_identity(root, &held)
-                .is_ok_and(|actor| actor == commitment.provider.0)
-        }
-        _ => false,
+    use super::acceptance::EvidenceResources;
+    let bound = super::acceptance::bound_claim(root, records, commitment);
+    let session = request.actor.session.as_deref();
+    let holds = |bound: &Cid, session: &str| {
+        root.actor_session(bound).is_ok_and(|held| held == session)
+            && attribution.claim_cid().as_ref() == Some(bound)
     };
-    if verified {
-        return Ok(());
-    }
-    let session = request.actor.session.as_deref().unwrap_or("<id>");
-    let why = match (pinned, held) {
-        (_, None) if request.actor.as_ref.is_some() => {
+    let why = match (&bound, session) {
+        _ if request.actor.as_ref.is_some() => {
             "a named --as pins no registered actor claim".to_string()
         }
-        (_, None) => format!("session `{session}` holds no registered actor claim"),
-        (None, Some(_)) => {
-            "its claim pins no registered actor claim; claim it again from this session with \
-             --supersede"
-                .to_string()
+        (_, None) => "no session acts here, and a station is fulfilled only by the session \
+                      holding the claim it is bound to"
+            .to_string(),
+        (Err(error), _) => {
+            format!("the commitment is bound to no registered actor claim ({error})")
         }
-        (Some(pinned), Some(held)) if pinned != held.to_string() => format!(
-            "its claim is pinned to actor claim {pinned}, not this session's {held}; the \
-             claimant fulfils its own claim"
-        ),
-        _ => "the pinned actor claim does not name the commitment's provider".to_string(),
+        (Ok(bound), Some(session)) if holds(bound, session) => return Ok(()),
+        (Ok(bound), Some(session)) => match attribution.claim_cid() {
+            Some(held) if root.actor_session(&held).is_ok_and(|s| s == session) => format!(
+                "it is bound to actor claim {bound}, and session `{session}` holds {held}; the \
+                 session holding its claim fulfils it"
+            ),
+            _ => format!(
+                "it is bound to actor claim {bound}, which session `{session}` does not hold \
+                 (the session holds no registered actor claim of its own)"
+            ),
+        },
     };
+    let session = session.unwrap_or("<id>");
     Err(FlowError::InvalidArguments(format!(
         "fulfil on station `{address}` refused: {why}. A box means fulfilled by a registered \
-         actor, so a station is fulfilled only by the actor that claimed it.\n  \
-         epr actor claim --as agent:<role>@<model> --session {session}\n  \
-         epr flow fulfill --on {} --report {} --status {} --session {session}",
-        request.on, request.report, request.status
+         actor, so a station is fulfilled only by the session holding the claim it is bound \
+         to.\n\
+         Register this session:\n  \
+         epr actor claim --as agent:<role>@<model> --session {session}\n\
+         then bind the commitment to that claim, by either form:\n  \
+         a direct pin: claim it again from this session, \
+         epr flow claim --on {address} --supersede --session {session}\n  \
+         a --bind-actor ruling on the commitment: \
+         epr flow note --on {commitment} --kind ruling --bind-actor <actor-claim-cid> \
+         --session {session} --reason '<why>'\n\
+         and repeat the fulfil with every argument kept:\n  {}",
+        retry_command(request, session)
     )))
 }
 
-/// Write `[x]` on the station's declaring line in THIS checkout, and nowhere else (§6). Returns
-/// `path:line`, or why the line could not be found; the record stands either way.
-fn tick_station_line(root: &Path, address: &str) -> Result<String, String> {
+/// The fulfil to repeat: the original arguments, every one kept (`--commit`, `--root`, `--json`
+/// and the rest), with `--as` dropped and `--session` set to the acting session.
+fn retry_command(request: &FulfillOnRequest, session: &str) -> String {
+    let mut form = vec!["epr".to_string(), "flow".into(), "fulfill".into()];
+    if request.argv.is_empty() {
+        form.extend(
+            [
+                "--on",
+                request.on,
+                "--report",
+                request.report,
+                "--status",
+                request.status,
+            ]
+            .map(super::shell_quote),
+        );
+        for sha in request.commits {
+            form.push("--commit".into());
+            form.push(super::shell_quote(sha));
+        }
+    } else {
+        let mut i = 0;
+        while i < request.argv.len() {
+            match request.argv[i].as_str() {
+                "--as" | "--session" => i += 2,
+                arg => {
+                    form.push(super::shell_quote(arg));
+                    i += 1;
+                }
+            }
+        }
+    }
+    form.push("--session".into());
+    form.push(super::shell_quote(session));
+    form.join(" ")
+}
+
+/// Write `[x]` on the station's declaring line in THIS checkout, and nowhere else (§6, P2b ruling
+/// 5). Returns `path:line`, or why the line was not ticked; the record stands either way.
+///
+/// The line is found by re-parsing the document's bytes as they stand now and matching the
+/// station's habit and name, never by a line number read earlier, so a reorder cannot tick another
+/// station. The file is replaced through a temporary file and a rename, and only when its bytes
+/// are still the ones read; otherwise it is read again, at most three times, then left alone. A
+/// path whose canonical form leaves this checkout is refused. `before_rename` is the seam the tests
+/// drive to change the file between the read and the rename.
+fn tick_station_line(
+    root: &Path,
+    address: &str,
+    before_rename: &mut dyn FnMut(),
+) -> Result<String, String> {
     let declared = super::stations::declared(root);
     let station = declared
         .find(address)
         .ok_or_else(|| format!("station `{address}` has no declaring line in this checkout"))?;
-    let path = root.join(&station.path);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("{} could not be read: {e}", station.path))?;
-    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let at = format!("{}:{}", station.path, station.line);
-    let Some(line) = station
-        .line
-        .checked_sub(1)
-        .and_then(|i| lines.get(i))
-        .copied()
-    else {
-        return Err(format!("{at} is past the end of the file"));
-    };
-    let indent = line.len() - line.trim_start().len();
-    let rest = &line[indent..];
-    if rest.starts_with("- [x] ") || rest.starts_with("- [X] ") {
+    tick_file(
+        root,
+        &station.path,
+        &station.habit,
+        &station.name,
+        before_rename,
+    )
+}
+
+/// [`tick_station_line`] on one document: `rel`'s `habit`/`name` line, found on its bytes as they
+/// stand at each attempt.
+fn tick_file(
+    root: &Path,
+    rel: &str,
+    habit: &str,
+    name: &str,
+    before_rename: &mut dyn FnMut(),
+) -> Result<String, String> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("this checkout could not be resolved: {e}"))?;
+    let path = root
+        .join(rel)
+        .canonicalize()
+        .map_err(|e| format!("{} could not be resolved: {e}", rel))?;
+    if !path.starts_with(&canonical_root) {
+        return Err(format!(
+            "{} resolves to {}, outside this checkout; only this checkout's box is ticked",
+            rel,
+            path.display()
+        ));
+    }
+    for _ in 0..3 {
+        let read = std::fs::read(&path).map_err(|e| format!("{} could not be read: {e}", rel))?;
+        let text = String::from_utf8(read.clone()).map_err(|_| format!("{} is not text", rel))?;
+        let (line, ticked) =
+            tick_in(&text, habit, name).map_err(|why| format!("{}: {why}", rel))?;
+        let at = format!("{}:{line}", rel);
+        let Some(ticked) = ticked else {
+            return Ok(at);
+        };
+        let temp = path.with_file_name(format!(
+            ".{}.tick-{}",
+            path.file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default(),
+            std::process::id()
+        ));
+        std::fs::write(&temp, ticked.as_bytes())
+            .map_err(|e| format!("{at} could not be written: {e}"))?;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let _ = std::fs::set_permissions(&temp, meta.permissions());
+        }
+        before_rename();
+        if std::fs::read(&path).ok().as_deref() != Some(read.as_slice()) {
+            let _ = std::fs::remove_file(&temp);
+            continue;
+        }
+        std::fs::rename(&temp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&temp);
+            format!("{at} could not be written: {e}")
+        })?;
         return Ok(at);
     }
-    if !rest.starts_with("- [ ] ") {
-        return Err(format!("{at} is not the station's checkbox line"));
+    Err(format!(
+        "{} changed while its box was being ticked, three times; it was left alone",
+        rel
+    ))
+}
+
+/// The document with the `habit`/`name` station's box ticked, found by re-parsing `text`:
+/// `(line, Some(new text))`, or `(line, None)` when that box is already ticked. Exactly the bullet
+/// and indent forms `gaps::stations` recognises are accepted (`-` or `*`, spaces or tabs).
+pub(crate) fn tick_in(
+    text: &str,
+    habit: &str,
+    name: &str,
+) -> Result<(usize, Option<String>), String> {
+    let fm = super::parse_frontmatter(text);
+    let found: Vec<_> = super::gaps::stations(text, &fm)
+        .stations
+        .into_iter()
+        .filter(|line| line.habit == habit && line.name == name)
+        .collect();
+    let line = match found.as_slice() {
+        [one] => one,
+        [] => return Err(format!("no line declares station `{habit}/{name}` now")),
+        _ => {
+            return Err(format!(
+                "station `{habit}/{name}` is declared more than once"
+            ))
+        }
+    };
+    if line.ticked {
+        return Ok((line.line, None));
     }
-    let ticked = format!("{}- [x] {}", &line[..indent], &rest["- [ ] ".len()..]);
-    let index = station.line - 1;
-    lines[index] = &ticked;
-    std::fs::write(&path, lines.concat()).map_err(|e| format!("{at} could not be written: {e}"))?;
-    Ok(at)
+    let mut out = String::with_capacity(text.len());
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
+        if index + 1 == line.line {
+            let open = raw
+                .find("[ ]")
+                .ok_or_else(|| format!("line {} has no open box", line.line))?;
+            out.push_str(&raw[..open]);
+            out.push_str("[x]");
+            out.push_str(&raw[open + 3..]);
+        } else {
+            out.push_str(raw);
+        }
+    }
+    Ok((line.line, Some(out)))
 }
 
 /// Resolve `--on` to `(commitment cid, commitment)`: an address this sidecar holds, or a gap id.
@@ -860,6 +1001,211 @@ fn resolve_commitment(
 mod tests {
     use super::*;
     use elohim_epr_rea::atom_cid;
+
+    const STAR: &str = "* [ ] **S — a star bullet** (serves h)";
+    const TAB: &str = "-\t[ ]\t**T — a tab after the bullet** (serves h)";
+    const DASH: &str = "- [ ] **D — a dash** (serves h)";
+
+    /// P2b ruling 5: exactly the forms `gaps::stations` reads are ticked, `*` and tabs included.
+    #[test]
+    fn tick_in_ticks_every_bullet_form_gaps_reads() {
+        let text = format!("# Plan\n\n{STAR}\n{TAB}\n{DASH}\n");
+        let (line, out) = tick_in(&text, "h", "S").unwrap();
+        assert_eq!(line, 3);
+        assert!(out.unwrap().contains("* [x] **S"));
+        let (line, out) = tick_in(&text, "h", "T").unwrap();
+        assert_eq!(line, 4);
+        assert!(out.unwrap().contains("-\t[x]\t**T"));
+        let ticked = text.replace("- [ ] **D", "- [x] **D");
+        assert_eq!(
+            tick_in(&ticked, "h", "D").unwrap(),
+            (5, None),
+            "already ticked"
+        );
+        assert!(
+            tick_in(&text, "h", "Z").is_err(),
+            "an undeclared station ticks nothing"
+        );
+    }
+
+    fn repo(text: &str) -> tempfile::TempDir {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("plan.md"), text).unwrap();
+        dir
+    }
+
+    /// P2b ruling 5: the line is found on the bytes as they stand at the rename, so a reorder
+    /// between the read and the rename ticks the named station, never the line number read first.
+    #[test]
+    fn a_reorder_before_the_rename_ticks_the_station_on_its_new_line() {
+        let dir = repo(&format!("{STAR}\n{DASH}\n"));
+        let path = dir.path().join("plan.md");
+        let mut once = true;
+        let at = tick_file(dir.path(), "plan.md", "h", "S", &mut || {
+            if std::mem::take(&mut once) {
+                std::fs::write(&path, format!("{DASH}\n{STAR}\n")).unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(at, "plan.md:2");
+        let now = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(now, format!("{DASH}\n{}\n", STAR.replace("[ ]", "[x]")));
+    }
+
+    /// P2b ruling 5: a file that keeps changing is left alone after three attempts.
+    #[test]
+    fn a_file_changing_on_every_attempt_is_left_alone() {
+        let dir = repo(&format!("{STAR}\n"));
+        let path = dir.path().join("plan.md");
+        let mut n = 0;
+        let err = tick_file(dir.path(), "plan.md", "h", "S", &mut || {
+            n += 1;
+            std::fs::write(&path, format!("{STAR}\n{}\n", "x".repeat(n))).unwrap();
+        })
+        .unwrap_err();
+        assert!(err.contains("left alone"), "{err}");
+        assert_eq!(n, 3);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("[x]"));
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tick-"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temporary file is left behind");
+    }
+
+    /// P2b ruling 4: the device's standing fallback never satisfies a station fulfil, even when
+    /// it carries the very claim the commitment is bound to: only the session holding that claim
+    /// fulfils it, and the refusal repeats every original argument.
+    #[test]
+    fn the_device_standing_never_satisfies_a_station_fulfil() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/repository.yaml"),
+            "version: 1\nagent: repo:fixture/stations\n",
+        )
+        .unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &["commit", "-qm", "fixture"],
+        ] {
+            let out = crate::process::build_command("git", args, root, &[])
+                .env("GIT_AUTHOR_NAME", "Fixture")
+                .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+                .env("GIT_COMMITTER_NAME", "Fixture")
+                .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        }
+        let claim = crate::actor::claim(root, "human:fixture", "s0").unwrap();
+        let claim: Cid = claim.record_cid.parse().unwrap();
+        let (intent, _) = crate::flow::stations::intent_for("h", "S").unwrap();
+        let commitment_cid = atom_cid(&"station commitment".to_string()).unwrap();
+        let records = vec![(
+            commitment_cid,
+            FlowRecord::Commitment(elohim_epr_rea::Commitment {
+                action: ReaVerb::Produce,
+                provider: AgentRef("human:fixture".into()),
+                receiver: AgentRef("repo:fixture/stations".into()),
+                resource_spec: elohim_epr_rea::ResourceSpec {
+                    classified_as: vec![
+                        "gap:claimed".into(),
+                        "h/S".into(),
+                        format!("actor-claim:{claim}"),
+                    ],
+                    quantity: None,
+                },
+                in_scope_of: intent,
+                valid_from: None,
+                valid_until: None,
+                state: elohim_epr_rea::CommitmentState::Active,
+                satisfies: vec![intent],
+                bound: None,
+            }),
+        )];
+        let standing = super::super::note::Attribution::standing(crate::actor::Standing {
+            subject: "human:fixture".into(),
+            handle: "fixture".into(),
+            record_cid: claim.to_string(),
+            witnessed_by: None,
+            claimed_at: String::new(),
+            device: "did:key:fixture".into(),
+            roster: None,
+        });
+        let commits = ["abc1234".to_string()];
+        let argv: Vec<String> = [
+            "--on", "h/S", "--report", "r.md", "--status", "DONE", "--commit", "abc1234", "--json",
+        ]
+        .map(String::from)
+        .to_vec();
+        fn request<'a>(
+            actor: &'a NoteActor,
+            commits: &'a [String],
+            argv: &'a [String],
+        ) -> FulfillOnRequest<'a> {
+            FulfillOnRequest {
+                on: "h/S",
+                report: "r.md",
+                status: "DONE",
+                commits,
+                actor,
+                argv,
+            }
+        }
+        for session in [None, Some("s1")] {
+            let actor = NoteActor {
+                as_ref: None,
+                session: session.map(String::from),
+            };
+            let err = verified_station_actor(
+                root,
+                &request(&actor, &commits, &argv),
+                "h/S",
+                &commitment_cid,
+                &records,
+                &standing,
+            )
+            .expect_err("the standing fallback is not the session holding the claim")
+            .to_string();
+            assert!(err.contains("--commit abc1234"), "{err}");
+            assert!(err.contains("--json"), "{err}");
+            assert!(err.contains("--bind-actor"), "{err}");
+        }
+        // The session that holds the bound claim is verified.
+        let actor = NoteActor {
+            as_ref: None,
+            session: Some("s0".into()),
+        };
+        let held =
+            super::super::note::resolve_attribution_on(root, None, Some("s0"), None, "", None);
+        verified_station_actor(
+            root,
+            &request(&actor, &commits, &argv),
+            "h/S",
+            &commitment_cid,
+            &records,
+            &held,
+        )
+        .unwrap();
+    }
+
+    /// P2b ruling 5: a declaring path whose canonical form leaves the checkout is refused.
+    #[test]
+    fn a_symlink_leaving_the_checkout_is_refused() {
+        let outside = repo(&format!("{STAR}\n"));
+        let root = tempfile::TempDir::new().unwrap();
+        std::os::unix::fs::symlink(outside.path().join("plan.md"), root.path().join("plan.md"))
+            .unwrap();
+        let err = tick_file(root.path(), "plan.md", "h", "S", &mut || {}).unwrap_err();
+        assert!(err.contains("outside this checkout"), "{err}");
+        assert!(!std::fs::read_to_string(outside.path().join("plan.md"))
+            .unwrap()
+            .contains("[x]"));
+    }
 
     /// Pinned so canonical dag-cbor encoding of the fulfillment `FlowEvent` can never
     /// silently drift (mirrors `elohim_epr_rea::model::tests::depedge_cid_is_stable`).

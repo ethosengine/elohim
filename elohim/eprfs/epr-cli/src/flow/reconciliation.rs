@@ -64,7 +64,7 @@ pub struct StationLocation {
     pub wording: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CommitmentEvidence {
     pub commitment: String,
     /// For a claim on a station: `ok` when its sealed `wording:` still matches the declaration's
@@ -239,8 +239,11 @@ pub fn reconcile_declared(
     let legacy = stations::legacy_records(records, declared.unwrap_or(&no_declarations));
     let mut assertions = Vec::new();
     let mut linked = HashSet::new();
+    // An incomplete declaration set is never read as complete (P2b ruling 1): a document the walk
+    // could not read may collide with a line it did, so no station is read and no claim attached.
+    let incomplete = declared.is_some_and(|d| d.read_issue.is_some());
     let declared_here: Vec<&Station> = match (declared, path) {
-        (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
+        (Some(declared), Some(rel)) if !incomplete => declared.in_path(rel).collect(),
         _ => Vec::new(),
     };
     for station in &declared_here {
@@ -248,6 +251,7 @@ pub fn reconcile_declared(
             continue;
         };
         let mut commitments = Vec::new();
+        let mut state_evidence = Vec::new();
         for (cid, record) in records {
             if let FlowRecord::Commitment(c) = record {
                 if c.satisfies.contains(&id) {
@@ -269,16 +273,35 @@ pub fn reconcile_declared(
                             }
                         },
                     };
+                    // Stale is a reading, never a filter (P2b ruling 7): the state is computed
+                    // as if the wording still held, and the stale claim reads revalidation.
+                    if wording == "stale" {
+                        state_evidence.push(commitment_evidence(
+                            root,
+                            cid,
+                            c,
+                            records,
+                            issues.clone(),
+                        ));
+                    }
                     let mut evidence = commitment_evidence(root, cid, c, records, own_issues);
+                    if wording != "stale" {
+                        state_evidence.push(evidence.clone());
+                    }
                     evidence.wording = Some(wording);
                     commitments.push(evidence);
                 }
             }
         }
-        let state = station_state_of(root, &commitments, records);
+        let state = station_state_of(root, &state_evidence, records);
+        let state = if station_stale(records, station) {
+            format!("{state}, {STALE_READING}")
+        } else {
+            state.to_string()
+        };
         let mut row = assertion(
             Some(id.to_string()),
-            &[state.to_string(), station.address.clone()],
+            &[state, station.address.clone()],
             commitments,
         );
         row.station = Some(StationLocation {
@@ -312,6 +335,9 @@ pub fn reconcile_declared(
             }
         }
         if stations::is_station_intent(intent) {
+            if incomplete {
+                continue;
+            }
             // A stored station intent is read only while the one lookup declares it: a removed or
             // colliding station is history (`undeclared`), never an actionable assertion (§5).
             if let Some(declared) = declared {
@@ -355,7 +381,11 @@ pub fn reconcile_declared(
     }
     for (cid, record) in records {
         if let FlowRecord::Commitment(c) = record {
-            if c.in_scope_of == *scope && !linked.contains(cid) && !legacy.contains(cid) {
+            if c.in_scope_of == *scope
+                && !linked.contains(cid)
+                && !legacy.contains(cid)
+                && !(incomplete && stations::station_of(c).is_some())
+            {
                 assertions.push(assertion(
                     None,
                     &c.resource_spec.classified_as,
@@ -443,7 +473,7 @@ pub fn reconcile_declared(
     }
     // A station whose declaring line is gone (Q2): it stays in the ledger by its identity and reads
     // `undeclared`, naming the path from its newest claim's `declared-in:` slot.
-    if let (Some(declared), Some(rel)) = (declared, path) {
+    if let (Some(declared), Some(rel), false) = (declared, path, incomplete) {
         let mut seen = HashSet::new();
         for (cid, record) in records {
             let FlowRecord::Intent(intent) = record else {
@@ -605,16 +635,10 @@ pub enum StationSet {
     FulfilledUnaccepted,
 }
 
-/// The station intent a commitment satisfies, when it satisfies one.
-pub fn station_intent_of(records: &[(Cid, FlowRecord)], commitment: &Commitment) -> Option<Cid> {
-    records.iter().find_map(|(cid, record)| match record {
-        FlowRecord::Intent(intent)
-            if commitment.satisfies.contains(cid) && stations::is_station_intent(intent) =>
-        {
-            Some(*cid)
-        }
-        _ => None,
-    })
+/// The station intent a commitment satisfies, read from the commitment's own station slots and
+/// never from whether the intent record is present (P2b ruling 3).
+pub fn station_intent_of(commitment: &Commitment) -> Option<Cid> {
+    stations::station_of(commitment).map(|(_, intent)| intent)
 }
 
 /// Whether a commitment is fulfilled by its own pinned registered actor.
@@ -705,8 +729,13 @@ pub fn station_commitment(
             fulfilled.push((index, *cid, c.provider.0.clone()));
         }
     }
-    let mixed = match (fulfilled.last(), standing.last()) {
-        (Some((f, ..)), Some((s, ..))) => s > f,
+    // Mixed is judged over the full sets (P2b ruling 6): any fulfilled commitment older than any
+    // standing claim, wherever each falls, refuses the station form.
+    let mixed = match (
+        fulfilled.iter().map(|(i, ..)| *i).min(),
+        standing.iter().map(|(i, ..)| *i).max(),
+    ) {
+        (Some(oldest_fulfilled), Some(newest_standing)) => newest_standing > oldest_fulfilled,
         _ => false,
     };
     let (chosen, wanted) = match set {
@@ -740,6 +769,28 @@ pub fn station_commitment(
          CID instead:\n{}",
         candidates.join("\n")
     )))
+}
+
+/// How a reader lists a station whose wording changed under its claim (P2b ruling 7).
+pub const STALE_READING: &str = "stale: revalidate";
+
+/// Whether a station reads stale: its newest claim that sealed a wording sealed one that no longer
+/// matches the declaration. A newer claim made against the new wording clears it; an older claim's
+/// seal does not keep the station stale for good.
+pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
+    let Ok(intent) = station.intent.parse::<Cid>() else {
+        return false;
+    };
+    records
+        .iter()
+        .rev()
+        .find_map(|(_, record)| match record {
+            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => {
+                stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT)
+            }
+            _ => None,
+        })
+        .is_some_and(|sealed| !matches!(station.wording_verdict(sealed), super::edges::Verdict::Ok))
 }
 
 /// The state of one station intent, for readers that do not run a whole reconciliation.
@@ -1000,6 +1051,12 @@ impl Reconciliation {
             "\n  RECONCILIATION ({} assertions; unresolved first, CID order)\n",
             self.assertions.len()
         );
+        if let Some(reason) = &self.stations_unavailable {
+            let _ = writeln!(
+                text,
+                "    stations unavailable: {reason}; no station is read and no claim attached"
+            );
+        }
         for assertion in self.assertions.iter().take(limit) {
             let subject = assertion
                 .gap_id

@@ -137,6 +137,9 @@ pub struct GapRollup {
     pub open: usize,
     pub claimed: usize,
     pub blocked: usize,
+    /// Named stations whose wording changed under their newest claim: listed as
+    /// `stale: revalidate`, never dropped and never counted done (P2b ruling 7).
+    pub stale: usize,
     /// `(doc, open, claimed, blocked)` for every doc with items, in corpus order.
     pub per_doc: Vec<GapDocRow>,
     /// Why named stations were counted in neither column: their state lives in the ledger, and
@@ -151,6 +154,7 @@ pub struct GapDocRow {
     pub open: usize,
     pub claimed: usize,
     pub blocked: usize,
+    pub stale: usize,
 }
 
 /// The whole placement reading.
@@ -795,6 +799,7 @@ fn roll_up_gaps(
         open: 0,
         claimed: 0,
         blocked: 0,
+        stale: 0,
         per_doc: Vec::new(),
         stations_unavailable: None,
     };
@@ -802,6 +807,11 @@ fn roll_up_gaps(
     let ledger = ledger_records(root);
     if let Err(reason) = &ledger {
         rollup.stations_unavailable = Some(reason.clone());
+    }
+    // An unreadable declaration register is `unavailable`, never a fallback to typed boxes
+    // (P2b): a named line is then counted in neither column, and the reason is said.
+    if let Some(issue) = &declared.read_issue {
+        rollup.stations_unavailable = Some(issue.clone());
     }
     for doc in docs {
         let Some(text) = read_lossy(&doc.abs) else {
@@ -813,10 +823,25 @@ fn roll_up_gaps(
             continue;
         }
         rollup.known = true;
-        let (mut open, mut claimed, mut blocked) = (0usize, 0usize, 0usize);
-        let named: Vec<&super::stations::Station> = declared.in_path(&doc.path).collect();
-        let named_lines: std::collections::HashSet<usize> =
-            named.iter().map(|station| station.line).collect();
+        let (mut open, mut claimed, mut blocked, mut stale) = (0usize, 0usize, 0usize, 0usize);
+        let (named, named_lines): (
+            Vec<&super::stations::Station>,
+            std::collections::HashSet<usize>,
+        ) = if declared.read_issue.is_some() {
+            let fm = super::parse_frontmatter(&text);
+            (
+                Vec::new(),
+                gaps::stations(&text, &fm)
+                    .stations
+                    .iter()
+                    .map(|line| line.line)
+                    .collect(),
+            )
+        } else {
+            let named: Vec<_> = declared.in_path(&doc.path).collect();
+            let lines = named.iter().map(|station| station.line).collect();
+            (named, lines)
+        };
         for station in &named {
             let resolved = env_scope::resolved_requires_env(
                 &station.requires_env,
@@ -832,6 +857,10 @@ fn roll_up_gaps(
             let Ok((intent, _)) = station.intent() else {
                 continue;
             };
+            if super::reconciliation::station_stale(records, station) {
+                stale += 1;
+                continue;
+            }
             match super::reconciliation::station_state(root, records, &intent) {
                 "accepted" => {}
                 "fulfilled" => claimed += 1,
@@ -859,11 +888,13 @@ fn roll_up_gaps(
         rollup.open += open;
         rollup.claimed += claimed;
         rollup.blocked += blocked;
+        rollup.stale += stale;
         rollup.per_doc.push(GapDocRow {
             doc: doc.path.clone(),
             open,
             claimed,
             blocked,
+            stale,
         });
     }
     rollup
@@ -956,6 +987,13 @@ impl PlacementReport {
              {} CLAIMED to verify (checked ≠ done){blocked}",
             self.gaps.docs_with_items, self.gaps.docs_scanned, self.gaps.open, self.gaps.claimed
         );
+        if self.gaps.stale > 0 {
+            println!(
+                "      {} named station(s) {}: the wording changed under the newest claim",
+                self.gaps.stale,
+                super::reconciliation::STALE_READING
+            );
+        }
         if let Some(reason) = &self.gaps.stations_unavailable {
             println!("      named stations counted in neither column: {reason}");
         }
@@ -965,8 +1003,17 @@ impl PlacementReport {
             } else {
                 String::new()
             };
+            let stale = if row.stale > 0 {
+                format!(
+                    " / {:>2} {}",
+                    row.stale,
+                    super::reconciliation::STALE_READING
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "      {:>3} open / {:>3} claimed{held}   {}",
+                "      {:>3} open / {:>3} claimed{held}{stale}   {}",
                 row.open, row.claimed, row.doc
             );
         }

@@ -281,6 +281,19 @@ pub fn legacy_records(records: &[(Cid, FlowRecord)], declared: &Declared) -> Has
 }
 
 /// A slot value on a classification list.
+/// The station a commitment is a claim on, read from its own slots and never from whether its
+/// intent record is present (P2b ruling 3): slot 1 is `<habit>/<name>`, and the commitment
+/// satisfies that address's deterministic intent. Returns `(address, intent)`.
+pub fn station_of(commitment: &elohim_epr_rea::Commitment) -> Option<(String, Cid)> {
+    let address = commitment.resource_spec.classified_as.get(1)?;
+    let (habit, name) = address.rsplit_once('/')?;
+    let (intent, _) = intent_for(habit, name).ok()?;
+    commitment
+        .satisfies
+        .contains(&intent)
+        .then(|| (address.clone(), intent))
+}
+
 pub fn slot<'a>(classified_as: &'a [String], prefix: &str) -> Option<&'a str> {
     classified_as.iter().find_map(|s| s.strip_prefix(prefix))
 }
@@ -314,7 +327,7 @@ pub fn last_declared_in(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<S
 /// The one declaration lookup, over the default recipe registry.
 pub fn declared(root: &Path) -> Declared {
     match Registry::load(&super::default_recipes(root)) {
-        Ok(registry) => declared_from(root, station_documents(root, &registry)),
+        Ok(registry) => declared_with(root, &registry),
         Err(error) => {
             let mut declared = declared_from(root, Vec::new());
             declared.read_issue = Some(format!("recipe registry unreadable: {error}"));
@@ -325,7 +338,11 @@ pub fn declared(root: &Path) -> Declared {
 
 /// The repository-relative documents the walk reads: each recipe's station stages, plus the held
 /// directory the scope mover pairs with each live one. A path two recipes reach is read once.
-pub fn station_documents(root: &Path, registry: &Registry) -> Vec<String> {
+///
+/// A directory the walk cannot traverse makes the set incomplete, and an incomplete set is never
+/// read as complete (P2b ruling 1): a document it hid could collide with a line it did read. The
+/// error names the path that could not be read.
+pub fn station_documents(root: &Path, registry: &Registry) -> Result<Vec<String>, String> {
     let mut patterns: BTreeSet<String> = BTreeSet::new();
     for recipe in &registry.recipes {
         for stage in STATION_STAGES {
@@ -342,23 +359,56 @@ pub fn station_documents(root: &Path, registry: &Registry) -> Vec<String> {
             }
         }
     }
-    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut found = Vec::new();
     for pattern in patterns {
         let full = root.join(&pattern);
-        let Some(pat) = full.to_str() else { continue };
-        let Ok(paths) = glob::glob(pat) else { continue };
-        for entry in paths.flatten() {
-            if entry.is_file() {
-                out.insert(super::rel_to_root(root, &entry));
+        let Some(pat) = full.to_str() else {
+            return Err(format!("station pattern `{pattern}` is not valid UTF-8"));
+        };
+        let paths = glob::glob(pat)
+            .map_err(|error| format!("station pattern `{pattern}` does not parse: {error}"))?;
+        found.extend(paths.map(|entry| {
+            entry.map_err(|error| (error.path().to_path_buf(), error.error().to_string()))
+        }));
+    }
+    documents_from(root, found)
+}
+
+/// The walk's documents from its traversal, refusing the whole set on the first path it could
+/// not traverse (the seam the tests drive, since a traversal error cannot be staged on a
+/// filesystem the test runner may read regardless of permissions).
+pub(crate) fn documents_from(
+    root: &Path,
+    traversal: impl IntoIterator<Item = Result<std::path::PathBuf, (std::path::PathBuf, String)>>,
+) -> Result<Vec<String>, String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for entry in traversal {
+        match entry {
+            Ok(path) if path.is_file() => {
+                out.insert(super::rel_to_root(root, &path));
+            }
+            Ok(_) => {}
+            Err((path, error)) => {
+                return Err(format!(
+                    "{} could not be traversed ({error}), so the station declaration set is \
+                     incomplete",
+                    super::rel_to_root(root, &path)
+                ))
             }
         }
     }
-    out.into_iter().collect()
+    Ok(out.into_iter().collect())
 }
 
 /// [`declared`] over an explicit registry (the projector passes the one it was given).
 pub fn declared_with(root: &Path, registry: &Registry) -> Declared {
-    declared_from(root, station_documents(root, registry))
+    match station_documents(root, registry) {
+        Ok(documents) => declared_from(root, documents),
+        Err(issue) => Declared {
+            read_issue: Some(issue),
+            ..Declared::default()
+        },
+    }
 }
 
 fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
@@ -366,9 +416,22 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
     let mut found: Vec<Station> = Vec::new();
     let mut unplaced: Vec<Unplaced> = Vec::new();
     let mut texts: Vec<(String, String)> = Vec::new();
+    let mut unread: Option<String> = None;
     for rel in documents {
-        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else {
-            continue;
+        let text = match std::fs::read_to_string(root.join(&rel)) {
+            Ok(text) => text,
+            // A document that is not text declares nothing; one that cannot be read may declare
+            // anything, so the set is incomplete.
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(error) => {
+                unread.get_or_insert_with(|| {
+                    format!(
+                        "{rel} could not be read ({error}), so the station declaration set is \
+                         incomplete"
+                    )
+                });
+                continue;
+            }
         };
         read_document(
             &rel,
@@ -385,7 +448,7 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
         stations,
         unplaced,
         collisions,
-        read_issue: resolver.issue,
+        read_issue: unread.or(resolver.issue),
         superseded,
         named_not_station,
         current_bodies: texts
@@ -632,5 +695,35 @@ pub fn declared_captured(
             .iter()
             .map(|(_, text)| super::body_cid(text))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P2b ruling 1: one path the walk could not traverse makes the whole set incomplete, and the
+    /// error names that path; a partial set is never returned as the set.
+    #[test]
+    fn a_traversal_error_makes_the_declaration_set_incomplete() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("plans")).unwrap();
+        std::fs::write(root.join("plans/a.md"), "# A\n").unwrap();
+        let read = documents_from(root, [Ok(root.join("plans/a.md"))]).unwrap();
+        assert_eq!(read, vec!["plans/a.md".to_string()]);
+        let issue = documents_from(
+            root,
+            [
+                Ok(root.join("plans/a.md")),
+                Err((root.join("plans/hidden"), "permission denied".to_string())),
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            issue.contains("plans/hidden could not be traversed"),
+            "{issue}"
+        );
+        assert!(issue.contains("incomplete"), "{issue}");
     }
 }

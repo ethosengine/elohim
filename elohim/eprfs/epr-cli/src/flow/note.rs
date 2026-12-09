@@ -1070,7 +1070,9 @@ fn note_with_claim_guard_with_runner(
     // linked worktree's store would be lost with it, and would never meet the main ledger's
     // review and fulfilment records. Refused before the store opens, naming where to run it.
     if options.appoint.is_some() || options.purpose.as_deref() == Some("acceptance") {
-        if let Some(main) = super::acceptance::linked_worktree_main(root) {
+        if let Some(main) =
+            super::acceptance::linked_worktree_main(root).map_err(FlowError::InvalidArguments)?
+        {
             return Err(FlowError::InvalidArguments(format!(
                 "{} is recorded only in the main checkout's ledger, and `{}` is a linked \
                  worktree; run it there: `epr flow note --root {} …` (the same arguments)",
@@ -1080,7 +1082,7 @@ fn note_with_claim_guard_with_runner(
                     "an acceptance"
                 },
                 root.display(),
-                main.display()
+                super::shell_quote(&main.display().to_string())
             )));
         }
     }
@@ -1552,7 +1554,7 @@ impl Attribution {
     /// The standing-human arm (ruling R-P6): this device's standing human is the actor AND the
     /// steward — the handle, never the email — and the standing record (the witness or the
     /// human's own signed claim) is the exact record consulted, pinned like a session claim.
-    fn standing(standing: crate::actor::Standing) -> Self {
+    pub(crate) fn standing(standing: crate::actor::Standing) -> Self {
         Self {
             claim_cid: standing.record(),
             actor: Some(standing.subject.clone()),
@@ -1751,6 +1753,32 @@ fn resolve_target(
     needs_commitment: bool,
 ) -> FlowResult<(Cid, String)> {
     if let Ok(cid) = on.parse::<Cid>() {
+        // A verdict, an appointment and an acceptance name one commitment, never a station's
+        // intent (§6, P2b): the refusal names the commitments the caller may pass instead.
+        let station_address = records.iter().find_map(|(id, record)| match record {
+            FlowRecord::Intent(intent)
+                if *id == cid && super::stations::is_station_intent(intent) =>
+            {
+                intent.resource_spec.classified_as.get(1).cloned()
+            }
+            _ => None,
+        });
+        if let (true, Some(address)) = (needs_commitment, station_address) {
+            let candidates = match super::reconciliation::station_commitment(
+                root,
+                records,
+                &cid,
+                &address,
+                super::reconciliation::StationSet::FulfilledUnaccepted,
+            ) {
+                Ok(one) => format!("pass the commitment instead:\n  {one}  fulfilled, unaccepted"),
+                Err(error) => error.to_string(),
+            };
+            return Err(FlowError::InvalidArguments(format!(
+                "{on} is the intent of station `{address}`; a verdict, an appointment or an \
+                 acceptance names one commitment, never the intent. {candidates}"
+            )));
+        }
         if is_known_atom(&cid, records) {
             return Ok((cid, on.to_string()));
         }
@@ -1762,8 +1790,8 @@ fn resolve_target(
     // A gap id: the newest commitment carrying it — the live promise — else the intent that
     // raised it, which is all that exists before anyone claims it. "Newest" is sidecar append
     // order, the same rule `claim`'s gap-id arm holds, so a superseded claim never wins.
-    if needs_commitment {
-        if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+    if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+        if needs_commitment {
             let cid = super::reconciliation::station_commitment(
                 root,
                 records,
@@ -1773,6 +1801,10 @@ fn resolve_target(
             )?;
             return Ok((cid, on.to_string()));
         }
+        // An observation keeps today's targeting (the newest commitment carrying the address,
+        // else the intent), found through the declaration lookup, so a station declared but not
+        // yet projected can still be observed (§6 step 3, P2b).
+        return Ok((gap_id_target(on, records).unwrap_or(intent), on.to_string()));
     }
     if let Some(cid) = gap_id_target(on, records) {
         return Ok((cid, on.to_string()));

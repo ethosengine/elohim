@@ -76,19 +76,61 @@ fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
         .ok_or_else(|| refused("actor claim is not registered"))
 }
 
-/// The main checkout, when `root` is a linked worktree of it; `None` in the main checkout itself,
-/// or when the worktree's git files cannot be read (that checkout is then treated as its own).
-pub(crate) fn linked_worktree_main(root: &Path) -> Option<std::path::PathBuf> {
-    let main = super::reading::device_root(root);
-    let same = match (main.canonicalize(), root.canonicalize()) {
-        (Ok(main), Ok(root)) => main == root,
-        _ => main == root,
+/// The main checkout, when `root` is a linked worktree of it; `Ok(None)` in the main checkout
+/// itself. When the worktree's `.git` pointer cannot establish a main checkout (an unreadable
+/// `commondir`, a common directory that is not a checkout's `.git`), this is an error, and
+/// appointment and acceptance refuse: the guard fails closed (P2b ruling 8).
+pub(crate) fn linked_worktree_main(root: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    let cannot = |why: String| {
+        format!(
+            "cannot establish the main checkout from `{}`: {why}; an appointment or an \
+             acceptance is recorded only in the main checkout's ledger",
+            root.display()
+        )
     };
-    (!same).then_some(main)
+    let dot_git = root.join(".git");
+    if dot_git.is_dir() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&dot_git)
+        .map_err(|error| cannot(format!(".git could not be read ({error})")))?;
+    let gitdir = text
+        .trim()
+        .strip_prefix("gitdir:")
+        .map(|path| std::path::PathBuf::from(path.trim()))
+        .ok_or_else(|| cannot(".git names no gitdir".into()))?;
+    let gitdir = if gitdir.is_absolute() {
+        gitdir
+    } else {
+        root.join(gitdir)
+    };
+    let common = std::fs::read_to_string(gitdir.join("commondir"))
+        .map_err(|error| cannot(format!("its commondir could not be read ({error})")))?;
+    let common = std::path::PathBuf::from(common.trim());
+    let common = if common.is_absolute() {
+        common
+    } else {
+        gitdir.join(common)
+    };
+    let common = common
+        .canonicalize()
+        .map_err(|error| cannot(format!("its common directory does not resolve ({error})")))?;
+    if common.file_name().is_none_or(|name| name != ".git") {
+        return Err(cannot(format!(
+            "its common directory {} is not a checkout's .git",
+            common.display()
+        )));
+    }
+    let main = common
+        .parent()
+        .ok_or_else(|| cannot("its common directory has no parent".into()))?
+        .to_path_buf();
+    let same = root.canonicalize().is_ok_and(|root| root == main);
+    Ok((!same).then_some(main))
 }
 
 /// Native eligibility projection. It resolves exact local claims, never peer qualification.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct AttributionEligibility {
     pub eligible: bool,
     pub actor_claim: Option<String>,
@@ -115,6 +157,17 @@ pub fn attribution_eligibility(
             issues: vec![error.to_string()],
         },
     }
+}
+
+/// The registered actor claim a commitment is bound to: its direct `actor-claim:` pin, or one
+/// valid `--bind-actor` ruling on it. The one rule the acceptance replay applies, shared with the
+/// fulfil verb so the two never disagree about who may discharge a station.
+pub(crate) fn bound_claim(
+    root: &(impl EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    target: &Cid,
+) -> FlowResult<Cid> {
+    implementer_attribution(root, records, target).map(|(claim, _)| claim)
 }
 
 /// Exact original pin or one explicit additive binding; no name matching or newest-wins.
@@ -623,10 +676,13 @@ pub fn validate_structure(
 }
 
 /// The acceptance replay a station commitment adds (§7.5). The examined fulfilment must be the
-/// pinned registered claim's own act: its provider is that claim's actor and it carries that pin.
-/// The approving review must come from another actor in another session. Each failure reads
-/// `not established: <why>`; when the sessions cannot be observed the replay says so rather than
-/// treating silence as independence.
+/// bound registered claim's own act: its provider is that claim's actor and it carries that claim.
+/// The approving review must come from another registered claim, of another actor, in another
+/// session, each judged on the review's PINNED claim as its record states it; the provider the
+/// review names is never consulted (P2b ruling 2). Each failure reads `not established: <why>`.
+///
+/// Whether the commitment is a station's is read from its own slots, never from whether its
+/// intent record is present (P2b ruling 3), so a partial ledger cannot switch the replay off.
 fn station_acceptance(
     root: &(impl EvidenceResources + ?Sized),
     records: &[(Cid, FlowRecord)],
@@ -635,32 +691,35 @@ fn station_acceptance(
     review: &FlowEvent,
 ) -> FlowResult<()> {
     let promise = commitment(records, target)?;
-    if super::reconciliation::station_intent_of(records, promise).is_none() {
+    if super::stations::station_of(promise).is_none() {
         return Ok(());
     }
     let unattributed = || refused("not established: fulfilment unattributed");
-    let pinned = super::stations::slot(&promise.resource_spec.classified_as, "actor-claim:")
-        .ok_or_else(unattributed)?;
-    let pinned_cid = cid(pinned).map_err(|_| unattributed())?;
-    let actor = root
-        .actor_identity(&pinned_cid)
-        .map_err(|_| unattributed())?;
-    if fulfillment.provider.0 != actor || slot(fulfillment, "actor-claim:") != Some(pinned) {
+    let (bound, _) = implementer_attribution(root, records, target).map_err(|_| unattributed())?;
+    let actor = root.actor_identity(&bound).map_err(|_| unattributed())?;
+    let bound_text = bound.to_string();
+    if fulfillment.provider.0 != actor
+        || slot(fulfillment, "actor-claim:") != Some(bound_text.as_str())
+    {
         return Err(unattributed());
     }
     let self_review = || refused("not established: self-review");
     let unmeasured = || refused("not established: reviewer independence unmeasured");
-    if review.provider.0 == actor {
+    let review_claim = slot(review, "actor-claim:")
+        .and_then(|pin| pin.parse::<Cid>().ok())
+        .ok_or_else(unmeasured)?;
+    if review_claim == bound {
         return Err(self_review());
     }
-    let review_pin = slot(review, "actor-claim:").ok_or_else(unmeasured)?;
-    if review_pin == pinned {
+    let review_actor = root
+        .actor_identity(&review_claim)
+        .map_err(|_| unmeasured())?;
+    if review_actor == actor {
         return Err(self_review());
     }
-    let review_cid = cid(review_pin).map_err(|_| unmeasured())?;
     let (Ok(fulfilling_session), Ok(reviewing_session)) = (
-        root.actor_session(&pinned_cid),
-        root.actor_session(&review_cid),
+        root.actor_session(&bound),
+        root.actor_session(&review_claim),
     ) else {
         return Err(unmeasured());
     };

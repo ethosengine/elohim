@@ -288,7 +288,7 @@ fn station_paths(
 ) -> std::result::Result<Vec<String>, String> {
     let registry: flow::registry::Registry = serde_yaml::from_slice(registry)
         .map_err(|error| format!("the recipe registry does not parse: {error}"))?;
-    Ok(flow::stations::station_documents(root, &registry))
+    flow::stations::station_documents(root, &registry)
 }
 
 /// Capture the whole repository's station declaration set: the recipe registry, then every

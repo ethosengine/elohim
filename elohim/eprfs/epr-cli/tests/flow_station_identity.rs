@@ -1900,7 +1900,7 @@ fn a_fulfil_without_the_verified_claimant_is_refused_with_the_cure() {
     );
     assert!(
         err.contains(&format!(
-            "epr flow fulfill --on {A} --report reports/a.md --status DONE --session unclaimed-session"
+            "epr flow fulfill --on {A} --report reports/a.md --status DONE --json --session unclaimed-session"
         )),
         "the fulfil to repeat: {err}"
     );
@@ -1909,7 +1909,7 @@ fn a_fulfil_without_the_verified_claimant_is_refused_with_the_cure() {
     let out = fx.fulfil(A, REVIEW_SESSION);
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("the claimant fulfils its own claim"),
+        stderr(&out).contains("the session holding its claim fulfils it"),
         "{}",
         stderr(&out)
     );
@@ -2438,4 +2438,421 @@ fn placement_and_the_walk_read_stations_from_their_declarations() {
         "{}",
         undeclared[0].message
     );
+}
+
+// ── P2b: the review's fixes (rulings 1–8 and the P2 items) ──────────────────────────────────
+
+/// A recipe whose plan stage carries one pattern the walk cannot read: the declaration set is
+/// incomplete.
+fn break_the_declaration_walk(fx: &Fixture) {
+    write(
+        &fx.root,
+        ".claude/epr-meta/recipes.yaml",
+        &RECIPES.replace(
+            "paths: ['genesis/docs/superpowers/plans/*.md']",
+            "paths: ['genesis/docs/superpowers/plans/*.md', 'genesis/docs/superpowers/notes/***.md']",
+        ),
+    );
+}
+
+/// P2b ruling 1: an incomplete declaration set reads `unavailable`, attaches no claim, and names
+/// what could not be read. A partial set is never read as complete.
+#[test]
+fn an_incomplete_declaration_set_reads_unavailable_and_attaches_no_claim() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    break_the_declaration_walk(&fx);
+    let context = fx.context(PLAN);
+    assert!(
+        station_rows(&context.reconciliation).is_empty(),
+        "no station is read from a partial set"
+    );
+    let text = serde_json::to_string(&context).unwrap();
+    assert!(
+        text.contains("station declarations unavailable"),
+        "the reading says why: {text}"
+    );
+    assert!(
+        text.contains("notes/***.md"),
+        "and names the unread path: {text}"
+    );
+}
+
+/// P2b ruling 2: independence is judged on the reviewer's pinned registered claim. A review whose
+/// pinned claim is the fulfiller's actor, in another session, is a self-review even when the
+/// review states another provider.
+#[test]
+fn independence_is_judged_on_the_reviewers_pinned_claim_not_its_stated_provider() {
+    let fx = Fixture::new();
+    fx.actor("agent:implementer@claude-opus-5-5", REVIEW_SESSION);
+    let mut a = accepting(&fx, None, (REVIEW_SESSION, None));
+    let review: cid::Cid = a.review.parse().unwrap();
+    let mut forged = fx
+        .records()
+        .into_iter()
+        .find_map(|(c, r)| match r {
+            FlowRecord::Event(e) if c == review => Some(e),
+            _ => None,
+        })
+        .unwrap();
+    forged.provider = AgentRef("agent:reviewer@claude-opus-5-5".into());
+    a.review = SidecarFlowStore::open(&fx.root)
+        .unwrap()
+        .append(FlowRecord::Event(forged))
+        .unwrap()
+        .to_string();
+    let out = fx.epr(&accept_args(&a.commitment, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not established: self-review"),
+        "{}",
+        stderr(&out)
+    );
+    assert_ne!(state_of(&fx, PLAN, A), "accepted");
+}
+
+/// Remove the station intent's own record from the ledger, keeping every commitment on it.
+fn drop_intent_record(fx: &Fixture, address: &str) {
+    let (habit, name) = address.rsplit_once('/').unwrap();
+    let (intent, _) = stations::intent_for(habit, name).unwrap();
+    let log = fx.root.join(".eprfs/status/flows.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let kept: String = text
+        .lines()
+        .filter(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["cid"] != intent.to_string().as_str()
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert!(
+        kept.len() < text.len(),
+        "the intent record was in the ledger"
+    );
+    std::fs::write(&log, kept).unwrap();
+}
+
+/// P2b ruling 3: the station checks are keyed on the commitment's own station slots, so a ledger
+/// that lacks the intent's record still runs them, at fulfil and at acceptance.
+#[test]
+fn a_missing_intent_record_still_runs_the_station_checks() {
+    let fx = Fixture::new();
+    let claim = fx.claim(A);
+    let commitment = claim["commitment_cid"].as_str().unwrap().to_string();
+    drop_intent_record(&fx, A);
+    let before = fx.ledger_bytes();
+    let out = fx.fulfil(&commitment, "unclaimed-session");
+    assert!(!out.status.success(), "the claimant check still runs");
+    assert!(stderr(&out).contains("refused"), "{}", stderr(&out));
+    assert_eq!(before, fx.ledger_bytes());
+
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, Some("human:fixture"), (REVIEW_SESSION, None));
+    drop_intent_record(&fx, A);
+    let out = fx.epr(&accept_args(&a.commitment, &a));
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("not established: fulfilment unattributed"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// P2b ruling 4: a commitment bound by a `--bind-actor` ruling is fulfilled by the session holding
+/// the bound claim; any other session is refused with both binding forms and the full original
+/// command, `--commit` included.
+#[test]
+fn a_bind_actor_ruling_binds_a_station_and_the_cure_keeps_every_argument() {
+    let fx = Fixture::new();
+    // A claim by a named `--as` pins no registered actor claim.
+    let claim = fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        A,
+        "--as",
+        "agent:implementer@claude-opus-5-5",
+        "--json",
+    ]);
+    let commitment = claim["commitment_cid"].as_str().unwrap().to_string();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]).trim().to_string();
+    write(&fx.root, "reports/a.md", "# A\n\nDone.\n");
+    let args = [
+        "flow",
+        "fulfill",
+        "--on",
+        A,
+        "--report",
+        "reports/a.md",
+        "--status",
+        "DONE",
+        "--commit",
+        &head,
+        "--session",
+        "unclaimed-session",
+    ];
+    let out = fx.epr(&args);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("--bind-actor"), "names the ruling form: {err}");
+    assert!(err.contains("--supersede"), "names the direct pin: {err}");
+    assert!(
+        err.contains(&format!(
+            "epr flow fulfill --on {A} --report reports/a.md --status DONE --commit {head} --session unclaimed-session"
+        )),
+        "repeats every argument: {err}"
+    );
+    // Bind it to this session's registered claim of the same actor; that session fulfils it.
+    let session_claim = fx.actor("agent:implementer@claude-opus-5-5", SESSION);
+    fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        &commitment,
+        "--kind",
+        "ruling",
+        "--bind-actor",
+        &session_claim,
+        "--session",
+        SESSION,
+        "--reason",
+        "the implementer took this claim",
+        "--json",
+    ]);
+    assert!(json(&fx.fulfil(A, SESSION))["appended"].as_bool().unwrap());
+}
+
+/// Append a copy of `commitment` at a later time: a third claim on the same station.
+fn another_claim_like(fx: &Fixture, commitment: &Commitment, at: &str) -> cid::Cid {
+    let mut copy = commitment.clone();
+    copy.valid_from = Some(at.into());
+    copy.state = CommitmentState::Active;
+    SidecarFlowStore::open(&fx.root)
+        .unwrap()
+        .append(FlowRecord::Commitment(copy))
+        .unwrap()
+}
+
+/// P2b ruling 6: the sets are computed over all of a station's commitments. Fulfilled A, standing
+/// B, fulfilled C: a fulfilled commitment is older than a standing claim, so the station form is
+/// refused rather than selecting B.
+#[test]
+fn fulfilled_standing_fulfilled_is_refused_as_mixed() {
+    let fx = Fixture::new();
+    let claim = fx.claim(A);
+    let (_, first) = commitment_of(&fx, &claim);
+    json(&fx.fulfil(A, SESSION));
+    second_claim_on_a(&fx, "agent:other@claude-opus-5-5");
+    let third = another_claim_like(&fx, &first, "2026-12-09T02:00:00Z");
+    json(&fx.fulfil(&third.to_string(), SESSION));
+    let out = fx.fulfil(A, SESSION);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        stderr(&out).contains("a fulfilled commitment and a newer standing claim"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+const REWORDED_VERIFY: &str = "Verify: ark keys one task on a projected root, measured twice.";
+
+/// P2b ruling 7: a reworded station is listed `stale: revalidate` in context and placement, the
+/// resolver treats its commitments as before, and a new claim carries the new wording seal.
+#[test]
+fn a_reworded_station_reads_stale_and_resolves_as_before() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let claim = fx.claim(A);
+    let (_, first) = commitment_of(&fx, &claim);
+    json(&fx.fulfil(A, SESSION));
+    fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
+    let state = state_of(&fx, PLAN, A);
+    assert!(state.contains("stale: revalidate"), "{state}");
+    let report = flow::placement::placement(&fx.root, None).unwrap();
+    let row = report.gaps.per_doc.iter().find(|r| r.doc == PLAN).unwrap();
+    assert_eq!(row.stale, 1, "listed, never dropped");
+    // The verdict resolves to the one fulfilled, unaccepted commitment, exactly as before.
+    let verdict = json(&fx.verdict(A, REVIEW_SESSION));
+    assert_eq!(verdict["resource"], claim["commitment_cid"]);
+    // A new claim is allowed and carries the new wording.
+    let again = fx.claim(A);
+    let (_, second) = commitment_of(&fx, &again);
+    let wording = |c: &Commitment| {
+        c.resource_spec
+            .classified_as
+            .iter()
+            .find(|s| s.starts_with("wording:"))
+            .cloned()
+            .unwrap()
+    };
+    assert_ne!(wording(&first), wording(&second));
+}
+
+/// P2b ruling 8: a linked worktree whose `commondir` cannot be read cannot establish the main
+/// checkout, and appointment and acceptance refuse rather than fall back to the worktree.
+#[test]
+fn an_unreadable_commondir_fails_the_main_ledger_guard_closed() {
+    let fx = Fixture::new();
+    let worktree = fx.temporary.path().join("linked");
+    git(
+        &fx.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    let commondir = fx.root.join(".git/worktrees/linked/commondir");
+    std::fs::remove_file(&commondir).unwrap();
+    std::fs::create_dir(&commondir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args([
+            "flow",
+            "note",
+            "--on",
+            A,
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint",
+            "--appoint",
+            "bafyreiexample",
+        ])
+        .current_dir(&worktree)
+        .env("EPR_UNDER_TEST", "1")
+        .env("XDG_CONFIG_HOME", fx.temporary.path().join("config"))
+        .env("ELOHIM_DEVICE_KEY_FILE", fx.temporary.path().join("absent"))
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("cannot establish the main checkout"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// P2 item: an observation addressed by `<habit>/<name>` resolves through the declaration lookup,
+/// so it lands on a station declared but not yet projected.
+#[test]
+fn an_observation_by_address_lands_before_projection() {
+    let fx = Fixture::new();
+    let text = parent_text(PARENT_A_VERIFY, "")
+        + "\n- [ ] **N — a station added after projection** (serves push-gate-pays-once)\n";
+    write(&fx.root, PLAN, &text);
+    fx.commit_all("declare N");
+    let out = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        "push-gate-pays-once/N",
+        "--kind",
+        "observation",
+        "--reason",
+        "seen before projection",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "N").unwrap();
+    assert_eq!(out["resource"], intent.to_string());
+}
+
+/// P2 item: a technical verdict on a station's intent CID is refused, naming the commitment to
+/// pass instead.
+#[test]
+fn a_verdict_on_a_station_intent_cid_is_refused_naming_the_commitment() {
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let claim = fx.claim(A);
+    json(&fx.fulfil(A, SESSION));
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+    let out = fx.verdict(&intent.to_string(), REVIEW_SESSION);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("is the intent of station"), "{err}");
+    assert!(
+        err.contains(claim["commitment_cid"].as_str().unwrap()),
+        "names the commitment: {err}"
+    );
+}
+
+/// P2 item: a claim given a station's exact intent CID goes through the declaration lookup and
+/// carries the wording seal, `declared-in:` and the habit; an undeclared station intent refuses.
+#[test]
+fn a_claim_by_station_intent_cid_carries_the_declaration() {
+    let fx = Fixture::new();
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+    let claim = fx.claim(&intent.to_string());
+    let (_, commitment) = commitment_of(&fx, &claim);
+    let slots = &commitment.resource_spec.classified_as;
+    assert!(slots.iter().any(|s| s.starts_with("wording:")), "{slots:?}");
+    assert!(slots.contains(&format!("declared-in:{PLAN}")), "{slots:?}");
+    assert!(
+        slots.contains(&"habit:push-gate-pays-once".to_string()),
+        "{slots:?}"
+    );
+
+    let fx = Fixture::new();
+    fx.edit(
+        PLAN,
+        &parent_text(PARENT_A_VERIFY, "").replace(PARENT_A, "Station A was withdrawn."),
+    );
+    let out = fx.epr(&[
+        "flow",
+        "claim",
+        "--on",
+        &intent.to_string(),
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("is not declared"), "{}", stderr(&out));
+}
+
+/// P2 item: the plan's walk frontier includes the claims on the plan's declared stations, which
+/// are scoped to their habits rather than to the plan's body.
+#[test]
+fn the_walk_frontier_includes_the_plans_station_claims() {
+    let fx = Fixture::new();
+    let claim = fx.claim(A);
+    let walk = flow::walk::walk(&fx.root, PLAN).unwrap();
+    assert!(
+        walk.frontier
+            .unfulfilled_commitments
+            .iter()
+            .any(|c| c.commitment.cid == claim["commitment_cid"].as_str().unwrap()),
+        "{:?}",
+        walk.frontier.unfulfilled_commitments
+    );
+}
+
+/// P2 item: an unreadable declaration register reads `unavailable` in placement and never falls
+/// back to the typed boxes; the named lines count in neither column.
+#[test]
+fn placement_reads_unavailable_when_the_declarations_cannot_be_read() {
+    let fx = Fixture::new();
+    break_the_declaration_walk(&fx);
+    let report = flow::placement::placement(&fx.root, None).unwrap();
+    assert!(
+        report.gaps.stations_unavailable.is_some(),
+        "the reason is said"
+    );
+    if let Some(row) = report.gaps.per_doc.iter().find(|r| r.doc == PLAN) {
+        assert_eq!(
+            (row.open, row.claimed),
+            (0, 0),
+            "no typed box is read for a named line"
+        );
+    }
 }

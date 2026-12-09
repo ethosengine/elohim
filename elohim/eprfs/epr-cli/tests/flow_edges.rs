@@ -977,6 +977,7 @@ fn fulfil_request<'a>(
         status,
         commits: &[],
         actor: who,
+        argv: &[],
     }
 }
 

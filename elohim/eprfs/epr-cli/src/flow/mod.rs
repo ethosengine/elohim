@@ -1688,6 +1688,7 @@ fn run_fulfill_on(args: &[String]) -> FlowResult<ExitCode> {
             status: &status,
             commits: &commits,
             actor: &actor,
+            argv: args,
         },
     )?;
     if opts.json {
@@ -2516,13 +2517,15 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
     // Acceptance and appointment are the main ledger's (§7.1). The core refuses them in a linked
     // worktree; here, where the arguments are known, the refusal prints the exact command.
     if acceptance.appoint.is_some() || acceptance.purpose.as_deref() == Some("acceptance") {
-        if let Some(main) = acceptance::linked_worktree_main(&opts.root) {
+        if let Some(main) =
+            acceptance::linked_worktree_main(&opts.root).map_err(FlowError::InvalidArguments)?
+        {
             let mut form = vec![
                 "epr".to_string(),
                 "flow".into(),
                 "note".into(),
                 "--root".into(),
-                main.display().to_string(),
+                shell_quote(&main.display().to_string()),
             ];
             let mut i = 0;
             while i < args.len() {
@@ -3623,7 +3626,7 @@ pub fn short_cid(cid: &Cid) -> String {
 
 /// One argument as a POSIX shell would need it typed: bare when it is plainly safe, otherwise in
 /// single quotes with any single quote closed, escaped and reopened.
-fn shell_quote(arg: &str) -> String {
+pub(crate) fn shell_quote(arg: &str) -> String {
     if !arg.is_empty()
         && arg
             .chars()
