@@ -815,5 +815,54 @@ put to the steward.
   fulfilment and review per station (§7.5).
 - Compartments: where a scope that must not cross is declared (backlog
   `agentic-harness-borrows-backlog` row 21).
-- Rows 18–20 of the same backlog: the typed tick as a session-attributed verb, the arrival line
-  reading the session's own claim, and the handoff note on a claim.
+- Rows 18 and 20 of the same backlog: the typed tick as a session-attributed verb, and the
+  handoff note on a claim. Row 19, the arrival line reading the session's own claim, is decided in
+  §17.
+
+## 17. Arrival names the session's stations
+
+Added 2026-12-10 under the steward's word that stations should keep every agent aligned to the
+deliverable work in flight. Beads primes an arriving agent with its work; our arrival showed none
+of it (`genesis/research/beads-agent-issue-graph-cross-pollination-2026-12-08.md`, lesson 7, take
+T7). The habit served is `agents-arrive-briefed`.
+
+**The pass writes rows.** The SessionStart headline pass is shared and runs before the arriving
+session exists, so it cannot name "this session". It is keyed instead. Where
+`epr flow report --headline` runs, the same native pass writes `.eprfs/status/stations-arrival.json`
+(`flow/arrival.rs`):
+- for each claimant session label (a claim's `session:` slot), its claimed, unfulfilled stations:
+  the address `<habit>/<name>`, the document and line that declare it now, and the CID of the
+  standing claim;
+- the count of unclaimed (`open`) stations under the habits flagged `active: true` in the register,
+  and the next one in the order `epr flow context` ranks: covenant priority, then source order,
+  then the address;
+- the time of the pass.
+
+It reads this checkout's flow ledger, its declarations and its register: no other store, and
+nothing that crosses devices. When the declarations, the register or the ledger cannot be read, it
+writes the reason and no rows. A failed write is said on stderr and never fails the headline.
+
+**Arrival selects natively.** `epr flow stations --arrival --session <id>` reads that file once.
+From the session's envelope on this device it finds the label its live generation records claims
+under (`<id>`, or `<id>/generations/N` for a successor). It selects that row as the session's own,
+and every other row of the same session (compared as `same_session` compares them) as an earlier
+generation's. When the newest generation is closed and its successor has not opened yet, every row
+of the session is an earlier generation's. It prints at most a few lines. An absent or unreadable
+file is one line, never an error.
+
+**What the lines say.**
+- The pass's age ("as of 412 s ago"), so a station fulfilled since the pass is not read as current.
+- "on this device only", because station records do not cross devices yet (§14).
+- A predecessor's claims, labelled as the predecessor's and not inherited. A successor needs its
+  own claim, and the line gives the command. The command carries `--supersede`, because the
+  predecessor's claim is still standing and a plain claim is refused over it.
+- Then "unclaimed under active habits (<habits>): N; next: <habit>/<name> — <first words of its
+  line>".
+
+**The hook.** `.claude/hooks/load-project-context.py` adds these lines under `STATIONS:`, next to
+the headline and before `BOOTSTRAP:`. It prints what `epr` returns and derives nothing. It makes one
+`epr` call in its own process group with its own two-second budget, started before recall so the
+two overlap, and it fails open in one `stations: skipped — <reason>` line.
+
+Not in this slice: a Stop-time check, mooring the station address in berth `--task`, and anything
+that crosses devices. The list is never put in the covenant purpose.

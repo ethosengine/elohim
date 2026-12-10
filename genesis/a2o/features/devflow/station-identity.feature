@@ -4,7 +4,7 @@ Feature: A plan's stations keep their records through every edit
   I want each station's claims, deliveries, reviews and acceptance to stay with that station
   whatever I write around it
   So that my record of what is done and who checked it does not vanish when I journal, tick or
-  reorder the plan.
+  reorder the plan, and the next session to pick up the work starts from that record.
 
   A station is one named checkbox line in a plan, for example
   "- [ ] **A — the gate keys on the slice** (serves push-gate-pays-once)", together with the
@@ -14,6 +14,12 @@ Feature: A plan's stations keep their records through every edit
   A station's work moves through four records: someone claims it, delivers it, a reviewer who did
   not do the work approves it, and the steward accepts it. Each act is attributed to the session
   that did it, which is why a session must first register who it acts as.
+  The same records brief a session when it starts. A session that restarts continues as a new
+  generation of itself, its successor; the generation before is its predecessor. A successor does
+  not inherit its predecessor's claims: it is shown them, labelled as the predecessor's, and claims
+  a station for itself. The habit register marks at most two habits active, the work the steward
+  has put in flight, and a starting session is also shown how many of their stations nobody has
+  claimed and which one comes next.
 
   # The records live in the repository's append-only ledger, which the epr CLI reads and writes.
   # "Asks native context" means running the CLI's context reading for the plan, which reports each
@@ -28,6 +34,7 @@ Feature: A plan's stations keep their records through every edit
   Scenario: Journaling, ticking, inserting and moving the plan keep every station's records
     Given station "A" was claimed, delivered and approved by a reviewer who did not do the work
     When the steward appends a journal entry to the plan
+    And the steward ticks the box on a different station
     And the steward inserts a new station above "A"
     And the steward rewords the title of a different station
     And the steward moves the plan to the held directory and back
@@ -56,7 +63,7 @@ Feature: A plan's stations keep their records through every edit
     Then station "A" reads "stale" and asks for its check to be run again
     And its claim, delivery and review are still shown
 
-  Scenario: A new journal entry or a tick does not make a station stale
+  Scenario: A journal entry after a delivery that ticked the box does not make a station stale
     Given station "A" was claimed and delivered
     And the delivery ticked the box on station "A"
     When the steward appends a journal entry below the station list
@@ -98,3 +105,16 @@ Feature: A plan's stations keep their records through every edit
     And the same session recorded an approving review of station "A"
     When the steward accepts station "A"
     Then station "A" reads "not established: self-review"
+
+  @wip
+  Scenario: A restarted session is shown its predecessor's station and the next station in flight
+    Given the habit that the stations serve is marked active in the habit register
+    And station "A" was claimed by the session
+    And station "B" has no claim
+    When the session restarts and its successor starts on the same device
+    Then the successor is shown station "A" labelled as its predecessor's claim, naming that generation
+    And station "A" is not listed among the successor's own claims
+    And the successor is shown the command that claims station "A" for itself
+    And it is told how many seconds ago that reading was taken
+    And it is told that the reading covers this device only
+    And it is told how many stations under the active habit have no claim, with station "B" as next
