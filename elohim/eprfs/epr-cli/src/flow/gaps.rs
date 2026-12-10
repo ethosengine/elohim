@@ -391,8 +391,9 @@ fn serves_suffix(body: &str) -> Result<Option<String>, String> {
     Ok(Some(habit.to_string()))
 }
 
-/// Whether a line is a heading (any ATX depth) — a paragraph and a span both stop at one.
-fn is_heading(line: &str) -> bool {
+/// Whether a line is a heading (any ATX depth) — a paragraph and a span both stop at one. The
+/// stations file reads headings by this same rule (`stations_file`).
+pub(crate) fn is_heading(line: &str) -> bool {
     let trimmed = line.trim_start();
     let hashes = trimmed.chars().take_while(|c| *c == '#').count();
     hashes > 0 && trimmed[hashes..].starts_with([' ', '\t'])

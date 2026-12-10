@@ -48,6 +48,7 @@ pub mod seal;
 pub mod sense;
 pub mod stasis;
 pub mod stations;
+pub mod stations_file;
 pub mod stocks;
 pub mod walk;
 
