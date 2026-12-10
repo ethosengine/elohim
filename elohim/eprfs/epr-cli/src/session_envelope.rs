@@ -533,6 +533,32 @@ pub(crate) fn same_session(a: &str, b: &str) -> bool {
     }
 }
 
+/// The label `id`'s live generation records its claims under on this device, for the arrival
+/// reader (`flow::arrival`): `<id>` for a first generation, `<id>/generations/N` for a successor.
+/// `None` when the newest generation's record is closed, so its successor has not opened yet and
+/// every row of this session is an earlier generation's. A label already in the generation form
+/// names itself. Where the device keeps no envelopes, or the record cannot be read, the session
+/// is taken as written: no row is ever called a predecessor's on an unread record.
+pub(crate) fn arrival_generation(id: &str) -> Option<String> {
+    if id.contains("/generations/") && covenant_envelope_id(id).is_some() {
+        return Some(id.to_owned());
+    }
+    if !envelope::is_envelope_id(id) {
+        return Some(id.to_owned());
+    }
+    let Ok(key) = home() else {
+        return Some(id.to_owned());
+    };
+    if !key.parent().is_some_and(|p| p.join("sessions").is_dir()) {
+        return Some(id.to_owned());
+    }
+    match Store::shared(&key).and_then(|store| store.read(id)) {
+        Ok(Some(record)) if record.closed_at.is_some() => None,
+        Ok(Some(record)) => Some(record.covenant_session()),
+        _ => Some(id.to_owned()),
+    }
+}
+
 /// Resolve once, validate that destination, and retain it for the facet writer.
 /// Existing standalone facet stores remain usable without an envelope.
 pub fn live_guard(id: Option<&str>, destination: &Path) -> Result<FacetGuard> {

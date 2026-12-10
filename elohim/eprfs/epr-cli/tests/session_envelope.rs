@@ -1061,3 +1061,126 @@ fn p2d_the_cure_registers_the_acting_sessions_own_model() {
     );
     assert!(!register.contains("@fixture"), "{register}");
 }
+
+/// T7: arrival names the session's stations. A restarted session is shown its predecessor
+/// generation's claim as the predecessor's and not inherited, both before its successor opens and
+/// after, with the command that makes the claim its own; that command works, and the next
+/// headline pass shows the station as its own.
+#[test]
+fn t7_a_successor_is_shown_its_predecessors_station_claim_with_the_claim_command() {
+    let cli = Cli::new();
+    declare_station(&cli);
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.ok(
+        4101,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.ok(
+        4101,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "h/S",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    // The arrival pass runs before the report, whatever the report then makes of this fixture's
+    // bound registry.
+    let pass = cli
+        .base
+        .path()
+        .join("repo/.eprfs/status/stations-arrival.json");
+    let headline = |owner: u32, env: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(&pass);
+        cli.epr(owner, &["flow", "report", "--headline"], env);
+        assert!(pass.is_file(), "the headline pass wrote no arrival rows");
+    };
+    let arrival = |owner: u32, env: &[(&str, &str)]| {
+        let out = cli.epr(
+            owner,
+            &["flow", "stations", "--arrival", "--session", CLAUDE_ID],
+            env,
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    headline(4101, &[]);
+    assert!(
+        arrival(4101, &[]).contains("yours: h/S (docs/plan.md:6)"),
+        "the live first generation holds its own claim"
+    );
+
+    let cid = cli.record_cid();
+    std::fs::remove_dir_all(cli.proc(4101)).unwrap();
+    cli.ok(
+        4102,
+        &cli.retire_args("1", &cid, "human:matthew", "the container is gone"),
+        &[],
+    );
+    let predecessor =
+        format!("your predecessor's ({CLAUDE_ID}), not inherited: h/S (docs/plan.md:6)");
+    let command = format!("epr flow claim --on h/S --session {CLAUDE_ID} --supersede");
+    // Arrival can run before the successor's `session open`: the closed record's rows are the
+    // predecessor's.
+    let pending = arrival(4102, &[]);
+    assert!(pending.contains(&predecessor), "{pending}");
+    assert!(pending.contains(&command), "{pending}");
+    assert!(!pending.contains("yours:"), "{pending}");
+
+    cli.successor_process();
+    let env = Cli::successor_env();
+    assert_eq!(
+        cli.ok(4201, &["session", "open", "--json"], &env)["generation"],
+        2
+    );
+    let live = arrival(4201, &env);
+    assert!(live.contains(&predecessor), "{live}");
+    assert!(live.contains(&command), "{live}");
+    assert!(!live.contains("yours:"), "{live}");
+
+    // The printed command is the one that works: a plain claim refuses over the predecessor's
+    // standing claim.
+    cli.ok(
+        4201,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &env,
+    );
+    let plain = cli.epr(
+        4201,
+        &["flow", "claim", "--on", "h/S", "--session", CLAUDE_ID],
+        &env,
+    );
+    assert!(!plain.status.success(), "a plain claim took over silently");
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("--supersede"));
+    let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+    cli.ok(4201, &[&words[..], &["--json"]].concat(), &env);
+    headline(4201, &env);
+    let own = arrival(4201, &env);
+    assert!(own.contains("yours: h/S (docs/plan.md:6)"), "{own}");
+    assert!(!own.contains("predecessor"), "{own}");
+}

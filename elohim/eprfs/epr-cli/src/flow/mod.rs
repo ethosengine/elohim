@@ -7,6 +7,7 @@
 //! git, and records are deduped by CID against the existing sidecar before append.
 
 pub mod acceptance;
+pub mod arrival;
 pub mod carry;
 pub mod cites;
 pub mod claim;
@@ -134,10 +135,10 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 }
 
 /// Every flow subcommand, as a person types it.
-const SUBCOMMANDS: [&str; 23] = [
+const SUBCOMMANDS: [&str; 24] = [
     "project", "walk", "status", "seal", "reseal", "hold", "claim", "context", "ledger", "fulfill",
     "intend", "note", "enrich", "report", "stocks", "concerns", "memory", "cites", "retract",
-    "sense", "habit", "reading", "carry",
+    "sense", "habit", "reading", "carry", "stations",
 ];
 
 /// Entry point invoked by `main` for `epr flow …`.
@@ -279,6 +280,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "sense" => run_sense(&args[1..]),
         "fold" => run_fold(&args[1..]),
         "habit" => run_habit(&args[1..]),
+        "stations" => arrival::run(&args[1..]),
         other => Err(FlowError::InvalidArguments(format!(
             "unknown flow subcommand `{other}`{}\n{}",
             crate::hint::did_you_mean(other, "epr flow", &SUBCOMMANDS),
@@ -1867,6 +1869,14 @@ fn run_report(args: &[String]) -> FlowResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    // The shared headline pass also writes the arrival rows each arriving session selects from
+    // (`epr flow stations --arrival`): the pass runs before any session exists, so it is keyed by
+    // claimant session rather than naming one. It runs before the report, so a report that cannot
+    // read its registry still leaves rows; its own failure is said on stderr and never fails the
+    // headline.
+    if options.headline {
+        arrival::pass_and_write(&opts.root);
+    }
     let payload = report::report(&opts.root, &options)?;
     // The scope slot's number is a measurement like any other: fold it onto its declared bound here,
     // at the CLI edge, so the SessionStart headline run is also the producer. The pure `report()`
@@ -3000,6 +3010,9 @@ fn usage() -> String {
      | context <dir> --participate [--limit N] [--json] [--root DIR] \
      (the participation read: open stations, commitments, habits, landing intents and notes under \
      <dir>, from this device's own stores, opening nothing that creates)\n  \
+     | stations --arrival [--session <id>] [--root DIR] \
+     (an arriving session's stations, its predecessor's, and the next unclaimed station under an \
+     active habit, from the rows the SessionStart headline pass wrote on this device)\n  \
      | ledger <path|cid> [--json] [--root DIR] \
      (the FORWARD read — claims, fulfilments and notes oldest first, rendered as markdown a \
      status section is pasted from rather than retyped)\n  \
