@@ -1518,6 +1518,15 @@ impl Attribution {
         }
     }
 
+    /// A registered session claim pinned exactly, with the human answerable beside it: the
+    /// station mapping's attribution (its mapper, under the steward whose clause it cites).
+    pub(crate) fn pinned(claim: Cid, identity: String, steward: String) -> Self {
+        Self {
+            claim_cid: Some(claim),
+            ..Self::claimed(identity, &steward)
+        }
+    }
+
     /// The exact registered claim this act pins, when the session arm resolved one.
     pub(crate) fn claim_cid(&self) -> Option<Cid> {
         self.claim_cid
@@ -1784,6 +1793,10 @@ fn resolve_target(
         )));
     }
 
+    // An old `<slug>#n` id a followed mapping joins to a station resolves to that station (§7.3),
+    // and the note is labelled with the station it lands on.
+    let mapped = super::mapping::gap_id_station(root, records, on)?;
+    let on = mapped.as_deref().unwrap_or(on);
     // A gap id: the newest commitment carrying it — the live promise — else the intent that
     // raised it, which is all that exists before anyone claims it. "Newest" is sidecar append
     // order, the same rule `claim`'s gap-id arm holds, so a superseded claim never wins.

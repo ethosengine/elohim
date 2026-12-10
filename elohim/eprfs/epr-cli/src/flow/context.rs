@@ -174,9 +174,22 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
 
     // The one declaration lookup (station-identity design §5): the stations this document declares
     // are read now and joined to the ledger on their computed intents, storing nothing (§8).
-    let declared = path
+    let mut declared = path
         .as_deref()
         .and_then(|rel| super::stations::declared_for(root, rel));
+    // Mappings are read once, over these declarations, so every section below follows the same
+    // ones (§7.2): a followed mapping's old records are history under their station.
+    match declared.as_mut() {
+        Some(declared) => super::mapping::attach(root, &records, declared),
+        None if path.is_none() => {
+            let mut all = super::stations::declared(root);
+            super::mapping::attach(root, &records, &mut all);
+            if !all.mappings.is_empty() {
+                declared = Some(all);
+            }
+        }
+        None => {}
+    }
     let declared_here: Vec<&super::stations::Station> = match (&declared, &path) {
         (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
         _ => Vec::new(),

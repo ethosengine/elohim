@@ -183,6 +183,9 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     // A station address (`<habit>/<name>`) resolves through the one declaration lookup before any
     // older shape: its intent is computed from the declaration, minted here when absent, and the
     // claim records the wording it was made against and the path it was declared in (§6, §8).
+    // An old `<slug>#n` id a followed mapping joins to a station resolves to that station (§7.3).
+    let mapped = super::mapping::gap_id_station_here(root, on)?;
+    let on = mapped.as_deref().unwrap_or(on);
     let station = station_target(root, on)?;
     let habit = match (request.serves, &station) {
         (Some(raw), station) => {

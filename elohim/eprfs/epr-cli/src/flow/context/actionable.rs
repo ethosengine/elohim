@@ -299,7 +299,8 @@ pub fn for_habit(
         }
     }
     let count = sources.len();
-    let declared = crate::flow::stations::declared(root);
+    let mut declared = crate::flow::stations::declared(root);
+    crate::flow::mapping::attach(root, records, &mut declared);
     let mut queue = WorkQueue {
         method: "covenant-readiness-authored-v1",
         scope: "habit-declared references and accounted commitments; at most 32 source scopes",
@@ -538,6 +539,7 @@ mod tests {
             commitments: vec![],
             acceptance: "acceptance-unestablished".into(),
             remaining_action: "inspect evidence".into(),
+            mappings: vec![],
         }
     }
     fn reconciliation(assertions: Vec<Assertion>) -> Reconciliation {
@@ -551,6 +553,7 @@ mod tests {
             unplaced: vec![],
             collisions: vec![],
             stations_unavailable: None,
+            mappings: vec![],
         }
     }
     #[test]

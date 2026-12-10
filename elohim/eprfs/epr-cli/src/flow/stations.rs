@@ -129,6 +129,13 @@ pub struct Declared {
     /// other body belongs to an earlier version of some document.
     #[serde(skip)]
     pub current_bodies: HashSet<Cid>,
+    /// Legacy intents a followed mapping joins to a station (§7.2), set by
+    /// [`super::mapping::attach`]; history by links like any superseded positional intent.
+    #[serde(skip)]
+    pub mapped: HashSet<Cid>,
+    /// Every mapping as it reads now, followed or shown, set by [`super::mapping::attach`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mappings: Vec<super::mapping::MappingReading>,
 }
 
 impl Declared {
@@ -251,6 +258,8 @@ pub fn legacy_records(records: &[(Cid, FlowRecord)], declared: &Declared) -> Has
             _ => None,
         })
         .collect();
+    // A followed mapping makes its legacy intent history too, wherever that intent is stored.
+    legacy.extend(declared.mapped.iter().copied());
     for (cid, record) in records {
         if let FlowRecord::Commitment(c) = record {
             if c.satisfies.iter().any(|i| legacy.contains(i)) {
@@ -608,6 +617,8 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
             .iter()
             .map(|(_, text)| super::body_cid(text))
             .collect(),
+        mapped: HashSet::new(),
+        mappings: Vec::new(),
     }
 }
 
@@ -848,6 +859,8 @@ pub fn declared_captured(
             .iter()
             .map(|(_, text)| super::body_cid(text))
             .collect(),
+        mapped: HashSet::new(),
+        mappings: Vec::new(),
     }
 }
 

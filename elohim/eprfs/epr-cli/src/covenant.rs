@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 use crate::{actor, device_key, flow::memory, git};
 
 pub(crate) mod grant;
+pub(crate) mod mapping;
 
 pub(crate) use grant::{
     glob_matches, grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus,

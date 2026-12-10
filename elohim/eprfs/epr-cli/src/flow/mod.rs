@@ -26,6 +26,7 @@ mod habit_census;
 pub mod habits;
 pub mod intend;
 pub mod ledger;
+pub mod mapping;
 pub mod measures;
 pub mod memory;
 pub mod misses;
@@ -136,10 +137,32 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 }
 
 /// Every flow subcommand, as a person types it.
-const SUBCOMMANDS: [&str; 24] = [
-    "project", "walk", "status", "seal", "reseal", "hold", "claim", "context", "ledger", "fulfill",
-    "intend", "note", "enrich", "report", "stocks", "concerns", "memory", "cites", "retract",
-    "sense", "habit", "reading", "carry", "stations",
+const SUBCOMMANDS: [&str; 25] = [
+    "project",
+    "walk",
+    "status",
+    "seal",
+    "reseal",
+    "hold",
+    "claim",
+    "context",
+    "ledger",
+    "fulfill",
+    "intend",
+    "note",
+    "enrich",
+    "report",
+    "stocks",
+    "concerns",
+    "memory",
+    "cites",
+    "retract",
+    "sense",
+    "habit",
+    "reading",
+    "carry",
+    "stations",
+    "reconcile",
 ];
 
 /// Entry point invoked by `main` for `epr flow …`.
@@ -282,6 +305,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "fold" => run_fold(&args[1..]),
         "habit" => run_habit(&args[1..]),
         "stations" => arrival::run(&args[1..]),
+        "reconcile" => run_reconcile(&args[1..]),
         other => Err(FlowError::InvalidArguments(format!(
             "unknown flow subcommand `{other}`{}\n{}",
             crate::hint::did_you_mean(other, "epr flow", &SUBCOMMANDS),
@@ -2372,6 +2396,10 @@ pub fn note_usage() -> String {
      --closes <correction-cid>           the correction this note discharges; refused on\n                                        \
      --kind failed-approach\n    \
      --verdict approved|changes-requested  required by --kind verdict, refused on every other kind\n\n  \
+     MAPPING arm (--kind ruling --station; main checkout only):\n    \
+     --station <habit>/<name>            the declared station an old positional intent continues\n    \
+     --covenant <clause-cid>             the declaresPurpose clause whose write-set covers the plan\n                                        \
+     and lists .eprfs/status/flows.jsonl; requires --session, refuses --as\n\n  \
      STRUCTURED-OBSERVATION arm (--measure; --kind must be observation):\n    \
      --measure <id@version>  a measure declared in .claude/epr-meta/measures.yaml; an undeclared\n                            \
      id or a bare id with no version pin is REFUSED naming that registry\n    \
@@ -2388,6 +2416,125 @@ pub fn note_usage() -> String {
      --dated-by <commit-oid> date occurredAt by that commit's author date; the commit must\n                            \
      resolve in --root, and author attribution remains HEAD's\n    \
      [--as agent:<role>@<model>] [--session <id>] [--json] [--root DIR]\n"
+        .to_string()
+}
+
+/// `epr flow note --on <old-intent> --kind ruling --station <habit>/<name> --covenant <clause>
+/// --session <id> --reason …`: one station mapping (station-identity design §7.2).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The mapping arm receives the note arguments run_note already parsed plus its own two flags"
+)]
+fn run_mapping(
+    opts: &GlobalOpts,
+    rest: &[String],
+    on: &str,
+    kind: &str,
+    reason: &str,
+    station: Option<String>,
+    covenant: Option<String>,
+    session: Option<String>,
+) -> FlowResult<ExitCode> {
+    if kind != "ruling" {
+        return Err(FlowError::InvalidArguments(format!(
+            "--station and --covenant make a mapping, which is a ruling; --kind {kind} cannot carry one"
+        )));
+    }
+    for flag in [
+        "--switched-to",
+        "--closes",
+        "--verdict",
+        "--dated-by",
+        "--bind-actor",
+        "--appoint",
+        "--purpose",
+        "--appointment",
+        "--fulfillment",
+        "--review",
+        "--report",
+        "--supersedes",
+    ] {
+        if take_opt(rest, flag)?.is_some() {
+            return Err(FlowError::InvalidArguments(format!(
+                "{flag} cannot be combined with a mapping (--station)"
+            )));
+        }
+    }
+    let (Some(station), Some(covenant)) = (station, covenant) else {
+        return Err(FlowError::InvalidArguments(
+            "a mapping needs both --station <habit>/<name> and --covenant <clause-cid>".into(),
+        ));
+    };
+    let rows = [mapping::MapRow {
+        on: on.to_string(),
+        station,
+        reason: reason.to_string(),
+    }];
+    let named = take_opt(rest, "--as")?;
+    let outcomes = mapping::map(
+        &opts.root,
+        &rows,
+        &covenant,
+        session.as_deref(),
+        named.as_deref(),
+    )?;
+    render_mappings(opts, &outcomes)
+}
+
+/// `epr flow reconcile --map <file> --covenant <clause> --session <id>`: one mapping per row of a
+/// tab-separated file, all admitted before any is appended (station-identity design §7.2).
+fn run_reconcile(args: &[String]) -> FlowResult<ExitCode> {
+    let (opts, rest) = parse_global(args)?;
+    if wants_help(&rest) {
+        println!("{}", reconcile_usage());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let file =
+        take_opt(&rest, "--map")?.ok_or_else(|| FlowError::InvalidArguments(reconcile_usage()))?;
+    let covenant = take_opt(&rest, "--covenant")?
+        .ok_or_else(|| FlowError::InvalidArguments(reconcile_usage()))?;
+    let session = take_opt(&rest, "--session")?;
+    let named = take_opt(&rest, "--as")?;
+    let path = if Path::new(&file).exists() {
+        PathBuf::from(&file)
+    } else {
+        resolve_under(&opts.root, &file)
+    };
+    let text = std::fs::read_to_string(&path).map_err(|source| FlowError::Read {
+        path: path.clone(),
+        source,
+    })?;
+    let name = path
+        .file_name()
+        .map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string());
+    let rows = mapping::parse_map(&text, &name)?;
+    let outcomes = mapping::map(
+        &opts.root,
+        &rows,
+        &covenant,
+        session.as_deref(),
+        named.as_deref(),
+    )?;
+    render_mappings(&opts, &outcomes)
+}
+
+fn render_mappings(opts: &GlobalOpts, outcomes: &[mapping::MapOutcome]) -> FlowResult<ExitCode> {
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(outcomes)?);
+    } else {
+        for outcome in outcomes {
+            outcome.render();
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn reconcile_usage() -> String {
+    "usage: epr flow reconcile --map <file> --covenant <clause-cid> --session <id> [--json] [--root DIR]\n\n  \
+     One station mapping per row of a tab-separated file: the old positional intent (CID or \
+     <slug>#n) and the station <habit>/<name> that continues it, with an optional reason. A header \
+     naming `old_intent_cid` and `proposed_station` selects those columns. Every row is admitted \
+     before any is appended; one refused row refuses the file. Main checkout only.\n"
         .to_string()
 }
 
@@ -2505,6 +2652,20 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
     })?;
     let reason = take_opt(&rest, "--reason")?
         .ok_or_else(|| FlowError::InvalidArguments("note needs --reason <text>".into()))?;
+    let station = take_opt(&rest, "--station")?;
+    let covenant = take_opt(&rest, "--covenant")?;
+    if station.is_some() || covenant.is_some() {
+        return run_mapping(
+            &opts,
+            &rest,
+            &on,
+            &kind,
+            &reason,
+            station,
+            covenant,
+            explicit_session,
+        );
+    }
     let switched_to = take_opt(&rest, "--switched-to")?;
     // `--closes <correction-cid>` makes closure an explicit act: `epr flow concerns --corrections`
     // reads it by identity rather than inferring resolution from a later date.
@@ -2998,6 +3159,8 @@ fn usage() -> String {
      and prints the coherent ELOHIM_REMOTE_COMPUTE_STATUS export; --env prints only that export \
      and moves nothing)\n  \
      | concerns --corrections [--since YYYY-MM-DD] [--json] [--root DIR] \
+     | reconcile --map <file> --covenant <clause-cid> --session <id> [--json] [--root DIR] \
+     (one station mapping per row; main checkout only) \
      | retract <edge-record-cid> --reason <text> [--as agent:<role>@<model>] [--session <id>] \
      [--json] [--root DIR] \
      (withdraw ONE sidecar DepEdge/cite-seal slot whose declaration no longer stands: appends a \

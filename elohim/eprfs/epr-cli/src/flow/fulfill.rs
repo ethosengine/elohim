@@ -1150,6 +1150,9 @@ fn resolve_commitment(
         )));
     }
 
+    // An old `<slug>#n` id a followed mapping joins to a station resolves to that station (§7.3).
+    let mapped = super::mapping::gap_id_station(root, records, on)?;
+    let on = mapped.as_deref().unwrap_or(on);
     // A station address: its one standing claim, or a refusal naming the candidates (§6).
     if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
         let cid = super::reconciliation::station_commitment(

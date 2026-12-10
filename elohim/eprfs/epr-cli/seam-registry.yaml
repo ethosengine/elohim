@@ -3270,3 +3270,42 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: clause_selection_uses_any_verified_commitment_and_reports_every_candidate, kind: unit }
   - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: grants_carry_orphan_is_reported_and_repaired_once, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: real_brit_grant_requires_this_repositories_signing_key, kind: integration }
+- name: mapping::map / mapping::readings
+  kind: verdict-fn
+  sourceLocation:
+    file: src/flow/mapping.rs
+    modulePath: elohim_epr_cli::flow::mapping
+  summary: Admits a station mapping (one run:ruling note joining an old positional intent to the declared
+    station that continues it) under one verified declaresPurpose clause, and re-checks every mapping on
+    read; a followed mapping lists the old records as reconstructed and never changes a station's state.
+    The clause judgement is covenant::mapping::MappingClause::judge.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: Repository-local ruling notes in the main ledger, read-only lookup of archived and
+      worktree stores; no DHT entity, publication or import between stores.
+  - id: C1
+    status: partial
+    justification: Authority is one exact covenant clause read through Brit's verified CID lookup, by
+      the steward of record, in the mapper's own session. A mapped review counts as independent only when
+      its reviewer is neither the mapper nor an implementer; the claims compared are local honour-system
+      claims.
+  - id: C2
+    status: answered
+    justification: Append only. Old records are never rewritten or copied; a mapping is one new note, the
+      same mapping again is a no-op, and a conflicting second mapping is refused under the append lock.
+  - id: C4
+    status: answered
+    justification: A mapping that fails any re-check (clause, revocation, validity of the admission instant,
+      destination CID, legacy target, conflict) is shown with its reason and not followed; an incomplete
+      revocation scan reads unmeasured, never valid.
+  - id: C6a
+    status: partial
+    justification: Readers do nothing when no mapping note exists. When one does, a target absent from the
+      main ledger is looked up by byte scan over every archived and worktree store, with no time budget.
+  contractTests:
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapping_records_its_station_clause_and_admission_and_lists_old_records_as_reconstructed, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapping_raises_no_records_standing, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_clause_revoked_after_mapping_reads_authority_revoked_and_is_not_followed, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: two_mappings_of_one_intent_to_different_stations_are_a_conflict, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapped_review_reads_independent_only_from_neither_mapper_nor_implementer, kind: integration }

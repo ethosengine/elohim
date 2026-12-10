@@ -29,6 +29,10 @@ pub struct Reconciliation {
     /// A station the read could not establish is not read, and no claim is attached to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stations_unavailable: Option<String>,
+    /// Mappings read for a bare address: those whose legacy intent or note is the address itself
+    /// (`epr flow context <old-intent-cid>`), so a mapping that is not followed is still shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mappings: Vec<super::mapping::MappingReading>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +53,11 @@ pub struct Assertion {
     pub commitments: Vec<CommitmentEvidence>,
     pub acceptance: String,
     pub remaining_action: String,
+    /// For a station: each mapping that names it as its destination (§7.2), followed or shown.
+    /// A followed mapping lists the old records it joins as `reconstructed`; none of them decides
+    /// the station's state, its acceptance or the action it asks for (§7.5).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mappings: Vec<super::mapping::MappingReading>,
 }
 
 /// Where a station assertion is declared now.
@@ -166,7 +175,10 @@ pub fn reconcile(
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let declared = path.and_then(|rel| stations::declared_for(root, rel));
+    let mut declared = path.and_then(|rel| stations::declared_for(root, rel));
+    if let Some(declared) = declared.as_mut() {
+        super::mapping::attach(root, records, declared);
+    }
     reconcile_declared(
         root,
         scope,
@@ -333,6 +345,15 @@ pub fn reconcile_declared(
             requires_env: station.requires_env.clone(),
             wording: station.wording.clone(),
         });
+        row.mappings = declared
+            .map(|d| {
+                d.mappings
+                    .iter()
+                    .filter(|m| m.station == station.address)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         assertions.push(row);
     }
     for (id, record) in records {
@@ -521,8 +542,21 @@ pub fn reconcile_declared(
             }
         }
     }
+    // A record a followed mapping lists under its station is no longer an unverified label match.
+    let reconstructed: HashSet<String> = declared
+        .map(|d| {
+            d.mappings
+                .iter()
+                .filter(|m| m.followed)
+                .flat_map(|m| m.records.iter().map(|r| r.record.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     if let Some(path) = path {
         for (cid, record) in records {
+            if reconstructed.contains(&cid.to_string()) {
+                continue;
+            }
             let old_scope = match record {
                 FlowRecord::Intent(i) => i.in_scope_of,
                 FlowRecord::Commitment(c) => c.in_scope_of,
@@ -564,6 +598,15 @@ pub fn reconcile_declared(
             _ => Vec::new(),
         },
         stations_unavailable: declared.and_then(|d| d.read_issue.clone()),
+        mappings: match (declared, path) {
+            (Some(declared), None) => declared
+                .mappings
+                .iter()
+                .filter(|m| m.legacy_intent == scope.to_string() || m.note == scope.to_string())
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -899,6 +942,7 @@ fn assertion(
         commitments,
         acceptance: acceptance.into(),
         remaining_action: remaining_action.into(),
+        mappings: Vec::new(),
     }
 }
 
@@ -1153,6 +1197,15 @@ impl Reconciliation {
                     let _ = writeln!(text, "      {issue}");
                 }
             }
+            for mapping in &assertion.mappings {
+                render_mapping(&mut text, mapping);
+            }
+        }
+        if !self.mappings.is_empty() {
+            let _ = writeln!(text, "  MAPPINGS ({})", self.mappings.len());
+            for mapping in self.mappings.iter().take(limit) {
+                render_mapping(&mut text, mapping);
+            }
         }
         if self.assertions.len() > limit {
             let _ = writeln!(
@@ -1209,5 +1262,38 @@ impl Reconciliation {
             );
         }
         text
+    }
+}
+
+/// One mapping under its station: the old intent, how it reads, and the records it joins.
+fn render_mapping(text: &mut String, mapping: &super::mapping::MappingReading) {
+    use std::fmt::Write;
+    let found: Vec<&str> = mapping.found_in.iter().map(|p| p.0.as_str()).collect();
+    let _ = writeln!(
+        text,
+        "      mapped from {} ({}; {}) — {} · authority: {}",
+        mapping.legacy_intent,
+        mapping.legacy_id.as_deref().unwrap_or("no id"),
+        if found.is_empty() {
+            "not found".to_string()
+        } else {
+            format!("in {}", found.join(", "))
+        },
+        mapping.reading,
+        mapping.authority
+    );
+    for record in &mapping.records {
+        let _ = writeln!(
+            text,
+            "        {} {} ({}){}",
+            record.kind,
+            record.record,
+            record.reading,
+            record
+                .independence
+                .as_deref()
+                .map(|i| format!(" · independence: {i}"))
+                .unwrap_or_default()
+        );
     }
 }
