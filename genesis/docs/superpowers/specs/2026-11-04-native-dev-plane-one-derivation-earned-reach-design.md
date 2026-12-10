@@ -20,7 +20,7 @@ graduation-trigger: >-
   forge mirror is down, and the mirror catches up afterwards without overwriting. Receipts are attached
   to push-gate-pays-once and push-delivers-within-budget.
 cites:
-  - "native-dev-tooling-over-peers-plan | the 16-row concern table this design re-rules (rows 1-3, 5-11, 13-16) and whose row 5 store it sets requirements for | sha256:b4bf54d75dbf84b8 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-tooling-over-peers-plan | the 16-row concern table this design re-rules (rows 1-3, 5-11, 13-16) and whose row 5 store it sets requirements for | sha256:850e27c4b63174af | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "closure-keyed-landing-plane-design | refined: closure keys become DerivationRecord keys; S1b carries D3's landing CAS; S2b stays with that plan | sha256:9156f36238a93744 | path: genesis/docs/superpowers/specs/2026-10-29-closure-keyed-landing-plane-design.md"
   - "steward-space-landing-plane-design | lease fence and expected-prior CAS that D3 lands on; its 'Rakia serves' wording (§5.1) is superseded | sha256:53718b5898db3b15 | path: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md"
   - "workspaces-cooperate-as-devices-design | the governed peer channel between two workspaces that R1 and the carry ride | sha256:28296e002122f501 | path: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md"
