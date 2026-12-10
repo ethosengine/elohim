@@ -5,7 +5,7 @@ status: active
 class: process-meta
 date: 2026-12-02
 steward: human:matthew
-serves: [sprint-lands-each-closure-once, acts-attributed-to-participants]
+serves: [sprint-lands-each-closure-once]
 refines:
   - genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
 cites:
@@ -24,17 +24,19 @@ identifies the files, gates, and rollout conditions for each step.
 
 ## Delivery stations
 
-- [x] **X1** — Use one machinery inventory for row 141’s recipe key and the governance check. Verify coverage of imports, spawned programs, recipe paths and policies. An unresolved lookup withholds an equality result.
-- [x] **X2** — Identify the execution-root commit and compare both worktrees with it before and after a carried gate. Keep the candidate’s merge-base check and test that matching the execution root cannot excuse a governance change.
-- [x] **X2b** — Have the lander verify that the execution-root commit is in its own dev history and that the candidate’s covered machinery matches before admitting an `exec-root` record.
-- [x] **X3** — Suppress tracked findings, cycle observations and reading writes during a carried gate while preserving the signed gate result.
-- [x] **C1** — Give the watcher a grant-bound carry pass. Check grant validity and ref reachability, claim a berth seat, obtain a local agent’s reply, record a decline or stop once, drop inherited session and Git variables, and exclude the older watcher.
-- [x] **C2** — Declare `carry-unanswered@1` and `carry-grant-expired@1`. Expose both in the headline alongside `carry-grant-unverified@1`.
-- [x] **C3** — Enrol the watcher as a device-local supervised process, declared on the carrier and not in the base device manifest.
-- [ ] **F1** — Have a carrier’s `brit` and `epr` heads follow the enrolled code root unattended, `brit` first, with the health checks still read from the served checkout and every landing invariant kept. A refused or unfinished follow carries nothing on the old head.
-- [x] **F2** — Have berth and the watcher read the device’s gate policy from the enrolled code root, for every berth caller on the device, keeping the comparison of the policy actually used.
-- [x] **F3** — Give the gates worth carrying execution-root coverage: extract the long gates’ recipes into audited committed scripts with exact bindings and lookup contracts, add cargo-bootstrap support, start with `eprfs`, without loosening the inventory to accept what it cannot account for. Met when a real second-device `eprfs` miss is carried green with start and end checks and reused on the lander.
-- [ ] **F3b** — Give the remaining long gates the same execution-root coverage as `eprfs`: an audited inventory for each, in the form F3 set. Three inventories are complete. Split from F3 on 2026-12-06, when F3 was ticked on its own “Met means” sentence.
+- [x] **X1** — Use one machinery inventory for row 141’s recipe key and the governance check. Verify coverage of imports, spawned programs, recipe paths and policies. An unresolved lookup withholds an equality result. (serves sprint-lands-each-closure-once)
+- [x] **X2** — Identify the execution-root commit and compare both worktrees with it before and after a carried gate. Keep the candidate’s merge-base check and test that matching the execution root cannot excuse a governance change. (serves sprint-lands-each-closure-once)
+- [x] **X2b** — Have the lander verify that the execution-root commit is in its own dev history and that the candidate’s covered machinery matches before admitting an `exec-root` record. (serves sprint-lands-each-closure-once)
+- [x] **X3** — Suppress tracked findings, cycle observations and reading writes during a carried gate while preserving the signed gate result. (serves sprint-lands-each-closure-once)
+- [x] **C1** — Give the watcher a grant-bound carry pass. Check grant validity and ref reachability, claim a berth seat, obtain a local agent’s reply, record a decline or stop once, drop inherited session and Git variables, and exclude the older watcher. (serves sprint-lands-each-closure-once)
+- [x] **C2** — Declare `carry-unanswered@1` and `carry-grant-expired@1`. Expose both in the headline alongside `carry-grant-unverified@1`. (serves sprint-lands-each-closure-once)
+- [x] **C3** — Enrol the watcher as a device-local supervised process, declared on the carrier and not in the base device manifest. (serves sprint-lands-each-closure-once)
+- [ ] **F1** — Have a carrier’s `brit` and `epr` heads follow the enrolled code root unattended, `brit` first, with the health checks still read from the served checkout and every landing invariant kept. A refused or unfinished follow carries nothing on the old head. (serves sprint-lands-each-closure-once)
+- [x] **F2** — Have berth and the watcher read the device’s gate policy from the enrolled code root, for every berth caller on the device, keeping the comparison of the policy actually used. (serves sprint-lands-each-closure-once)
+- [x] **F3-exec-root** — Give the gates worth carrying execution-root coverage: extract the long gates’ recipes into audited committed scripts with exact bindings and lookup contracts, add cargo-bootstrap support, start with `eprfs`, without loosening the inventory to accept what it cannot account for. Met when a real second-device `eprfs` miss is carried green with start and end checks and reused on the lander. (serves sprint-lands-each-closure-once)
+- [ ] **F3b-exec-root** — Give the remaining long gates the same execution-root coverage as `eprfs`: an audited inventory for each, in the form F3-exec-root set. Three inventories are complete. Split from F3-exec-root (then named F3) on 2026-12-06, when F3 was ticked on its own “Met means” sentence. (serves sprint-lands-each-closure-once)
+
+Renamed 2026-12-10: F3 and F3b became `F3-exec-root` and `F3b-exec-root`, because the parent plan has its own F3 under the same habit and a station is identified by its habit and name. The journal below keeps the old names. `acts-attributed-to-participants` left `serves:`, because no station here serves it.
 
 A checked item means its checks passed and its technical review closed. It does not mean the item is on dev or that the steward has accepted it; each item’s paragraph below says which of those still stands.
 
