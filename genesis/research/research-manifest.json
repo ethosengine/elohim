@@ -371,6 +371,13 @@
       "path": "genesis/research/repos/uattest-website",
       "relevance": "Unified Attestation project site (uattest.net) source; the wiki is the closest thing to a spec.",
       "pillar": "imagodei"
+    },
+    {
+      "name": "beads",
+      "url": "https://github.com/gastownhall/beads.git",
+      "path": "genesis/research/repos/beads",
+      "relevance": "Agent issue tracker (bd): stable work-item identity, atomic claim, ready-work from a dependency graph, one store per repository across worktrees. Read against the epr flow ledger for plan and ledger drift (survey of 2026-12-08, read at c9d5848a).",
+      "pillar": "elohim"
     }
   ]
 }
