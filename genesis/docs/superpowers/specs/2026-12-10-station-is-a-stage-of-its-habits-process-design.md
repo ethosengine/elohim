@@ -172,17 +172,14 @@ either is a new format version. `version` is the version of the habit's process 
 every station of the file needs unless the station's own `@requires:` tags say otherwise. It is
 outside the spec and outside every wording digest.
 
-**A station** is a list item `- **<Name>** — <title>`. `<Name>` matches
-`[A-Za-z0-9][A-Za-z0-9.-]*`, the first slice's grammar (§5 there). Names are compared byte for
-byte, so `Probe` and `probe` are two names. There is no `(serves …)` suffix, because the file
-names the habit. There is no checkbox: a declaration carries no state. The line may end with the
+**A station** is a list item `- **<Name>** — <title>`. Names are compared byte for byte, so
+`Probe` and `probe` are two names. There is no `(serves …)` suffix, because the file names the
+habit. There is no checkbox: a declaration carries no state. The line may end with the
 `@requires:<capability>` tags a plan line carries today, with the same meaning. The names `red`
 and `green`, in exactly that spelling, are reserved (§4).
 
-**Typed paragraphs** follow a station, each opening its own indented paragraph and running to the
-next blank line, before the next station or heading. Each kind appears at most once for a
-station. Any other paragraph there is prose: it is covered by the file fingerprint and by nothing
-else (§5).
+**Typed paragraphs** follow a station. Each kind appears at most once for a station. Any other
+paragraph there is prose: it is covered by the file fingerprint and by nothing else (§5).
 
 | Paragraph | Content | Meaning |
 |---|---|---|
@@ -191,24 +188,92 @@ else (§5).
 | `Was:` | station names, separated by commas; a name of another habit is written `<habit>/<name>` | the stations this one descends from (§7) |
 | `Verify:` | prose | the check in words |
 
-**Retired stations** are list items under a final `## Retired` heading: `- **<Name>** —
-<reason>`. They take no typed paragraphs.
+**Retired stations** are list items under a `## Retired` heading: `- **<Name>** — <reason>`.
 
-**Parse errors**, each naming the lines involved:
+### The grammar of format version 1
 
-- frontmatter: `habit` different from the file name; no `<id>.habit.md` in the same directory;
-  `version` missing or not a whole number from 1 that fits `ProcessSpec.version` (a `u32`); an `epr-stations-version` the reader does not
-  know;
-- names: a name used twice, in the live list or across it and `## Retired`; a reserved name;
-- `After:`: an entry that is not a live station of this file, or that makes a cycle;
-- `Was:`: an entry that names the station itself, or is not a name or `<habit>/<name>`
-  (`<habit>` is a habit id as habit atoms spell it; this habit's own id before the slash reads
-  as the bare name);
-- `Checks:`: an entry that is not in one of the two spellings of §6;
-- any typed paragraph: an entry listed twice, or the kind repeated for one station.
+The grammar agrees with the scanners that read a plan's station lines today (`station_name`,
+`is_heading`, `opens_verify` in `flow/gaps.rs`; `requires_tags` in `flow/env_scope.rs`), so that a
+station moved from a plan keeps its words.
+
+**The parser** is a pure function of the habit id taken from the file name and the file's bytes.
+It returns the declaration, or every error it found, in file order, each with a line number
+counted from 1 at the file's first line. Lines are split on `\n`. A blank line is one that is
+empty after trimming whitespace.
+
+**Frontmatter** is read as the repository reads any document's. Keys this format reads:
+
+| Key | Rule |
+|---|---|
+| `epr-stations-version` | required; `1` |
+| `habit` | required; equal to the id in the file name |
+| `version` | required; decimal digits with no sign, quotes, leading zero or fraction; from 1 to 4294967295, which is what `ProcessSpec.version` (a `u32`) holds |
+| `requires_env` | optional; the three shapes a plan's frontmatter uses (a scalar, a flow list, a block list) |
+
+Any other key is ignored by this reader.
+
+**Body lines** are classified in this order:
+
+1. *Fence.* A line whose first non-space characters are three backticks or three tildes opens a
+   fence that the next such line closes. Everything inside is prose.
+2. *Heading*, as `is_heading` reads it. The heading `## Retired`, in exactly that form, starts the
+   retired list: every station item from there to the end of the file is retired. Any other
+   heading is prose and ends the block of the station above it.
+3. *Station line.* A line that starts at column 0 with `- **`. Its form is
+   `- **<Name>** — <title>`, then any number of trailing ` @requires:<capability>` tags.
+   - `<Name>` matches `[A-Za-z0-9][A-Za-z0-9.-]*`, the first slice's grammar (§5 there).
+   - The separator is a space, an em dash (U+2014) and a space.
+   - `<title>` is not empty after trimming.
+   - `<capability>` matches `[a-z0-9][a-z0-9-]*`.
+4. *Everything else* is prose. Indentation has no meaning anywhere; only a station line's
+   column 0 does.
+
+**A station's block** runs from its line to the next station line, heading or end of file, and is
+divided into paragraphs by blank lines.
+
+- The first paragraph is the *declaring paragraph*: the station line and any lines that continue
+  it.
+- A later paragraph is *typed* when its first line, with leading whitespace and an optional
+  leading `**` set aside, starts with `After:`, `Checks:`, `Was:` or `Verify:`, or with the bold
+  form `Verify**:` that plans use (and the same form of the other three). Keywords are
+  case-sensitive. Typed paragraphs may come in any order, and after prose paragraphs.
+- The entries of `After:`, `Checks:` and `Was:` are the paragraph's text after the keyword's
+  colon, with its lines joined by a space, split on commas, each entry trimmed.
+
+**Entries.**
+
+| Paragraph | An entry is |
+|---|---|
+| `After:` | a `<Name>` |
+| `Was:` | a `<Name>`, or `<habit>/<Name>` where `<habit>` matches `[a-z0-9][a-z0-9-]*`. This habit's own id before the slash is read as the bare name, before any check or comparison is made |
+| `Checks:` | `concern:<x>` or `gate:<x>`, where `<x>` matches `[A-Za-z0-9][A-Za-z0-9._-]*`. The parser does not look up whether that tag or project exists; a reader that finds none prints `unknown check` |
+
+**Parse errors.**
+
+- Bytes: a line that ends in a carriage return.
+- Frontmatter: a required key missing or outside its rule.
+- Headings: a second `## Retired`; any other heading whose text, lowercased, is `retired`.
+- Station lines: a column-0 line that starts `- **` and does not fit the form; a column-0 list
+  item with the marker `*` or `+` whose text starts with `**`; `@requires:` anywhere on the line
+  except in the trailing tags; a trailing `(serves …)` suffix; a reserved name; a name used
+  twice, in the live list or across it and the retired list.
+- Typed paragraphs: a kind repeated in one block; an empty entry; an entry listed twice; an entry
+  that does not fit its form (which includes `habit:<id>` written by an author).
+- `After:`: an entry that is not a live station of this file, or that makes a cycle.
+- `Was:`: an entry that names the station itself.
+- Retired items: a tag on the line; a typed paragraph in the block.
+
+One more condition is the caller's and not the parser's, and is reported in the same way: no
+`<id>.habit.md` in the directory where the file was found.
 
 A file with a parse error declares nothing, and every reader says so (§8 gives what its habit's
 plan lines read as).
+
+**The wording span of a declared station** is, in this order whatever the order in the file: the
+declaring paragraph with its leading `- ` removed and no line otherwise trimmed, so that it
+begins `**<Name>** — `, as a plan line's span does after its checkbox; then, when there is one,
+an empty line and the `Checks:` paragraph as written; then, when there is one, an empty line and
+the `Verify:` paragraph as written.
 
 **Why a file beside the habit and not the habit's frontmatter.** The parent plan's stations run
 to a paragraph or more each, and a habit's body is its append-only evidence ledger. A file of its
@@ -217,10 +282,12 @@ for the steward (§17).
 
 ## 4. From the file to the process spec
 
-The projector builds, for each stations file, the registry's existing `Recipe` value
-(`flow/registry.rs`), calls the existing `to_process_spec()`, and stages the result as a
-`FlowRecord::Spec` in the ledger. `derive_recipe` in `flow/project.rs` does the same for each
-recipe in `.claude/epr-meta/recipes.yaml`. The derivation is fixed for format version 1:
+The projector derives, for each stations file, a `ProcessSpec` and stages it as a
+`FlowRecord::Spec` in the ledger, as `derive_recipe` in `flow/project.rs` does for each recipe in
+`.claude/epr-meta/recipes.yaml`. Whether it goes through the registry's `Recipe` value and
+`to_process_spec()` or builds the spec directly is the implementer's choice: the spec's value is
+the contract, and no other field of a `Recipe` enters it. The derivation is fixed for format
+version 1:
 
 - `id`: `habit:<id>`, the id that `habit_resource` in `flow/habits.rs` already pins.
 - `version`: the file's `version`.
@@ -234,14 +301,20 @@ recipe in `.claude/epr-meta/recipes.yaml`. The derivation is fixed for format ve
     `green`;
   - for a file with no live station, one edge from `red` to `green`.
 - `validators`: on every edge into a station, that station's `Checks:` ids, sorted, each as a
-  `ValidatorRef { id }` holding the id as written. A station with two predecessors carries the
+  `ValidatorRef { id }` holding the entry as trimmed. A station with two predecessors carries the
   same ids on both edges, which is intended. On every edge into `green`, the single id
   `habit:<id>`.
 
 **This list is the contract, and a test pins it.** As read on dev on 2026-12-10,
 `to_process_spec()` copies a recipe's stages and edges in the order given and one validator list
-per edge, so the sorting above is done when the `Recipe` is built. A test holds the exact CID of
-the spec derived from each of a set of fixture files. A later change to `to_process_spec()`, to
+per edge, so the sorting above is done by the derivation. A test holds, for each of a set of
+fixture files, the expected `ProcessSpec` written out by hand (its stages and its edges with
+their validators) and then that spec's CID. The fixtures cover at least: a file with no body; a
+file with only a retired list; one station; a chain; a diamond; a station with no `After:` that
+has `Checks:`; two unconnected stations; `Checks:` written out of order; and stations copied
+from the two plans. For §3's example the expected spec has the stages `Probe`, `Window`, `green`,
+`red` and the edges `red`→`Probe` [`gate:orchestrator`], `Probe`→`Window`
+[`concern:example-habit`, `gate:orchestrator`] and `Window`→`green` [`habit:example-habit`]. A later change to `to_process_spec()`, to
 `ProcessSpec`'s encoding or to this derivation that moved those bytes fails that test; it is then
 a new `epr-stations-version`. Each revision is derived by the derivation of the format version it
 declares, and a revision that changes the format version raises `version` (refusal 3 of §5).
@@ -299,14 +372,16 @@ holds.
 4. A name that was live in the parent is gone, and is neither under `## Retired` nor named in
    `Was:` by a station born in this revision, in this habit's file or another's.
 5. A name appears in the live list that an earlier revision had and then removed or retired.
-6. A station that is live in both the parent and this revision has a different `Was:`.
-7. A station born in this revision has a `Was:` entry that names no station any revision, the
-   parent included, declared.
+6. A station that is live in both the parent and this revision has a different `Was:`, compared
+   as a set of entries, so reordering them is not a difference.
+7. A station born in this revision has a `Was:` entry that names no station which the parent or
+   an earlier revision declared live.
 8. An entry under `## Retired` is removed. Its reason may be edited.
 9. A stations file is removed while its habit's atom remains. A habit's file that moves with its
    atom to another directory is the same file.
-10. The revision creates a habit's stations file and leaves out a name that a plan line in the
-    same tree declares for that habit. A name under `## Retired` is not left out.
+10. The revision creates a habit's stations file and leaves out a name that was a plan-declared
+    station of that habit in the parent's tree. A name under `## Retired` is not left out. A name
+    that two plan lines declared, for which the first slice derives no station, is not required.
 
 What it reads: for 3, 4, 6, 9 and 10, every stations file, habit atom and plan at the revision
 and at its first parent; for 2, 5 and 7, the first-parent history of the stations files, followed
@@ -346,9 +421,19 @@ equal `version`. The check does not itself enforce fast-forward landing.
 Readers print the pin as `habit:<id>@<version>`. The CID is the pin, so a spec made on a branch
 that did not land as it was is not taken for dev's spec of the same number: a pin that is not
 among the specs derived from this tree's history is shown as `declared outside this tree's
-history`. A pin older than the current version is shown as `claimed against @<n>`; it is
-information and does not by itself make the claim stale. A claim with no pin, made while its
-station was plan-declared, is shown as `unpinned` and is judged by its wording digest alone.
+history`. A pin of the same habit with a version below the current one is shown as `claimed
+against @<n>`. A claim with no pin, made while its station was plan-declared, is shown as
+`unpinned`. All three readings are information. Whether a claim is `stale` is decided by its
+wording digest and by nothing else, and no reading of the pin refuses a fulfilment or an
+acceptance.
+
+A pin resolves by lookup: it is among the `Spec` records the projector has staged in the ledger
+being read. The projector stages into the ledger of the checkout whose history it walked. So in
+the main checkout a pin resolves once that checkout holds the revision and the projector has run
+there. A branch that had to raise `version` again before landing (two branches on one number,
+above) has a new spec CID, and a claim pinned to the old one keeps reading `declared outside this
+tree's history`; the claimant may claim again with `--supersede` for a clean reading, and nothing
+requires it.
 
 A claim is made against a committed declaration. When the stations file differs from HEAD,
 `epr flow claim` refuses for a station of that file and prints the cure, which is to commit the
@@ -398,8 +483,9 @@ revisions (§4), so it can be rebuilt from the tree at any time.
 
 **`Was:` is written at a station's birth and stays as written** (refusal 6 of §5). It names
 stations that some revision declared live, the parent included: of this habit when written as a
-name, of another when written `<habit>/<name>`. An entry that resolves to no such station is
-reported as `unknown predecessor`.
+name, of another when written `<habit>/<name>`. Refusal 7 keeps an entry that resolves to no such
+station out of dev. Where one is read anyway (a revision made before the check, a branch), it is
+shown as `unknown predecessor`.
 
 A station that only ever existed on a plan line is not something `Was:` names. A named plan
 station keeps its name when it is adopted (§8), so its address and records carry over with no
@@ -446,16 +532,25 @@ Both readings depend only on r and its parent, so no later edit changes them.
   made records orphan. The mapping ruling stays the only way a positional record joins a station.
 - **A mapping follows its station.** The first slice specifies that a mapping is checked again
   on every read and followed only when its destination is a station declared now (§7.2 there).
-  That verb and its reader are specified and not built: they wait on the steward's clause (read
-  on dev on 2026-12-10 by the session that built the first slice). Adoption moves no address, so
+  That verb and its reader were specified and not built, because they waited on the steward's
+  clause (read on dev on 2026-12-10 by the session that built the first slice). The clause was
+  granted that day for seven days (§17), and the same session is building them. Adoption moves no address, so
   a mapping made before or after it reads the same. After a rename the destination is no longer
   declared, and by the rule as specified every mapped record would drop from view. So the
   mapping reader is built with this rule from the start: it follows a mapping to the station
-  that continues its destination, and shows it as history under a station that descends from it
-  or under a retired one. Built before landing 3, it finds no lineage and follows only stations
+  that continues its destination, through any number of renames, and shows it as history under
+  each station that descends from it, or under a retired one. Built before landing 3, it finds no lineage and follows only stations
   declared now; built after, it reads §7's lineage directly.
 - **Cut-short history.** In a checkout that does not hold a station's birth revision, its lineage
   is shown as `unresolved` and nothing is folded.
+- **A revision that does not parse** (possible in history made before the check, or on a branch)
+  is passed over: the projector stages no spec for it, and the lineage reader compares the
+  revisions on either side of it. Readers that pass over one say so, naming the revision.
+- **An uncommitted file** is read as the next revision, not yet made. A station HEAD does not
+  have is shown as `uncommitted`, is not claimable (§5), and its lineage is shown as it would be
+  if the file were committed as it stands. A name that HEAD has live and the working tree has
+  dropped reads by the §8 row for a removed name, with its successors taken from the working
+  tree and the reading marked `uncommitted`. The projector stages nothing for it.
 - **Verbs do the bookkeeping.** `epr flow station add | rename | split | merge | retire` edit the
   file, raise `version`, and print the lineage they declared. Editing the file by hand is equally
   valid; the check of §5 refuses what the verbs would not have written.
@@ -509,21 +604,25 @@ and the first that fits is the reading.
 `<successors>` are the stations born, naming the old name, in the revision that removed it, in
 this habit's file or another's; where one of those was itself removed later, its successors by
 the same rule take its place. A station carved from the old name earlier, or declared naming it
-later, is not a successor. For a rename that is one station; for a split, several. When every
-successor has since been retired, the line reads `refers to <old>, since retired`.
+later, is not a successor. For a rename that is one station; for a split, several. A successor
+that has since been retired is left out of the list. When none is left, the line reads `refers to
+<old>, since retired`.
 
 - **The switch is per habit.** Until a habit has a stations file, its plan-declared stations
   behave exactly as the first slice built them, including its rule for two lines that declare one
-  name. Creating the file is what moves that habit to this design, and refusal 10 of §5 requires
-  the new file to hold every name its plans declare. So no station becomes unclaimable when a
-  file that parses appears; while a file does not parse, nothing of its habit is claimable.
-- **A reference** keeps its title and its place in the plan. When the plan's title or its
-  `@requires:` tags differ from the declared ones, the line is shown as `differs from the
-  declaration`. The comparison sets aside the `(serves …)` suffix and leading whitespace, as
-  `adopt` does below. The plan is not edited for the author. Any number of plans may refer to one
+  name. A habit has a stations file from the moment the file is in the tree being read,
+  committed or not. Refusal 10 of §5 requires the new file to hold every name its plans declared,
+  live or retired with a reason, so no plan-declared station drops out of sight when the file
+  lands. Nothing of the habit is claimable while its file is uncommitted or does not parse.
+- **A reference** keeps its title and its place in the plan. When the plan line's title differs
+  from the declared one, or the line has `@requires:` tags of its own that differ from the
+  declared ones, the line is shown as `differs from the declaration`. The comparison sets aside
+  the `(serves …)` suffix and leading whitespace. A line with no tags of its own is not compared
+  on tags, and the plan's frontmatter `requires_env:` is not compared at all. The plan is not edited for the author. Any number of plans may refer to one
   station.
 - **A proposal** can be discussed and reworded freely and is not claimable as a station.
-  `epr flow context` prints the command that declares it.
+  `epr flow context` prints the command that declares it. The placement budget counts it as it
+  counts a draft.
 - **A draft** is the author's working list, which the scope reconciler and the placement budget
   (the two readers of a plan's working items today) still read from plan lines.
 - **Whether a station is on the plate is read from its declaration.** Today a station is off the
@@ -547,25 +646,29 @@ successor has since been retired, the line reads `refers to <old>, since retired
 
 **Adopting a plan's stations.** `epr flow station adopt <plan>` moves stations from plan lines
 into their habits' stations files. For each it copies the name, the title and any `@requires:`
-tags, moves the `Verify:` paragraph, raises the file's `version`, and leaves the plan line in
-place as a reference.
+tags, moves the `Verify:` paragraph, and leaves the plan line in place as a reference. A file it
+creates is at version 1; a file it adds to has its `version` raised by one for the run.
 
-- **Adoption is per habit.** When a habit has no file, `adopt` creates it at version 1 and adopts,
-  in the same way, every station that any plan in the tree declares for that habit, not only the
-  named plan's. That is what refusal 10 requires.
-- **Two plan lines that declare one name for a habit** derive no station under the first slice.
-  `adopt` refuses to create that habit's file and names both lines; the author first changes one
-  of them in the plans.
+- **Adoption is per habit, and whole or not at all.** When a habit has no file, `adopt` creates
+  it and adopts, in the same way, every station that any plan in the tree declares for that
+  habit, not only the named plan's. That is what refusal 10 requires. If any one of that habit's
+  stations is refused for a reason below, `adopt` writes nothing for the habit and prints every
+  reason.
 - **For a habit that already has a file**, `adopt` declares the plan's proposals for it, in the
-  same way.
-- It does not rename, and it refuses a name the file already declares with different words.
+  same way and under the same whole-or-nothing rule.
+- **Reasons it refuses a habit:**
+  - two plan lines declare one name for it, which derives no station under the first slice; the
+    author first changes one of them in the plans;
+  - the file already declares a name with different words;
+  - a station comes from a plan in a `held/` tree and resolves no requirement, from its own tags
+    or from that plan's frontmatter. Declared as it stands, it would come onto the plate.
+- A name the file already declares with the same words is left as it is, and its claims are
+  cleared as below. That is the path for a file that was made by hand.
+- It does not rename.
 - **The plan's requirement travels with each station.** A station with no tags of its own, in a
   plan whose frontmatter has `requires_env:`, is written with those capabilities as its own
   `@requires:` tags. A file can collect stations from plans with different requirements, so
-  `adopt` does not write the file's `requires_env:`. A station adopted from a plan in a `held/`
-  tree is declared like any other and stays off the plate by its tags. When such a plan has no
-  scope information at all, which the scope reconciler reports for the operator, `adopt` refuses
-  that habit's file and names the plan.
+  `adopt` does not write the file's `requires_env:`.
 
 The address is unchanged, so every station-identity record keeps its target.
 
@@ -573,13 +676,18 @@ One thing does change. The first slice's wording span is the whole declaring lin
 checkbox, so it includes the `(serves …)` suffix, which the stations file does not have
 (confirmed in `wording_span` and `after_box` of `flow/gaps.rs` by the session that built them,
 2026-12-10). A claim made before adoption would read `stale` for that reason alone. So `adopt`
-compares the old and new words of each station with the suffix, each line's leading
-whitespace and any tags it added from the plan's frontmatter set aside. Where they are equal, it clears the stale reading for each standing claim
-the way the first slice does: a ruling note on the commitment carrying the new wording digest and
-the reason `adopted: declaration moved, words unchanged`, under the registered session that runs
-it, once the adoption is committed. For a commitment that is already accepted it writes nothing and lists the commitment, for a
-session other than the adopting one to clear, which keeps the first slice's rule in its strictest
-reading. Where the words differ it refuses that station.
+compares the old and new words of each station with the suffix, each line's leading whitespace
+and any tags it added from the plan's frontmatter set aside. "Different words" above means
+different under this comparison.
+
+Clearing is a second step, because a claim is made against a committed declaration (§5). `adopt`
+edits the files and stops. After that edit is committed, `epr flow station adopt <plan> --seal`
+computes each station's digest from the committed file, and refuses if the file differs from
+HEAD. For each standing claim it then clears the stale reading the way the first slice does: a
+ruling note on the commitment carrying the new wording digest and the reason `adopted:
+declaration moved, words unchanged`, under the registered session that runs it. For a commitment
+that is already accepted it writes nothing and lists the commitment, for a session other than
+the adopting one to clear, which keeps the first slice's rule in its strictest reading.
 
 The file edits are made in the checkout where `adopt` runs. The rulings go to the ledger of the
 checkout named by `--root`, as flow notes do; run from a landing worktree, that is the main
@@ -604,14 +712,15 @@ built the first slice, on 2026-12-10, and are named so the change is made in eac
 | the wording span in `stations.rs` | the plan paragraph and its first `Verify:` | the station's paragraph in the stations file, its `Checks:` and its `Verify:` (§5) |
 | `fulfill.rs` `tick_station_line` | ticks the declaring line at `declared-in:` | ticks every reference line; `declared-in:` names the stations file |
 | `station-tick-guard.mjs` | judges a tick on a line that declares a station | judges reference and proposal lines (§8) |
-| `arrival.rs` (on dev since 1b757abc1e, 2026-12-10) | shows `address (path:line)` of the plan line; orders "next" by habit priority, then path and line | shows the stations file's path and line; "next" keeps its order (habit priority, then path, then line), which is now position in the stations file; from landing 6, stations whose predecessors are fulfilled come first. Unchanged: a generation whose owner is dead reads as a predecessor, the claim command carries `--supersede` (one per station, up to three), and held and out-of-scope stations are left out of the count and of "next" |
+| `arrival.rs` (on dev since 1b757abc1e, 2026-12-10) | shows `address (path:line)` of the plan line; orders "next" by habit priority, then path and line | shows the stations file's path and line; "next" keeps its order (habit priority, then path, then line), which is now position in the stations file; from landing 6, stations whose predecessors are fulfilled come first. Unchanged: a generation whose owner is dead reads as a predecessor, the claim command carries `--supersede` (one per station, up to three), and stations off the plate are left out of the count and of "next" |
 | `scope.rs` `Plate::excludes`, the placement budget | off the plate when the plan is in a `held/` tree or the resolved `requires_env` is unmet | the same function, with the stations file as the document (§8); a station is counted once, at its declaration |
 | two lines declaring one name | derive neither | a parse error within one file; across plans, two references are ordinary |
 | a new name | a new station | with `Was:`, a station that continues or descends from another (§7) |
 | a station whose line is gone | reads `undeclared` | is retired with a reason, or continued, split or merged into stations born in the same revision; a plain removal is refused by the check (§5) |
 | `claim.rs` | claims a station a plan line declares | also records the `spec:` pin, and refuses while the stations file is uncommitted |
 
-Readers also gain labels to render: `proposal`, `unreadable declaration`, `differs from the
+Readers also gain labels to render: `proposal`, `unreadable declaration`, `uncommitted`,
+`unknown check`, `unknown predecessor`, `differs from the
 declaration`, `refers to <old>, now <successors>`, `refers to <old>, since retired`, `refers to
 a retired station`, `checked by reading only`, `formerly`, `descends from`, `retired`,
 `unresolved`, `unpinned`, `claimed against @<n>`, `declared outside this tree's history`.
@@ -650,8 +759,8 @@ refers to. Current state: reachable through the reference lines of §8, not as a
 
 ## 11. Reading and arrival
 
-- `epr flow context <habit atom>` lists the habit's stations with state, waiting-on, checks and
-  lineage. This is the probe the first slice named for its missing node.
+- `epr flow context <habit atom>` lists the habit's stations with state, checks and lineage, and
+  from landing 6 what each is waiting on. This is the probe the first slice named for its missing node.
 - `epr flow context <plan>` lists the plan's lines by the classes of §8, each reference with the
   declared station's state.
 - The arrival line being built on 2026-12-10 (a session's own open stations, the count unclaimed
@@ -730,8 +839,9 @@ verdict of a stations file (§3); the check's ten refusals (§5); the class of a
 continues or descends from (§7); `differs from the declaration` (§8). The concern canon is the
 repository's list of recurring failure classes that a new decision point answers one by one
 (`.claude/epr-meta/policies.yaml` and `concerns.yaml`), and each point is then registered in its
-crate's `seam-registry.yaml`. Those answers and rows are written when the points are built (§15,
-first landing); this document does not claim them answered.
+crate's `seam-registry.yaml`. Each point's answers and row are written in the landing that
+builds it (§15): the parse verdict in landing 1, the refusals in landing 2, the other three in
+landing 3. This document does not claim them answered.
 
 ### Design constraints discovered
 - The parent plan's open station `Flow-root` bounds how far "which version applies" can be
@@ -757,13 +867,14 @@ is known on 2026-12-10:
 
 ## 15. Landings
 
-Written as prose until the steward accepts the design, because a checkbox in a spec is derived as
-claimable work.
+Written as prose, because a checkbox in a spec is derived as claimable work. The design is
+accepted (§17); the stations for this work are declared by the session that builds it, in its
+own plan.
 
-1. **Grammar and derivation.** The concern-canon answers and registry rows for the five decision
-   points. The parser for the stations file with its errors; the derivation of §4, `red` and
-   `green` included, with the test that pins derived CIDs, so format version 1 is complete from
-   the start. Fixtures include real stations copied from both plans. Nothing reads it yet.
+1. **Grammar and derivation.** The concern-canon answers and registry row for the parse verdict.
+   The parser for the stations file with its errors; the derivation of §4, `red` and
+   `green` included, with the test of §4 over its fixture shapes, so format version 1 is
+   complete from the start. Nothing reads it yet.
 2. **The check.** `epr flow station check` with the ten refusals of §5, and its call from the
    preflight (the orchestrator part in its own change). It is in place before any stations file
    exists. Until landing 3 a stations file would be checked and not read: its habit's plan lines
@@ -783,12 +894,19 @@ claimable work.
    - the verbs `add` and `adopt`.
 4. **Adopt the two plans.** `adopt` on the carry plan and the parent plan, into the stations files
    of the habits they serve. On dev on 2026-12-10 the carry plan has 11 named stations and the
-   parent plan 33; the count is read again at the landing. Checked by reading the same intent CIDs
+   parent plan 33; the count is read again at the landing. Adoption is per habit, so it also
+   takes the stations that any other plan declares for those habits and edits those plans; the
+   landing lists them, and §14's note on `doc-cut` applies to each. Checked by reading the same intent CIDs
    before and after, and the rulings `adopt` wrote and listed.
-5. **Lineage verbs.** `rename`, `split`, `merge` and `retire`. Until then the same edits are made
+5. **Lineage verbs.** `rename`, `split`, `merge` and `retire`. `merge` makes a new station from
+   several; folding one into a station that stays is `retire` with that reason (§7's table). Until then the same edits are made
    by hand, and the check and the reader already handle them.
 6. **Order in the readers.** Waiting-on in `epr flow context`, and "next" in the arrival line by
-   fulfilled predecessors. Until then `After:` is in the spec and readers do not use it.
+   fulfilled predecessors. A predecessor counts once its state reads fulfilled or accepted. Until then `After:` is in the spec and readers do not use it.
+
+Beside these, and not one of them: the mapping verb and its reader (first slice §7.2) are that
+slice's work. They are built by the same session under the seven-day clause, before or after
+landing 3 (§7), and landing 4 does not wait on them.
 
 Later, each with its own check first: the plan-declared path is removed once `epr flow context`
 reports no plan-declared station on dev; the red episode as a `Process` (§6).
@@ -816,7 +934,8 @@ records what they print.
 
 **Ruled on 2026-12-10.** The steward answered each decision in the session that built the first
 slice, which reported his choices here; he then told this session that implementation was
-starting. In his choices:
+starting. The choices below are as relayed. The covenant clause for decision 3 is recorded in
+that session's covenant and is not cited here. In his choices:
 
 | Decision | Ruling |
 |---|---|
@@ -835,8 +954,8 @@ The answer given is at the end of this section. The decisions are kept below as 
    altogether and state is read only from `epr flow context`.
 3. **The nine ticked carry stations.** Nine of the carry plan's boxes were ticked before stations
    had addresses, so their records are positional. Joining them to stations needs the mapping
-   ruling of the first slice, which is recorded under a clause of the steward's covenant; that
-   clause is still owed. This design does not replace it.
+   ruling of the first slice, which is recorded under a clause of the steward's covenant. When
+   this was put, that clause was owed. This design does not replace it.
 4. **Order of work.** This design before, after or together with the first slice's §14 (one store
    for each repository, and records that cross devices). They touch different code; §14 is the
    larger.
@@ -918,7 +1037,20 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   file), §8 (the plate is read from the declaration; `adopt` carries a plan's requirement) and
   §9. Corrected §9's arrival row to what landed. Asked whether the mapping ruling depends on
   adoption: it does not, because adoption moves no address (§8).
-- **Closed by the author's judgment after three reads.** Each round's findings were narrower than
-  the last, and the third asked for sentences and not sections. This revision has not itself been
-  read blind; the implementer's first act on a landing is to read the section it builds and
-  report anything that still has to be guessed.
+- **2026-12-10, blind read, round 4, by a fresh reader, after the design was accepted: a narrow
+  revise.** It found the derivation, refusals 2 to 9 and the lineage rule closed. It found that
+  landing 1 could not be built without guessing §3's line grammar, and that a test holding only
+  CIDs would freeze whichever guess was made. §3 now has an exact grammar that agrees with the
+  scanners already reading plan lines, and §4's test holds each expected spec written out by
+  hand. Three later rules would have produced wrong implementations and are corrected: refusal
+  10 reads the parent's tree; a reference line is not compared on tags it does not have, so
+  adoption does not leave every line reading `differs from the declaration`; `adopt` is whole or
+  not at all for a habit, and its clearing rulings are a second step after the commit. Also
+  stated: how an uncommitted file and a revision that does not parse are read; that a pin
+  resolves by lookup in the ledger and is information only; that the mapping verb is the first
+  slice's work and sits beside the landings. The grammar was sent to the implementer of landing
+  1 before this revision was committed.
+- **Closed by the author's judgment after four reads.** Each round's findings were narrower than
+  the last, and the third and fourth asked for sentences and not sections. The revision after
+  the fourth read has not itself been read blind; the implementer's first act on a landing is to
+  read the section it builds and report anything that still has to be guessed.
