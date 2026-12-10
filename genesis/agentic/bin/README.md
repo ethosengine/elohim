@@ -209,7 +209,8 @@ Notes on what these measure and remove:
   the free space on the volume with the total: `ok` when free ≥ 1.5 × estimate, `tight` when free
   ≥ the estimate, `short` below that.
 - **`enforce`** is what the hooks run. In order it removes stale incremental directories,
-  superseded build outputs, native legacy targets and stale `node_modules`, then applies each
+  superseded build outputs (an older compiled copy of a unit whose newer build sits in the same slot;
+  `pool-artifact-hashes.py` finds them and keeps anything it cannot identify), native legacy targets and stale `node_modules`, then applies each
   family's disposition in `pool-policy.json` (`evict-on-merge`, `ttl` or `keep-warm`), then evicts
   the least recently used slots until the pool is under `pool_max_gb` and the volume under
   `volume_soft_pct`. **It never touches the current
@@ -235,7 +236,8 @@ when it removed or logged anything; and one `Budget SHORT` line for a worktree c
 last stewardship pass whose `estimate` verdict is `short`; when you see that line, run
 `cargo-pool estimate` in that worktree, which names the cleanup commands to run before building.
 Claude Code stops this hook after 15 s (its timeout in `.claude/settings.json`), so stewardship
-runs detached: the hook reports the last completed pass and starts a new one when that report is missing or at least
+runs in the background (a process that keeps going after the hook returns, so the session need
+not wait for it): the hook reports the last completed pass and starts a new one when that report is missing or at least
 120 s old. A separate asynchronous SessionStart hook, `.claude/scripts/clean-caches.sh`, runs
 `cargo-pool enforce --yes`.
 
@@ -413,7 +415,8 @@ the worktree whole:
   store and the record folders are still in the tombstone. Fix the reason, move
   `<tombstone>/.eprfs/status/` to a new `.eprfs/status/retired/<name>-<time>/` in the main
   checkout, copy the record folders into its `kept/`, then delete the tombstone and run
-  `git worktree prune`. One step-2 failure differs: when the line says the kept record folders
+  `git worktree prune` (it drops git's registration of a worktree whose directory is gone; without
+  it `git worktree list` still names the dead entry). One step-2 failure differs: when the line says the kept record folders
   could not be moved, the archive exists (store included) and the copies are at the
   `….kept-staging` path the line names; rename that to the archive's `kept/`, then delete the
   tombstone and prune. The report and evidence files are still in the tombstone if you want to
@@ -535,7 +538,7 @@ it. Operating steps: `genesis/agentic/stasis-policy-operations.md`; design:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CARGO_TARGET_POOL_ROOT` | `/projects/.cargo-target-pool` when that directory exists, else the `cargoPool` path saved in the device layout (`epr device layout show`), else `/projects/.cargo-target-pool` | Where the slots live (the devfile sets it) |
+| `CARGO_TARGET_POOL_ROOT` | `/projects/.cargo-target-pool` when that directory exists, else the `cargoPool` path saved in the device layout (`epr device layout show`), else `/projects/.cargo-target-pool` | Where the slots live (the devfile sets it). On your own machine, outside the container: create a directory and save it once with `CARGO_TARGET_POOL_ROOT=<dir> epr device layout save --field cargoPool`, or export the variable in every shell |
 | `CARGO_TARGET_POOL_FAMILY` | unset | Overrides family detection |
 | `CARGO_TARGET_POOL_POLICY` | `genesis/agentic/pool-policy.json` | The eviction policy file |
 | `CARGO_TARGET_POOL_NO_ENFORCE` | unset | `1` stops the hooks from running `enforce` |
