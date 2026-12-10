@@ -835,7 +835,9 @@ session exists, so it cannot name "this session". It is keyed instead. Where
   standing claim;
 - the count of unclaimed (`open`) stations under the habits flagged `active: true` in the register,
   and the next one in the order `epr flow context` ranks: covenant priority, then source order,
-  then the address;
+  then the address. A station whose document is in a `held/` tree, or whose resolved
+  `requires_env` (its own `@requires:` tags, else its document's) the substrate does not satisfy,
+  is off the plate: it is neither counted nor named next, and the pass counts it apart;
 - the time of the pass.
 
 It reads this checkout's flow ledger, its declarations and its register: no other store, and
@@ -846,18 +848,21 @@ writes the reason and no rows. A failed write is said on stderr and never fails 
 From the session's envelope on this device it finds the label its live generation records claims
 under (`<id>`, or `<id>/generations/N` for a successor). It selects that row as the session's own,
 and every other row of the same session (compared as `same_session` compares them) as an earlier
-generation's. When the newest generation is closed and its successor has not opened yet, every row
-of the session is an earlier generation's. It prints at most a few lines. An absent or unreadable
+generation's. When the newest generation is no longer live, or is unclosed but its owner is dead,
+its successor has not opened yet and every row of the session is an earlier generation's. The dead
+owner is the common case: after a workspace restart nothing runs `session gc` before SessionStart,
+and the resumed session must not read the dead generation's claims as its own. It prints at most a few lines. An absent or unreadable
 file is one line, never an error.
 
 **What the lines say.**
 - The pass's age ("as of 412 s ago"), so a station fulfilled since the pass is not read as current.
 - "on this device only", because station records do not cross devices yet (§14).
 - A predecessor's claims, labelled as the predecessor's and not inherited. A successor needs its
-  own claim, and the line gives the command. The command carries `--supersede`, because the
-  predecessor's claim is still standing and a plain claim is refused over it.
-- Then "unclaimed under active habits (<habits>): N; next: <habit>/<name> — <first words of its
-  line>".
+  own claim, and a command is given for each station, up to three, then "+N more". The command
+  carries `--supersede`, because the predecessor's claim is still standing and a plain claim is
+  refused over it.
+- Then "unclaimed under active habits (<habits>): N (<held and out-of-scope stations not
+  counted>); next: <habit>/<name> — <first words of its line>".
 
 **The hook.** `.claude/hooks/load-project-context.py` adds these lines under `STATIONS:`, next to
 the headline and before `BOOTSTRAP:`. It prints what `epr` returns and derives nothing. It makes one
