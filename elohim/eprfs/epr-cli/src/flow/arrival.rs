@@ -73,6 +73,10 @@ pub struct Unclaimed {
     /// The habits flagged `active: true` in the register, in register order.
     pub active_habits: Vec<String>,
     pub count: usize,
+    /// Open stations under the active habits left out of `count` and `next`: those in a `held/`
+    /// plan or whose `requires_env` the substrate does not satisfy.
+    #[serde(default)]
+    pub excluded: usize,
     pub next: Option<Next>,
 }
 
@@ -145,6 +149,8 @@ pub fn pass(root: &Path, at: u64) -> Pass {
             .and_then(|h| h.priority)
             .unwrap_or(usize::MAX)
     };
+    let plate = super::scope::Plate::load(root);
+    let mut doc_requires: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut candidates: Vec<&stations::Station> = Vec::new();
     for station in &declared.stations {
         let Ok(intent) = station.intent.parse::<Cid>() else {
@@ -162,7 +168,16 @@ pub fn pass(root: &Path, at: u64) -> Pass {
                     commitment: commitment.to_string(),
                 });
             }
-            "open" if active_ids.contains(station.habit.as_str()) => candidates.push(station),
+            "open" if active_ids.contains(station.habit.as_str()) => {
+                let doc = doc_requires
+                    .entry(station.path.as_str())
+                    .or_insert_with(|| plate.doc_requires(&root.join(&station.path)));
+                if plate.excludes(&station.path, &station.requires_env, doc) {
+                    out.unclaimed.excluded += 1;
+                } else {
+                    candidates.push(station);
+                }
+            }
             _ => {}
         }
     }
@@ -285,11 +300,14 @@ pub fn render(
             "  your predecessor's ({label}), not inherited: {}",
             listed(held)
         ));
-        if let Some(first) = held.first() {
+        for station in held.iter().take(LISTED) {
             lines.push(format!(
                 "    claim it as your own: epr flow claim --on {} --session {session} --supersede",
-                first.address
+                station.address
             ));
+        }
+        if held.len() > LISTED {
+            lines.push(format!("    +{} more", held.len() - LISTED));
         }
     }
     if own.is_none() && earlier.is_empty() {
@@ -323,8 +341,12 @@ fn unclaimed_line(unclaimed: &Unclaimed) -> String {
         ),
         None => String::new(),
     };
+    let left_out = match unclaimed.excluded {
+        0 => "held and out-of-scope stations not counted".to_string(),
+        n => format!("{n} held or out of scope, not counted"),
+    };
     format!(
-        "  unclaimed under active habits ({}): {}{next}",
+        "  unclaimed under active habits ({}): {} ({left_out}){next}",
         unclaimed.active_habits.join(", "),
         unclaimed.count
     )
@@ -427,8 +449,37 @@ mod tests {
                 line: 12,
                 title: "one two three four five six seven eight nine ten eleven".into(),
             }),
+            ..Unclaimed::default()
         };
         pass
+    }
+
+    /// T7b: a predecessor holding several stations is given one claim command per station, up to
+    /// the listed few, and told how many more there are.
+    #[test]
+    fn each_of_a_predecessors_stations_gets_its_own_claim_command() {
+        let mut pass = fixture();
+        pass.sessions.insert(
+            "s1".into(),
+            ["h/A", "h/E", "h/F", "h/G", "h/H"].map(held).to_vec(),
+        );
+        let text = render(
+            file(&pass),
+            "s1",
+            &Generation::Live("s1/generations/2".into()),
+            1_000,
+        )
+        .join("\n");
+        for address in ["h/A", "h/E", "h/F"] {
+            assert!(
+                text.contains(&format!(
+                    "epr flow claim --on {address} --session s1 --supersede"
+                )),
+                "{text}"
+            );
+        }
+        assert!(!text.contains("--on h/G"), "{text}");
+        assert!(text.contains("    +2 more"), "{text}");
     }
 
     /// A successor generation sees its own row as its own, its predecessor's as not inherited
@@ -458,8 +509,8 @@ mod tests {
         assert!(!text.contains("h/C"), "{text}");
         assert!(
             text.ends_with(
-                "unclaimed under active habits (h): 2; next: h/D — one two three four five six \
-                 seven eight nine ten …"
+                "unclaimed under active habits (h): 2 (held and out-of-scope stations not \
+                 counted); next: h/D — one two three four five six seven eight nine ten …"
             ),
             "{text}"
         );

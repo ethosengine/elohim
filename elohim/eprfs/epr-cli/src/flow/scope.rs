@@ -390,6 +390,51 @@ fn substrate(root: &Path, override_path: Option<&Path>) -> Substrate {
     }
 }
 
+/// The substrate one station is judged against, for the arrival pass (`flow::arrival`): a station
+/// is off the plate when its document sits in a `held/` tree, or when its resolved `requires_env`
+/// (its own `@requires:` tags, else its document's frontmatter) is not satisfied — the same
+/// gap-granular rule [`scope_verdict`] applies per station.
+pub(crate) struct Plate {
+    available: BTreeSet<String>,
+    known: BTreeSet<String>,
+}
+
+impl Plate {
+    pub(crate) fn load(root: &Path) -> Self {
+        let sub = substrate(root, None);
+        Self {
+            available: sub.available,
+            known: sub.known,
+        }
+    }
+
+    /// The document-level `requires_env` of `path`, filtered to the known vocabulary as
+    /// [`scope_verdict`] filters it. An unreadable document declares nothing.
+    pub(crate) fn doc_requires(&self, path: &Path) -> Vec<String> {
+        read_lossy(path)
+            .map(|text| {
+                declared_caps(path, &text)
+                    .into_iter()
+                    .filter(|c| self.known.contains(c))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether a station at repository-relative `rel`, with its own tags `own` and its document's
+    /// `doc` requirement, is off the plate.
+    pub(crate) fn excludes(&self, rel: &str, own: &[String], doc: &[String]) -> bool {
+        let held = ZONES
+            .iter()
+            .any(|(_, held)| rel.starts_with(&format!("{held}/")));
+        held || env_scope::gap_blocked(
+            &env_scope::resolved_requires_env(own, doc),
+            &self.available,
+            &self.known,
+        )
+    }
+}
+
 /// The scope verdict for one artifact.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {

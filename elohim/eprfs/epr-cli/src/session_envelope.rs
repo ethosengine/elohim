@@ -535,8 +535,11 @@ pub(crate) fn same_session(a: &str, b: &str) -> bool {
 
 /// The label `id`'s live generation records its claims under on this device, for the arrival
 /// reader (`flow::arrival`): `<id>` for a first generation, `<id>/generations/N` for a successor.
-/// `None` when the newest generation's record is closed, so its successor has not opened yet and
-/// every row of this session is an earlier generation's. A label already in the generation form
+/// `None` when the newest generation's record is no longer live (closed or sealed) or its owner
+/// is dead, so its successor has not opened yet and every row of this session is an earlier
+/// generation's. A dead owner counts even unclosed: after a workspace restart nothing runs
+/// `session gc` before SessionStart, and the resumed session must not read the dead generation's
+/// claims as its own. A label already in the generation form
 /// names itself. Where the device keeps no envelopes, or the record cannot be read, the session
 /// is taken as written: no row is ever called a predecessor's on an unread record.
 pub(crate) fn arrival_generation(id: &str) -> Option<String> {
@@ -553,7 +556,7 @@ pub(crate) fn arrival_generation(id: &str) -> Option<String> {
         return Some(id.to_owned());
     }
     match Store::shared(&key).and_then(|store| store.read(id)) {
-        Ok(Some(record)) if record.closed_at.is_some() => None,
+        Ok(Some(record)) if !record.is_live() || record.owner_dead(&proc_root()) => None,
         Ok(Some(record)) => Some(record.covenant_session()),
         _ => Some(id.to_owned()),
     }

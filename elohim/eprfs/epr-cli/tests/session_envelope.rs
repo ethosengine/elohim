@@ -1184,3 +1184,66 @@ fn t7_a_successor_is_shown_its_predecessors_station_claim_with_the_claim_command
     assert!(own.contains("yours: h/S (docs/plan.md:6)"), "{own}");
     assert!(!own.contains("predecessor"), "{own}");
 }
+
+/// T7b: after a workspace restart nothing runs `session gc` before the hook, so the resumed
+/// session finds its newest generation still open with a dead owner. That generation's claims are
+/// a predecessor's: shown as not inherited, with the claim command, and never as the session's own.
+#[test]
+fn t7b_an_unclosed_generation_whose_owner_died_reads_as_a_predecessors() {
+    let cli = Cli::new();
+    declare_station(&cli);
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.ok(
+        4101,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.ok(
+        4101,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "h/S",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    cli.epr(4101, &["flow", "report", "--headline"], &[]);
+    // The owner dies; nothing closes its record.
+    std::fs::remove_dir_all(cli.proc(4101)).unwrap();
+    let out = cli.epr(
+        4102,
+        &["flow", "stations", "--arrival", "--session", CLAUDE_ID],
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        shown.contains(&format!(
+            "your predecessor's ({CLAUDE_ID}), not inherited: h/S (docs/plan.md:6)"
+        )),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!(
+            "epr flow claim --on h/S --session {CLAUDE_ID} --supersede"
+        )),
+        "{shown}"
+    );
+    assert!(!shown.contains("yours:"), "{shown}");
+}

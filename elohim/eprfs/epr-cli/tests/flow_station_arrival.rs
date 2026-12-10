@@ -226,7 +226,7 @@ fn an_arriving_session_is_shown_its_station_and_the_next_one() {
     );
     assert!(
         text.contains(
-            "unclaimed under active habits (in-flight): 2; next: in-flight/B — the second \
+            "unclaimed under active habits (in-flight): 2 (held and out-of-scope stations not counted); next: in-flight/B — the second \
              station names what comes next after the first …"
         ),
         "{text}"
@@ -323,4 +323,43 @@ fn an_incomplete_declaration_set_writes_a_reason_and_no_rows() {
     let text = fx.arrival(SESSION);
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("station declarations unavailable"), "{text}");
+}
+
+const CLUSTER_STATE: &str = "updated: 2026-12-10\nresources:\n  household-nodes:\n    role: the household mesh\n    available: true\n  absent-cap:\n    role: a capability that is down\n    available: false\n";
+
+/// T7b: "next" and the unclaimed count leave out a station in a `held/` plan and one whose
+/// `requires_env` the substrate does not satisfy, and the line says so.
+#[test]
+fn held_and_out_of_scope_stations_are_neither_next_nor_counted() {
+    let fx = Fixture::new();
+    write(
+        &fx.root,
+        "genesis/manifests/cluster-state.yaml",
+        CLUSTER_STATE,
+    );
+    write(
+        &fx.root,
+        "genesis/docs/superpowers/held/plans/parked.md",
+        "---\nid: parked\nkind: work\nstatus: open\n---\n\n# Parked\n\n\
+         - [ ] **H — a station in a held plan** (serves in-flight)\n\nVerify: it holds.\n",
+    );
+    write(
+        &fx.root,
+        "genesis/docs/superpowers/plans/aaa-remote.md",
+        "---\nid: remote\nkind: work\nstatus: open\nrequires_env: [absent-cap]\n---\n\n# Remote\n\n\
+         - [ ] **R — a station the substrate cannot serve** (serves in-flight)\n\nVerify: it holds.\n",
+    );
+    fx.headline();
+    let rows = fx.pass();
+    assert_eq!(rows["unclaimed"]["count"], 3, "{rows}");
+    assert_eq!(rows["unclaimed"]["excluded"], 2, "{rows}");
+    assert_eq!(
+        rows["unclaimed"]["next"]["address"], "in-flight/A",
+        "{rows}"
+    );
+    let shown = fx.arrival(SESSION);
+    assert!(
+        shown.contains("unclaimed under active habits (in-flight): 3 (2 held or out of scope, not counted); next: in-flight/A"),
+        "{shown}"
+    );
 }
