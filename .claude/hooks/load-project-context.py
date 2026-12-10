@@ -11,6 +11,11 @@ The bootstrapping-head-is-recall-open contract permits only that native renderin
 or one honest `bootstrap: skipped — <reason>` line. Recall has its own five-second
 budget and process group; neither its output nor its session links are cached.
 
+STATIONS is the arriving session's stations, printed exactly as
+`epr flow stations --arrival --session <id>` returns them (the selection is native; the
+rows come from the shared headline pass). It runs beside recall in its own process group
+with its own budget, so it adds no time to the hook unless recall is faster than it.
+
 Hook Type: SessionStart
 """
 import json
@@ -18,6 +23,9 @@ import sys
 import os
 
 RECALL_TIMEOUT_S = 5  # foreground recall budget within the harness's 8-second hook timeout
+# The arrival read opens one small file and the session's envelope record; it runs concurrently
+# with recall, so its budget overlaps recall's rather than adding to it.
+STATIONS_TIMEOUT_S = 2
 
 RETIRE_WHEN = (
     "when the session-open context is metered by the harness or by the epr runtime itself "
@@ -164,7 +172,6 @@ def _epr_bootstrap_block(project_dir: str, data: dict) -> str:
     Honest absence, never a fallback renderer: a missing binary, a non-zero exit, or a run past
     the 5-second budget all return exactly one line, `bootstrap: skipped — <reason>`.
     """
-    import signal
     import subprocess
     obs = _observation_module(project_dir)
     binary = obs.resolve_bin() if obs else None
@@ -183,18 +190,7 @@ def _epr_bootstrap_block(project_dir: str, data: dict) -> str:
         try:
             stdout, stderr = proc.communicate(timeout=RECALL_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            # Reap without waiting on inherited pipe EOF or spending the remaining
-            # hook budget if the OS has not completed the kill yet.
-            proc.stdout.close()
-            proc.stderr.close()
-            try:
-                proc.wait(timeout=0.1)
-            except subprocess.TimeoutExpired:
-                pass
+            _kill_group(proc)
             return f"bootstrap: skipped — recall open exceeded the {RECALL_TIMEOUT_S}s budget"
     except Exception as exc:  # noqa: BLE001 — a SessionStart hook must never crash the session
         return f"bootstrap: skipped — {exc}"
@@ -203,6 +199,70 @@ def _epr_bootstrap_block(project_dir: str, data: dict) -> str:
         reason = reason_lines[0] if reason_lines else f"exit {proc.returncode}"
         return f"bootstrap: skipped — {reason}"
     return stdout.rstrip("\n") or "bootstrap: skipped — empty rendering"
+
+
+def _kill_group(proc) -> None:
+    """Kill a started process's whole group and reap it without waiting on inherited pipes."""
+    import signal
+    import subprocess
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    # Reap without waiting on inherited pipe EOF or spending the remaining
+    # hook budget if the OS has not completed the kill yet.
+    proc.stdout.close()
+    proc.stderr.close()
+    try:
+        proc.wait(timeout=0.1)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _start_stations_arrival(project_dir: str, session_id: str):
+    """Start `epr flow stations --arrival` for this session; a skip line when it cannot start.
+
+    Returns the started process (finished by `_finish_stations_arrival`) or one honest
+    `stations: skipped — <reason>` line. The hook derives nothing: epr selects the rows.
+    """
+    import subprocess
+    import time
+    obs = _observation_module(project_dir)
+    binary = obs.resolve_bin() if obs else None
+    if not binary:
+        return "stations: skipped — no epr binary resolved ($EPR_BIN or PATH)"
+    if not session_id:
+        return "stations: skipped — no session id resolved"
+    try:
+        proc = subprocess.Popen(
+            [binary, 'flow', 'stations', '--arrival', '--session', session_id,
+             '--root', project_dir],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — a SessionStart hook must never crash the session
+        return f"stations: skipped — {exc}"
+    return proc, time.monotonic() + STATIONS_TIMEOUT_S
+
+
+def _finish_stations_arrival(started) -> str:
+    """The arrival lines, or one skip line; the read is killed at its own deadline."""
+    import subprocess
+    import time
+    if isinstance(started, str):
+        return started
+    proc, deadline = started
+    try:
+        stdout, stderr = proc.communicate(timeout=max(0.05, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        return f"stations: skipped — the arrival read exceeded the {STATIONS_TIMEOUT_S}s budget"
+    except Exception as exc:  # noqa: BLE001 — a SessionStart hook must never crash the session
+        return f"stations: skipped — {exc}"
+    if proc.returncode != 0:
+        reason_lines = (stderr or stdout or "").strip().splitlines()
+        reason = reason_lines[0] if reason_lines else f"exit {proc.returncode}"
+        return f"stations: skipped — {reason}"
+    return stdout.rstrip("\n") or "stations: skipped — empty reading"
 
 
 def get_saga_status(project_dir: str) -> str:
@@ -470,9 +530,13 @@ def main():
         from _lib.session import load_registry, resolve_fallback
         identity = resolve_fallback(registry=load_registry(os.environ, Path(project_dir)))
         seed_memory_injection_flag(identity['session'] or '')
+        # The arrival read starts first and runs beside recall: one epr call, its own budget.
+        stations = _start_stations_arrival(project_dir, identity['session'] or '')
         context = _cached_context(project_dir, identity)
         # BOOTSTRAP must land in this invocation, even when headline refresh is pending.
-        context += "\nBOOTSTRAP:\n" + _epr_bootstrap_block(project_dir, data)
+        bootstrap = _epr_bootstrap_block(project_dir, data)
+        context += "\nSTATIONS:\n" + _finish_stations_arrival(stations)
+        context += "\nBOOTSTRAP:\n" + bootstrap
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart',
                                                 'additionalContext': context}}))
         sys.stdout.flush()

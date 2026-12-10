@@ -115,6 +115,56 @@ time.sleep(30)
         kill_group.assert_called_once()
         self.assertEqual(kill_group.call_args.args[1], signal.SIGKILL)
 
+    def fake_epr(self, body: str) -> SimpleNamespace:
+        native = self.root / 'fake-epr'
+        native.write_text('#!/usr/bin/env python3\nimport subprocess, sys, time\n' + body)
+        native.chmod(0o755)
+        return SimpleNamespace(resolve_bin=lambda: str(native),
+                               bootstrap_session_id=lambda root, data: 'arrival-session')
+
+    def test_stations_prints_what_epr_returns_for_this_session(self):
+        obs = self.fake_epr("print('stations as of 7 s ago, on this device only:')\n"
+                            "print('  yours: h/A (plan.md:3) for '+sys.argv[sys.argv.index('--session')+1])\n")
+        with patch.object(HOOK_MODULE, '_observation_module', return_value=obs):
+            started = HOOK_MODULE._start_stations_arrival(str(self.root), 'arrival-session')
+            text = HOOK_MODULE._finish_stations_arrival(started)
+        self.assertEqual(text, 'stations as of 7 s ago, on this device only:\n'
+                               '  yours: h/A (plan.md:3) for arrival-session')
+
+    def test_stations_fails_open_in_one_line(self):
+        with patch.object(HOOK_MODULE, '_observation_module', return_value=None):
+            text = HOOK_MODULE._finish_stations_arrival(
+                HOOK_MODULE._start_stations_arrival(str(self.root), 'arrival-session'))
+        self.assertEqual(text, 'stations: skipped — no epr binary resolved ($EPR_BIN or PATH)')
+        obs = self.fake_epr("sys.stderr.write('unknown flow subcommand `stations`\\n'); sys.exit(2)\n")
+        with patch.object(HOOK_MODULE, '_observation_module', return_value=obs):
+            self.assertEqual(HOOK_MODULE._finish_stations_arrival(
+                HOOK_MODULE._start_stations_arrival(str(self.root), '')),
+                'stations: skipped — no session id resolved')
+            self.assertEqual(HOOK_MODULE._finish_stations_arrival(
+                HOOK_MODULE._start_stations_arrival(str(self.root), 'arrival-session')),
+                'stations: skipped — unknown flow subcommand `stations`')
+
+    def test_stations_budget_kills_the_group_and_overlaps_recall(self):
+        obs = self.fake_epr("if 'stations' in sys.argv:\n"
+                            "    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                            "    time.sleep(30)\n"
+                            "time.sleep(0.4)\nprint('Bootstrap: native')\n")
+        with patch.object(HOOK_MODULE, '_observation_module', return_value=obs), \
+                patch.object(HOOK_MODULE, 'STATIONS_TIMEOUT_S', 0.3), \
+                patch.object(os, 'killpg', wraps=os.killpg) as kill_group:
+            started = time.monotonic()
+            pending = HOOK_MODULE._start_stations_arrival(str(self.root), 'arrival-session')
+            bootstrap = HOOK_MODULE._epr_bootstrap_block(str(self.root), {})
+            text = HOOK_MODULE._finish_stations_arrival(pending)
+            elapsed = time.monotonic() - started
+        self.assertEqual(bootstrap, 'Bootstrap: native')
+        self.assertEqual(text, 'stations: skipped — the arrival read exceeded the 0.3s budget')
+        # Recall's 0.4 s covered the stations budget: the read added no time of its own.
+        self.assertLess(elapsed, 1.5)
+        kill_group.assert_called_once()
+        self.assertEqual(kill_group.call_args.args[1], signal.SIGKILL)
+
     def test_slow_cold_refresh_is_single_flight_and_next_hook_receives_all_context(self):
         hooks = self.root / '.claude/hooks'
         hooks.mkdir(parents=True)
@@ -134,6 +184,7 @@ with open(os.environ['CALL_LOG'], 'a') as log: log.write(' '.join(sys.argv[1:])+
 while 'report' in sys.argv and Path(os.environ['REFRESH_HOLD']).exists(): time.sleep(.02)
 time.sleep(.6)
 if 'report' in sys.argv: print('MEMORY BUDGET: measured headline')
+elif 'stations' in sys.argv: print('stations as of 3 s ago: '+sys.argv[sys.argv.index('--session')+1])
 else: print('Bootstrap: native session '+sys.argv[sys.argv.index('--session')+1])
 ''')
         native.chmod(0o755)
@@ -165,6 +216,8 @@ else: print('Bootstrap: native session '+sys.argv[sys.argv.index('--session')+1]
         self.assertTrue(all('refresh pending' in text for text in cold))
         self.assertTrue(all('BOOTSTRAP:\nBootstrap: native session session-fixture' in text
                             for text in cold))
+        self.assertTrue(all('STATIONS:\nstations as of 3 s ago: session-fixture\nBOOTSTRAP:' in text
+                            for text in cold), cold[0])
         deadline = time.monotonic() + 8
         while not list(self.root.glob('claude-project-context-*.json')) and time.monotonic() < deadline:
             time.sleep(.05)
@@ -180,6 +233,8 @@ else: print('Bootstrap: native session '+sys.argv[sys.argv.index('--session')+1]
                          'only one detached headline render may run')
         self.assertEqual(sum('recall open' in call for call in calls), 5,
                          'every hook invocation must render bootstrap synchronously')
+        self.assertEqual(sum('stations --arrival' in call for call in calls), 5,
+                         'every hook invocation reads its own arrival stations once')
         cache = next(self.root.glob('claude-project-context-*.json'))
         self.assertNotIn('Bootstrap:', cache.read_text())
 
