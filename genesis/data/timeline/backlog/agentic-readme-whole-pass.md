@@ -3,7 +3,7 @@ id: "backlog-agentic-readme-whole-pass"
 kind: "backlog"
 contentType: "backlog-item"
 contentFormat: "markdown"
-title: "genesis/agentic/README.md needs a whole-document legibility pass"
+title: "genesis/agentic/bin/README.md needs a whole-document legibility pass"
 slug: "agentic-readme-whole-pass"
 written: "2026-12-09"
 author: "claude (station identity landing 2, session ebb99316)"
@@ -15,7 +15,7 @@ tags: [readme, blind-reader, legibility, agentic, cargo-pool]
 
 # The agentic README reads as a cargo-pool note, not as the directory's front door
 
-Landing 2 of station identity added a `worktree-retire` section to `genesis/agentic/README.md`.
+Landing 2 of station identity added a `worktree-retire` section to `genesis/agentic/bin/README.md`.
 Its `readme-blind-reader-review` loop ran five fresh readers. Every correctness finding was fixed.
 Each round left 6–9 interpretability findings about the whole document, all older than the landing:
 
