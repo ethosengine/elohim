@@ -747,7 +747,8 @@ that has since been retired is left out of the list. When none is left, the line
 
 **Adopting a plan's stations.** `epr flow station adopt <plan>` moves stations from plan lines
 into their habits' stations files. For each it copies the name, the title and any `@requires:`
-tags, moves the `Verify:` paragraph, and leaves the plan line in place as a reference. A file it
+tags, carries the rest of the declaring paragraph (its lines after the first) as written, moves
+the `Verify:` paragraph, and leaves the plan line in place as a reference. A file it
 creates is at version 1; a file it adds to has its `version` raised by one for the run.
 
 - **Adoption is per habit, and whole or not at all.** When a habit has no file, `adopt` creates
@@ -761,6 +762,8 @@ creates is at version 1; a file it adds to has its `version` raised by one for t
   - two plan lines declare one name for it, which derives no station under the first slice; the
     author first changes one of them in the plans;
   - the file already declares a name with different words;
+  - the `**` that opens before a station's name has no partner on its own line, so the name's
+    bold runs into the lines below and the file's form cannot say it;
   - a station comes from a plan in a `held/` tree and resolves no requirement, from its own tags
     or from that plan's frontmatter. Declared as it stands, it would come onto the plate.
 - A name the file already declares with the same words is left as it is, and its claims are
@@ -794,11 +797,24 @@ title (`**A — title** and a note`), or nothing. The file's form bolds the name
 
 In the third form the bold marks where the title ends and a note begins, so it is kept: the
 name's pair closes after the name and the title part gets a pair of its own, closing where the
-old one closed. Any other `**` on the line is copied as it is. "The same words" is then one
+old one closed. "The same words" is then one
 test and no second normalisation: the file's line equals this rewriting of the plan's line,
 byte for byte, with the suffix, leading whitespace and added tags set aside as above. A file
 made by hand that left the title part of the third form unbolded reads as different words, and
 `adopt` refuses the habit and says so.
+
+*Which `**` closes the name.* A title can hold bold of its own, so the close is found by
+pairing and not by counting. The `**` tokens of the declaring line are read left to right, as
+CommonMark pairs them: one that can open is held, and one that can close pairs with the nearest
+held opener before it. The name's close is the token that pairs with the opener before the
+name. So `**A — a **b** c** d` is written `- **A** — **a **b** c** d`, and a bold that opens
+after the name's close and ends on a later line of the paragraph is left where it stands.
+
+*Every other byte is copied.* The rewriting moves the name's pair, adds the title's pair in the
+third form, and removes the `(serves …)` suffix with the whitespace before it. Nothing else
+changes: other `**`, the spaces between the line's own tags, and whitespace at the end of the
+line, which is words (§3; two trailing spaces are a hard break). Tags that `adopt` adds from the
+plan's frontmatter go before the line's trailing whitespace, each after one space.
 
 Without the rewriting every line of the second and third forms would read as reworded by its
 own adoption: 255 lines in the tree on 2026-12-11, 58 of them of the third form, by the count of
@@ -1203,7 +1219,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   path under the plan roots.
 - **2026-12-11, building landing 4.** `adopt` met plan lines that bold the name and title
   together. §8 now says the pair of `**` around the name, and where it closes, is not words,
-  and that a bold which closes part-way through the title is kept on the title.
+  and that a bold which closes part-way through the title is kept on the title. The review of
+  that code added three things §8 now states: the close is found by pairing, every byte the
+  rewriting does not name is copied, and the declaring paragraph travels whole.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
