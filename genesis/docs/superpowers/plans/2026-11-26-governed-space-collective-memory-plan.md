@@ -84,19 +84,13 @@ Verify: the `cleanup:` line of the session headline reads the same on three devi
 
 State: not built. The control surface for memory is paths in one checkout (`.epr-meta/collective.json`, `.claude/memory/.epr-meta`, the ceremony package), and `.epr-meta` cascades by directory ancestry inside one checkout. Nothing lets a steward give standing consent for a kind of record; the nearest existing shape is the session covenant's `variesRule` clause. Until this station exists, the channel's list in `pool-policy.json` is edited by hand.
 
-Verify: a change to the boundary made on one device is reported as pending on the others until they accept the tending that introduced it, and a boundary version that arrives without an accepted tending is not applied. The channel's list is produced from the boundary's clauses, and a hand edit to it is detected.
-
 - [ ] **GS-5 — memory contributions are held in the device payload store and fetched between the steward's devices, the working files are a projection each device renders, and git stops carrying memory** (serves workspace-device-arrival)
 
 State: not built. The design's posture is to hold items on the existing artifact path, which stores arbitrary bytes at the level beneath `epr artifact put`. That needs a method that is not a build (host-compatibility plan station K11) and the payload store in its current format by default (the open follow-on named E4b in the artifact-store sprint, now row 19 of the native dev plane backlog); neither has a station here. This station is the producer for a hand-contributed item, a fetch that does not assume a binary to install, the projection of working files from held items, and the retirement of git as the carrier. Open for whoever claims this: how a hand edit to a projected file becomes a new contribution, since today's hooks treat the file as the source. Depends on GS-1 to GS-4.
 
-Verify: a memory ceremony run once on one of the steward's three devices is accepted by the other two without a re-run, and an entry contributed on one device appears attributed on the other two with no git operation carrying it. On a device whose checkout has no memory entries in its tracked tree, every entry is still rendered from the items that device holds, and a new entry made after the cut-over appears in no commit.
-
 - [ ] **GS-5b — the peer link's serving scope classifies a space's root, refuses a root outside the asking device's boundary, and spaces that share the same holders are announced under one head** (serves devices-share-one-berth)
 
 State: not built. The tier's tree verbs reach only a device's own channel projection; a root that is neither a channel root nor an indexed artifact is classified unknown and refused. Each device announces one head over one tree every 30 seconds, and that tree has no place for a space. Depends on GS-4, which is what gives a space a boundary to refuse against.
-
-Verify: an admitted device asking for a space root outside its boundary is refused with a typed reason. After a second space is created for the same three devices, each device still announces one head per interval.
 
 - [ ] **GS-6 — each act on a memory contribution is signed by the device that made it, and a receiving device checks that signature without trusting the device that relayed the record** (serves acts-attributed-to-participants)
 
@@ -107,8 +101,6 @@ Verify: a record whose signature does not match the device it names is refused a
 - [ ] **GS-7 — a test runs peer daemons under two different chain roots in one container, each admitting only its own devices** (serves devices-share-one-berth)
 
 State: not built. The peer link's tests start two daemons under one chain root. The harness takes the root as a parameter. Whether two roots run side by side is untested, and finding out is this station's work. This is the first step toward exercising a collective with the fixture steward Adam, who can be given a roster and a device of his own by the ordinary enrolment commands and a second device key.
-
-Verify: two daemons under two chain roots run in one container, each folds its own siblings' heads and neither admits a device of the other root.
 
 - [ ] **GS-8 — a collective's space admits the devices of its current members, and a new member's agent arrives briefed from that space alone** (serves agents-arrive-briefed)
 

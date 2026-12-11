@@ -1,0 +1,28 @@
+---
+epr-stations-version: 1
+habit: build-earns-reach-by-attestation
+version: 1
+---
+
+- **F6-standing** — the standing record and council roster are redrafted as a Claude-ruled integrity design
+
+- **F6** — a second principal: the signer to `agent_cid` binding, the graduation verb, the `derivation` attestation kind and D5's three integrity fixes, in the batched DNA move
+
+  Verify: the one-human adversarial test yields k = 1; then the first graduation act.
+
+- **F6-k1** — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach
+
+  Verify: a storage test in which three agent keys bound to one human yield one qualifying voice,
+  and one in which the backfill sweep leaves an attestation row unauthored; both run by
+  `just gate elohim-storage`.
+
+- **F6-probe** — one green gate verdict is offered for graduation with what exists today, and the journal records the first check that refuses it
+
+  Verify: a journal entry naming each of the four checks as held or refused with the command or
+  file that showed it; the first refusal is appended here as a station or names an existing one.
+
+- **F6-standing-local** — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs
+
+  Verify: `epr identity standing` on ethosengine with no node answers or names the node.
+
+- **3D** — **Reuse builds both ways in a granted multi-steward rehearsal.** A workspace and a CI peer reuse one another’s eligible outputs, reject stale inputs or invalid authority, and record avoided execution and transfer.

@@ -498,11 +498,6 @@ whole-push fence (its note to the integrator, recorded in the sprint journal
 Integrity-class; not built. The plan's station Fence-scope (section 8) is the same work; this entry
 is a cross-reference to it.
 
-Verify: on a governance-changing landing, a shadow line names, per gate, whether the narrowed rule
-would have accepted the sibling's verdict; across ten such landings, no gate it would have accepted
-differs in result from the run that was paid. If the window supplies fewer, the station stays open
-and says how many it has seen; it is not closed on fewer.
-
 - CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing. Tracked as station `CD-jenkins-shadow` in the [parent plan](../plans/2026-10-29-native-dev-tooling-over-peers-plan.md); this is its design note.
 
 In short: Jenkins already runs some quality checks in gate-only mode, and nothing shows a lander

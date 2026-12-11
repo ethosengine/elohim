@@ -428,8 +428,6 @@ for the orchestrator gate. First two-device reading at that commit: the candidat
 on shem and ethosengine (812 files) and the present key was not. The gate still keys on closure
 metadata; the shadow decides nothing.
 
-Verify: the `P` vectors are green, and ark keys one task on a projected root of real source trees.
-
 - [x] **B — gate selection resolves through `brit build affected`, with no `rakia` name left on the reuse path** (serves push-gate-pays-once)
 
 State: on dev since 2026-11-21 (5535405d4..b74f60096). `genesis/orchestrator/gate-oracle.mjs`
@@ -439,16 +437,10 @@ gate says why and selects by path alone. Receipt, on a device with no `rakia` on
 sprint journal). The second half of Verify, the `sophia` selection with sibling worktrees present,
 was not re-run in that pass.
 
-Verify: a reuse hit on a device with no `rakia` on PATH; with sibling worktrees present, a `sophia`
-change selects `elohim:build-angular`.
-
 - [ ] **C — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease** (serves sprint-lands-each-closure-once)
 
 State: the brit checkout holds no `DerivationRecord`. The type lives in eprfs-core and in ark's
 `brit_index.rs`.
-
-Verify: the design's signed-record vectors (a tampered body and an unknown non-`ext` field are
-refused, an unknown epoch is held), and a Claude-family adversarial review before it lands.
 
 - [x] **D — honesty: `claimed` has its own exit code, a mix of passed and skipped reads `partly-measured`, and an integrity-marked rule declared below `ask` fails validation** (serves pin-attestation)
 
@@ -471,8 +463,6 @@ It waits on A. The sibling half is done: a Task gate asks the sibling channel on
 `bin-launch` it built, keyed by a build-input view (`elohim/eprfs/bin-build-view.json`); that is
 the release producer, and the gate task itself still keys on closure metadata.
 
-Verify: a `basis: Computed` sibling row with its `Use` event, from a gate that ran as an ark task.
-
 - [x] **F3-probe — one landing is attempted with the forge unreachable from this device, and stops at the first step that needs the forge** (serves sprint-lands-each-closure-once)
 
 This runs the design's own test (§0) once, before F3 is built, so that the next station is named
@@ -488,9 +478,6 @@ no gate was selected, so pin attestation was not exercised. Its note names a tra
 local `refs/remotes/origin/d…` and is cut off there. The two stations it named are F3-transport
 and F3-submodules, appended at the end of this section.
 
-Verify: a journal entry carrying the log line of the first forge-dependent step, or a landing
-recorded between the two workspaces while the forge was away.
-
 - [ ] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
 
 State, 2026-11-25: a dev landing is `brit push` on brit 0.3.4 from a prepared worktree, and the git exception is retired (`410df173`, backlog row 99; four landings, the longest hook 26 minutes). The forge still takes the compare-and-set, and a lease hold time over ten landings has not been read.
@@ -499,15 +486,10 @@ toward it is on dev: a `self/<name>` push is a hand-over that runs seconds check
 record (bd6a23772; 22.9 s measured, landed by the sibling with `independence: sibling`). It still
 travels through the forge.
 
-Verify: a landing with the forge unreachable; the partition interleaving of design §8; mirror
-catch-up as a fast-forward; hold p90 under 120 s over ten landings.
-
 - [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
 State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E
 and F1r-producer, and on a carrier whose key is not exiled.
-
-Verify: a `basis: UnderGrant` record, and `NotCarried` when no carrier is present.
 
 - [ ] **F5 — one release plane for tools: brit, epr, rakia and ark publish as release-manifest channel heads named by derivation, and a changelog is a projection over fulfilled commitments** (serves runtime-upgrade-propagation)
 
@@ -519,9 +501,6 @@ baseline (lane E12, not yet landed). A device's first `epr` is ruled to be a for
 checked by a verifier (R5), and is not built: the laptop still compiles from source.
 
 State, 2026-11-25: a third device (the laptop) fetched `epr` and `bin-launch` from a sibling's published release and ran them without building (backlog row 96; reported by the ThinkPad session, not re-run on shem). Open: a release states no payload format, and two producers' builds of the same sources differ in output CID.
-
-Verify: a changelog reproduced from fulfilled commitments, and a release whose test status and
-publish status are reported separately.
 
 - [ ] **F6-standing — the standing record and council roster are redrafted as a Claude-ruled integrity design** (serves build-earns-reach-by-attestation)
 
@@ -535,8 +514,6 @@ are recorded in the design's last section. The contextual-authority design faile
 - [ ] **F6 — a second principal: the signer to `agent_cid` binding, the graduation verb, the `derivation` attestation kind and D5's three integrity fixes, in the batched DNA move** (serves build-earns-reach-by-attestation)
 
 State: waits on F6-standing, C and D.
-
-Verify: the one-human adversarial test yields k = 1; then the first graduation act.
 
 F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in the register
 stated reach across principals. The habit `build-earns-reach-by-attestation`
@@ -555,9 +532,6 @@ The device's store belongs to the main checkout, which sprints do not fast-forwa
 withdrawn the same day and name no open work. A minted intent has no withdrawal: the only
 outflow from the commitment stock is fulfilment (`epr flow stocks` says so), which stood at
 1,500 minted against 57 fulfilled.
-
-Verify: a projection from a checkout whose HEAD is not on `origin/dev` refuses or records the
-commit it read; a station removed from its document can be retired by a ruling.
 
 - [x] **Terminal-env — no session starts with `EPR_BIN` naming a build older than the device's head** (serves workspace-device-arrival)
 
@@ -579,9 +553,6 @@ while the editor's terminal host process did not; no shell startup file, reposit
 workspace file or direnv file sets it. With it set, `epr govern` took 1.1 to 1.6 s where the
 head takes about 0.45 s, the cite-seal hook reported unsealed cites the head verifies as sealed,
 and commits read `UNMEASURED`.
-
-Verify: `epr device status` names an `EPR_BIN` that resolves to something other than the head,
-and a new terminal on shem starts without one.
 
 One station found while reading the open work against the steward's market picture (2026-11-21,
 §9):
@@ -611,12 +582,6 @@ asks for a sibling's verdict once, when a gate starts, without waiting
 (`genesis/orchestrator/gate-runner.mjs` `decideReuse`). A push that touches a governance path refuses every sibling green. The second rung
 travels through the forge, so it does not pass the design's §0 test. The first rung waits on
 arrival backlog row 64: the build hook admits one build where the policy offers two seats.
-
-Verify: a landing log that shows two gates overlapping on one device, with ram-guard and io-guard
-under their soft lines, and its total against the serial figure; then a landing log that prints
-`independence: sibling` for a gate another device ran for that landing's commit. Either way the
-journal carries the seconds saved or the first blocker, and the blocker is appended here as a
-station.
 
 One station named by the second rung of F4-probe (2026-11-22):
 
@@ -684,9 +649,6 @@ Cost to land the first slice: `epr-cli` and the crossing allow-list change, both
 paths that refuse a sibling's verdict, so that landing reuses none; no crate CI reads as an Edge
 input is touched.
 
-Verify: one landing where the hand-over push posts the misses, a second device's log shows it took
-one from `epr peer intents` with no note sent, and the lander's log shows the reuse line for it.
-
 State, 2026-11-23 (after the Verify): the station stays UNTICKED. The landing is on dev
 (`179814d6b..ac4df62d7`, `[edge:roll]` declared) and so is its follow-up (`ac4df62d7..b8f60c283`).
 The Verify ran on the follow-up with the second device taking two misses. Met: a hand-over of
@@ -746,10 +708,6 @@ count twice. `is_canonical_content_type` in `reanchor_backfill.rs` admits the `a
 prefix. Counting principals needs a signer-to-principal read, which F6-standing supplies; the
 tests can be written first against a fake resolver, the way §9's contracts are proven.
 
-Verify: a storage test in which three agent keys bound to one human yield one qualifying voice,
-and one in which the backfill sweep leaves an attestation row unauthored; both run by
-`just gate elohim-storage`.
-
 - [x] **F6-probe — one green gate verdict is offered for graduation with what exists today, and the journal records the first check that refuses it** (serves build-earns-reach-by-attestation)
 
 This runs F6's promise once before the verb is built, as F3-probe and F4-probe do for their
@@ -780,9 +738,6 @@ the note is cut off after "no deriv…". The first refusal is named as F6-standi
 at the end of this section. Side finding, not traced: every `gate-verdict@1` ethosengine wrote on
 2026-11-22 to 23 carries `occurredAt 2026-11-20T18:19:34Z`.
 
-Verify: a journal entry naming each of the four checks as held or refused with the command or
-file that showed it; the first refusal is appended here as a station or names an existing one.
-
 Three stations named by the probes of 2026-11-23, in the words ethosengine session d6cfb7e1
 reported (appended; the order above is unchanged):
 
@@ -790,19 +745,13 @@ reported (appended; the order above is unchanged):
 
 Today git ref advertisement is the first step of a landing and it needs the forge (F3-probe, rung 1).
 
-Verify: rung 1 of F3-probe lands, or names the next step.
-
 - [ ] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
 
 Pre-push refuses without submodules, and `submodule update --init` clones each from GitHub (F3-probe, rung 1b). Next unknown, named by the same session: a commit that selects an attested pin gate with the forge away.
 
-Verify: `submodule update --init` in a new worktree with GitHub unreachable succeeds from a pinned local object source.
-
 - [ ] **F6-standing-local — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs** (serves build-earns-reach-by-attestation)
 
 F6-probe's first refusal: `epr identity standing` needs a running storage node. Layer (b), the brit signer to `agent_cid` binding, is F6's existing part and is not this station.
-
-Verify: `epr identity standing` on ethosengine with no node answers or names the node.
 
 Four stations named by the F4-ask Verify of 2026-11-23 (appended; the order above is unchanged):
 
@@ -828,8 +777,6 @@ Station F4-node-carries (not started; after the two-device proof of F4-ask-unatt
 
 Station F4-portal-consent (not started; the steward's ruling of 2026-11-27 ~22:20Z, "go with option 2 then", in ethosengine session `d6cfb7e1-ee3c-4e45-bfb2-ae04ec4b50a3`). The native carrier ships first on a same-device covenant clause asked through the main conversation, whose residual (a false quote is attributable to the session that recorded it, not caught) he accepted as bounded; this station replaces that with his approval in the consent portal (`crates/consent-grant`): a presence factor only he can give for a `carry.grant` act and no `--yes` approval for it, a field the consent record's address covers binding it to the grant Commitment, the signer resolved against his identity's controllers, a node that approves for the real steward on each device, every portal upgraded before the act is asked (an Edge roll), and a brit release. The carrier page lists each with its evidence. Verify: a grant whose consent record is missing, does not match the Commitment, or is signed by a key that is not one of his controllers carries nothing, on any device.
 
-Verify: a miss posted by a hand-over is taken, gated and answered by the second device with no note sent to it and no session cued, and the lander's log shows the reuse line.
-
 The [unattended carry plan](2026-12-02-unattended-gate-carry-plan.md) tracks the seven implementation steps for this Verify.
 
 - [ ] **Crossing-drop-seen — an event a receiver's allow-list refuses is counted and shown on both ends, and is not lost** (serves devices-share-one-berth)
@@ -838,15 +785,11 @@ Seven misses crossed while ethosengine's allow-list dropped both new kinds with 
 
 State, 2026-11-25: partly landed. The receiver counts each refused event once and `epr peer status` prints it, grouped by the rules digest, with bounded rows and an eviction total; `just status device` degrades only for drops under the current rules (`62576b25`, `d3ed57c2`). Not landed: the sender's side, and the refold of a dropped event; the quarantine design is with ethosengine's notes and not on dev.
 
-Verify: with a receiver whose allow-list lacks a kind, a sender's event of that kind shows as dropped in `epr peer status` on both devices, and is folded when the allow-list is refreshed, with no re-post.
-
 - [x] **Daemon-policy-current — a peer daemon's loaded rules are the checkout's policy, or status says they differ** (serves devices-share-one-berth)
 
 Ethosengine's daemon ran rules `4c917dfa` from a private copy dated 13 Nov, while dev's `pool-policy.json` crosses had gained `misses` and `carry`.
 
 State, 2026-11-25: landed in `b92c4aff` (a `peer rules` line comparing the daemon's loaded rules with the checkout's policy, degraded naming both digests). Its Verify on a device whose daemon holds an older copy is not recorded on dev; ethosengine reported the line right, though on a checkout that was itself behind.
-
-Verify: `just status device` on a device whose daemon holds an older copy of the policy than its checkout prints the difference and its cure.
 
 Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the normal status command against a live loopback daemon serving the earlier committed rules (`416e19b919`). It showed the daemon’s `4c917dfa` and checkout’s `321674cd`, identified the daemon as stale and named `epr device supervise` as the cure. The native rules check reported skew. Whole-device status also reported an unrelated hook failure. EPR fulfilment `bafyreianuslwhaqlfyivrv4rdvxbfcpbkwdzjzdpage6msz5nt5nuj2mqi` and technical review `bafyreibi6icbjqvigrjq5qfwkpmkyogv2n5i62r2u2tqvfae6hlqkjutbu` record the evidence.
 
@@ -855,8 +798,6 @@ Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the nor
 Measured by ethosengine on the landing head: of 16 selected and enrolled projects, 1 had its own judge changed and 15 were refused only by the whole-push fence. This is an integrity-rule change and needs a ruling and an adversarial review first.
 
 State, 2026-11-25: not built; no landing on dev changes the fence. The measure stands.
-
-Verify: a push that changes only a governance path reuses a sibling's green for each gate whose judge and recipe did not change, and the lander's log names each refusal's own cause.
 
 Eight stations from the change-detection reading of 2026-11-23. The steward asked that day for
 "the right designs" on change detection to be taken "to our plans and specs so we pickup those
@@ -874,19 +815,13 @@ State, 2026-11-25: partly landed, still unticked. Each gate step writes one read
 
 The steward asked on 2026-11-24 whether wall clock, already counted per CI stage (`stage-wallclock@1`) and per local gate (`genesis/orchestrator/gate-cost.mjs`, read only to order and defer gates), could be aggregated to show where time can be recovered. Neither count is joined to whether the step's inputs had changed, and the pre-push legs that are not gates are in neither. The report therefore folds the rows three ways: (1) cumulative seconds per step over a window, split into runs whose key had changed and runs whose key had not, ranked by the unchanged total; (2) per landing, its wall clock beside the sum of its steps' seconds, and the step that set its finish time; (3) per landing, seconds spent waiting (for a lease, a carrier or a sibling's verdict) apart from seconds executing. These are folds over the rows, not a second ledger.
 
-Verify: the report has been read for ten dev landings on shem and on ethosengine, and it names every step that ran with an unchanged key and every step with neither a key nor a reason.
-
 - [ ] **CD-read-selects — a file a gate declares it reads selects that gate** (serves push-gate-pays-once)
 
 State, 2026-12-02. The opt-in `GATE_READ_SELECT=shadow` replay on the historical `b8f60c283b..cecab9d08` landing returned the same six effective gates and exit 0. It named eprfs among 13 candidates for the change to `.claude/epr-meta/policies.yaml`. The historical eprfs workspace recipe includes the canon parity integration test that reads the registry. All five bridge manifests cover test code in `crates/seam-contracts/src/canon.rs`, while their recipes run tests in their own Cargo workspaces. The remaining candidates need a recipe check. The original missed eprfs test left dev red until `e14abce95`. Enforcing selection by declared reads still requires adversarial review and a steward ruling.
 
-Verify: in shadow, replayed against the diff of `cecab9d08`, the line names eprfs among the gates the read-set would add.
-
 - [ ] **CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when, and a test fails for a leg with neither a key nor a reason** (serves push-gate-pays-once)
 
 State: not built. The census lists the pre-push legs with no changed-path selector and the CI stages with no condition; the pattern exists for gates as `gate_reuse.withheld` in `genesis/agentic/pool-policy.json`.
-
-Verify: the test fails on a fixture leg that has neither, and passes on dev with every such leg listed.
 
 - [ ] **CD-no-fingerprint — a gate that declares inputs and no steps gets a fingerprint over its declared inputs, so the gates withheld only for "no fingerprint" can be judged for reuse** (serves push-gate-pays-once)
 
@@ -894,31 +829,21 @@ State: not built; `on` is integrity-class. Of 36 gates withheld from reuse, 17 n
 
 First step done, 2026-11-24 (sorted by ethosengine on the registry at `2081b2532`; a static read, reported by note and not re-counted by the integrator): 21 gate projects have no manifest steps, so no key is computed for them (`genesis/orchestrator/gate-evidence.mjs:658`). 17 are withheld for that reason, 13 for it alone (the 14 above was the integrator's count from the policy's reasons; the two counts are not yet reconciled). Four more are enrolled in `gate_reuse.projects` and can never reuse, because they have no key: seam-contracts, consent-grant, elohim-error, elohim-settings. Five would get a key that moves on almost every push, so a fingerprint buys them little as their inputs are declared: rakia-validate, cargo-coverage, pipeline-list-fresh, domain-types and rust-style, whose comparison also reads the moving `origin/dev` baseline. Others read generated or built state outside their sources, so a fingerprint over declared inputs alone would key them wrongly; they need their reads declared first.
 
-Verify: in shadow, each such gate prints a key that moves when a declared input is changed and holds when nothing it declares is.
-
 - [ ] **CD-ci-stage-selection — the orchestrator's Rust style stage and the other unconditional stages select on their whole comparison closure, and run when evidence is missing** (serves push-gate-pays-once)
 
 State: not built; `on` is integrity-class. `stage('Rust Style Gate')` at `genesis/orchestrator/Jenkinsfile:2746` has no condition. Selecting on `*.rs` alone is unsound: a Cargo, lint-configuration or governance-only change can require a paydown or weaken strictness.
-
-Verify: each orchestrator run's console prints a shadow line per stage saying whether it would have run, and for ten runs no stage it would have skipped differs in result from the run that was paid.
 
 - [ ] **CD-key-moves — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared** (serves push-gate-pays-once)
 
 State: not built. The industry research found no source for either as a named practice; they are this plan's own soundness checks. The sample is the reused verdict whose last real execution is oldest, run after the landing, so the landing does not wait on it.
 
-Verify: the mutation test fails for a gate whose key ignores a declared read; a re-execution that disagrees with its reused verdict is a red finding on that gate's key.
-
 - [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
 State: not built; adds no durable record. The Jenkins bridge emits unattested observations and its offer claims and settles nothing. Before anything decides, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
 
-Verify: on one landing the line prints for a closure Jenkins built in gate-only mode, and the landing's decisions are byte-identical with the shadow on and off.
-
 - [ ] **CD-rust-style-once — every cargo gate in a landing reads the same Rust style comparison, computed once for each baseline and tree** (serves push-gate-pays-once)
 
 State: not built; changes no key. The scoped style call runs for every cargo gate other than rust-style at `genesis/orchestrator/gate-runner.mjs:615-626`, before the reuse decision at about `:734` (read on dev `2081b2532`), so a gate whose verdict is reused still pays the scan. Keyed reuse of the gate itself is a separate, integrity-class shadow plan in the design.
-
-Verify: one landing's log shows one comparison per baseline and tree, and the same verdicts as a run with the dedupe off.
 
 ## 9. Reconciliation 2026-11-21: the market reading
 

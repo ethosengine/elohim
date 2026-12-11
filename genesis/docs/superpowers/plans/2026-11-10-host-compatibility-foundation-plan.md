@@ -115,15 +115,9 @@ Chain: these stories are the specification each later lane is accepted against.
 
 - [x] **S1 — refine the four harvest stations (backlog 2026-10-22, spec rung H5) into `compute/measure-on-a-peer.feature`, `compute/peer-executed-stage.feature` and `compute/ci-runner-stewarded.feature`; the on-target station carries `@requires:owned-substrate`** (serves measure-runs-on-a-peer)
 
-Verify: each scenario carries `@concern:measure-runs-on-a-peer`; one fresh blind reader returns READY with no correctness finding; round counts recorded.
-
 - [x] **S2 — variant selection and typed refusal in `devflow/device-declared-target.feature` and `devflow/sibling-fetches-the-build.feature`: a v2 device refuses a v3 variant before launch naming the unmet axis, and takes the v2 variant of the same pin** (serves sprint-lands-each-closure-once)
 
-Verify: as S1, with `@concern:sprint-lands-each-closure-once` and `@concern:dataplane-convergence` where the scenario already carries it.
-
 - [x] **S3 — a `@wip` story for a device the network has not seen: it runs the portable tier from a seed, builds its own variant, and a later device of its class resolves that variant directly (spec §7.5)** (serves workspace-device-arrival)
-
-Verify: as S1, with `@concern:workspace-device-arrival`.
 
 ## Lane A — the contract (spec §3, §4; rungs H0–H1)
 
@@ -131,11 +125,7 @@ Chain: S2 → spec §3.3 refusals → the contract crate → vector tests.
 
 - [x] **A1 — a small pure crate under `crates/` holding the axis vocabulary, bundles, `Requires`, `Provides` and `admit`, returning `elohim_epr::verdict::Verdict`; registered in its `seam-registry.yaml`; vectors include requirements extracted from binaries built on the other device** (serves sprint-lands-each-closure-once)
 
-Verify: the crate's vector tests pass (v2 on v3 admitted, v3 on v2 refused, glibc floor both ways, unknown axis refused); `just gate rust-style` clean for the crate; the report states whether an unknown axis is a `Refuse` or a `Refer` and why.
-
 - [x] **A2 — ark observes `Provides` at start beside its `Fingerprint` (`elohim/ark/supervisor/src/driver.rs`, `native.rs`), not serialized off the device** (serves workspace-device-arrival)
-
-Verify: both devices print their observed `Provides`; they differ in the ISA bundle; a test asserts it is not part of any serialized record.
 
 State (2026-11-14, ethosengine): built on `hostcompat/lane-a-admission` (81605d283, 179ef207b).
 `ark host provides` prints on ethosengine (v3 set plus `sha_ni`, `adx`, glibc 2.39); the
@@ -150,8 +140,6 @@ axis was never observed, and the VIA PadLock bits were listed unprobed. ark now 
 the loader's search directories and probes the PadLock bits only behind a Centaur vendor check.
 
 - [x] **A3 — `authenticate_candidate` (`elohim/ark/core/src/candidate.rs`) admits against the observed host instead of comparing to the installed runtime's triple; `WrongPlatform` carries the unmet axis** (serves workspace-device-arrival)
-
-Verify: the candidate contract tests cover an admitted and a refused candidate on synthetic `Provides`. The admission returns a verdict a caller can record (variant CID, permit or the unmet clause) without exposing `Provides`, so P2 can put it in a fulfilment's evidence (ruling "In-kind work is still accounted").
 
 State (2026-11-14, review of d12a28be..240693e3): the verify above is met by contract tests. No
 running path enforces admission yet: outside tests nothing calls `admit_artifact`, builds a
@@ -219,13 +207,9 @@ State (2026-11-14, lane K tick): met. In code, by the habit DELTAs 11-11, 11-11d
 
 - [x] **K2 — the declared target under the reserved `target.` prefix of the method's non-path inputs; target-cpu lifted out of `RUSTFLAGS`; each recorded build-environment variable classified as target or method; `family_cid` as a named rule in `eprfs-core/src/derive.rs`** (serves sprint-lands-each-closure-once)
 
-Verify: existing method CIDs do not move for descriptors without `target.*`; v2 and v3 descriptors of one recipe share a family CID; unit tests in `derive.rs`.
-
 State (2026-11-14, lane K tick): met (DELTA 11-11b; 0078bd40e). The doorway method CID did not move; `artifact_describe_variants_share_only_family` shows v2 and v3 descriptors sharing one family CID; eprfs-core 151 of 151 tests.
 
 - [ ] **K3 — `Produce` events gain additive `env:family` and `env:requires` slots; on an own-key miss, fetch reads by family, groups by key, admits each variant, chooses, re-derives the chosen variant's key itself and resolves holders for that key only** (serves sprint-lands-each-closure-once)
-
-Verify: a fetch on the v2 device of a family that holds a v2 and a v3 variant selects v2 and fetches it; the daemon's key re-check passes on the re-derived key.
 
 State (2026-11-14, lane K tick): part 1 met (DELTAs 11-11e, 11-11f): `Produce` carries `env:family` and `env:requires`, and `holders --family` lists each variant with its holders. Part 2, the fetch by family with admission and key re-derivation, is not on dev (`family.rs` still defers it), so this item stays open on the verify above. The overnight 1.100 cross-fetches were by output CID, not by family.
 
@@ -243,13 +227,9 @@ State (2026-11-14, lane K tick): met (329883371, DELTA 11-11c): `holders --outpu
 
 - [ ] **K6 — a declared target with a pinned sysroot (itself a recorded derivation with a key and a requirement); F2r closes with one family in both directions (each device records its own key under it; H13), including the v3-on-v2 refusal under emulation** (serves sprint-lands-each-closure-once)
 
-Verify: the F2r receipt names the sysroot CID; each device records its own key under one family; each fetches the other's variant by family and admits or refuses it; the emulated v2 run refuses the v3 variant before launch. Keys are equal only when the compilers are too (H13, ruled 2026-11-12, `sprints/2026-11-11-host-compatibility/rulings-2026-11-12.md`).
-
 State (2026-11-14, lane K tick): slices 1 and 2 met. The sysroot derivation is recorded with its key and requirement (e4e303506), and shem's v2 floor is recorded (1,655 members, output `bafkr4ic3gyme…`, `evidence/k6-v2-floor.json`). Still open: serving the floor (waits on K12); each device fetching the other's variant by family (waits on K3 part 2); and the emulated v2 run, of which no record exists. Refusal of a v3 requirement on a v2 host is shown so far only by vectors and `ark host admit`.
 
 - [ ] **K7 — re-run the artifact-store sprint's owed receipts (F1r sibling reuse, the F2r fetch half) on the new key, reuse by family between devices with different compilers (H13)** (serves sprint-lands-each-closure-once)
-
-Verify: both receipts in `sprints/2026-11-07-artifact-store/evidence/`, linked from its `RESULT.md`.
 
 State (2026-11-14, lane K tick): not met. The F2r fetch half has figures on the new key, but they are filed only in the steward's overnight notes. ethosengine to shem: doorway 227 MB in 5.3 s, 0 wasted. shem to ethosengine: doorway 227 MB in 2.9 s and storage 542 MB in 7.3 s, 0 wasted. Keys differ per host (H13). That is reuse by output CID, not by family, and it is not yet in the artifact-store evidence. The F1r half is G1, which has no receipt yet.
 
@@ -265,13 +245,9 @@ Axis ids and version lines come from the `host_contract` constants the A1 owner 
 
 Code is decoded within function boundaries: symbol-table function sizes and `.eh_frame` FDE ranges, plus the ABI stub sections (`.init`, `.fini`, `.plt` and kin) whole. Only a non-stub range whose linear decode hits an invalid or truncated instruction falls back to bounded control-flow traversal from its start, allowing inline tables such as V8’s while recording unreached bytes in `partialFunctions` and section coverage; a reached invalid instruction still refuses. A partial scan records `isa.x86.partial-decode` in `env:gaps` (`pending, not enforced`); its ISA clause is then a lower bound. The exhaustive flow policy includes both XBEGIN abort-target encodings and transactional fallthrough, and stops all UD exception instructions. Executable bytes outside every boundary are counted in the extraction evidence, not decoded. The extraction evidence (what each axis read, example symbols per feature, coverage) is its own document, recorded as `env:requires-evidence`. Hint-space instructions that execute as NOP without the feature (ENDBR) are listed as not required.
 
-Verify: recording the epr built on ethosengine yields the x86-64-v3 level with `source: extracted` and its sqlite3 evidence (`walIndexTryHdr` avx2, `sqlite3LogEst` lzcnt), plus `abi.libc ≥ glibc 2.39`. Measured 2026-11-11 (K8 evidence, `k8-extraction-ethosengine.json`): the clause also carries seven extras reached only from runtime-dispatched code (ring's `adx`, `aes`, `pclmulqdq`, `vpclmulqdq`, `vaes`, `sha_ni`; compiler_builtins' `fma4`), counted until K10 proves the dispatch. The same record admitted against a synthetic v2 `Provides` refuses naming the missing features; an unreadable artifact refuses.
-
 - [x] **K9 — the key's input lines are stored as a document by the input CID, readable by the person's own devices (reach `self`) like the method record, so another of their devices can diff its own lines against the record's** (serves sprint-lands-each-closure-once)
 
 Reach: `self`, not wider. The lines include the compiler's predefined-macro dump and the link-input paths, which reveal the building host's default ISA and sysroot layout: a host fact, which spec §4 keeps local. Between one person's devices that disclosure is within the roster's trust (H12). Beyond them, a declared-target build (K6) keys the floor by its CID in place of host lines, so what crosses at wider reach is the floor's identity, not the host's.
-
-Verify: on two devices of one person, the same descriptor's input documents are fetched and diffed, and the diff names exactly the differing lines (on ethosengine and shem: `link:Scrt1.o`, `link:crt1.o` and the macro dump); the stored document's CID equals the key's input CID; a requester that is not one of the person's devices is refused the document.
 
 Receipt 2026-11-12 (`k9-two-device-receipt.md`): both directions paired the 8b273f826 records and printed the same 11 differing lines. The macro dump agrees; the whole glibc and gcc link floor differs at identical paths (RHEL 10.0 glibc -145 against AlmaLinux 10.2 glibc -128 x86_64_v2, same gcc version), which is the floor K6 keys by CID. Reaching it took dev's crossing policy on both daemons and record-exact serving and pairing (6060f8347).
 
@@ -280,8 +256,6 @@ Receipt 2026-11-12 (`k9-two-device-receipt.md`): both directions paired the 8b27
 Recording: a clause narrowed by dispatch evidence carries `Clause.narrowing` (`Narrowing { removed, evidence }`, host_contract, provenance only: admit ignores it), so a reader sees why the requirement shrank (A1 owner's review note, 2026-11-11). When narrowing removes every above-floor feature, the clause is omitted, not kept empty (an empty clause is refused as unknown-axis by a host that does not observe the axis), and the `Narrowing` record travels on the artifact's Produce instead. Constraint from the A1 owner: dispatch evidence never adds an `isa` clause; it removes the above-floor features it covers from the extracted clause, and when nothing above the floor remains the clause is absent (spec §3.1 rule 4: an absent clause requires nothing).
 
 Scope (ruled 2026-11-12, `sprints/2026-11-11-host-compatibility/rulings-2026-11-12.md`): the sequence C, then B, then A. Step 1, now: a narrow own-build rule. A device may run a build whose recorded requirement it does not meet only when every unmet clause is `isa.x86` with source `extracted`, the `Produce` was recorded by that same device, and the verdict is recorded as an own-build permit naming each unmet clause. It never applies to a sibling, and an illegal-instruction death of that artifact on that device withdraws it. Spec §3.2 and A3's verify are amended to state the rule before any code relies on it. Step 2 (baseline-compile attestation, the `tzcnt`/`bmi1` class) starts when K11's build receipt exists. Step 3 (the K10 note's minimum certificate slice) starts on a measured trigger: a second same-level device needs a dispatched build, the own-build rule has stood 30 days for one artifact with no certificate work begun, or the variant count becomes a held cost. K8 keeps counting the seven extras meanwhile.
-
-Verify: ark's blake3 `*_avx2` paths do not raise its extracted ISA clause when their guard is evidenced; with the evidence withheld, the same bytes extract v3; epr's sqlite3 v3 code stays a requirement. For epr, exactly v3 is an outcome of complete coverage, not a preset target: narrowing removes a feature only when every occurrence of it is certified, and the remaining instructions then decide the level. Withheld evidence keeps all seven K8 extras and refuses against the synthetic v3 `Provides`.
 
 State (2026-11-14, lane K tick): step 1 met as A3 (spec §3.2 3bae37313; ark d12a28be2, 4277de3ea; A5 binds the own-build claim to K13's `self`). The withdrawal on an illegal-instruction death (condition 5) has its input, a withdrawn-artifact set; F3 does not exist yet. Steps 2 and 3 are open on their triggers. The blake3 sentence of the verify above stays as step 3's target. It is not provable by a branch-dominance check, since blake3's platform enum is public (the rulings), so step 3's certificate slice must cover it by name.
 
@@ -292,8 +266,6 @@ Second-device receipt (shem, 2026-11-12, `k8-extraction-shem-built.json`): an ep
 - [ ] **K11 — `epr artifact describe|put` generalised beyond the mesh's cargo binaries: a fresh lvi workspace with only the installed `epr` can record a cargo project of its own, and a recipe kind that cannot yet satisfy spec §7.9 refuses with the missing items named, rather than recording a thinner artifact** (serves workspace-device-arrival)
 
 The steward's uniform rule (2026-11-12) classifies every §7.9 item as present, a declared gap, or a missing fact that refuses every recipe together before any write; no mesh recognition or identity exemption exists. Four declared gaps are allowed when applicable: `reach` (K12, pending H12), `build-inputs.build-scripts` (build-script/proc-macro inputs remain unenumerated), `build-inputs.dependency-sources` (registry checksums pin dependencies but source trees remain outside the captured view), and `build-inputs.compiler-inputs-unattested` (every Cargo recipe: edited dep-info cannot be detected without a build receipt). K6's pinned build closure must close build-scripts and dependency-sources; compiler-inputs-unattested closes only when put runs the build or an ark task records a build receipt binding compiler inputs, closure key and output bytes. Dep-info naming another target or older than the binary remains a missing fact that refuses, naming both paths. Describe/put prints each applicable gap as pending, not enforced while Produce records one sorted `env:gaps` slot. Committed locks and source commits, dependency pins, captured path/compiler inputs, resolved link inputs, attribution, supported artifact/target/narrowing, and writable destinations remain required for ours and foreign projects alike; recording orders destination preflight, content-addressed documents (reported harmless orphans on failure), Brit attestation, then Produce LAST. Neither the flow log nor Brit notes are ever rolled back. A failed Produce append reports `attested, not produced: re-run put with the same arguments to complete`; retries reuse a verified matching attestation from this signer and append Produce once. The shared recorder adds `reach` for every recipe, including sysroot put, whose banner also names it.
-
-Verify: a fresh workspace records a small cargo binary end to end; a non-cargo recipe refuses naming each missing §7.9 item.
 
 State (2026-11-14, lane K tick): met at test level. A real offline foreign cargo binary records end to end, and missing facts refuse every recipe together, each named (DELTAs 11-12b, d, e, f; 5f3688195). Open: the same from a fresh lvi workspace holding only the installed `epr`. The four declared gaps close as K12, K6 and a build receipt land.
 
@@ -315,15 +287,11 @@ Verify: one manifest CID resolves to different variants on the two devices; both
 
 - [ ] **V2 — a conformance suite as a pinned `ProcessSpec`; a run's result recorded as an `Affirm` or `Dismiss` flow event on the variant CID naming the suite CID and the proven bundle names** (serves sprint-lands-each-closure-once)
 
-Verify: two variants judged by one suite with expectations minted by the other device's variant; a deliberately wrong variant is refused (rung H9).
-
 - [ ] **V3 — a second admission path in the fetch daemon for adapted variants: set CID and member CID with no key, with typed refusals `not-in-set`, `set-not-accepted`, `attestation-insufficient`** (serves dataplane-convergence)
 
 Verify: one admitted and three refused fetches, each refusal naming its reason; output and chunk CID checks unchanged.
 
 - [ ] **V4 — landing a set member as a device tool is judged by membership in an accepted set, through an explicit recorded transition shaped like the bin store's lineage rebase** (serves sprint-lands-each-closure-once)
-
-Verify: an adapted member lands with its recorded transition; a non-member is refused as before.
 
 - [ ] **V6 — contribution to a binary family as an attributed, valued event (spec §7 framing): an adapted variant, a packed floor or a replication of a family's leaves is recorded as a `Commitment` naming the collective (an ordinary, network-type `Collective`; nothing binary-specific), reusing the commons-pool-as-collective-party shape (no new entry type), with REA `EconomicEvent`s when others draw on it. BLOCKED on the commons-pool slice (held, no habit) and on elohim-storage's per-object custody and collection health (`arch-dataplane-refactor-backlog` row 23)** (serves dataplane-convergence)
 
@@ -335,15 +303,9 @@ Chain: S1 → spec §10 → placement `admit`, `ark task run`, `measure.sh` → 
 
 - [ ] **P1 — a compatibility stage in `elohim/placement/core/src/eligibility.rs` between the gate stage and the capacity stage, with its own `IneligibleReason`; the provider evaluates the task's variant set against its own `Provides`, kept beside `DeviceFacts` and not serialized** (serves measure-runs-on-a-peer)
 
-Verify: placement tests refuse an incompatible variant with the new reason and admit the compatible one; consent and gate ordering unchanged. The task's `Requires` or variant set is read from its commitment (`CommitmentDraft`), not from a side channel, so what was promised includes what the work needs to run.
-
 - [ ] **P2 — the same admission inside `ark task run` (`elohim/ark/cli/src/task.rs`, the carried-here step) and beside the executor resolution in `genesis/agentic/compute/measure.sh`** (serves measure-runs-on-a-peer)
 
-Verify: `MEASURE_DRY_RUN=1 just measure <feature> --on jessica` prints the admitted variant or the refusal before launch. A completed run's fulfilment (`FulfilmentDraft`) carries the admitted variant CID, the providing device and its steward, the admission verdict and the measured cost beside the commitment's expected budget; a run on the steward's own device records the same, settled in kind. A death after admission is joined to that fulfilment by F3's witness. The commitment and fulfilment are written as `elohim/epr-rea` flow events into the store `epr flow` reads, on the plane `RecordPlane` chooses, so `epr flow report` shows them beside the artifact store's `Produce` events; as of 2026-11-12 the placement drafts have no caller outside `elohim/placement/core` and reach no store.
-
 - [ ] **P3 — ruling H10 put to the rakia steward: the declared target as an input of a rakia step, and building and proving as separate planned steps, with execution staying in `ark task run`; no rakia schema change before the ruling** (serves sprint-lands-each-closure-once)
-
-Verify: the ruling is recorded as an `epr flow note --kind ruling` on this plan; spec §12 H10 updated to match.
 
 ## Lane F — feedback rails (spec §9; define, audit, convert one)
 
@@ -359,8 +321,6 @@ Verify: every implementation has a row with file references; each failed rail na
 
 - [ ] **F3 — ark's death witness names the variant CID and the contradicted `Requires` clause (additive fields); `ExitClass` gains illegal-instruction and loader-failure classes** (serves workspace-device-arrival)
 
-Verify: an illegal-instruction death under emulation produces a witness naming the variant and the ISA clause; old witnesses still decode.
-
 - [ ] **F4 — convert one: the a2o sprint-report reporter also records each finding as a flow observation on the household attestation's system-under-test CID, following the Jenkins bridge and brit parity-observation pattern; the 12-hex fingerprint stays as an index key** (serves dataplane-convergence)
 
 Verify: one household run's findings are read back with `epr flow` by subject CID and kind, alongside a ci finding projected by the Jenkins bridge.
@@ -372,8 +332,6 @@ Verify: each misfit has an owner and a stated question in the algedonic spec or 
 ## Lane X — named, not scheduled
 
 - [ ] **X1 — name the seed's members (`epr`, `brit`, `ark`, the cargo toolchain for a sibling-less bootstrap) and measure their size on both devices** (serves workspace-device-arrival)
-
-Verify: a table of members, sizes and what each carries, in the item's report.
 
 - [ ] **X2 — open frontier, each a later plan: second architecture (rung H6), the `Wasm` driver (H7), one accelerator axis (H8), the immune loop on two devices (H11), a finding reach narrower than the steward's crossing (review B4), and commons-rung holders for wider reach (review G4)** (serves dataplane-convergence)
 
@@ -387,8 +345,6 @@ What it reuses from this plan, so that none is built twice: `Requires`, `Provide
 
 Home (2026-11-12): `elohim/lvi/docs/specs/2026-11-12-view-source-anywhere-one-click-devspace.md`, listed as horizon item H6 in `elohim/lvi/docs/plans/2026-07-20-lvi-devspace-roadmap.md`.
 
-Verify: this item has a named home in an lvi spec or a backlog entry before this plan closes, and that home cites the lanes above.
-
 ## Lane R — the reconciliation walk (spec §7.6; appended 2026-11-10)
 
 Appended after lane X so earlier gap ids stay stable. It runs after F3 and V1, beside V and P.
@@ -398,15 +354,11 @@ update offer → one walk taken end to end by an agent.
 
 - [ ] **S4 — a story for the update that cannot run here: a device is offered a release one of whose components needs instructions its CPU lacks; it is not offered that variant, stays on what it runs, is told why in plain words, and is shown its path (a compatible variant, a local build, or waiting for one)** (serves workspace-device-arrival)
 
-Verify: `@concern:workspace-device-arrival`; one fresh blind reader returns READY with no correctness finding.
-
 - [ ] **V5 — probation before adoption: a new variant becomes current only after a health window; a death in the window restores the previous variant automatically, records the witness, and withdraws the variant's claim for that host class** (serves dataplane-convergence)
 
 Verify: under emulation, a v3 variant adopted on a v2 host dies with an illegal instruction, the previous variant is running again with no person acting, and the witness names the variant and the ISA clause.
 
 - [ ] **R1 — the update offer filters by admission: an update is presented only when one of its variants is admitted on this device; otherwise the person is told a newer version exists that this device cannot run yet, and why** (serves workspace-device-arrival)
-
-Verify: the S4 scenario passes on the v2 device; the same release is offered normally on the v3 device.
 
 - [ ] **R2 — the walk as a recipe: propose a `host-reconciliation` process specification for `.claude/epr-meta/recipes.yaml` with one stage per step of spec §7.6 (exception, restore, pain, finding, variant, proof, reach) and the floor checks as edge validators; the registry's steward rules before it lands** (serves dataplane-convergence)
 
@@ -444,8 +396,6 @@ Verify: the R3 walk's report names the repair channel and its record; the channe
 
 - [ ] **C3 — selection over the union of a device's followed channels for one family, preferring the release channel unless the person or the elohim chose the repair; switching follows passes probation** (serves workspace-device-arrival)
 
-Verify: the S5 scenario's second device adopts the repair after its health window; the third device reports that nothing fits.
-
 - [ ] **C4 — channel discovery inside the steward's devices (channel id, family, suite; not followers), and the commons-reach listing named as a missing node with the commons rung of spec §7.2** (serves dataplane-convergence)
 
 Verify: an elohim on one device lists the channels carrying a family from the steward space; the missing node for commons reach is recorded in the spec or the backlog.
@@ -482,8 +432,6 @@ verdict type. The observed host is the supervisor's own process environment (its
 mount namespace, the core the probe ran on); a child launched under another root is outside
 what A2 observes, and that limit is stated in spec §4 with this item, not solved by it.
 
-Verify: tests refuse a hand-built effect with empty checks, an effect whose subject differs from its executable, and a waiver with no own Produce; a sibling's Produce cannot produce an own-build permit; `{:?}` of a `Provides` does not compile or prints no observed value; `just gate elohim-ark` and `just gate host-contract` green.
-
 State (2026-11-14): met in a stricter form, on `hostcompat/lane-a-preflight`. A grant lives in
 the crate that produces it. ark-core's `authenticate_candidate` authenticates only and confers no
 run permission. ark-supervisor's `admit_candidate` returns an `AdmittedCandidate` with private
@@ -503,8 +451,6 @@ No code is owed. Both peer daemons must run an epr and a `pool-policy.json` that
 `gate-verdict@1`, and the commit must not touch the governance paths
 (`SIBLING_REUSE_GOVERNANCE_PATHS`), which always run locally. A miss is as useful as a hit when
 its `why` line is kept: it names the next floor check.
-
-Verify: the push log line and the `run-kind=sibling-reused` cycle row, linked from the habit `push-gate-pays-once` as a DELTA; the seconds the landing lane was held, beside the previous landing's.
 
 Receipt (2026-11-14, landing 39 = lane A, dev cfad29078..ea193cbfa): ethosengine gated the clean
 commit with a hooked branch push (ALL CLEAR 3,132 s; 11 `gate-verdict@1` rows crossed after
@@ -530,8 +476,6 @@ accepted it repairs. G2 makes the difference visible on the line; a project is t
 reuse (a per-project `sibling: false` in `gate_reuse`) only after a measured disagreement,
 never in advance.
 
-Verify: a reuse line showing both classes; a test that a row with no class still reuses and prints `class unmeasured`.
-
 - [ ] **I1 — the record shapes lanes V and P read, as interfaces only: the `VariantSet` document (V1), the recordable admission verdict (A3, A5), and the commitment and fulfilment as `elohim/epr-rea` flow events on the plane `RecordPlane` chooses (P2); types, seam-registry rows and vector tests, no behaviour** (serves sprint-lands-each-closure-once)
 
 Seat: the highest-capability seat the runtime offers (on the Claude runtime today, a subagent
@@ -542,5 +486,3 @@ this seat when A5 and K13 have landed and K3's fetch by family is on dev, gives 
 the spec and the rulings file, and afterwards hands V and P out as packets against the landed
 types. Each shape passes the `p2p-design-gate` skill before it is proposed. ark-core and
 placement-core do not gain the contract crate (240693e34).
-
-Verify: the three types land with vector tests and seam-registry rows; V1, P1 and P2's briefs cite them by path; no behaviour change in `just gate elohim-ark`, `eprfs` or `elohim-compute`.

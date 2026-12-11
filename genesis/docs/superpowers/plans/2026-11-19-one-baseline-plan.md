@@ -37,9 +37,6 @@ State: the experiment passed before anything landed. `epr` built on ethosengine 
 `-march=x86-64` was fetched on shem in 4.4 s, ring's 13 C files all carry that flag, and it ran
 as shem's peer daemon for 75 s. Two consecutive landings have not been drawn yet.
 
-Verify: the journal's receipt, with the draw time and the compiler flags written in the drawn
-binary.
-
 - [ ] **DoD-2 — a release nobody measured is refused before it is fetched: a sibling release without the `env:isa-c` marker is refused as unmeasured with zero bytes fetched, and the device builds its own** (serves workspace-device-arrival)
 
 State: waits on lanes L2a and L2b.

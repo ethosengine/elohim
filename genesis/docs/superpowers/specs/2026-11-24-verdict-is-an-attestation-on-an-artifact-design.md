@@ -461,10 +461,6 @@ precedent. Where the record lives and its p2p design-gate answers are a GAP (sec
 it is not integrity-class: it is written and nothing decides on it. Its first writer is CD-key-moves'
 sampled re-execution.
 
-Verify: on one landing the sampled re-execution writes an enrichment that names the reused verdict
-by CID; the reused verdict's bytes hash the same before and after; and the landing's decisions are
-byte-identical with the writer on and off.
-
 - [ ] **Attest-crate-eprfs — eprfs records a verdict per crate, keyed on the crate's own closure, so that `GATE_NARROW=on` has somewhere honest to record** (serves push-gate-pays-once)
 
 State: a shadow per-crate key exists on `self/ethosengine-crate-shadow` (`aa5424180`), unlanded and in
@@ -472,22 +468,12 @@ independent review; it decides nothing. `GATE_NARROW` already computes the rever
 (`gate-runner.mjs:629-660`), and `on` is refused until a per-package key exists (`d74bc6707`).
 Integrity-class from `on`.
 
-Verify: in shadow, for a commit that changes one eprfs crate, the per-crate keys of crates outside
-its reverse dependencies are unchanged and those inside move; a mutation of one crate's path
-dependency moves that crate's key. After the ruling and review: a landing that changes one crate
-reuses the per-crate greens of the rest, and the log names each.
-
 - [ ] **Attest-grade — the reader computes a grade and an independent-execution count for each selected gate and prints them beside today's reuse decision** (serves push-gate-pays-once)
 
 State: not built. Nothing counts independent executions where a decision is made (Table 1, gap 2);
 a sibling's verdict arrives through an unsigned note (gap 3), and whether the reader can verify the
 signature itself is a GAP (section 4a) that blocks the count but not the printed line. Native, as
 ruled; the gate runner calls it. In shadow it decides nothing.
-
-Verify: for ten landings on shem and on ethosengine, every reuse line has a grade line beside it,
-and the decisions are byte-identical with the reader on and off; a fixture holding a sibling's green
-and a sponsored runner's green for one key prints a count of one, and a fixture holding two greens
-from the same device prints one.
 
 - [ ] **Attest-release — taking a release from a sibling or the forge says whether the store would have accepted it without a rebuild** (serves [GAP: which habit; the plan names `runtime-upgrade-propagation` for F5 and `workspace-device-arrival` for tool distribution, and this station could serve either. Does not block the shadow])
 
@@ -509,10 +495,6 @@ step fingerprint as well (`v3-to-fold.tsv`). [GAP: what each of the five gates a
 device-runtime; nothing in the sources lists it. Blocks this station's Verify.] Integrity-class: it
 changes a key.
 
-Verify: in shadow, replayed on the two commits of `v3-to-fold.tsv`, each gate's narrowed key either
-holds or names a moved file it reads; and CD-key-moves' mutation test moves the narrowed key for a
-file inside the narrowed read and holds it for one outside.
-
 - [ ] **Attest-read-list — the gates that are not cargo gates declare a read list, and those rooted at `.` name their own directory, so that their keys leave the whole tree** (serves push-gate-pays-once)
 
 State: the read audit scans only Rust sources, so a non-Rust gate has no read set; the existing
@@ -521,9 +503,6 @@ a gate whose directory is `.` also needs its directory narrowed (`tree-scope-tab
 ranks the gates by seconds, with `orchestrator-tree` first (on the unaudited-recipe list; its recipe
 runs non-Rust legs such as `lint-jenkinsfiles`) and `elohim-app` and `sweettest-check` next.
 Integrity-class: it changes a key.
-
-Verify: in shadow, for each gate taken, its row in a re-run of the tree-scope computation reads
-paths, not tree, and a documentation-only commit outside its reads leaves its key unchanged.
 
 ## 9. Open questions for the steward
 
