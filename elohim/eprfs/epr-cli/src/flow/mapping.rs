@@ -148,10 +148,9 @@ fn other_stores(main: &Path) -> Vec<(Provenance, PathBuf)> {
     stores
 }
 
-/// The complete lines of `bytes` that contain `needle` (every line when `needle` is empty),
-/// decoded and CID-verified; an unterminated last line (an append in progress) and a line that
-/// does not verify are not read.
-fn matching_rows(bytes: &[u8], needle: &[u8]) -> Vec<(Cid, FlowRecord)> {
+/// Every complete line of `bytes`, decoded and CID-verified; an unterminated last line (an append
+/// in progress) and a line that does not verify are not read.
+fn ledger_rows(bytes: &[u8]) -> Vec<(Cid, FlowRecord)> {
     let mut rows = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
@@ -160,9 +159,6 @@ fn matching_rows(bytes: &[u8], needle: &[u8]) -> Vec<(Cid, FlowRecord)> {
         };
         let line = &bytes[start..start + end + 1];
         start += end + 1;
-        if !needle.is_empty() && !contains(line, needle) {
-            continue;
-        }
         if let Ok(text) = std::str::from_utf8(line) {
             if let Ok(decoded) = decode_flow_records(text) {
                 rows.extend(decoded);
@@ -187,28 +183,16 @@ pub struct LegacyTarget {
     pub found_in: BTreeSet<Provenance>,
 }
 
-/// Every positional intent `on` names, across the main ledger (`records`) and every other store:
-/// by exact CID, or by its slot-1 id (`<slug>#n`).
-fn legacy_candidates(
-    main: &Path,
-    records: &[(Cid, FlowRecord)],
-    on: &str,
-) -> BTreeMap<Cid, LegacyTarget> {
-    let exact = on.parse::<Cid>().ok();
-    let matches = |cid: &Cid, intent: &Intent| match exact {
-        Some(wanted) => *cid == wanted,
-        None => {
-            intent
-                .resource_spec
-                .classified_as
-                .get(1)
-                .map(String::as_str)
-                == Some(on)
-        }
-    };
-    let mut found: BTreeMap<Cid, LegacyTarget> = BTreeMap::new();
-    let mut add = |cid: Cid, intent: &Intent, at: Provenance| {
-        found
+/// Every intent the main ledger (`records`) and every other store hold, by CID, with where each is
+/// held. Built once per verb from stores already read: the other stores are tens of megabytes
+/// together, and reading them again for each mapping cost about 12 GB of reads per
+/// `epr flow context` once 174 mappings were recorded.
+type IntentIndex = HashMap<Cid, LegacyTarget>;
+
+fn intent_index(records: &[(Cid, FlowRecord)], others: &[OtherStore]) -> IntentIndex {
+    let mut index: IntentIndex = HashMap::new();
+    let mut add = |cid: Cid, intent: &Intent, at: &Provenance| {
+        index
             .entry(cid)
             .or_insert_with(|| LegacyTarget {
                 cid,
@@ -216,50 +200,69 @@ fn legacy_candidates(
                 found_in: BTreeSet::new(),
             })
             .found_in
-            .insert(at);
+            .insert(at.clone());
     };
+    let main = Provenance("main".into());
     for (cid, record) in records {
         if let FlowRecord::Intent(intent) = record {
-            if matches(cid, intent) {
-                add(*cid, intent, Provenance("main".into()));
+            add(*cid, intent, &main);
+        }
+    }
+    for (at, rows) in others {
+        for (cid, record) in rows {
+            if let FlowRecord::Intent(intent) = record {
+                add(*cid, intent, at);
             }
         }
     }
-    let needle = match exact {
-        Some(cid) => format!("\"cid\":\"{cid}\""),
-        None => serde_json::to_string(on).unwrap_or_default(),
-    };
-    for (at, path) in other_stores(main) {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        for (cid, record) in matching_rows(&bytes, needle.as_bytes()) {
-            if let FlowRecord::Intent(intent) = &record {
-                if matches(&cid, intent) {
-                    add(cid, intent, at.clone());
-                }
-            }
-        }
+    index
+}
+
+/// Every intent `on` names, in any store: by exact CID, or by its slot-1 id (`<slug>#n`).
+fn legacy_candidates(index: &IntentIndex, on: &str) -> BTreeMap<Cid, LegacyTarget> {
+    match on.parse::<Cid>() {
+        Ok(wanted) => index
+            .get(&wanted)
+            .map(|t| (wanted, t.clone()))
+            .into_iter()
+            .collect(),
+        Err(_) => index
+            .iter()
+            .filter(|(_, t)| {
+                t.intent
+                    .resource_spec
+                    .classified_as
+                    .get(1)
+                    .map(String::as_str)
+                    == Some(on)
+            })
+            .map(|(cid, t)| (*cid, t.clone()))
+            .collect(),
     }
-    found
 }
 
 /// The legacy intent with exactly this CID, wherever it is held, when it is the old positional
 /// shape.
-fn legacy_at(main: &Path, records: &[(Cid, FlowRecord)], cid: &Cid) -> Option<LegacyTarget> {
-    legacy_candidates(main, records, &cid.to_string())
-        .remove(cid)
+fn legacy_at(index: &IntentIndex, cid: &Cid) -> Option<LegacyTarget> {
+    index
+        .get(cid)
         .filter(|t| stations::is_positional_intent(&t.intent))
+        .cloned()
 }
+
+/// One other store's records, read as a ledger, with where it is held.
+type OtherStore = (Provenance, Vec<(Cid, FlowRecord)>);
 
 /// Every record of every other store, read as a ledger (§7.1): linked history that lives only in
 /// an archive or a worktree is followed there too.
-fn other_records(main: &Path) -> Vec<(Provenance, Vec<(Cid, FlowRecord)>)> {
+fn other_records(main: &Path) -> Vec<OtherStore> {
     other_stores(main)
         .into_iter()
         .filter_map(|(at, path)| {
+            #[cfg(test)]
+            tests::STORE_READS.with(|reads| reads.set(reads.get() + 1));
             let bytes = std::fs::read(&path).ok()?;
-            Some((at, matching_rows(&bytes, b"")))
+            Some((at, ledger_rows(&bytes)))
         })
         .collect()
 }
@@ -471,6 +474,7 @@ pub fn map(
         .map_err(|e| refuse(format!("the admission instant could not be read back: {e}")))?
         .with_timezone(&Utc);
     let snapshot = SidecarFlowStore::open(root)?.records()?;
+    let index = intent_index(&snapshot, &other_records(root));
 
     let mut admitted: Vec<Admitted> = Vec::new();
     let mut authority = String::new();
@@ -503,7 +507,7 @@ pub fn map(
             Authority::Valid(why) | Authority::UnmeasuredAfter(why) => authority = why,
             Authority::Refused(why) => return Err(refuse(why)),
         }
-        let mut candidates = legacy_candidates(root, &snapshot, &row.on);
+        let mut candidates = legacy_candidates(&index, &row.on);
         let total = candidates.len();
         candidates.retain(|_, t| stations::is_positional_intent(&t.intent));
         let target = match (candidates.len(), total) {
@@ -815,6 +819,8 @@ pub fn readings(
     }
     let main = main_checkout(root);
     let book = claim_book(&main);
+    let others = other_records(&main);
+    let index = intent_index(records, &others);
     let now = Utc::now();
     let mut clauses: HashMap<String, MappingClauseStatus> = HashMap::new();
     let mut targets: HashMap<Cid, Option<LegacyTarget>> = HashMap::new();
@@ -843,7 +849,7 @@ pub fn readings(
         let verdict = (|| -> Result<String, String> {
             let target = targets
                 .entry(event.resource)
-                .or_insert_with(|| legacy_at(&main, records, &event.resource))
+                .or_insert_with(|| legacy_at(&index, &event.resource))
                 .clone()
                 .ok_or_else(|| {
                     format!(
@@ -1038,20 +1044,14 @@ pub fn readings(
             }
         };
         take(Provenance("main".into()), records.to_vec(), &mut union);
-        for (at, rows) in other_records(&main) {
+        for (at, rows) in others {
             take(at, rows, &mut union);
         }
-        let mapping_cids: HashSet<String> = out.iter().map(|r| r.note.clone()).collect();
+        let mapping_cids: HashSet<Cid> = out.iter().filter_map(|r| r.note.parse().ok()).collect();
+        let links = Links::new(&union, &mapping_cids);
         for r in out.iter_mut().filter(|r| r.followed) {
             if let Ok(target) = r.legacy_intent.parse::<Cid>() {
-                r.records = linked(
-                    &union,
-                    &found,
-                    &target,
-                    mappers.get(&r.note),
-                    &book,
-                    &mapping_cids,
-                );
+                r.records = linked(&links, &found, &target, mappers.get(&r.note), &book);
             }
         }
     }
@@ -1061,62 +1061,111 @@ pub fn readings(
     out
 }
 
+/// The links between records, indexed once over the union of every store, so each followed
+/// mapping walks only its own chain instead of re-reading every record.
+struct Links<'a> {
+    records: &'a [(Cid, FlowRecord)],
+    /// An intent's CID → the positions of the commitments that satisfy it.
+    satisfying: HashMap<Cid, Vec<usize>>,
+    /// A record's CID → the positions of the events that fulfil it or are about it, mapping notes
+    /// excluded (they are not history).
+    events_on: HashMap<Cid, Vec<usize>>,
+    /// A commitment's CID → the positions of the `produce` events that fulfil it.
+    produced: HashMap<Cid, Vec<usize>>,
+}
+
+impl<'a> Links<'a> {
+    fn new(records: &'a [(Cid, FlowRecord)], mapping_cids: &HashSet<Cid>) -> Self {
+        let mut satisfying: HashMap<Cid, Vec<usize>> = HashMap::new();
+        let mut events_on: HashMap<Cid, Vec<usize>> = HashMap::new();
+        let mut produced: HashMap<Cid, Vec<usize>> = HashMap::new();
+        for (at, (cid, record)) in records.iter().enumerate() {
+            match record {
+                FlowRecord::Commitment(c) => {
+                    for intent in &c.satisfies {
+                        satisfying.entry(*intent).or_default().push(at);
+                    }
+                }
+                FlowRecord::Event(e) => {
+                    if e.action == ReaVerb::Produce {
+                        for commitment in &e.fulfills {
+                            produced.entry(*commitment).or_default().push(at);
+                        }
+                    }
+                    if mapping_cids.contains(cid) {
+                        continue;
+                    }
+                    let mut parents: Vec<Cid> = e.fulfills.clone();
+                    parents.push(e.resource);
+                    parents.sort();
+                    parents.dedup();
+                    for parent in parents {
+                        events_on.entry(parent).or_default().push(at);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            records,
+            satisfying,
+            events_on,
+            produced,
+        }
+    }
+}
+
 /// The records whose chain reaches `target` by links (§7.3): the intent, the commitments
 /// satisfying it, the fulfilments of those, and the notes on any of them, in whichever store each
 /// is held. The mapping notes themselves are not history.
 fn linked(
-    records: &[(Cid, FlowRecord)],
+    links: &Links<'_>,
     found: &HashMap<Cid, BTreeSet<Provenance>>,
     target: &Cid,
     mapper: Option<&Claimed>,
     book: &HashMap<Cid, Claimed>,
-    mapping_cids: &HashSet<String>,
 ) -> Vec<ReconstructedRecord> {
+    let records = links.records;
     let mut set: HashSet<Cid> = HashSet::from([*target]);
-    let mut commitments: HashSet<Cid> = HashSet::new();
-    for (cid, record) in records {
-        if let FlowRecord::Commitment(c) = record {
-            if c.satisfies.contains(target) {
-                set.insert(*cid);
-                commitments.insert(*cid);
-            }
+    let mut positions: BTreeSet<usize> = records
+        .iter()
+        .position(|(cid, _)| cid == target)
+        .into_iter()
+        .collect();
+    let commitments: Vec<usize> = links.satisfying.get(target).cloned().unwrap_or_default();
+    let mut frontier: Vec<Cid> = vec![*target];
+    for &at in &commitments {
+        if set.insert(records[at].0) {
+            positions.insert(at);
+            frontier.push(records[at].0);
         }
     }
-    loop {
-        let mut grew = false;
-        for (cid, record) in records {
-            if let FlowRecord::Event(e) = record {
-                if !set.contains(cid)
-                    && !mapping_cids.contains(&cid.to_string())
-                    && (e.fulfills.iter().any(|c| set.contains(c)) || set.contains(&e.resource))
-                {
-                    set.insert(*cid);
-                    grew = true;
-                }
+    while let Some(parent) = frontier.pop() {
+        for &at in links.events_on.get(&parent).map_or(&[][..], Vec::as_slice) {
+            let cid = records[at].0;
+            if set.insert(cid) {
+                positions.insert(at);
+                frontier.push(cid);
             }
-        }
-        if !grew {
-            break;
         }
     }
     // The implementers: the fulfilments of a mapped commitment.
-    let fulfilments: Vec<&FlowEvent> = records
-        .iter()
-        .filter_map(|(_, record)| match record {
-            FlowRecord::Event(e)
-                if e.action == ReaVerb::Produce
-                    && e.fulfills.iter().any(|c| commitments.contains(c)) =>
-            {
-                Some(e)
-            }
+    let mut produced: BTreeSet<usize> = BTreeSet::new();
+    for &at in &commitments {
+        if let Some(events) = links.produced.get(&records[at].0) {
+            produced.extend(events.iter().copied());
+        }
+    }
+    let fulfilments: Vec<&FlowEvent> = produced
+        .into_iter()
+        .filter_map(|at| match &records[at].1 {
+            FlowRecord::Event(e) => Some(e),
             _ => None,
         })
         .collect();
     let mut out = Vec::new();
-    for (cid, record) in records {
-        if !set.contains(cid) {
-            continue;
-        }
+    for at in positions {
+        let (cid, record) = &records[at];
         let (kind, provider, independence) = match record {
             FlowRecord::Intent(i) => ("intent", i.raised_by.0.clone(), None),
             FlowRecord::Commitment(c) => ("commitment", c.provider.0.clone(), None),
@@ -1281,4 +1330,71 @@ pub fn gap_id_station_here(root: &Path, on: &str) -> FlowResult<Option<String>> 
     }
     let records = SidecarFlowStore::open(root)?.records()?;
     gap_id_station(root, &records, on)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    thread_local! {
+        /// Every other-store read on this thread, so a test can count them.
+        pub(super) static STORE_READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn note_on(resource: Cid) -> (Cid, FlowRecord) {
+        let record = FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("agent:test".into()),
+            receiver: AgentRef("agent:test".into()),
+            resource,
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: super::super::note::NOTE_UNIT.to_string(),
+            },
+            process: None,
+            in_scope_of: resource,
+            fulfills: Vec::new(),
+            satisfies: Vec::new(),
+            classified_as: vec![
+                RULING_TAG.to_string(),
+                "reason".to_string(),
+                format!("{STATION_SLOT}habit/A"),
+            ],
+            occurred_at: "2026-12-11T00:00:00Z".into(),
+        });
+        let cid = record.cid().expect("a note has a CID");
+        (cid, record)
+    }
+
+    /// The reads `readings` makes for `notes` mapping notes, each on its own intent, over a
+    /// checkout holding three other stores.
+    fn reads_for(notes: usize) -> usize {
+        let root = tempfile::tempdir().expect("a scratch checkout");
+        for archive in ["a", "b", "c"] {
+            let dir = root.path().join(RETIRED_REL).join(archive);
+            std::fs::create_dir_all(&dir).expect("an archive directory");
+            std::fs::write(dir.join("flows.jsonl"), "").expect("an archived ledger");
+        }
+        let seed: Cid = "bafyreiejcpedf3bqtezhllb4h7vvibdzoah7dxf4mgimtp5cxtpszu3haq"
+            .parse()
+            .expect("a CID");
+        let mut records = Vec::new();
+        let mut resource = seed;
+        for _ in 0..notes {
+            let (cid, record) = note_on(resource);
+            records.push((cid, record));
+            resource = cid;
+        }
+        STORE_READS.with(|reads| reads.set(0));
+        let _ = readings(root.path(), &records, &Declared::default());
+        STORE_READS.with(Cell::get)
+    }
+
+    #[test]
+    fn the_reader_reads_each_other_store_once_however_many_mappings_there_are() {
+        assert_eq!(reads_for(1), 3);
+        assert_eq!(reads_for(50), 3);
+    }
 }
