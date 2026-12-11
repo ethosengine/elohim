@@ -455,8 +455,12 @@ first-parent revision whose file did. A revision that does not load is refused u
 changes nothing about what the next one owes: after `A`, `B` at version 1 and then a file that
 does not parse, a repair that declares only `C` with `Was: A` is refused under 4 until it retires
 `B` or carries it. Otherwise a file broken for one revision would let a station vanish with no
-word on what became of it. 9 and 10 read whether a file is there, not what it declares, and use
-the parent's tree as it is.
+word on what became of it. 9 reads whether a file is there, not what it declares, and uses the
+parent's tree as it is. 10 follows the same rule as the comparisons: "creates" means the first
+revision at which the habit's file loads. So a file that was created unable to load, and is
+repaired in a later revision, is judged by 10 at the repair, against the plans of the repair's
+parent tree. Otherwise the names a plan declares would be checked against a file only if its
+first revision happened to load.
 
 **A history cut short.** When the range holds a revision the check reads and the checkout's
 history is cut short, the verb says so and refuses, because it could not judge 2, 5 and 7. A
@@ -1148,6 +1152,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
 - **2026-12-11, the code review of landing 2.** Two decisions of the implementer were disputed
   and are kept, and §5 now states both: a revision is compared with the last declaration that
   loaded, and a history cut short refuses only a range that has something to judge.
+- **2026-12-11, the second round of landing 2.** One gap, found by the session building it:
+  refusal 10 never judged a file created unable to load and then repaired. §5 now reads
+  "creates" as the first revision at which the file loads.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
