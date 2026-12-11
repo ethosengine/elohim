@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, runPreflight, checkSubmodulePins,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins,
 } from './gate-preflight.mjs';
 import { orderByCost } from './gate-runner.mjs';
 import { appendEvent, closeRun, formatEvent, formatHarvest, harvest, openRun, outlook } from './gate-live.mjs';
@@ -646,6 +646,14 @@ test('station-check: a refused stations history on a dev push is a REFUSED prefl
   writeFileSync(mark, env.GATE_PUSH_REFS);
   assert.equal(run({ GATE_STATION_CHECK_MARK: mark }).some(r => r.check === 'station-check'), false);
   assert.equal(run({ GATE_STATION_CHECK: 'off' }).some(r => r.check === 'station-check'), false);
+});
+
+test('station-check: the arm prints one line when the verb read revisions and nothing refused, and nothing when it read none', () => {
+  assert.deepEqual(stationCheckLines([{ check: 'station-check', level: 'ok', why: '2 revision(s) read, nothing refused', cure: '' }]),
+    ['station-check: 2 revision(s) read, nothing refused']);
+  assert.deepEqual(stationCheckLines([]), []);
+  assert.deepEqual(stationCheckLines([{ check: 'station-check', level: 'REFUSED', why: 'push to dev: x refusal 4', cure: 'c' }]),
+    ['[preflight] REFUSED station-check: push to dev: x refusal 4\n[preflight]   cure: c']);
 });
 
 test('station-check: a guard module that cannot load still gives a row, red on a protected push, nothing under off', () => {

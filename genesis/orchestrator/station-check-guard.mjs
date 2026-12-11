@@ -6,8 +6,10 @@
 // `Was:` rewritten or naming nothing, a retired entry removed, a file removed while its atom
 // remains, a new file that strands a plan-declared station. Habit `careless-reds-cost-seconds`.
 //
-// The verb decides; this module only asks it and turns its lines into rows. Exit 0 is an `ok` row,
-// exit 3 one REFUSED row per line it printed (each names its revision, file, line, refusal and
+// The verb decides; this module only asks it and turns its lines into rows. Exit 0 is one `ok` row,
+// `N revision(s) read, nothing refused`, when the verb read at least one revision, and no row when
+// it read none, so a push log shows the leg ran exactly when it had something to read; exit 3 is
+// one REFUSED row per line it printed (each names its revision, file, line, refusal and
 // cure). Any other outcome (an `epr` that predates the verb, a timeout, an error) means the range
 // was not judged, and §5 makes that red: the range has something to judge, so one REFUSED row says
 // the check could not run, as doc-cut is red when it cannot run on a push to dev or main. The
@@ -126,7 +128,14 @@ export function rowsFromRun({ result, range, target, command, mode, touched = tr
       `push to ${target}: the station check is unmeasured: ${again} ${what}`,
       'git could not say whether the range has anything to judge, and the verb could not run; the stations files of this range were not checked')];
   }
-  if (result.status === 0) return [row('ok', `push to ${target}: ${firstLine(result.stdout) || `${range}: nothing refused`}`)];
+  if (result.status === 0) {
+    // The verb's summary: `station check <range>: N revision(s) judged, nothing refused`.
+    const read = /(\d+) revision\(s\) judged/.exec(String(result.stdout ?? ''));
+    if (read && Number(read[1]) === 0) return [];
+    return [row('ok', read
+      ? `${Number(read[1])} revision(s) read, nothing refused`
+      : `push to ${target}: ${firstLine(result.stdout) || `${range}: nothing refused`}`)];
+  }
   const lines = String(result.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
   if (!lines.length) return [row(level, `push to ${target}: ${again} refused and printed no line`, `run ${again} to read it`)];
   return lines.map(line => row(level, `push to ${target}: ${line}`, `the line names its cure; ${again} reads it again`));

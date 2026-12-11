@@ -818,6 +818,15 @@ export function stationTickRows(env, options = {}, guard = stationTickGuard, loa
 }
 
 /**
+ * The `--station-check` arm's lines: an ok row (the guard gives one only when the verb read at
+ * least one revision) prints `station-check: N revision(s) read, nothing refused`, so a push log
+ * shows the leg ran; any other row prints as every preflight row does; no row prints nothing.
+ */
+export function stationCheckLines(rows) {
+  return rows.map(r => (r.level === 'ok' && r.check === 'station-check' ? `station-check: ${r.why}` : formatRow(r)));
+}
+
+/**
  * The station-check rows, from station-check-guard.mjs, or when that module cannot load, one row
  * saying so: red on a push that names dev or main, a WARN otherwise, and nothing under `off`.
  */
@@ -997,7 +1006,7 @@ export function main(argv, env = process.env) {
   if (argv.includes('--station-check')) {
     // As --doc-cut: project-independent, exit 3 when red, the judged ref list written to its mark.
     const rows = [].concat(stationCheckRows(process.env, { root: ROOT }) ?? []);
-    for (const r of rows) process.stdout.write(`${formatRow(r)}\n`);
+    for (const line of stationCheckLines(rows)) process.stdout.write(`${line}\n`);
     emitLive(rows);
     if (process.env.GATE_STATION_CHECK_MARK && process.env.GATE_PUSH_REFS) {
       try { writeFileSync(process.env.GATE_STATION_CHECK_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }

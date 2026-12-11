@@ -225,7 +225,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "6ff1007cdcc67381401850c3fcb41df64c989a896886d58083fa3540f7adb7d4",
+      "sha256": "2d8252eb6b608b4960a0d18484844adde53d31577b3ba834534b172d1dfbfca7",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
@@ -370,7 +370,7 @@
     },
     "genesis/orchestrator/station-check-guard.mjs": {
       "mode": "100644",
-      "sha256": "c95194ade9f6efaa7ac68cd0ab6641c3381735c0028bd1fa2abd083bfc6b2ae1",
+      "sha256": "7cce2650802e8cc0c3d25b0da2da47113bb5ce275c4b1f8e39e591acb31a0b0e",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-tick-guard.mjs": {
