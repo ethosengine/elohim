@@ -4372,6 +4372,8 @@ Still open under this row:
 
 **A brit cost seen on the way.** `brit merge --ff-only origin/dev` in the main checkout (brit 0.3.5 on shem, 124 changed paths, 48 commits) held the repository guard for about three minutes and its process counted about 16 GB written. A push by another session that reaches its transfer in that time waits on the guard or is refused. Not investigated; for the brit lane.
 
+**A second brit gap, the same day (the station-identity session's finding).** `brit rebase` could not continue a rebase in `.worktrees/stations-l2`: its journal would have passed brit's 1 GiB scratch limit (217 MB held, 651 MB for the step). While that rebase was pending it blocked brit mutations in every worktree of the repository, not only its own; aborting it cleared them. For the brit lane: the limit against this repository's size, and a pending replay in one worktree holding the others.
+
 ## Row 246 — two tests fail a push on a fixed wall-clock budget when two gates run at once (OPEN, cause found for the second; owner: unassigned, the io-guard lane and the two harnesses; 2026-12-11)
 
 Two findings on shem in one night, one class. Each test waits a fixed number of seconds of wall clock for a subprocess, and each turned a gate red while a second gate ran beside it. Neither change under test touched the code the test covers.
