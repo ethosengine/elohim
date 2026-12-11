@@ -251,11 +251,13 @@ export function buildView(view, { root = ROOT, env = gitEnv() } = {}) {
   }
   const suite = JSON.parse(built.listText);
   const closure = packageClosure(root, suite.modules || {});
-  checkLockVersions(closure, built.lockText, { root });
   copyClosure(closure, view, { root });
   const outside = linksOutside(view);
   if (outside.length) throw new Error(`suite-run: ${outside.length} link(s) in the view resolve outside it: ${outside.slice(0, 3).join(', ')}`);
-  return { ...built, dirty, suite, packages: closureDigest(closure, view), packageCount: closure.packages.length, node: process.version };
+  // Verify the package versions and links from the same materialized tree the child runs.
+  const installed = packageClosure(view, suite.modules || {});
+  checkLockVersions(installed, built.lockText, { root: view });
+  return { ...built, dirty, suite, packages: closureDigest(installed, view), packageCount: installed.packages.length, node: process.version };
 }
 
 function runNamed({ spawn = spawnSync, keep = false, only = null, expected = readExpected(), result }) {
