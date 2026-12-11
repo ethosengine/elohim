@@ -447,9 +447,21 @@ by habit id and not by path. That history starts at the repository's first revis
 `<base>`: "an earlier revision" in 2, 5 and 7 is any earlier one. The plans of the parent's tree
 are read from its bytes (`stations::declared_captured`), never from the working tree. When a
 habit has no file in the parent, 3, 4 and 6 have nothing to
-compare and do not apply; 2 and 5 still apply against any file the habit had earlier. In a
-checkout whose history is cut short the verb says so and refuses, because it could not judge 2, 5
-and 7.
+compare and do not apply; 2 and 5 still apply against any file the habit had earlier.
+
+**The parent's declaration is the last one that loaded.** Where 3, 4, 6 and 8 compare a revision
+with its parent, and the parent's file does not load, they compare with the nearest earlier
+first-parent revision whose file did. A revision that does not load is refused under 1 and
+changes nothing about what the next one owes: after `A`, `B` at version 1 and then a file that
+does not parse, a repair that declares only `C` with `Was: A` is refused under 4 until it retires
+`B` or carries it. Otherwise a file broken for one revision would let a station vanish with no
+word on what became of it. 9 and 10 read whether a file is there, not what it declares, and use
+the parent's tree as it is.
+
+**A history cut short.** When the range holds a revision the check reads and the checkout's
+history is cut short, the verb says so and refuses, because it could not judge 2, 5 and 7. A
+range that holds no such revision passes whatever the history: there is nothing to judge, and
+the range itself can always be read.
 
 Why each exists:
 
@@ -1133,6 +1145,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   Removing a habit with its file was refused for every station by 4 and 8; §5 now judges it by 4
   alone. The preflight is called before gate selection, and is red when it cannot run on a range
   that has something to judge.
+- **2026-12-11, the code review of landing 2.** Two decisions of the implementer were disputed
+  and are kept, and §5 now states both: a revision is compared with the last declaration that
+  loaded, and a history cut short refuses only a range that has something to judge.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
