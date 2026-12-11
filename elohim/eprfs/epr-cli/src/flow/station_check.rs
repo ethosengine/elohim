@@ -29,8 +29,8 @@
 //! - D5. A range that changes no stations file and removes or moves no habit atom passes without
 //!   reading the rest of the history, so a checkout cut short is refused only when there is something
 //!   to judge.
-//! - D6. A parent tree whose recipe registry cannot be read refuses a revision that creates a
-//!   stations file under refusal 10, naming why: the plan declarations it would compare are
+//! - D6. A parent tree whose recipe registry cannot be read refuses the first revision at which a
+//!   stations file loads under refusal 10, naming why: the plan declarations it would compare are
 //!   unknown. A parent tree with no registry declares no plan station.
 //! - D7. Refusals 2 and 3 are reported at the frontmatter's `version:` line.
 //! - D8. A stations file that leaves a tree holding no atom of its habit is judged as the habit's
@@ -38,9 +38,13 @@
 //!   or in an earlier one (whose file was then refused under 1).
 //!
 //! D1 is split as §5 splits it: refusals 3, 4, 6 and 8 compare with the last declaration that
-//! loaded, while 9 and 10 read whether a file or atom is there in the actual trees.
+//! loaded, and refusal 10 judges the first revision at which the file loads (a file created
+//! unable to load is judged at its repair, against the plans of the repair's parent tree), while
+//! 9 reads whether a file or atom is there in the actual trees.
 //!
-//! Paths are read NUL-delimited (`-z`), so a path git would quote is read as it is.
+//! Paths are read NUL-delimited (`-z`), records are framed by token shape and never by a byte a
+//! path may hold, and blobs are read by object ID, so a path holding a tab, a newline or any
+//! other byte is read as it is.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -138,7 +142,16 @@ impl Report {
 struct Revision {
     sha: String,
     parent: Option<String>,
-    changes: Vec<(char, String)>,
+    changes: Vec<Change>,
+}
+
+/// One path a revision changed: its status letter, its path and the object ID of its blob after
+/// the change (all zeros for a delete). Blobs are read by object ID, so no path text crosses
+/// `git cat-file --batch`'s newline framing.
+struct Change {
+    kind: char,
+    path: String,
+    blob: String,
 }
 
 /// A habit's stations file in one tree.
@@ -198,7 +211,7 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
         .filter(|r| {
             r.changes
                 .iter()
-                .any(|(kind, path)| is_stations(path) || (*kind == 'D' && is_atom(path)))
+                .any(|c| is_stations(&c.path) || (c.kind == 'D' && is_atom(&c.path)))
         })
         .map(|r| r.sha)
         .collect();
@@ -216,8 +229,8 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
         .flat_map(|r| {
             r.changes
                 .iter()
-                .filter(|(kind, path)| *kind != 'D' && is_stations(path))
-                .map(move |(_, path)| format!("{}:{path}", r.sha))
+                .filter(|c| c.kind != 'D' && is_stations(&c.path))
+                .map(|c| c.blob.clone())
         })
         .collect();
     let mut blobs = super::habits::cat_file_batch(root, &wanted)?.into_iter();
@@ -227,7 +240,7 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
     for revision in &history {
         let parent_tree = tree.clone();
         let mut touched: BTreeSet<String> = BTreeSet::new();
-        for (kind, path) in &revision.changes {
+        for Change { kind, path, .. } in &revision.changes {
             let habit = habit_of(path).to_string();
             if is_stations(path) {
                 if *kind == 'D' {
@@ -585,8 +598,9 @@ impl Step<'_> {
                 }
             }
         }
-        // 10
-        if self.parent.has_file(habit).is_none() {
+        // 10: "creates" is the first revision at which the habit's file loads, so a file created
+        // unable to load is judged at its repair, against the plans of the repair's parent tree.
+        if past.and_then(|p| p.last.as_ref()).is_none() {
             let declared = plans.get_or_insert_with(|| self.plan_declared());
             match declared {
                 Err(why) => refusals.push(self.refusal(
@@ -594,8 +608,9 @@ impl Step<'_> {
                     None,
                     10,
                     format!(
-                        "this revision creates habit `{habit}`'s stations file, and the plan \
-                         declarations of the parent's tree could not be read: {why}"
+                        "this revision is the first at which habit `{habit}`'s stations file \
+                         loads, and the plan declarations of the parent's tree could not be \
+                         read: {why}"
                     ),
                     "make the parent's recipe registry and plans readable".into(),
                 )),
@@ -611,9 +626,9 @@ impl Step<'_> {
                             None,
                             10,
                             format!(
-                                "this revision creates habit `{habit}`'s stations file and leaves \
-                                 out `{name}`, a plan-declared station of that habit in the \
-                                 parent's tree"
+                                "this revision is the first at which habit `{habit}`'s stations \
+                                 file loads, and it leaves out `{name}`, a plan-declared station \
+                                 of that habit in the parent's tree"
                             ),
                             format!(
                                 "declare `{name}` in the file, live or under `## Retired` with a \
@@ -714,16 +729,23 @@ impl Step<'_> {
             .into_iter()
             .map(|p| glob::Pattern::new(&p).map_err(|e| format!("station pattern `{p}`: {e}")))
             .collect::<Result<Vec<_>, _>>()?;
+        // `<mode> <type> <oid>\t<path>` per entry: the blob is read by its object ID, so no path
+        // text crosses `cat-file --batch`'s newline framing.
         let listing =
-            git(root, &["ls-tree", "-r", "-z", "--name-only", sha]).map_err(|e| e.to_string())?;
-        let documents: Vec<String> = listing
+            git(root, &["ls-tree", "-r", "-z", "--full-tree", sha]).map_err(|e| e.to_string())?;
+        let (documents, blobs): (Vec<String>, Vec<String>) = listing
             .split('\0')
-            .filter(|p| !p.is_empty())
-            .filter(|p| patterns.iter().any(|pat| pat.matches_with(p, options)))
-            .map(str::to_string)
-            .collect();
-        let specs: Vec<String> = documents.iter().map(|p| format!("{sha}:{p}")).collect();
-        let texts = super::habits::cat_file_batch(root, &specs).map_err(|e| e.to_string())?;
+            .filter_map(|entry| {
+                let (meta, path) = entry.split_once('\t')?;
+                let mut meta = meta.split(' ');
+                let (kind, oid) = (meta.nth(1)?, meta.next()?);
+                (kind == "blob"
+                    && is_oid(oid)
+                    && patterns.iter().any(|pat| pat.matches_with(path, options)))
+                .then(|| (path.to_string(), oid.to_string()))
+            })
+            .unzip();
+        let texts = super::habits::cat_file_batch(root, &blobs).map_err(|e| e.to_string())?;
         let mut captured = Vec::with_capacity(documents.len());
         for (path, text) in documents.into_iter().zip(texts) {
             let text = text.ok_or_else(|| format!("{path} at {} is not readable", short(sha)))?;
@@ -861,6 +883,12 @@ fn cut_short(root: &Path) -> FlowResult<Option<String>> {
 
 /// The first-parent revisions of `spec` that touch a stations file or a habit atom, oldest
 /// first, each with its first parent.
+///
+/// The output is read as git's `-z` tokens, and a record is never framed by a byte a path may
+/// hold. Each revision is a header token, `<oid> <parent oids>`, and each change a raw token,
+/// `:<mode> <mode> <oid> <oid> <status>`, followed by its path token. A header and a raw token are
+/// recognised by their fixed shape where one may stand; a path token is taken whole, whatever
+/// bytes it holds.
 fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
     let mut args = vec![
         "log",
@@ -868,42 +896,64 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
         "--diff-merges=first-parent",
         "--reverse",
         "--no-renames",
-        "--format=%x1e%H%x1f%P",
-        "--name-status",
+        "--no-abbrev",
+        "--format=%H %P",
+        "--raw",
         "-z",
         spec,
         "--",
     ];
     args.extend(PATHSPECS);
     let text = git(root, &args)?;
-    let mut revisions = Vec::new();
-    for record in text.split('\u{1e}').filter(|r| !r.trim().is_empty()) {
-        // `<sha>\x1f<parents>\0\n` and then `<status>\0<path>\0` per change (`-z`, no renames).
-        let Some((header, rest)) = record.split_once('\0') else {
-            continue;
-        };
-        let Some((sha, parents)) = header.split_once('\u{1f}') else {
-            continue;
-        };
-        let rest = rest.strip_prefix('\n').unwrap_or(rest);
-        let mut fields = rest.split('\0');
-        let mut changes: Vec<(char, String)> = Vec::new();
-        while let (Some(kind), Some(path)) = (fields.next(), fields.next()) {
-            let Some(kind) = kind.chars().next() else {
+    let mut revisions: Vec<Revision> = Vec::new();
+    let mut tokens = text.split('\0');
+    while let Some(token) = tokens.next() {
+        let token = token.trim_start_matches('\n');
+        if let Some(raw) = token.strip_prefix(':') {
+            let Some(path) = tokens.next() else {
                 break;
             };
+            let fields: Vec<&str> = raw.split(' ').collect();
+            let (Some(blob), Some(kind)) = (
+                fields.get(3).filter(|o| is_oid(o)),
+                fields.get(4).and_then(|s| s.chars().next()),
+            ) else {
+                continue;
+            };
+            let Some(revision) = revisions.last_mut() else {
+                continue;
+            };
             if is_stations(path) || is_atom(path) {
-                changes.push((kind, path.to_string()));
+                revision.changes.push(Change {
+                    kind,
+                    path: path.to_string(),
+                    blob: (*blob).to_string(),
+                });
             }
+        } else if let Some((sha, parent)) = header(token) {
+            revisions.push(Revision {
+                sha,
+                parent,
+                changes: Vec::new(),
+            });
         }
-        if changes.is_empty() {
-            continue;
-        }
-        revisions.push(Revision {
-            sha: sha.to_string(),
-            parent: parents.split_whitespace().next().map(str::to_string),
-            changes,
-        });
     }
+    revisions.retain(|r| !r.changes.is_empty());
     Ok(revisions)
+}
+
+/// A `%H %P` header token: the revision and its first parent.
+fn header(token: &str) -> Option<(String, Option<String>)> {
+    let mut parts = token.split(' ');
+    let sha = parts.next().filter(|s| is_oid(s))?;
+    let parents: Vec<&str> = parts.filter(|p| !p.is_empty()).collect();
+    if !parents.iter().all(|p| is_oid(p)) {
+        return None;
+    }
+    Some((sha.to_string(), parents.first().map(|p| (*p).to_string())))
+}
+
+/// A full object ID, SHA-1 or SHA-256, as git prints it.
+fn is_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

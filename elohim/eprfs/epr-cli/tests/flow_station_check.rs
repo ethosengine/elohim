@@ -286,6 +286,34 @@ fn an_edit_to_an_atom_is_not_judged() {
     passes(&report);
 }
 
+/// A dropped live station in a file whose directory name holds `byte`: refused under 4.
+fn a_dropped_station_under_a_directory_holding(byte: char) {
+    let repo = Repo::new();
+    let dir = format!("r{byte}s/.epr-meta");
+    let file = format!("{dir}/gamma.stations.md");
+    repo.write(&format!("{dir}/gamma.habit.md"), &atom("gamma"));
+    repo.write(&file, &stations("gamma", 1, &st("A")));
+    let base = repo.commit("gamma");
+    repo.write(&file, &stations("gamma", 2, ""));
+    let tip = repo.commit("A dropped without a word");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip.clone()]);
+    assert_eq!(numbers(&report), vec![4], "{}", report.render());
+    assert_eq!(report.refusals[0].path, file);
+}
+
+/// Records are framed by token shape, never by a byte a path may hold (here 0x1e).
+#[test]
+fn a_stations_file_under_a_directory_whose_name_holds_0x1e_is_read() {
+    a_dropped_station_under_a_directory_holding('\u{1e}');
+}
+
+/// Blobs are read by object ID, so a newline in a path does not split a `cat-file` request.
+#[test]
+fn a_stations_file_under_a_directory_whose_name_holds_a_newline_is_read() {
+    a_dropped_station_under_a_directory_holding('\n');
+}
+
 /// Paths are read NUL-delimited: a path git would quote (a tab in a directory name) is read.
 #[test]
 fn a_stations_file_under_a_directory_whose_name_holds_a_tab_is_read() {
@@ -972,15 +1000,44 @@ fn d1_refusal_9_reads_the_actual_tree() {
     assert_eq!(numbers(&repo.check(&base, &tip)), vec![9]);
 }
 
-/// D1: refusal 10 reads the actual parent tree: a parent holding an unparsed file has a file, so
-/// its repair does not create one.
+/// A plan in the parent's tree declaring `A` and `B` for habit alpha.
+fn plan_a_b_repo() -> Repo {
+    let repo = Repo::new();
+    repo.write(".claude/epr-meta/recipes.yaml", RECIPES);
+    repo.write(
+        PLAN,
+        "---\nserves: [alpha]\n---\n\n# Plan\n\n- [ ] **A — the first**\n\n- [ ] **B — the second**\n",
+    );
+    repo.commit("a plan declaring A and B");
+    repo
+}
+
+/// Refusal 10 judges the first revision at which the file loads: a file created unable to load
+/// is judged at its repair, against the plans of the repair's parent tree.
 #[test]
-fn d1_refusal_10_reads_the_actual_parent_tree() {
-    let (repo, _) = plan_repo();
+fn refusal_10_a_file_created_unable_to_load_is_judged_at_its_repair() {
+    let repo = plan_a_b_repo();
     repo.write(ALPHA, "no frontmatter\n");
-    let base = repo.commit("created unparsed (refused under 1 there)");
-    repo.write(ALPHA, &stations("alpha", 1, &st("H")));
-    let tip = repo.commit("repaired without S");
+    let base = repo.commit("created unable to load (refused under 1 there)");
+    repo.write(ALPHA, &stations("alpha", 1, &st("A")));
+    let tip = repo.commit("repaired, declaring only A");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![10], "{}", report.render());
+    assert_eq!(report.refusals.len(), 1);
+    assert!(report.refusals[0].message.contains("`B`"));
+    assert!(report.refusals[0].message.contains("first at which"));
+}
+
+#[test]
+fn refusal_10_passing_beside_it_the_repair_declares_every_plan_station() {
+    let repo = plan_a_b_repo();
+    repo.write(ALPHA, "no frontmatter\n");
+    let base = repo.commit("created unable to load");
+    repo.write(
+        ALPHA,
+        &stations("alpha", 1, &format!("{}{}", st("A"), st("B"))),
+    );
+    let tip = repo.commit("repaired, declaring A and B");
     passes(&repo.check(&base, &tip));
 }
 
