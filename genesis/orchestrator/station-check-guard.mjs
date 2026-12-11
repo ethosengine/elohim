@@ -8,14 +8,19 @@
 //
 // The verb decides; this module only asks it and turns its lines into rows. Exit 0 is an `ok` row,
 // exit 3 one REFUSED row per line it printed (each names its revision, file, line, refusal and
-// cure). Any other outcome (an `epr` that predates the verb, a timeout, an error) is one WARN saying
-// the check is unmeasured, and the push continues: the device's landed `epr` is asked
-// (device-epr.mjs), and it lags the pushed source by one landing at least.
+// cure). Any other outcome (an `epr` that predates the verb, a timeout, an error) means the range
+// was not judged, and §5 makes that red: the range has something to judge, so one REFUSED row says
+// the check could not run, as doc-cut is red when it cannot run on a push to dev or main. The
+// device's landed `epr` is asked (device-epr.mjs), and it lags the pushed source by one landing at
+// least. Only when git could not say whether the range has anything to judge is such an outcome a
+// WARN saying the check is unmeasured.
 //
 // WHAT IS JUDGED. Only refs/heads/dev and refs/heads/main; a push to any other ref adds no row. The
-// range is <destination tip>..<pushed tip>. One `git log --first-parent` over that range first asks
-// whether any revision changes a stations file or adds or removes a habit atom (the revisions the
-// verb reads); when none does, the ref adds no row and `epr` is not asked. A ref this push deletes, a destination tip this clone
+// range is <destination tip>..<pushed tip>. One `git log --first-parent -z` over that range first
+// asks whether any revision changes a stations file or removes or moves a habit atom (the revisions
+// the verb reads; with renames off a move is a delete and an add, so the delete is what counts).
+// When none does, the ref adds no row and `epr` is not asked, so an edit to an atom's content (a
+// habit delta) is never held up by a device whose `epr` has not followed dev. A ref this push deletes, a destination tip this clone
 // does not hold, or a push that creates dev or main names no range the check can judge: one WARN
 // says why and the push continues, as the other checks do.
 //
@@ -56,37 +61,48 @@ function resolves(spawn, root, sha) {
 }
 
 /**
- * Whether a first-parent revision of `range` changes a stations file or adds or removes a habit
- * atom; true when git cannot say, so the verb decides.
+ * Whether a first-parent revision of `range` changes a stations file or removes or moves a habit
+ * atom: true or false, or null when git cannot say (the verb is then asked, and decides). Paths
+ * are read NUL-delimited, so a path git would quote is read as it is.
  */
 export function rangeTouchesStations({ spawn = spawnSync, root, range }) {
-  const r = spawn('git', ['-C', root, '-c', 'core.quotePath=false', 'log', '--first-parent', '--no-renames', '--format=', '--name-status', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
-  if (r.error || r.status !== 0) return true;
-  return String(r.stdout).split('\n').some(line => {
-    const [status, path] = line.split('\t');
-    if (!path) return false;
-    if (path.endsWith('.stations.md')) return true;
-    return path.endsWith('.habit.md') && /^[AD]/.test(status);
+  const r = spawn('git', ['-C', root, 'log', '--first-parent', '--no-renames', '--format=%x1e', '--name-status', '-z', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
+  if (r.error || r.status !== 0) return null;
+  // Each revision: `\x1e\0\n` and then `<status>\0<path>\0` per change.
+  return String(r.stdout).split('\x1e').some(record => {
+    const fields = record.replace(/^\0/, '').replace(/^\n/, '').split('\0');
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const [status, path] = [fields[i], fields[i + 1]];
+      if (path.endsWith('.stations.md')) return true;
+      if (path.endsWith('.habit.md') && status.startsWith('D')) return true;
+    }
+    return false;
   });
 }
 
 /**
  * The rows for one verb run over `range`: `ok`, one REFUSED (or WARN under `warn`) per printed
- * line on exit 3, else one WARN saying the check is unmeasured.
+ * line on exit 3. When the verb could not run, one REFUSED (WARN under `warn`) if the range has
+ * something to judge (`touched` true), else one WARN saying the check is unmeasured.
  */
-export function rowsFromRun({ result, range, target, command, mode }) {
+export function rowsFromRun({ result, range, target, command, mode, touched = true }) {
   const again = `${command} flow station check ${range}`;
+  const level = mode === 'warn' ? 'WARN' : 'REFUSED';
   if (result.error || (result.status !== 0 && result.status !== EXIT_REFUSED)) {
     const what = result.error?.code === 'ETIMEDOUT'
       ? `timed out after ${EPR_TIMEOUT_MS / 1000}s`
       : `exited ${result.status ?? result.error?.code}: ${firstLine(result.stderr || result.error?.message)}`;
+    if (touched === true) {
+      return [row(level,
+        `push to ${target}: the station check could not run on a range that changes a stations file or removes or moves a habit atom: ${again} ${what}`,
+        'an epr that predates `flow station check` cannot judge it: run the check with an epr built from this push (or let the device follow dev), then push again')];
+    }
     return [row('WARN',
       `push to ${target}: the station check is unmeasured: ${again} ${what}`,
-      'an epr that predates `flow station check` cannot judge it; the stations files of this range were not checked')];
+      'git could not say whether the range has anything to judge, and the verb could not run; the stations files of this range were not checked')];
   }
   if (result.status === 0) return [row('ok', `push to ${target}: ${firstLine(result.stdout) || `${range}: nothing refused`}`)];
   const lines = String(result.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-  const level = mode === 'warn' ? 'WARN' : 'REFUSED';
   if (!lines.length) return [row(level, `push to ${target}: ${again} refused and printed no line`, `run ${again} to read it`)];
   return lines.map(line => row(level, `push to ${target}: ${line}`, `the line names its cure; ${again} reads it again`));
 }
@@ -112,10 +128,11 @@ export function checkStationHistory({ env = process.env, root = process.cwd(), s
       continue;
     }
     const range = `${ref.remote}..${ref.local}`;
-    if (!rangeTouchesStations({ spawn, root, range })) continue;
+    const touched = rangeTouchesStations({ spawn, root, range });
+    if (touched === false) continue;
     const command = epr ?? deviceEpr({ env });
     const result = spawn(command, ['flow', 'station', 'check', range, '--root', root], { cwd: root, encoding: 'utf8', maxBuffer: BUFFER, timeout: EPR_TIMEOUT_MS });
-    rows.push(...rowsFromRun({ result, range, target, command, mode }));
+    rows.push(...rowsFromRun({ result, range, target, command, mode, touched }));
   }
   return rows;
 }

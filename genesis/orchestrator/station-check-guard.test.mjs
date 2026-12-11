@@ -1,8 +1,9 @@
 // station-check-guard.mjs: a push to dev or main whose range changes a stations file asks
 // `epr flow station check <base>..<tip>` and turns its answer into rows: exit 0 an `ok` row, exit 3
-// one REFUSED row per printed line, anything else one WARN saying the check is unmeasured. A push
-// whose range changes no stations file asks nothing, and a range it cannot judge prints why and
-// passes. Push cases use real git repositories; `epr` is a fake that records how it was asked.
+// one REFUSED row per printed line. A verb that cannot run is red when the range changes a
+// stations file or removes or moves a habit atom, and a WARN saying the check is unmeasured only
+// when git cannot say whether it does. A push whose range has nothing to judge (an atom's content
+// edited, an atom added) asks nothing, and a range it cannot judge prints why and passes. Push cases use real git repositories; `epr` is a fake that records how it was asked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -91,29 +92,67 @@ test('GATE_STATION_CHECK=warn turns each refusal into a WARN, and off asks nothi
   assert.deepEqual(modeOf({ GATE_STATION_CHECK: 'loud' }), { mode: 'refuse', unknown: 'loud' });
 });
 
-test('an epr that predates the verb is a WARN saying the check is unmeasured, never a red', (t) => {
+test('an epr that predates the verb is red when the range changes a stations file', (t) => {
   const { dir, env } = pushed(t);
   const { spawn } = fakeEpr({ status: 2, stderr: 'epr flow: unknown subcommand `station`\n' });
   const rows = checkStationHistory({ env, root: dir, spawn, epr: FAKE });
-  assert.deepEqual(rows.map(r => r.level), ['WARN']);
-  assert.match(rows[0].why, /the station check is unmeasured: .* exited 2: epr flow: unknown subcommand `station`$/);
+  assert.deepEqual(rows.map(r => r.level), ['REFUSED']);
+  assert.match(rows[0].why, /the station check could not run on a range that changes a stations file .* exited 2: epr flow: unknown subcommand `station`$/);
+  const warned = checkStationHistory({ env: { ...env, GATE_STATION_CHECK: 'warn' }, root: dir, spawn, epr: FAKE });
+  assert.deepEqual(warned.map(r => r.level), ['WARN'], 'warn turns it into a WARN');
 });
 
-test('a timeout is a WARN naming the budget', () => {
-  const rows = rowsFromRun({ result: { error: { code: 'ETIMEDOUT' } }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse' });
-  assert.equal(rows[0].level, 'WARN');
+test('a timeout on a range with something to judge is red, naming the budget', () => {
+  const rows = rowsFromRun({ result: { error: { code: 'ETIMEDOUT' } }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse', touched: true });
+  assert.equal(rows[0].level, 'REFUSED');
   assert.match(rows[0].why, /timed out after 60s$/);
 });
 
-test('a range that changes no stations file and adds or removes no atom asks nothing', (t) => {
+test('when git cannot say whether the range has anything to judge, a verb that cannot run is a WARN', (t) => {
+  const r = repo(t);
+  const base = r.commit({ [ATOM]: 'atom\n' }, 'root');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${'1'.repeat(40)}` }), null);
+  const rows = rowsFromRun({ result: { status: 2, stderr: 'no\n' }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse', touched: null });
+  assert.deepEqual(rows.map(x => x.level), ['WARN']);
+  assert.match(rows[0].why, /the station check is unmeasured: .* exited 2: no$/);
+});
+
+test('an edit to an atom\'s content asks nothing and is never blocked, even by an epr without the verb', (t) => {
   const r = repo(t);
   const base = r.commit({ [ATOM]: 'atom\n', [STATIONS]: 'stations\n' }, 'root');
-  const tip = r.commit({ [ATOM]: 'atom with a ledger delta\n', 'README.md': 'y\n' }, 'unrelated');
-  const { spawn, calls } = fakeEpr({ status: EXIT_REFUSED, stdout: 'never asked\n' });
+  const tip = r.commit({ [ATOM]: 'atom with a ledger delta\n', 'README.md': 'y\n' }, 'a habit delta');
+  const { spawn, calls } = fakeEpr({ status: 2, stderr: 'epr flow: unknown subcommand `station`\n' });
   const rows = checkStationHistory({ env: { GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` }, root: r.dir, spawn, epr: FAKE });
   assert.deepEqual(rows, []);
   assert.equal(calls.length, 0);
   assert.equal(rangeTouchesStations({ spawn, root: r.dir, range: `${base}..${tip}` }), false);
+});
+
+test('a range that only adds a habit atom asks nothing', (t) => {
+  const r = repo(t);
+  const base = r.commit({ 'README.md': 'x\n' }, 'root');
+  const tip = r.commit({ [ATOM]: 'atom\n' }, 'a habit is born');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), false);
+});
+
+test('a range that moves a habit atom is asked about, keyed on the delete', (t) => {
+  const r = repo(t);
+  const base = r.commit({ [ATOM]: 'atom\n', [STATIONS]: 'stations\n' }, 'root');
+  mkdirSync(join(r.dir, 'z/.epr-meta'), { recursive: true });
+  r.git('mv', ATOM, 'z/.epr-meta/alpha.habit.md');
+  r.git('commit', '--quiet', '-m', 'atom moved');
+  const tip = r.git('rev-parse', 'HEAD');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
+});
+
+test('a stations file under a directory whose name holds a tab is read (paths are NUL-delimited)', (t) => {
+  const r = repo(t);
+  const base = r.commit({ 'README.md': 'x\n' }, 'root');
+  const tip = r.commit({ 't\tab/.epr-meta/alpha.habit.md': 'atom\n', 't\tab/.epr-meta/alpha.stations.md': 'stations\n' }, 'declare');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
+  const { spawn, calls } = fakeEpr({ status: 0, stdout: 'nothing refused\n' });
+  checkStationHistory({ env: { GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` }, root: r.dir, spawn, epr: FAKE });
+  assert.equal(calls.length, 1);
 });
 
 test('a range that removes a habit atom is asked about, since it may leave a file without one', (t) => {
