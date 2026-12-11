@@ -178,9 +178,14 @@ pub fn pass(root: &Path, at: u64) -> Pass {
                 });
             }
             "open" if active_ids.contains(station.habit.as_str()) => {
-                let doc = doc_requires
-                    .entry(station.path.as_str())
-                    .or_insert_with(|| plate.doc_requires(&root.join(&station.path)));
+                // A declared station's requirement is its parsed file's (design 2026-12-10 §8),
+                // never a second reading of the file's text.
+                let doc: &[String] = match &station.declaration {
+                    Some(d) => &d.file_requires_env,
+                    None => doc_requires
+                        .entry(station.path.as_str())
+                        .or_insert_with(|| plate.doc_requires(&root.join(&station.path))),
+                };
                 if plate.excludes(&station.path, &station.requires_env, doc) {
                     out.unclaimed.excluded += 1;
                 } else {

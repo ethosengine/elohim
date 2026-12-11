@@ -302,6 +302,82 @@ fn is_check_tail(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
 }
 
+/// The byte ranges of `text`'s code-span contents, as CommonMark binds them before emphasis (§3,
+/// §8): a backtick run is closed by the next run of the same length, left to right on the one
+/// line; a run that no later run matches is literal text. Inside a range a `**` is not a
+/// delimiter and a `@requires:` is words.
+pub(crate) fn code_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'`' {
+            let start = at;
+            while at < bytes.len() && bytes[at] == b'`' {
+                at += 1;
+            }
+            runs.push((start, at - start));
+        } else {
+            at += 1;
+        }
+    }
+    let mut spans = Vec::new();
+    let mut next = 0;
+    while next < runs.len() {
+        let (start, len) = runs[next];
+        match (next + 1..runs.len()).find(|&j| runs[j].1 == len) {
+            Some(close) => {
+                spans.push((start + len, runs[close].0));
+                next = close + 1;
+            }
+            None => next += 1,
+        }
+    }
+    spans
+}
+
+/// Whether byte `at` lies inside one of `spans` ([`code_spans`]).
+pub(crate) fn in_code_span(spans: &[(usize, usize)], at: usize) -> bool {
+    spans.iter().any(|&(start, end)| start <= at && at < end)
+}
+
+/// A station line's trailing `@requires:` tags (§3): the line before them, its whitespace at the
+/// end passed over, and each tag's capability as written (not yet checked), in the order written.
+///
+/// Whitespace at the end of the line is passed over; tags split off the end on runs of spaces or
+/// tabs, as the plan scanners split them, and the bytes between them stay in the line. A token
+/// that opens inside a code span is words, so it ends the tags. The line before the tags is a
+/// prefix of `line`, so a byte offset in it is one in `line`.
+pub(crate) fn trailing_tags(line: &str) -> (&str, Vec<&str>) {
+    let spans = code_spans(line);
+    let mut head = line.trim_end();
+    let mut caps = Vec::new();
+    loop {
+        let start = head.rfind([' ', '\t']).map_or(0, |at| at + 1);
+        let Some(cap) = head[start..].strip_prefix("@requires:") else {
+            break;
+        };
+        if in_code_span(&spans, start) {
+            break;
+        }
+        caps.push(cap);
+        head = head[..start].trim_end_matches([' ', '\t']);
+        if start == 0 {
+            break;
+        }
+    }
+    caps.reverse();
+    (head, caps)
+}
+
+/// Whether `text` mentions `@requires:` outside a code span (§3): what the file's grammar reads
+/// as a tag in the wrong place. A mention inside a code span is words.
+pub(crate) fn mentions_requires(text: &str) -> bool {
+    let spans = code_spans(text);
+    text.match_indices("@requires:")
+        .any(|(at, _)| !in_code_span(&spans, at))
+}
+
 /// Read a stations file from disk: the file-name and habit-atom checks, then [`parse`]. Errors
 /// from both are returned together, in line order.
 pub fn load(path: &Path) -> Result<StationsFile, Vec<ParseError>> {
@@ -1142,31 +1218,21 @@ fn item_parts(raw: &str) -> Result<(String, &str), String> {
 /// A live station line: its name, title and trailing `@requires:` tags.
 fn station_line(raw: &str) -> Result<(String, String, Vec<String>), (Rule, String)> {
     let (name, rest) = item_parts(raw).map_err(|m| (Rule::StationLineMalformed, m))?;
-    let mut title = rest.trim_end();
-    let mut tags: Vec<String> = Vec::new();
-    loop {
-        let (head, last) = match title.rsplit_once(' ') {
-            Some((head, last)) => (head, last),
-            None => ("", title),
-        };
-        let Some(cap) = last.strip_prefix("@requires:") else {
-            break;
-        };
-        if !is_habit_id(cap) {
-            return Err((
-                Rule::RequiresMalformed,
-                format!("station `{name}`: `{last}` names no capability (`[a-z0-9][a-z0-9-]*`)"),
-            ));
-        }
-        tags.push(cap.to_string());
-        title = head.trim_end();
-        if head.is_empty() {
-            break;
-        }
+    let (head, caps) = trailing_tags(rest);
+    // Read from the end, as the tags are split, so the error names the last bad one as before.
+    if let Some(cap) = caps.iter().rev().find(|cap| !is_habit_id(cap)) {
+        return Err((
+            Rule::RequiresMalformed,
+            format!(
+                "station `{name}`: `@requires:{cap}` names no capability (`[a-z0-9][a-z0-9-]*`)"
+            ),
+        ));
     }
-    tags.reverse();
-    let title = title.trim();
-    if title.contains("@requires:") {
+    let tags: Vec<String> = caps.iter().map(|cap| cap.to_string()).collect();
+    // A mention inside a code span is words (§3); the tags hold no backtick, so the head pairs
+    // its backtick runs as the whole line does.
+    let title = head.trim();
+    if mentions_requires(head) {
         return Err((
             Rule::RequiresMisplaced,
             format!(
@@ -1212,7 +1278,7 @@ fn retired_item(raw: &str) -> Result<(String, String), (Rule, String)> {
             format!("retired station `{name}` has no reason"),
         ));
     }
-    if reason.contains("@requires:") {
+    if mentions_requires(reason) {
         return Err((
             Rule::RetiredItemMalformed,
             format!("retired station `{name}` takes no `@requires:` tag"),

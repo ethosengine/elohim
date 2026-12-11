@@ -1678,6 +1678,247 @@ fn adopt_writes_the_plans_requirement_as_each_stations_own_tags() {
     );
 }
 
+/// S1 of `2026-11-10-host-compatibility-foundation-plan.md:116`, copied verbatim with its own
+/// habit.
+const S1_LINE: &str = "- [x] **S1 — refine the four harvest stations (backlog 2026-10-22, spec rung H5) into `compute/measure-on-a-peer.feature`, `compute/peer-executed-stage.feature` and `compute/ci-runner-stewarded.feature`; the on-target station carries `@requires:owned-substrate`** (serves measure-runs-on-a-peer)";
+const S1_HABIT: &str = "measure-runs-on-a-peer";
+const S1_TITLE: &str = "refine the four harvest stations (backlog 2026-10-22, spec rung H5) into `compute/measure-on-a-peer.feature`, `compute/peer-executed-stage.feature` and `compute/ci-runner-stewarded.feature`; the on-target station carries `@requires:owned-substrate`";
+
+/// Landing 4, §8 "Adoption changes no station's requirement": the plan grammar reads S1's tag
+/// from inside a code span, so `adopt` copies the line's words unchanged and adds the capability as
+/// a trailing tag, handled as a tag added from the frontmatter is: set aside in the same-words test,
+/// cleared by the seal, and listed under its own heading. The file's title is the whole sentence
+/// after the separator, never the scanner's display title.
+#[test]
+fn adopt_keeps_a_requirement_the_plan_grammar_reads_inside_a_code_span() {
+    // No `Verify:` paragraph: once it has moved, a plan line no longer reads as the same words as
+    // the file's station on a second adoption (landing 3's comparison; landing 4a's report).
+    let fx = Fixture::new(&plan(&[S1_LINE]));
+    fx.put(
+        &format!(".epr-meta/{S1_HABIT}.habit.md"),
+        &habit_atom(S1_HABIT),
+    );
+    fx.commit("S1's habit");
+    let s1 = format!("{S1_HABIT}/S1");
+    let before = fx.declared().find(&s1).unwrap().clone();
+    assert_eq!(
+        before.requires_env,
+        ["owned-substrate"],
+        "the plan grammar's reading"
+    );
+    assert!(
+        before.title.ends_with("the on-target station carries"),
+        "the scanner's display title ends at the mention: {:?}",
+        before.title
+    );
+    let claim = commitment(&fx.claim(&s1));
+
+    let out = fx.epr(&["flow", "station", "adopt", PLAN]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("tags read from inside a code span by the plan grammar")
+            && text.contains(&format!("`{s1}` ({PLAN}:9): @requires:owned-substrate")),
+        "{text}"
+    );
+    let rel = format!(".epr-meta/{S1_HABIT}.stations.md");
+    let written = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    let expected = format!("- **S1** — {S1_TITLE} @requires:owned-substrate\n");
+    assert!(written.contains(&expected), "{expected:?} in {written:?}");
+    let parsed = flow::stations_file::parse(S1_HABIT, &written).unwrap();
+    let station = parsed.station("S1").unwrap();
+    assert_eq!(station.title, S1_TITLE);
+    assert_ne!(station.title, before.title);
+    assert_eq!(station.requires_env, ["owned-substrate"]);
+
+    fx.commit("adopt");
+    let after = fx.declared().find(&s1).unwrap().clone();
+    assert_eq!(
+        after.requires_env,
+        ["owned-substrate"],
+        "the requirement is unchanged"
+    );
+    assert!(after.declaration.is_some());
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let row = sealed["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["commitment"] == claim.as_str())
+        .unwrap();
+    assert_eq!(row["reading"], "cleared", "{sealed}");
+    assert!(!state(&fx.reading(&format!(".epr-meta/{S1_HABIT}.habit.md")), &s1).contains("stale"));
+    // Adopted again, the name is left as declared: the added tag is set aside as words.
+    let again = fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let habit = again["habits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["habit"] == S1_HABIT)
+        .unwrap();
+    assert_eq!(habit["refused"].as_array().unwrap().len(), 0, "{again}");
+}
+
+/// A code-span mention the line also carries as a trailing tag adds nothing; a line with a tag of
+/// its own in a code span takes no tag from its plan's frontmatter, because the plan grammar
+/// resolves its requirement from the line (§8). A tag in the middle of the line, outside a code
+/// span, is something the file cannot hold: the habit is refused, naming the line.
+#[test]
+fn adopt_adds_a_code_span_tag_once_and_refuses_a_tag_in_the_middle_of_the_line() {
+    let mut text = plan(&[
+        "- [ ] **A** — names `@requires:x` (serves alpha) @requires:x",
+        "- [ ] **B** — names `@requires:y` and `@requires:y` (serves alpha)",
+    ]);
+    text = text.replacen("status: open\n", "status: open\nrequires_env: [gpu]\n", 1);
+    let fx = Fixture::new(&text);
+    let out = fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    for expected in [
+        "- **A** — names `@requires:x` @requires:x\n",
+        "- **B** — names `@requires:y` and `@requires:y` @requires:y\n",
+    ] {
+        assert!(written.contains(expected), "{expected:?} in {written:?}");
+    }
+    assert!(!written.contains("gpu"), "{written}");
+    assert_eq!(
+        out["habits"][0]["from_code_spans"],
+        serde_json::json!([format!("`alpha/B` ({PLAN}:12): @requires:y")]),
+        "{out}"
+    );
+
+    let fx = Fixture::new(&plan(&["- [ ] **A** — t @requires:x more (serves alpha)"]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(&format!(
+            "`alpha/A` at {PLAN}:9 has a `@requires:` tag in the middle of the line"
+        )),
+        "{text}"
+    );
+    assert!(!fx.root.join(FILE).exists());
+}
+
+/// Landing 4, §8 "Which `**` closes the name": a token is a run of exactly two `*` outside a code
+/// span; a run of any other length is not a token and is copied.
+#[test]
+fn adopt_reads_only_runs_of_exactly_two_stars_as_tokens() {
+    use flow::station_verbs::plan_words;
+    for (plan_line, written) in [
+        ("**A — x ***y*** z** w", "**A** — **x ***y*** z** w"),
+        // A lone star that can only open (native-delivery-sprint-plan.md:346's shape) or only
+        // close (:417's) between the name's opener and its close: the close is the final `**`.
+        (
+            "**D3 — scripts/ci .epr-meta inject: a long *_SECS default names the habit that prices it** — 66994b31d",
+            "**D3** — **scripts/ci .epr-meta inject: a long *_SECS default names the habit that prices it** — 66994b31d",
+        ),
+        (
+            "**E4 — delivery-stasis pain-sweep station merges origin pain/* branches into dev locally** — 3d91ec75c",
+            "**E4** — **delivery-stasis pain-sweep station merges origin pain/* branches into dev locally** — 3d91ec75c",
+        ),
+        // :274's shape: a star that can both open and close.
+        (
+            "**B3 — orchestrator derives the run class and sends RUN_CLASS to every downstream; [run:*] commit tag** — 58b6b5456 1d29b1128",
+            "**B3** — **orchestrator derives the run class and sends RUN_CLASS to every downstream; [run:*] commit tag** — 58b6b5456 1d29b1128",
+        ),
+    ] {
+        assert_eq!(plan_words(plan_line), written, "{plan_line:?}");
+    }
+    // `***` after the title is no token, so the name's bold has no partner on its line.
+    let fx = Fixture::new(&plan(&["- [ ] **A — x*** (serves alpha)"]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("does not close on its own line"), "{text}");
+    assert!(!fx.root.join(FILE).exists());
+}
+
+/// Landing 4, item 2: every reader of a stations file's requirements takes them from the parsed
+/// tags and the parsed `requires_env:`, never from a search of the text. A mention in a code span
+/// requires nothing in the declaration, the scope reconciler, the placement budget or the arrival
+/// line; a frontmatter key the parser does not read (`requires-env`) requires nothing either.
+#[test]
+fn readers_take_a_stations_requirement_from_its_parsed_tags_and_never_a_mention() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("B", "b")]));
+    fx.put(
+        "genesis/manifests/cluster-state.yaml",
+        "updated: 2026-12-11\nresources:\n  household-nodes:\n    role: the household mesh\n    available: true\n    provides_node_types: [household]\n  absent-cap:\n    role: down\n    available: false\n    provides_node_types: [remote]\n",
+    );
+    fx.put(
+        FILE,
+        &format!(
+            "---\nepr-stations-version: 1\nhabit: {HABIT}\nversion: 1\nrequires-env: [absent-cap]\n---\n\n{}{}",
+            station("A", "names `@requires:absent-cap` in a code span"),
+            station("B", "b @requires:absent-cap")
+        ),
+    );
+    fx.commit("declare A and B");
+    let declared = fx.declared();
+    assert!(declared
+        .find(&address("A"))
+        .unwrap()
+        .requires_env
+        .is_empty());
+    assert_eq!(
+        declared.find(&address("B")).unwrap().requires_env,
+        ["absent-cap"]
+    );
+    let scope = flow::scope::scope_report(&fx.root, None).unwrap();
+    assert!(
+        !scope.to_held.iter().any(|m| m.src == PLAN || m.src == FILE),
+        "A requires nothing, so the plan is mixed"
+    );
+    let report = flow::placement::placement(&fx.root, None).unwrap();
+    let row = report
+        .gaps
+        .per_doc
+        .iter()
+        .find(|r| r.doc == FILE)
+        .cloned()
+        .unwrap();
+    assert_eq!((row.open, row.blocked), (1, 1), "{row:?}");
+    let pass = flow::arrival::pass(&fx.root, 0);
+    assert_eq!(
+        pass.unclaimed.next.expect("A is next").address,
+        address("A")
+    );
+    assert_eq!(pass.unclaimed.excluded, 1, "B alone is off the plate");
+}
+
+/// The scope reconciler's walk passes over a stations file that sits inside one of its trees: it is
+/// no document of the plate, and `hold --scope` never moves it (§8).
+#[test]
+fn scope_never_reads_a_stations_file_as_a_document() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        "genesis/manifests/cluster-state.yaml",
+        "updated: 2026-12-11\nresources:\n  household-nodes:\n    role: the household mesh\n    available: true\n    provides_node_types: [household]\n  absent-cap:\n    role: down\n    available: false\n    provides_node_types: [remote]\n",
+    );
+    let dir = "genesis/docs/superpowers/plans/.epr-meta";
+    fx.put(&format!("{dir}/gamma.habit.md"), &habit_atom("gamma"));
+    let stations = format!("{dir}/gamma.stations.md");
+    fx.put(
+        &stations,
+        "---\nepr-stations-version: 1\nhabit: gamma\nversion: 1\nrequires_env: [absent-cap]\n---\n\n- **A** — names `@requires:absent-cap` @requires:absent-cap\n",
+    );
+    fx.commit("a stations file inside a scope tree");
+    let scope = flow::scope::scope_report(&fx.root, None).unwrap();
+    assert!(
+        !scope.to_held.iter().any(|m| m.src == stations),
+        "{:?}",
+        scope.to_held.iter().map(|m| &m.src).collect::<Vec<_>>()
+    );
+}
+
 /// `--seal` refuses while the file differs from HEAD, and leaves a claim stale that was stale
 /// before the adoption (V2).
 #[test]
@@ -2547,21 +2788,45 @@ fn adopt_reads_every_original_before_writing_and_aborts_when_one_cannot_be_read(
     assert!(fx.root.join(FILE).is_dir());
 }
 
-/// Tags separated by more than one space are copied as written and the file parses (the parser
-/// trims after each tag), so the claim reads fresh; a tab between tags is a line the parser
-/// refuses, so adopt refuses its habit with nothing written.
+/// Tags separated by runs of spaces or tabs are copied as written and the file parses (§3, landing
+/// 4: the parser splits on runs of spaces or tabs, as the plan scanners do), so each moved claim
+/// reads fresh.
 #[test]
-fn adopt_copies_tags_two_spaces_apart_and_refuses_a_tab_between_them() {
-    let fx = Fixture::new(&plan(&[
-        "- [ ] **A** — t (serves alpha) @requires:x  @requires:y",
-    ]));
-    let claim = commitment(&fx.claim(&address("A")));
+fn adopt_copies_tags_apart_by_spaces_or_tabs_as_written() {
+    let lines = [
+        (
+            "A",
+            "- [ ] **A** — t (serves alpha) @requires:x  @requires:y",
+            "- **A** — t @requires:x  @requires:y\n",
+        ),
+        (
+            "B",
+            "- [ ] **B** — t (serves alpha) @requires:x\t@requires:y",
+            "- **B** — t @requires:x\t@requires:y\n",
+        ),
+        (
+            "C",
+            "- [ ] **C** — t (serves alpha)\t@requires:x @requires:y",
+            "- **C** — t\t@requires:x @requires:y\n",
+        ),
+    ];
+    let fx = Fixture::new(&plan(&lines.map(|(_, line, _)| line)));
+    let claims: Vec<String> = lines
+        .iter()
+        .map(|(name, _, _)| commitment(&fx.claim(&address(name))))
+        .collect();
     fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
     let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
-    assert!(
-        written.contains("- **A** — t @requires:x  @requires:y\n"),
-        "{written:?}"
-    );
+    for (_, _, expected) in lines {
+        assert!(written.contains(expected), "{expected:?} in {written:?}");
+    }
+    for (name, _, _) in lines {
+        assert_eq!(
+            fx.declared().find(&address(name)).unwrap().requires_env,
+            ["x", "y"],
+            "{name}"
+        );
+    }
     fx.commit("adopt");
     let sealed = fx.ok(&[
         "flow",
@@ -2573,26 +2838,18 @@ fn adopt_copies_tags_two_spaces_apart_and_refuses_a_tab_between_them() {
         SESSION,
         "--json",
     ]);
-    let row = sealed["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["commitment"] == claim.as_str())
-        .unwrap();
-    assert_eq!(row["reading"], "cleared", "{sealed}");
-    assert!(!state_of(&fx, ATOM, "A").contains("stale"));
-
-    let fx = Fixture::new(&plan(&[
-        "- [ ] **A** — t (serves alpha) @requires:x\t@requires:y",
-    ]));
-    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
-    assert_eq!(
-        out.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    assert!(!fx.root.join(FILE).exists());
+    for claim in &claims {
+        let row = sealed["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["commitment"] == claim.as_str())
+            .unwrap();
+        assert_eq!(row["reading"], "cleared", "{sealed}");
+    }
+    for (name, _, _) in lines {
+        assert!(!state_of(&fx, ATOM, name).contains("stale"), "{name}");
+    }
 }
 
 /// A clearing ruling clears only when its `actor-claim:` is a registered actor claim naming the

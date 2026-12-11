@@ -964,13 +964,84 @@ fn error_requires_malformed() {
 fn error_requires_misplaced() {
     for line in [
         "- **A** — t. @requires:shem more",
-        "- **A** — t.\t@requires:shem",
+        // Outside a code span: the backtick run before it has no partner, so it is literal.
+        "- **A** — t ` @requires:shem more",
+        "- **A** — `a` @requires:shem `b`",
     ] {
         assert_eq!(
             errors_of(&format!("{line}\n")),
             [(6, Rule::RequiresMisplaced)],
             "{line}"
         );
+    }
+}
+
+/// Landing 4, §3: `@requires:` inside a code span is words, neither a tag nor an error. Code spans
+/// are paired as §8 pairs them (backtick runs of equal length, left to right on the line; an
+/// unmatched run is literal), and a token that opens inside one ends the trailing tags.
+#[test]
+fn a_requires_mention_inside_a_code_span_is_words() {
+    for (line, title, tags) in [
+        (
+            "- **A** — the on-target station carries `@requires:owned-substrate`",
+            "the on-target station carries `@requires:owned-substrate`",
+            &[][..],
+        ),
+        (
+            "- **A** — names `@requires:x` and needs it @requires:shem",
+            "names `@requires:x` and needs it",
+            &["shem"][..],
+        ),
+        (
+            "- **A** — a double ``span ` @requires:x`` here",
+            "a double ``span ` @requires:x`` here",
+            &[][..],
+        ),
+        // The last token opens inside a span: words, so no tag is read and none is malformed.
+        (
+            "- **A** — ends in `a @requires:x`",
+            "ends in `a @requires:x`",
+            &[][..],
+        ),
+        (
+            "- **A** — ends in `a @requires:Bad`",
+            "ends in `a @requires:Bad`",
+            &[][..],
+        ),
+    ] {
+        let parsed = parses(&file(&format!("{line}\n")));
+        let station = &parsed.stations[0];
+        assert_eq!(station.title, title, "{line}");
+        assert_eq!(station.requires_env, tags, "{line}");
+        assert_eq!(station.span, line[2..], "{line}");
+    }
+    // A retired reason may mention a tag in a code span, and may not carry one outside it.
+    assert!(parse(
+        "h",
+        &file("## Retired\n\n- **A** — it only named `@requires:shem`.\n")
+    )
+    .is_ok());
+    assert_eq!(
+        errors_of("## Retired\n\n- **A** — r @requires:shem\n"),
+        [(8, Rule::RetiredItemMalformed)]
+    );
+}
+
+/// Landing 4, §3: tags split off the end of the line on runs of spaces or tabs, and the bytes
+/// between them stay in the wording span.
+#[test]
+fn tags_split_on_runs_of_spaces_or_tabs_and_keep_their_bytes() {
+    for line in [
+        "- **A** — t.  @requires:a  @requires:b",
+        "- **A** — t. @requires:a\t@requires:b",
+        "- **A** — t.\t@requires:a @requires:b",
+        "- **A** — t. \t @requires:a\t \t@requires:b \t",
+    ] {
+        let parsed = parses(&file(&format!("{line}\n")));
+        let station = &parsed.stations[0];
+        assert_eq!(station.title, "t.", "{line:?}");
+        assert_eq!(station.requires_env, ["a", "b"], "{line:?}");
+        assert_eq!(station.span, line[2..], "{line:?}");
     }
 }
 

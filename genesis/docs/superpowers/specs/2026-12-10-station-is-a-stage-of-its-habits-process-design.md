@@ -236,8 +236,7 @@ Any other key is ignored by this reader.
    - `<capability>` matches `[a-z0-9][a-z0-9-]*`. Tags are split off the end of the line on
      runs of spaces or tabs, as the plan scanners split them, so a line that is a station in a
      plan is one here with the same bytes; the bytes between tags stay in the wording span.
-     (As landed on 2026-12-11 the parser accepts runs of spaces and refuses a tab; the tab is
-     landing 4's.) Whitespace at the end of the line is passed over by the parser and kept in
+     Whitespace at the end of the line is passed over by the parser and kept in
      the wording span.
    - `@requires:` inside a code span is words: it is not a tag and not an error. A line can
      talk about a tag without carrying it. Code spans are read as §8 reads them.

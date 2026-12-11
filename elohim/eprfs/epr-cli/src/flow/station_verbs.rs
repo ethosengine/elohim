@@ -23,7 +23,8 @@
 //!   the suffix goes with the whitespace before it, the line's own tags and trailing whitespace
 //!   stay as written (trailing whitespace is words, §3 and the 2026-12-09 ruling), and tags `adopt`
 //!   adds from the frontmatter go before the trailing whitespace, each after one space. The name's
-//!   close is read as §8's author set it: the first line's `**` tokens left to right, an opener
+//!   close is read as §8's author set it: the first line's `**` tokens (runs of exactly two `*`
+//!   outside a code span; a run of any other length is copied) left to right, an opener
 //!   (left-flanking) pushed, a closer (right-flanking) pairing with the nearest unpaired opener
 //!   before it; the token that pairs with the opener before the name is its close, and every other
 //!   token is copied where it stands (`**A — a **b** c** d` is `**A** — **a **b** c** d`). "Same
@@ -51,10 +52,10 @@ use cid::Cid;
 use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
 use serde::Serialize;
 
-use super::gaps;
 use super::station_files::LineClass;
 use super::stations::{self, Declared, Station};
 use super::stations_file::{self, FILE_SUFFIX, RETIRED_HEADING};
+use super::{env_scope, gaps};
 use super::{FlowError, FlowResult};
 
 /// The reason every clearing ruling `--seal` records carries (§8).
@@ -330,6 +331,9 @@ pub struct AdoptedHabit {
     pub left: Vec<String>,
     /// Every reason the habit was refused; nothing was written for it then.
     pub refused: Vec<String>,
+    /// Each `@requires:` tag this run wrote because the plan grammar read it from inside a code
+    /// span of the station's line (§8): `` `<address>` (<path>:<line>): @requires:<cap> ``.
+    pub from_code_spans: Vec<String>,
 }
 
 /// What `epr flow station adopt <plan>` did.
@@ -370,6 +374,15 @@ impl AdoptOutcome {
                 list(&h.declared),
                 list(&h.left)
             ));
+            if !h.from_code_spans.is_empty() {
+                out.push_str(
+                    "  tags read from inside a code span by the plan grammar (remove one from the \
+                     file if the station does not need it):\n",
+                );
+                for tag in &h.from_code_spans {
+                    out.push_str(&format!("    {tag}\n"));
+                }
+            }
         }
         for plan in &self.plans_edited {
             out.push_str(&format!("moved Verify: paragraphs out of {plan}\n"));
@@ -504,35 +517,29 @@ pub(crate) fn canonical_line(line: &str) -> Option<String> {
     Some(format!("{canonical}{tags}"))
 }
 
-/// `line` and its trailing ` @requires:<cap>` tags, apart.
-///
-/// Trailing whitespace is passed over before each tag is read, so tags followed by whitespace, or
-/// separated by more than one space, split as the declaration parser reads them (confirmation
-/// review 2, item 1); the bytes after the head are returned as they are.
+/// `line` and its trailing ` @requires:<cap>` tags, apart, as the declaration parser reads them
+/// ([`stations_file::trailing_tags`]: runs of spaces or tabs between tags, whitespace at the end
+/// passed over, a token inside a code span read as words); the bytes after the head are returned
+/// as they are.
 fn split_tags(line: &str) -> (&str, &str) {
-    let mut head = line.trim_end();
-    while let Some((before, last)) = head.rsplit_once(char::is_whitespace) {
-        if !last.starts_with("@requires:") {
-            break;
-        }
-        head = before.trim_end();
-    }
+    let (head, _) = stations_file::trailing_tags(line);
     (head, &line[head.len()..])
 }
 
 /// The byte offset in `rest` of the `**` that closes the name's bold (D-adopt-label), the rule
-/// §8's author set: the line's `**` tokens are read left to right, the bold opened before the name
+/// §8's author set: the line's `**` tokens (runs of exactly two `*` outside a code span, landing 4;
+/// a run of any other length is not a token) are read left to right, the bold opened before the name
 /// first on the stack; a token that can close (right-flanking) pairs with the nearest unpaired
 /// opener before it, else one that can open (left-flanking) is pushed. The name's close is the
 /// token that pairs with the opener before the name; every other token is copied where it stands,
 /// an opener left unpaired on the line included (it may close on a continuation line). `None` when
 /// the name's opener has no partner on its own line.
 fn name_bold_close(rest: &str) -> Option<usize> {
-    let spans = code_spans(rest);
+    let spans = stations_file::code_spans(rest);
     // Openers not yet paired, as byte offsets; `None` is the one before the name.
     let mut open: Vec<Option<usize>> = vec![None];
-    for (at, _) in rest.match_indices("**") {
-        if spans.iter().any(|&(start, end)| start <= at && at < end) {
+    for at in star_pairs(rest) {
+        if stations_file::in_code_span(&spans, at) {
             continue;
         }
         if right_flanking(rest, at) && !open.is_empty() {
@@ -546,37 +553,26 @@ fn name_bold_close(rest: &str) -> Option<usize> {
     None
 }
 
-/// The byte ranges of `text`'s code-span contents, as CommonMark binds them before emphasis: a
-/// backtick run is closed by the next run of the same length, left to right on the one line; a
-/// run that no later run matches is literal text. A `**` inside a range is not a delimiter.
-fn code_spans(text: &str) -> Vec<(usize, usize)> {
+/// The byte offset of each run of exactly two `*` in `text` (§8, "Which `**` closes the name"): a
+/// token. A run of any other length is not a token, and is copied where it stands.
+fn star_pairs(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
-    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut out = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        if bytes[at] == b'`' {
-            let start = at;
-            while at < bytes.len() && bytes[at] == b'`' {
-                at += 1;
-            }
-            runs.push((start, at - start));
-        } else {
+        if bytes[at] != b'*' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && bytes[at] == b'*' {
             at += 1;
         }
-    }
-    let mut spans = Vec::new();
-    let mut next = 0;
-    while next < runs.len() {
-        let (start, len) = runs[next];
-        match (next + 1..runs.len()).find(|&j| runs[j].1 == len) {
-            Some(close) => {
-                spans.push((start + len, runs[close].0));
-                next = close + 1;
-            }
-            None => next += 1,
+        if at - start == 2 {
+            out.push(start);
         }
     }
-    spans
+    out
 }
 
 /// Whitespace, or the end of the text.
@@ -903,6 +899,7 @@ fn adopt_habit(
         declared: Vec::new(),
         left: Vec::new(),
         refused: Vec::new(),
+        from_code_spans: Vec::new(),
     };
     let mut edits = HabitEdits {
         file_text: None,
@@ -1012,6 +1009,14 @@ fn adopt_habit(
         }
     }
     for source in &sources {
+        if misplaced_tag(&source.span) {
+            row.refused.push(format!(
+                "`{habit}/{}` at {}:{} has a `@requires:` tag in the middle of the line, outside \
+                 a code span; a stations file holds a tag only at the end of the line, so move it \
+                 to the end of the plan line",
+                source.name, source.path, source.line
+            ));
+        }
         if source.held && source.own_tags.is_empty() && source.plan_tags.is_empty() {
             row.refused.push(format!(
                 "`{habit}/{}` comes from {}, a held plan, and resolves no requirement; declared \
@@ -1067,6 +1072,17 @@ fn adopt_habit(
     }
     row.written = true;
     row.declared = new.iter().map(|s| s.name.clone()).collect();
+    for source in &sources {
+        if source.own_tags.is_empty() {
+            continue;
+        }
+        for cap in code_span_tags(&source.span) {
+            row.from_code_spans.push(format!(
+                "`{habit}/{}` ({}:{}): @requires:{cap}",
+                source.name, source.path, source.line
+            ));
+        }
+    }
     edits.file_text = Some(text);
     edits.moved = sources.iter().map(|s| (s.path.clone(), s.line)).collect();
     Ok((row, edits))
@@ -1091,13 +1107,56 @@ fn source_of(
     }
 }
 
-/// The tags `adopt` writes that the plan line did not carry: its plan's, for a line with none.
+/// The tags `adopt` writes that the plan line does not carry at its end (§8).
 fn added_tags(source: &Source) -> Vec<String> {
-    if source.own_tags.is_empty() {
-        source.plan_tags.clone()
+    added_tags_of(&source.span, &source.own_tags, &source.plan_tags)
+}
+
+/// The tags `adopt` adds to a station whose plan line has the span `span`, tags `own` as the plan
+/// grammar reads them and plan requirement `plan` (§8): for a line with no tags, its plan's; else
+/// those the plan grammar read from inside a code span ([`code_span_tags`]). Either way the
+/// station's requirement is what the plan grammar resolved, and each added tag is set aside in the
+/// same-words test and cleared by the seal.
+fn added_tags_of(span: &str, own: &[String], plan: &[String]) -> Vec<String> {
+    if own.is_empty() {
+        plan.to_vec()
     } else {
-        Vec::new()
+        code_span_tags(span)
     }
+}
+
+/// The declaring line of `span` as the file's grammar reads it for tags: without leading
+/// whitespace and the `(serves …)` suffix, apart from its trailing tags.
+fn declaring_head(span: &str) -> (String, Vec<String>) {
+    let first = span.split('\n').next().unwrap_or_default();
+    let line = without_suffix(first.trim_start());
+    let (head, caps) = stations_file::trailing_tags(&line);
+    (
+        head.to_string(),
+        caps.into_iter().map(str::to_string).collect(),
+    )
+}
+
+/// The capabilities the plan grammar reads from inside a code span of `span`'s declaring line and
+/// the line's trailing tags do not already name, each once, in the order written (§8, "Adoption
+/// changes no station's requirement"). `adopt` writes each as a trailing tag.
+fn code_span_tags(span: &str) -> Vec<String> {
+    let (head, trailing) = declaring_head(span);
+    let mut out: Vec<String> = Vec::new();
+    for (start, end) in stations_file::code_spans(&head) {
+        for cap in env_scope::requires_tags(&head[start..end]) {
+            if !trailing.contains(&cap) && !out.contains(&cap) {
+                out.push(cap);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `span`'s declaring line has a `@requires:` tag that is neither at its end nor inside a
+/// code span: a tag the file cannot hold (§8).
+fn misplaced_tag(span: &str) -> bool {
+    stations_file::mentions_requires(&declaring_head(span).0)
 }
 
 // ---------------------------------------------------------------------------
@@ -1299,11 +1358,11 @@ fn moved_words(
             .stations
             .into_iter()
             .find(|l| l.habit == station.habit && l.name == station.name)?;
-        let added = if line.requires_env.is_empty() {
-            super::placement::requires_env_of(&fm)
-        } else {
-            Vec::new()
-        };
+        let added = added_tags_of(
+            &line.span,
+            &line.requires_env,
+            &super::placement::requires_env_of(&fm),
+        );
         Some(Moved {
             digest: line.wording,
             span: line.span,

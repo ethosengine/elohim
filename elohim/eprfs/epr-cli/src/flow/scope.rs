@@ -622,6 +622,13 @@ fn collect(dir: &Path, md: &mut Vec<PathBuf>, feature: &mut Vec<PathBuf>) {
     for path in paths {
         if path.is_dir() {
             collect(&path, md, feature);
+        } else if path.file_name().is_some_and(|n| {
+            n.to_string_lossy()
+                .ends_with(super::stations_file::FILE_SUFFIX)
+        }) {
+            // A stations file is no document of the plate: its requirements are its parsed tags
+            // and `requires_env:`, and `hold --scope` never moves it (design 2026-12-10 §8).
+            continue;
         } else if path.extension().is_some_and(|e| e == "md") {
             md.push(path);
         } else if path.extension().is_some_and(|e| e == "feature") {
