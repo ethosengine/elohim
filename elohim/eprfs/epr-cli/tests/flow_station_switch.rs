@@ -768,6 +768,31 @@ fn row_a_live_station_reads_reference_and_differs_when_its_words_differ() {
         plan_line(&reading, "D").differs.is_none(),
         "no tags of its own"
     );
+    // The same canonical byte comparison adopt makes (§8): `**E — short** and more` rewrites to
+    // the title `**short** and more`, so a hand-made `short and more` differs, and
+    // `**F — title**` rewrites to `title`, so `title` does not.
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **E — short** and more (serves alpha)",
+        "- [ ] **F — title** (serves alpha)",
+    ]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station("E", "short and more"),
+                station("F", "title")
+            ),
+        ),
+    );
+    fx.commit("v1");
+    let reading = fx.reading(PLAN);
+    assert_eq!(
+        plan_line(&reading, "E").differs.as_deref(),
+        Some("differs from the declaration (title)")
+    );
+    assert!(plan_line(&reading, "F").differs.is_none());
 }
 
 /// Row: a retired station — `refers to a retired station`; the station is shown under its habit
@@ -1452,6 +1477,108 @@ fn adopt_refuses_a_habit_whose_file_would_not_parse() {
     assert!(!fx.root.join(FILE).exists());
 }
 
+/// Item 1 of the confirmation review: the name's close is the one `**` token of the title left
+/// unpaired, found by counting the tokens and CommonMark's delimiter rule, never by whether an
+/// inner opener follows whitespace. Item 2: every byte not named is copied, so the spaces between a
+/// line's own tags are compared as written.
+#[test]
+fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byte() {
+    use flow::station_verbs::{file_words, plan_words};
+    for (plan_line, written) in [
+        ("**A — a (**bold**) word**", "**A** — a (**bold**) word"),
+        ("**A — a **bold** word**", "**A** — a **bold** word"),
+        ("**A — X** Y **Z**", "**A** — **X** Y **Z**"),
+        ("**A — short** and more", "**A** — **short** and more"),
+        ("**A — X.** Y", "**A** — **X.** Y"),
+        (
+            "**A** — t (serves alpha) @requires:x  @requires:y",
+            "**A** — t @requires:x  @requires:y",
+        ),
+        ("**A — t** (serves h)  ", "**A** — t  "),
+    ] {
+        assert_eq!(plan_words(plan_line), written, "{plan_line:?}");
+    }
+    assert_ne!(
+        plan_words("**A** — t (serves alpha) @requires:x  @requires:y"),
+        file_words("**A** — t @requires:x @requires:y", &[])
+    );
+    // Added frontmatter tags sit before the line's trailing whitespace, and are set aside there.
+    assert_eq!(
+        file_words("**A** — t @requires:gpu  ", &["gpu".to_string()]),
+        plan_words("**A** — t (serves h)  ")
+    );
+}
+
+/// Trailing whitespace is words (§3; the 2026-12-09 ruling on the wording span): a hard-break line
+/// adopts with its two spaces kept after the suffix is removed, and its moved claim seals clean.
+#[test]
+fn adopt_keeps_a_lines_trailing_whitespace_and_its_claim_reads_fresh() {
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A** — first part (serves alpha)  \n  and more",
+        "- [ ] **B — t** (serves alpha)  ",
+    ]));
+    let claims: Vec<String> = ["A", "B"]
+        .iter()
+        .map(|n| commitment(&fx.claim(&address(n))))
+        .collect();
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    for expected in ["- **A** — first part  \n  and more\n", "- **B** — t  \n"] {
+        assert!(written.contains(expected), "{expected:?} in {written:?}");
+    }
+    fx.commit("adopt");
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    for claim in &claims {
+        let row = sealed["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["commitment"] == claim.as_str())
+            .unwrap();
+        assert_eq!(row["reading"], "cleared", "{sealed}");
+    }
+    for name in ["A", "B"] {
+        assert!(!state_of(&fx, ATOM, name).contains("stale"), "{name}");
+    }
+}
+
+/// Item 6 of the confirmation review: adoption is whole or nothing across files. A plan reached
+/// through a symbolic link is refused before the stations file is written.
+#[test]
+fn adopt_checks_every_file_it_will_touch_before_writing_any() {
+    let fx = Fixture::new(&plan(&[]));
+    let real = "genesis/real-plan.md";
+    fx.put(real, &plan(&[&line("A", "a"), "Verify: it holds."]));
+    std::fs::remove_file(fx.root.join(PLAN)).unwrap();
+    std::os::unix::fs::symlink(fx.root.join(real), fx.root.join(PLAN)).unwrap();
+    fx.commit("a plan behind a link");
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("symbolic link"), "{text}");
+    assert!(!fx.root.join(FILE).exists(), "nothing written");
+    assert!(std::fs::read_to_string(fx.root.join(real))
+        .unwrap()
+        .contains("Verify: it holds."));
+}
+
 /// The plan's requirement travels with each station as its own tags.
 #[test]
 fn adopt_writes_the_plans_requirement_as_each_stations_own_tags() {
@@ -1872,6 +1999,69 @@ fn the_session_that_reworded_an_accepted_station_does_not_clear_it() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(state_of(&fx, ATOM, "A").contains("stale"));
+    let out = ruling(&fx, &accepted, &digest, REVIEW_SESSION);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(state_of(&fx, ATOM, "A"), "accepted");
+
+    // Item 4 of the confirmation review: the rewording is the commit that changed THIS station's
+    // wording span. Session S rewords accepted A, then session T edits only B: S is still refused,
+    // and T, who changed nothing of A, is not.
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    fx.commit("v1");
+    let accepted = fx.accept("A");
+    fx.commit("accepted");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!("{}{}", station("A", "a, reworded"), station("B", "b")),
+        ),
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(
+        &fx.root,
+        &[
+            "commit",
+            "-qm",
+            &format!("reword A\n\nClaude-Session: {SESSION}"),
+        ],
+    );
+    fx.put(
+        FILE,
+        &file(
+            3,
+            &format!(
+                "{}{}",
+                station("A", "a, reworded"),
+                station("B", "b, edited")
+            ),
+        ),
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(
+        &fx.root,
+        &[
+            "commit",
+            "-qm",
+            &format!("edit B\n\nClaude-Session: {REVIEW_SESSION}"),
+        ],
+    );
+    let digest = digest_of(&fx);
+    let out = ruling(&fx, &accepted, &digest, SESSION);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("the session that reworded station"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let out = ruling(&fx, &accepted, &digest, REVIEW_SESSION);
     assert!(
         out.status.success(),

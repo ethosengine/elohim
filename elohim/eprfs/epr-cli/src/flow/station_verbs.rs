@@ -19,12 +19,16 @@
 //!   whitespace, the tags it added): `**A** — X` and `A — X` become `**A** — X`; `**A — X**`, with
 //!   nothing but whitespace and tags after the close, becomes `**A** — X`; `**A — X** Y`, with Y
 //!   not empty, becomes `**A** — **X** Y`, the name's pair closing after the name and the title
-//!   part taking its own pair where the old one closed. The close is found by pairing the title's
-//!   own bold first: reading left to right, a `**` after whitespace (or at the start) and before a
-//!   non-space opens an inner pair, any other closes the innermost open one, and the first that
-//!   closes none closes the name's; so `**A — a **bold** word**` keeps its inner pair. "Same
-//!   words" is one test: the file's line equals that rewriting byte for byte. A name whose bold
-//!   never closes has no rewriting and its habit is refused. This rests on §3: the grammar agrees
+//!   part taking its own pair where the old one closed. Every other byte of the line is copied:
+//!   the suffix goes with the whitespace before it, the line's own tags and trailing whitespace
+//!   stay as written (trailing whitespace is words, §3 and the 2026-12-09 ruling), and tags `adopt`
+//!   adds from the frontmatter go before the trailing whitespace, each after one space. The name's
+//!   close is the one `**` token of the title left unpaired: an even count has none, and with three
+//!   or more the first odd-placed token that can close under CommonMark's flanking rule while the
+//!   rest pair as opener then closer (`**A — a (**bold**) word**` keeps its inner pair). "Same
+//!   words" is one test: `file_words` of the file's line equals `plan_words` of the plan's, byte
+//!   for byte. A name whose bold never closes has no rewriting and its habit is refused. This rests
+//!   on §3: the grammar agrees
 //!   with the plan scanners "so that a station moved from a plan keeps its words". Every file
 //!   `adopt` writes is parsed first, and a parse error refuses the habit with nothing written (a
 //!   title left ending in a second `(serves …)` group, for one).
@@ -66,6 +70,9 @@ fn refuse(message: impl Into<String>) -> FlowError {
 /// One station as a verb writes it.
 #[derive(Debug, Clone, Default)]
 pub struct NewStation {
+    /// The declaring line as `adopt` writes it after `- ` (§8's rewriting, every other byte of the
+    /// plan's line copied); `None` builds it from the name, title and tags.
+    pub line: Option<String>,
     pub name: String,
     pub title: String,
     pub requires: Vec<String>,
@@ -79,10 +86,16 @@ pub struct NewStation {
 
 impl NewStation {
     fn block(&self) -> String {
-        let mut line = format!("- **{}** — {}", self.name, self.title.trim());
-        for cap in &self.requires {
-            line.push_str(&format!(" @requires:{cap}"));
-        }
+        let line = match &self.line {
+            Some(line) => format!("- {line}"),
+            None => {
+                let mut line = format!("- **{}** — {}", self.name, self.title.trim());
+                for cap in &self.requires {
+                    line.push_str(&format!(" @requires:{cap}"));
+                }
+                line
+            }
+        };
         let mut out = vec![line];
         out.extend(
             self.continuation
@@ -185,6 +198,13 @@ fn checked(habit: &str, rel: &str, text: &str) -> FlowResult<()> {
 /// Write `rel` under `root`, refusing a path that is not plain and relative, or that passes
 /// through a symbolic link anywhere below `root`: a verb writes only inside its checkout.
 fn write(root: &Path, rel: &str, text: &str) -> FlowResult<()> {
+    let path = writable(root, rel)?;
+    std::fs::write(&path, text).map_err(FlowError::Io)
+}
+
+/// The path `write` would write `rel` to, or its refusal; nothing is written (item 6 of the
+/// confirmation review: `adopt` checks every file it will touch before it writes any).
+fn writable(root: &Path, rel: &str) -> FlowResult<PathBuf> {
     let mut path = root.to_path_buf();
     for component in Path::new(rel).components() {
         let std::path::Component::Normal(part) = component else {
@@ -201,7 +221,7 @@ fn write(root: &Path, rel: &str, text: &str) -> FlowResult<()> {
             )));
         }
     }
-    std::fs::write(&path, text).map_err(FlowError::Io)
+    Ok(path)
 }
 
 /// The version after `version`, or a refusal when `u32` has none.
@@ -386,15 +406,16 @@ struct Source {
 }
 
 /// A plan line's words as `adopt` writes them (§8, V1, D-adopt-label): each line's leading
-/// whitespace set aside, and on the declaring line the `(serves …)` suffix removed and the label
-/// rewritten canonically ([`canonical_line`]). "Same words" is [`file_words`] of the file's
+/// whitespace set aside, and on the declaring line the `(serves …)` suffix removed with the
+/// whitespace before it ([`without_suffix`]) and the label rewritten ([`canonical_line`]). Every
+/// other byte is kept, trailing whitespace included. "Same words" is [`file_words`] of the file's
 /// station equal to this, byte for byte.
 pub fn plan_words(span: &str) -> String {
     let mut out = Vec::new();
     for (i, line) in span.split('\n').enumerate() {
         let mut line = line.trim_start().to_string();
         if i == 0 {
-            line = gaps::without_serves(&line);
+            line = without_suffix(&line);
             line = canonical_line(&line).unwrap_or(line);
         }
         out.push(line);
@@ -402,13 +423,17 @@ pub fn plan_words(span: &str) -> String {
     out.join("\n")
 }
 
-/// A file station's words, with each line's leading whitespace and the trailing `@requires:`
-/// tags `adopt` added from the plan's frontmatter (`added`) set aside, and nothing else.
+/// A file station's words, with each line's leading whitespace and the `@requires:` tags `adopt`
+/// added from the plan's frontmatter (`added`, before the line's trailing whitespace) set aside,
+/// and nothing else.
 pub fn file_words(span: &str, added: &[String]) -> String {
     let mut out = Vec::new();
     for (i, line) in span.split('\n').enumerate() {
         let mut line = line.trim_start().to_string();
         if i == 0 {
+            let end = line.trim_end().len();
+            let trailing = line[end..].to_string();
+            line.truncate(end);
             let mut added: Vec<String> = added
                 .iter()
                 .map(|cap| format!(" @requires:{cap}"))
@@ -418,10 +443,37 @@ pub fn file_words(span: &str, added: &[String]) -> String {
                 let tag = added.remove(at);
                 line.truncate(line.len() - tag.len());
             }
+            line.push_str(&trailing);
         }
         out.push(line);
     }
     out.join("\n")
+}
+
+/// `line` without its own `(serves …)` suffix and the whitespace between it and what precedes
+/// it; every other byte copied, the tags and trailing whitespace after the suffix included (§8).
+pub(crate) fn without_suffix(line: &str) -> String {
+    match gaps::suffix_span(line) {
+        Some((at, inner)) => {
+            let end = at + "(serves ".len() + inner.len() + 1;
+            let start = line[..at].trim_end().len();
+            format!("{}{}", &line[..start], &line[end..])
+        }
+        None => line.to_string(),
+    }
+}
+
+/// The title the canonical rewriting of a plan line gives (§8): after the separator, before the
+/// line's own trailing tags and whitespace. What `differs from the declaration` compares with the
+/// declared title, byte for byte.
+pub(crate) fn canonical_title(body: &str) -> String {
+    let line = without_suffix(body);
+    let line = canonical_line(&line).unwrap_or(line);
+    let (head, _) = split_tags(&line);
+    head.split_once(" — ")
+        .map_or(head, |(_, rest)| rest)
+        .trim()
+        .to_string()
 }
 
 /// The canonical rewriting of a declaring line (D-adopt-label), its trailing `@requires:` tags
@@ -464,27 +516,50 @@ fn split_tags(line: &str) -> (&str, &str) {
     (head, &line[head.len()..])
 }
 
-/// The byte offset in `rest` of the `**` that closes the name's bold: the first `**` that closes
-/// no inner pair of the title's own (D-adopt-label).
+/// The byte offset in `rest` of the `**` that closes the name's bold (D-adopt-label): the title's
+/// own `**` tokens are counted, and the name's close is the one left unpaired. With an even count
+/// none is, and the name's bold never closes. With three or more, which one is unpaired is read
+/// by CommonMark's delimiter rule: the first odd-placed token that can close (right-flanking)
+/// while every token before it and after it pairs as opener (left-flanking) then closer. So
+/// `a (**bold**) word**` closes at the last, and `X** Y **Z**` at the first.
 fn name_bold_close(rest: &str) -> Option<usize> {
-    let mut open = 0usize;
-    let mut at = 0usize;
-    while let Some(found) = rest[at..].find("**") {
-        let here = at + found;
-        let before = rest[..here].chars().next_back();
-        let after = rest[here + 2..].chars().next();
-        let opens =
-            before.is_none_or(char::is_whitespace) && after.is_some_and(|c| !c.is_whitespace());
-        if opens {
-            open += 1;
-        } else if open > 0 {
-            open -= 1;
-        } else {
-            return Some(here);
-        }
-        at = here + 2;
+    let tokens: Vec<usize> = rest.match_indices("**").map(|(at, _)| at).collect();
+    if tokens.len().is_multiple_of(2) {
+        return None;
     }
-    None
+    let pairs = |range: &[usize]| {
+        range
+            .chunks(2)
+            .all(|pair| left_flanking(rest, pair[0]) && right_flanking(rest, pair[1]))
+    };
+    (0..tokens.len()).step_by(2).find_map(|k| {
+        (right_flanking(rest, tokens[k]) && pairs(&tokens[..k]) && pairs(&tokens[k + 1..]))
+            .then_some(tokens[k])
+    })
+}
+
+/// Whitespace, or the end of the text.
+fn blank(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+/// Neither alphanumeric nor whitespace.
+fn punct(c: Option<char>) -> bool {
+    c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace())
+}
+
+/// CommonMark's left-flanking delimiter run, for the `**` at `at`.
+fn left_flanking(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at + 2..].chars().next();
+    !blank(after) && (!punct(after) || blank(before) || punct(before))
+}
+
+/// CommonMark's right-flanking delimiter run, for the `**` at `at`.
+fn right_flanking(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at + 2..].chars().next();
+    !blank(before) && (!punct(before) || blank(after) || punct(after))
 }
 
 /// The plan's text with each moved `Verify:` paragraph removed.
@@ -516,16 +591,18 @@ fn without_verify(text: &str, stations: &[usize]) -> String {
 fn new_station(root: &Path, source: &Source) -> NewStation {
     let text = std::fs::read_to_string(root.join(&source.path)).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    let raw = lines.get(source.line - 1).copied().unwrap_or_default();
-    let body = gaps::without_serves(gaps::after_box_of(raw));
-    let body = super::env_scope::strip_requires_tags(&body);
-    // D-adopt-label: the title of the canonical rewriting.
-    let rewritten = canonical_line(body.trim_end()).unwrap_or_else(|| body.to_string());
-    let title = rewritten
-        .split_once(" — ")
-        .map_or(rewritten.as_str(), |(_, rest)| rest)
-        .trim()
-        .to_string();
+    let first = source.span.split('\n').next().unwrap_or_default();
+    // §8's rewriting of the declaring line, every byte not named copied; the tags `adopt` adds
+    // from the frontmatter go before the line's trailing whitespace, each after a single space.
+    let line = canonical_line(&without_suffix(first.trim_start())).map(|line| {
+        let end = line.trim_end().len();
+        let added: String = added_tags(source)
+            .iter()
+            .map(|cap| format!(" @requires:{cap}"))
+            .collect();
+        format!("{}{added}{}", &line[..end], &line[end..])
+    });
+    let title = canonical_title(first.trim_start());
     let continuation: Vec<String> = source
         .span
         .split('\n')
@@ -537,6 +614,7 @@ fn new_station(root: &Path, source: &Source) -> NewStation {
         .map(|(start, end)| lines[start..end].iter().map(|l| l.to_string()).collect())
         .unwrap_or_default();
     NewStation {
+        line,
         name: source.name.clone(),
         title,
         requires: if source.own_tags.is_empty() {
@@ -609,9 +687,6 @@ pub fn adopt(root: &Path, plan: &str) -> FlowResult<AdoptOutcome> {
         }
         out.habits.push(row);
     }
-    for (rel, text) in &writes {
-        write(root, rel, text)?;
-    }
     for (path, lines) in plan_edits {
         let text = std::fs::read_to_string(root.join(&path)).map_err(|source| FlowError::Read {
             path: root.join(&path),
@@ -619,9 +694,16 @@ pub fn adopt(root: &Path, plan: &str) -> FlowResult<AdoptOutcome> {
         })?;
         let edited = without_verify(&text, &lines);
         if edited != text {
-            write(root, &path, &edited)?;
+            writes.push((path.clone(), edited));
             out.plans_edited.push(path);
         }
+    }
+    // Whole or nothing across files: every path is checked before any is written.
+    for (rel, _) in &writes {
+        writable(root, rel)?;
+    }
+    for (rel, text) in &writes {
+        write(root, rel, text)?;
     }
     Ok(out)
 }
@@ -770,6 +852,14 @@ fn adopt_habit(
     let new: Vec<NewStation> = sources.iter().map(|s| new_station(root, s)).collect();
     // §8's comparison, for each station this run writes: the words in the file must be the plan's.
     for (source, station) in sources.iter().zip(&new) {
+        if station.line.is_none() {
+            row.refused.push(format!(
+                "`{habit}/{}` at {}:{} cannot be written in the file's grammar with the same \
+                 words: the bold opened before the name never closes",
+                source.name, source.path, source.line
+            ));
+            continue;
+        }
         let block = station.block();
         let theirs = block.strip_prefix("- ").unwrap_or(&block);
         let theirs = theirs.strip_suffix('\n').unwrap_or(theirs);
@@ -1065,13 +1155,17 @@ pub fn checkout_here(fallback: &Path) -> PathBuf {
     std::env::current_dir()
         .ok()
         .and_then(|cwd| git_bytes(&cwd, &["rev-parse", "--show-toplevel"]))
-        .and_then(|bytes| {
-            let bytes = bytes.strip_suffix(b"\n")?.to_vec();
-            (!bytes.is_empty())
-                .then(|| path_from_bytes(bytes))
-                .flatten()
-        })
+        .and_then(|bytes| toplevel_from(&bytes))
         .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+/// The checkout root `git rev-parse --show-toplevel` printed: its bytes as they are, with only
+/// Git's one terminating newline removed; `None` for empty or unterminated output.
+fn toplevel_from(bytes: &[u8]) -> Option<PathBuf> {
+    let bytes = bytes.strip_suffix(b"\n")?;
+    (!bytes.is_empty())
+        .then(|| path_from_bytes(bytes.to_vec()))
+        .flatten()
 }
 
 #[cfg(unix)]
@@ -1083,4 +1177,25 @@ fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
 #[cfg(not(unix))]
 fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
     String::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The checkout root is Git's bytes as printed, with only its one terminating newline removed:
+    /// trailing spaces and bytes that are not UTF-8 are kept (confirmation review item 7).
+    #[test]
+    fn the_checkout_root_keeps_its_bytes_and_drops_only_gits_newline() {
+        assert_eq!(toplevel_from(b"/w/a b \n"), Some(PathBuf::from("/w/a b ")));
+        assert_eq!(toplevel_from(b"/w/x\n\n"), Some(PathBuf::from("/w/x\n")));
+        assert_eq!(toplevel_from(b"\n"), None);
+        assert_eq!(toplevel_from(b"/w/unterminated"), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let root = toplevel_from(b"/w/\xff\n").unwrap();
+            assert_eq!(root.as_os_str().as_bytes(), b"/w/\xff");
+        }
+    }
 }

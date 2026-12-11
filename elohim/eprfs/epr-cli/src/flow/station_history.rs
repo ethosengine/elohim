@@ -92,7 +92,11 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
             }
             walk(root, &path, out);
         } else if kind.is_file() && keep_named(&path, FILE_SUFFIX) {
-            out.insert(super::rel_to_root(root, &path));
+            // By bytes: a path that is not UTF-8 is skipped, never decoded lossily into a name
+            // another file may hold.
+            if let Some(rel) = path.strip_prefix(root).ok().and_then(Path::to_str) {
+                out.insert(rel.to_string());
+            }
         }
     }
 }
@@ -708,4 +712,30 @@ fn committed(root: &Path) -> Result<Committed, String> {
         (timeline.first() == Some(&oldest.sha)).then_some(0)
     });
     Ok((timeline, habits, cut, boundary))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The fallback walk reads paths by bytes: a stations file whose name is not UTF-8 is
+    /// skipped, never decoded into the name of another file (confirmation review item 7).
+    #[test]
+    fn the_fallback_walk_skips_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("station-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let meta = dir.join(".epr-meta");
+        std::fs::create_dir_all(&meta).unwrap();
+        let invalid = std::ffi::OsStr::from_bytes(b"a\xff.stations.md");
+        std::fs::write(meta.join(invalid), "x").unwrap();
+        std::fs::write(meta.join("a\u{FFFD}.stations.md"), "x").unwrap();
+        let mut out = BTreeSet::new();
+        walk(&dir, &dir, &mut out);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            out.into_iter().collect::<Vec<_>>(),
+            vec![".epr-meta/a\u{FFFD}.stations.md".to_string()]
+        );
+    }
 }

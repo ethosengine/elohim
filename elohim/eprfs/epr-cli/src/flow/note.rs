@@ -1785,7 +1785,7 @@ fn rewording_seat(
         .resolve(&address)
         .path
         .ok_or_else(|| unmeasured("the station is not declared in this checkout"))?;
-    let seats = rewording_seats(root, &path).map_err(|why| unmeasured(&why))?;
+    let seats = rewording_seats(root, &path, &address).map_err(|why| unmeasured(&why))?;
     let session = session.unwrap_or_default();
     if seats
         .iter()
@@ -1799,8 +1799,12 @@ fn rewording_seat(
     Ok(())
 }
 
-/// The session trailers of the last commit that changed `path`, or why they cannot be read.
-fn rewording_seats(root: &Path, path: &str) -> Result<Vec<String>, String> {
+/// The session trailers of the commit that last changed station `address`'s wording span in
+/// `path`, or why they cannot be read. The file's history is walked newest first to the commit
+/// whose span differs from its parent's; a later commit that changed only other lines of the file
+/// is not the rewording (confirmation review item 4). A span that differs between the working
+/// tree and HEAD is an uncommitted rewording, so the seat is unmeasured.
+fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>, String> {
     let run = |args: &[&str]| -> Result<String, String> {
         let output = crate::process::build_command("git", args, root, &[])
             .output()
@@ -1810,18 +1814,46 @@ fn rewording_seats(root: &Path, path: &str) -> Result<Vec<String>, String> {
         }
         String::from_utf8(output.stdout).map_err(|_| "git printed bytes that are not UTF-8".into())
     };
-    if !run(&["status", "--porcelain", "--", path])?
-        .trim()
-        .is_empty()
-    {
-        return Err(format!("{path} differs from HEAD"));
+    let (habit, name) = address
+        .split_once('/')
+        .ok_or_else(|| format!("`{address}` is not <habit>/<name>"))?;
+    let span_in = |text: &str| -> Option<String> {
+        if path.ends_with(super::stations_file::FILE_SUFFIX) {
+            let file = super::stations_file::parse(habit, text).ok()?;
+            file.station(name).map(|s| s.span.clone())
+        } else {
+            let frontmatter = super::parse_frontmatter(text);
+            super::gaps::stations(text, &frontmatter)
+                .stations
+                .into_iter()
+                .find(|s| s.name == name && s.habit == habit)
+                .map(|s| s.span)
+        }
+    };
+    let at = |rev: &str| run(&["show", &format!("{rev}:{path}")]).ok();
+    let working = std::fs::read_to_string(root.join(path)).ok();
+    let head = at("HEAD");
+    if working.as_deref().and_then(span_in) != head.as_deref().and_then(span_in) {
+        return Err(format!(
+            "the wording of `{address}` in {path} differs from HEAD"
+        ));
     }
+    let commits = run(&["log", "--format=%H", "--", path])?;
+    let reworded = commits
+        .lines()
+        .find(|commit| {
+            let here = at(commit).as_deref().and_then(span_in);
+            let before = at(&format!("{commit}^")).as_deref().and_then(span_in);
+            here != before
+        })
+        .ok_or_else(|| {
+            format!("no commit in {path}'s history changed the wording of `{address}`")
+        })?;
     let trailers = run(&[
         "log",
         "-1",
         "--format=%(trailers:key=Claude-Session,key=Codex-Session,valueonly,separator=%x0A)",
-        "--",
-        path,
+        reworded,
     ])?;
     let seats: Vec<String> = trailers
         .lines()
@@ -1831,7 +1863,8 @@ fn rewording_seats(root: &Path, path: &str) -> Result<Vec<String>, String> {
         .collect();
     if seats.is_empty() {
         return Err(format!(
-            "the last commit that changed {path} names no session"
+            "the commit that last changed the wording of `{address}` ({}) names no session",
+            &reworded[..reworded.len().min(10)]
         ));
     }
     Ok(seats)

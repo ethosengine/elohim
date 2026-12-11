@@ -333,13 +333,6 @@ fn station_title(body: &str) -> String {
     clean(&env_scope::strip_requires_tags(rest))
 }
 
-/// A declared station's title read as a plan line's title is read (markup, trailing tags and
-/// whitespace runs set aside), so the two compare for `differs from the declaration` (design
-/// 2026-12-10 §8).
-pub fn title_words(title: &str) -> String {
-    clean(&env_scope::strip_requires_tags(title))
-}
-
 /// A checkbox body with its trailing `(serves …)` suffix removed, every other byte kept: the
 /// form `epr flow station adopt` compares and copies (design 2026-12-10 §8).
 pub fn without_serves(body: &str) -> String {
@@ -398,7 +391,7 @@ pub fn after_box_of(line: &str) -> &str {
 /// 2026-12-09): a `(serves …)` anywhere else is title prose, so rewording a title can never move a
 /// station to another habit. Trailing `@requires:` tags are line metadata, read by their own
 /// parser and stripped from the title, so they may follow the suffix.
-fn suffix_span(body: &str) -> Option<(usize, &str)> {
+pub(crate) fn suffix_span(body: &str) -> Option<(usize, &str)> {
     let mut tail = body.trim_end();
     while let Some((head, last)) = tail.rsplit_once([' ', '\t']) {
         if !last.starts_with("@requires:") {

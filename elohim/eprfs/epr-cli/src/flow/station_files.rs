@@ -400,7 +400,10 @@ fn shell_quote(text: &str) -> String {
 /// `differs from the declaration` (§8, S1).
 fn differs(line: &gaps::StationLine, declared: &stations_file::DeclaredStation) -> Option<String> {
     let mut what = Vec::new();
-    if gaps::title_words(&line.title) != gaps::title_words(&declared.title) {
+    // The same canonical byte comparison `adopt` makes (§8): the title of the plan line's
+    // rewriting against the declared title, both without trailing tags and whitespace.
+    let first = line.span.split('\n').next().unwrap_or_default();
+    if super::station_verbs::canonical_title(first.trim_start()) != declared.title {
         what.push("title");
     }
     if !line.requires_env.is_empty() {

@@ -2605,6 +2605,7 @@ fn run_station_add(opts: &GlobalOpts, rest: &[String], usage: &str) -> FlowResul
     };
     let rest = &rest[1..];
     let station = station_verbs::NewStation {
+        line: None,
         continuation: Vec::new(),
         name: String::new(),
         title: take_opt(rest, "--title")?.unwrap_or_default(),
