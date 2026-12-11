@@ -164,6 +164,19 @@ test('a range that removes a habit atom is asked about, since it may leave a fil
   assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
 });
 
+for (const [name, byte] of [['0x1e', '\x1e'], ['a newline', '\n']]) {
+  test(`a stations file edited under a directory whose name holds ${name} is asked about (records are framed by token shape)`, (t) => {
+    const r = repo(t);
+    const file = `r${byte}s/.epr-meta/gamma.stations.md`;
+    const base = r.commit({ [`r${byte}s/.epr-meta/gamma.habit.md`]: 'atom\n', [file]: 'A\n' }, 'gamma');
+    const tip = r.commit({ [file]: 'A dropped\n' }, 'A dropped without a word');
+    assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
+    const { spawn, calls } = fakeEpr({ status: 0, stdout: 'nothing refused\n' });
+    checkStationHistory({ env: { GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` }, root: r.dir, spawn, epr: FAKE });
+    assert.equal(calls.length, 1);
+  });
+}
+
 test('only dev and main are judged', (t) => {
   const { dir, base, tip } = pushed(t);
   const { spawn, calls } = fakeEpr({ status: EXIT_REFUSED, stdout: 'x\n' });

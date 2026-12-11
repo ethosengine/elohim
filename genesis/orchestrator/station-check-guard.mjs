@@ -60,24 +60,32 @@ function resolves(spawn, root, sha) {
   return !r.error && r.status === 0;
 }
 
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const STATUS = /^[A-Z][0-9]*$/;
+
 /**
  * Whether a first-parent revision of `range` changes a stations file or removes or moves a habit
- * atom: true or false, or null when git cannot say (the verb is then asked, and decides). Paths
- * are read NUL-delimited, so a path git would quote is read as it is.
+ * atom: true or false, or null when git cannot say (the verb is then asked, and decides).
+ *
+ * The output is read as git's `-z` tokens, and a record is never framed by a byte a path may
+ * hold: each revision is a header token (its full object ID) and each change a status token and
+ * then its path token. A header or status token is recognised by its fixed shape where one may
+ * stand; a path token is taken whole, whatever bytes it holds (a tab, a newline, 0x1e).
  */
 export function rangeTouchesStations({ spawn = spawnSync, root, range }) {
-  const r = spawn('git', ['-C', root, 'log', '--first-parent', '--no-renames', '--format=%x1e', '--name-status', '-z', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
+  const r = spawn('git', ['-C', root, 'log', '--first-parent', '--no-renames', '--format=%H', '--name-status', '-z', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
   if (r.error || r.status !== 0) return null;
-  // Each revision: `\x1e\0\n` and then `<status>\0<path>\0` per change.
-  return String(r.stdout).split('\x1e').some(record => {
-    const fields = record.replace(/^\0/, '').replace(/^\n/, '').split('\0');
-    for (let i = 0; i + 1 < fields.length; i += 2) {
-      const [status, path] = [fields[i], fields[i + 1]];
-      if (path.endsWith('.stations.md')) return true;
-      if (path.endsWith('.habit.md') && status.startsWith('D')) return true;
-    }
-    return false;
-  });
+  const tokens = String(r.stdout).split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i].replace(/^\n+/, '');
+    if (OID.test(token) || !STATUS.test(token)) continue;
+    const path = tokens[i + 1];
+    i += 1;
+    if (path === undefined) break;
+    if (path.endsWith('.stations.md')) return true;
+    if (path.endsWith('.habit.md') && token.startsWith('D')) return true;
+  }
+  return false;
 }
 
 /**
