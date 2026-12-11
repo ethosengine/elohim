@@ -4982,7 +4982,7 @@ class StewardClaimTest(unittest.TestCase):
             self.assertTrue(self.berth.owner_check("alpha-fleet", "codex-1", "deploy")[0])
         self.assertEqual(len(err.getvalue().splitlines()), 1)
 
-    def test_the_settle_never_outlasts_its_budget(self):
+    def test_the_settle_outlasts_its_budget_by_at_most_one_read(self):
         timeouts = []
 
         def leases(timeout=10):
@@ -4996,10 +4996,15 @@ class StewardClaimTest(unittest.TestCase):
         start = self.clock[0]
         ok, _, reason, _ = self.claim()
         self.assertFalse(ok)
-        # The pre-check's read, then a settle bounded by its budget.
-        self.assertLessEqual(self.clock[0] - start, 3 + self.berth.confirm_wait_s + 1)
-        # Every read during the settle was given at most the time left.
-        self.assertTrue(all(t <= self.berth.confirm_wait_s + 1 for t in timeouts[1:]), timeouts)
+        # The pre-check's read, then a settle bounded by its budget plus the one read that was in
+        # flight when the budget ran out. That read costs 3 s here and is allowed twice that.
+        self.assertLessEqual(self.clock[0] - start, 3 + self.berth.confirm_wait_s + 1 + 3)
+        # No read during the settle was given more than the whole budget, nor more than a peer read.
+        self.assertTrue(all(t <= min(_NS["PEER_TIMEOUT_S"], self.berth.confirm_wait_s + 1)
+                            for t in timeouts[1:]), timeouts)
+        # Once the time left fell under the floor, the reads were given the floor: twice the 3 s
+        # this view was seen to take, where the fixed 2.0 s floor would have cut each of them short.
+        self.assertEqual(timeouts[-1], _NS["READ_FLOOR_FACTOR"] * 3)
         self.assertLess(timeouts[-1], timeouts[1])
 
     def test_the_last_settle_read_is_never_starved_below_the_views_cost(self):
@@ -5026,6 +5031,62 @@ class StewardClaimTest(unittest.TestCase):
         ok, _, reason, _ = self.claim()
         self.assertTrue(ok, (reason, timeouts))
         self.assertTrue(all(t >= _NS["READ_FLOOR_S"] for t in timeouts[1:]), timeouts)
+
+    def slow_view(self, cost, timeouts):
+        """A lease reader whose every read costs `cost` seconds of the fake clock: it times out when
+        given less, answers `pending` until the confirm window has almost closed, and then
+        `effective`."""
+        settle = []
+
+        def leases(timeout=10):
+            self.berth._channel_read = True
+            self.berth.channel_root, self.berth.channel_standing = CHANNEL_STORE, "device"
+            timeouts.append(timeout)
+            if timeout < cost:
+                self.clock[0] += timeout
+                return None, f"the steward lease view did not answer: timed out after {timeout:.2f} s"
+            self.clock[0] += cost
+            if len(timeouts) == 1:
+                settle.append(self.clock[0])
+                return view(), None
+            done = self.clock[0] >= settle[0] + self.berth.confirm_wait_s + 0.5
+            return view(dev_integration=effective() if done else pending()), None
+
+        return leases
+
+    def test_the_settle_floor_follows_a_view_slower_than_the_fixed_floor(self):
+        # 2026-12-10 (shem, a 29.6 MB flow store, gates running): the view took 1.7 to 2.2 s, the
+        # last settle read was given the fixed 2.0 s, timed out, and a claim nothing contested was
+        # refused (backlog steward-device-arrival-open-items row 245). The floor now follows the
+        # slowest read seen, so the read that would settle is given the time the view needs.
+        cost, timeouts = 2.2, []
+        self.assertGreater(cost, _NS["READ_FLOOR_S"])
+        self.berth.peer_leases = self.slow_view(cost, timeouts)
+        ok, _, reason, _ = self.claim()
+        self.assertTrue(ok, (reason, timeouts))
+        self.assertTrue(all(t >= cost for t in timeouts[1:]), timeouts)
+        # The last reads were past what the time left would have given them.
+        self.assertAlmostEqual(timeouts[-1], _NS["READ_FLOOR_FACTOR"] * cost, places=3)
+
+    def test_the_settle_floor_never_exceeds_a_peer_read(self):
+        # A view slower than half of PEER_TIMEOUT_S would ask for a floor past it. The floor stops
+        # at PEER_TIMEOUT_S, which is what any other lease read is given.
+        cost, timeouts = 6.0, []
+        self.berth.peer_leases = self.slow_view(cost, timeouts)
+        self.claim()
+        self.assertTrue(all(t <= _NS["PEER_TIMEOUT_S"] for t in timeouts), timeouts)
+        self.assertEqual(timeouts[-1], _NS["PEER_TIMEOUT_S"])
+
+    def test_the_real_lease_reader_is_timed_too(self):
+        # `peer_leases` itself notes how long its read took, so the pre-check's read sets the floor
+        # before the first settle read is made.
+        def read(command, **kwargs):
+            self.clock[0] += 2.5
+            return subprocess.CompletedProcess(command, 0, json.dumps(view()), "")
+
+        with mock.patch("subprocess.run", side_effect=read):
+            self.berth.peer_leases()
+        self.assertEqual(self.berth._slowest_view_read_s, 2.5)
 
     def test_a_policy_that_does_not_parse_or_names_an_unknown_scope_refuses(self):
         for text in ('{"berth": {"resources": {"dev-integration": ', 

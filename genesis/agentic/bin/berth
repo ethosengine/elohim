@@ -564,10 +564,15 @@ def _run(argv, **kw):
     return subprocess.run(argv, **kw)
 # A settle read is never given less than this, even past its deadline: the lease view parses the whole
 # flow store (~0.5 s on 2026-11-10, and growing), so the final read after polling `pending` to the deadline
-# used to get the ~0.4 s left, time out, and refuse the claim even under --offline-ok. A settle loop may
-# therefore overrun its deadline (confirm_wait_s + 1 s grace) by up to this much: ~13 s at the default
-# confirm_wait_s of 10, per loop.
+# used to get the ~0.4 s left, time out, and refuse the claim even under --offline-ok.
 READ_FLOOR_S = 2.0
+# The floor follows the view's own cost: a settle read is given no less than this many times the slowest
+# lease-view read this process has timed, and no more than PEER_TIMEOUT_S. On 2026-12-10 (shem, a 29.6 MB
+# flow store, gates running) the view took 1.7 to 2.2 s, the fixed 2.0 s floor no longer covered it, and a
+# claim nothing contested was refused at its last read (backlog steward-device-arrival-open-items row 245).
+# A settle loop may therefore overrun its deadline (confirm_wait_s + 1 s grace) by one read's allowance:
+# 2.0 s when the view is fast, up to PEER_TIMEOUT_S when it is slow.
+READ_FLOOR_FACTOR = 2.0
 OVERRUN_MEASURE = "dev-berth-held-by-measure@1"
 EVENTS_MEASURE = "dev-berth-events@1"
 # The berth record kinds that cross to the steward's other devices (pool-policy berth.channel.crosses).
@@ -976,6 +981,7 @@ class Berth:
         self.channel_error = None
         self.channel_view = None  # the view the last `peer_leases` read, for a second reading of it
         self._channel_read = False
+        self._slowest_view_read_s = 0.0  # the slowest lease-view read timed so far; sets the settle floor
         self.fold_failures = []  # (resource, kind, why): steward records that did not reach the channel store
         self.sleep = time.sleep  # injectable: tests advance a fake clock instead
         self._obs = obs  # the `_observation` emitter; injected by tests, else imported lazily
@@ -2703,7 +2709,9 @@ class Berth:
         never a free resource. Remembers the channel store, where steward records are written, unless
         `remember` is False: a probe that must touch no file (`claim --ready`) reads and keeps nothing."""
         self._channel_read = True
+        started = self.now()
         view, err = self._read_peer_leases(timeout)
+        self._note_view_read(self.now() - started)
         self.channel_error = err
         self.channel_view = view
         self.channel_standing = view.get("standing") if view else None
@@ -2716,6 +2724,23 @@ class Berth:
         elif self.channel_standing in ("not_a_device", "revoked"):
             self._remember_channel(None)
         return view, err
+
+    def _note_view_read(self, elapsed_s):
+        """Remember the slowest lease-view read. A read that timed out counts for its whole timeout,
+        which is the least it would have cost."""
+        if isinstance(elapsed_s, (int, float)) and elapsed_s > self._slowest_view_read_s:
+            self._slowest_view_read_s = elapsed_s
+
+    def _settle_read(self, deadline):
+        """One read of the lease view inside a settle loop: given the time left to `deadline`, and never
+        less than the floor the view's own measured cost sets (READ_FLOOR_S at least, READ_FLOOR_FACTOR
+        times the slowest read seen, PEER_TIMEOUT_S at most). Timed here as well as in `peer_leases`, so
+        the floor follows whatever reader is in place."""
+        started = self.now()
+        floor = max(READ_FLOOR_S, READ_FLOOR_FACTOR * self._slowest_view_read_s)
+        answer = self.peer_leases(timeout=min(PEER_TIMEOUT_S, max(floor, deadline - started)))
+        self._note_view_read(self.now() - started)
+        return answer
 
     def _read_peer_status(self, timeout=None):
         """Optional outgoing-delivery evidence; never changes the lease view or its errors."""
@@ -3035,7 +3060,7 @@ class Berth:
     def _settle_steward(self, resource, session, lease, offline_ok, renewal=False):
         """The lease is written (it crosses on this device's next head); read the view until it leaves
         pending, within confirm_wait_s (plus one second's grace; each read is given the time left, never less than
-        READ_FLOOR_S, so the last read is not starved below the view's own cost).
+        the floor `_settle_read` computes, so the last read is not starved below the view's own cost).
         Effective → claimed, and remembered as effective. held by → refused. unconfirmed → refused;
         offline_ok keeps it unconfirmed and writes the delayed override naming the silent device. A
         refusal releases the lease, so a claim that did not hold never blocks anyone — except that a
@@ -3043,7 +3068,7 @@ class Berth:
         or confirm."""
         deadline = self.now() + self.confirm_wait_s + 1
         while True:
-            view, err = self.peer_leases(timeout=min(PEER_TIMEOUT_S, max(READ_FLOOR_S, deadline - self.now())))
+            view, err = self._settle_read(deadline)
             verdict = (view or {}).get(resource)
             kind = verdict.get("verdict") if isinstance(verdict, dict) else None
             left = deadline - self.now()
@@ -3090,8 +3115,7 @@ class Berth:
                     return False, None, failed[0]
                 deadline2 = self.now() + self.confirm_wait_s + 1
                 while True:
-                    delayed, delayed_err = self.peer_leases(
-                        timeout=min(PEER_TIMEOUT_S, max(READ_FLOOR_S, deadline2 - self.now())))
+                    delayed, delayed_err = self._settle_read(deadline2)
                     delayed_verdict = (delayed or {}).get(resource)
                     delayed_kind = (delayed_verdict.get("verdict")
                                     if isinstance(delayed_verdict, dict) else None)
