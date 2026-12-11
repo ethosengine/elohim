@@ -314,6 +314,129 @@ fn a_stations_file_under_a_directory_whose_name_holds_a_newline_is_read() {
     a_dropped_station_under_a_directory_holding('\n');
 }
 
+impl Repo {
+    /// Write `text` at a path given as raw bytes (not necessarily UTF-8).
+    fn write_bytes(&self, rel: &[u8], text: &str) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = self.root.join(std::ffi::OsStr::from_bytes(rel));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// A path the check must read that is not UTF-8 refuses its revision under 1: decoded lossily,
+/// directories named with 0xfe and 0xff would both read as U+FFFD, and the file would pair with
+/// an unrelated atom.
+#[test]
+fn refusal_1_a_stations_file_whose_path_is_not_utf8() {
+    let repo = Repo::new();
+    let base = repo.commit("before");
+    repo.write_bytes(
+        b"r\xfes/.epr-meta/gamma.stations.md",
+        &stations("gamma", 1, &st("A")),
+    );
+    repo.write_bytes(b"r\xffs/.epr-meta/gamma.habit.md", &atom("gamma"));
+    let tip = repo.commit("gamma's file under 0xfe, an atom under 0xff");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip.clone()]);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(
+        report.refusals.len(),
+        1,
+        "the atom added under 0xff is not read"
+    );
+    assert_eq!(
+        report.refusals[0].path,
+        "r\\xfes/.epr-meta/gamma.stations.md"
+    );
+    let line = report.refusals[0].to_string();
+    assert!(
+        line.ends_with(
+            "refusal 1: the path is not UTF-8, so the check cannot know which habit it belongs \
+             to — rename it"
+        ),
+        "{line}"
+    );
+}
+
+#[test]
+fn two_paths_that_are_not_utf8_never_print_alike() {
+    let repo = Repo::new();
+    let base = repo.commit("before");
+    repo.write_bytes(
+        b"r\xfes/.epr-meta/gamma.stations.md",
+        &stations("gamma", 1, ""),
+    );
+    repo.write_bytes(
+        b"r\xffs/.epr-meta/gamma.stations.md",
+        &stations("gamma", 1, ""),
+    );
+    let tip = repo.commit("two files, one under 0xfe and one under 0xff");
+    let report = repo.check(&base, &tip);
+    let paths: Vec<&str> = report.refusals.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "r\\xfes/.epr-meta/gamma.stations.md",
+            "r\\xffs/.epr-meta/gamma.stations.md"
+        ],
+        "{}",
+        report.render()
+    );
+    assert_eq!(numbers(&report), vec![1]);
+}
+
+/// Plans whose paths are not UTF-8 are refused under 1, never merged: the plan reader is keyed
+/// by path, and a lossy decode would read both directories as U+FFFD and let one plan replace the
+/// other, dropping a declared station out of refusal 10.
+#[test]
+fn refusal_1_plans_whose_paths_are_not_utf8_are_refused_never_merged() {
+    let repo = Repo::new();
+    repo.write(
+        ".claude/epr-meta/recipes.yaml",
+        &RECIPES.replace("genesis/docs/superpowers/plans/*.md", "plans/*/p.md"),
+    );
+    repo.write_bytes(
+        b"plans/r\xfes/p.md",
+        "---\nserves: [alpha]\n---\n\n- [ ] **A — the first**\n",
+    );
+    repo.write_bytes(
+        b"plans/r\xffs/p.md",
+        "---\nserves: [alpha]\n---\n\n- [ ] **B — the second**\n",
+    );
+    let base = repo.commit("two plans for alpha, under 0xfe and 0xff");
+    repo.write(ALPHA, &stations("alpha", 1, &st("C")));
+    let tip = repo.commit("alpha's file loads for the first time");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    let paths: Vec<&str> = report.refusals.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["plans/r\\xfes/p.md", "plans/r\\xffs/p.md"],
+        "{}",
+        report.render()
+    );
+    assert!(report.refusals.iter().all(|r| r.cure == "rename it"));
+}
+
+/// An atom removed under a path that is not UTF-8 is a path the check must read.
+#[test]
+fn refusal_1_an_atom_removed_under_a_path_that_is_not_utf8() {
+    let repo = Repo::new();
+    repo.write_bytes(b"r\xffs/.epr-meta/gamma.habit.md", &atom("gamma"));
+    let base = repo.commit("an atom under 0xff");
+    std::fs::remove_file(repo.root.join(
+        <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(
+            b"r\xffs/.epr-meta/gamma.habit.md",
+        ),
+    ))
+    .unwrap();
+    let tip = repo.commit("removed");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(report.refusals[0].path, "r\\xffs/.epr-meta/gamma.habit.md");
+}
+
 /// Paths are read NUL-delimited: a path git would quote (a tab in a directory name) is read.
 #[test]
 fn a_stations_file_under_a_directory_whose_name_holds_a_tab_is_read() {

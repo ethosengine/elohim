@@ -44,10 +44,17 @@
 //!
 //! Paths are read NUL-delimited (`-z`), records are framed by token shape and never by a byte a
 //! path may hold, and blobs are read by object ID, so a path holding a tab, a newline or any
-//! other byte is read as it is.
+//! other byte is read as it is. Git's output is read as bytes and never decoded lossily where
+//! identity is compared: a path the check must read (a stations file, or an atom it removes or
+//! moves, or a plan refusal 10 reads) that is not UTF-8 refuses its revision under refusal 1,
+//! named in an escaped form
+//! (`\xfe`) so that two such paths never print alike (the coordinator's ruling on the review's
+//! confirmation, 2026-12-11).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use serde::Serialize;
@@ -62,6 +69,12 @@ use super::{FlowError, FlowResult};
 pub const EXIT_REFUSED: u8 = 3;
 
 const HABIT_SUFFIX: &str = ".habit.md";
+/// Refusal 1's line for a path the check must read that is not UTF-8.
+const NOT_UTF8: &str = "the path is not UTF-8, so the check cannot know which habit it belongs to";
+
+/// The parent tree's plan reading for refusal 10: the plan-declared stations of each habit, and
+/// the escaped paths of plans the check would read that are not UTF-8 (each refused under 1).
+type PlanReading = Result<(BTreeMap<String, BTreeSet<String>>, Vec<String>), String>;
 const RECIPES: &str = ".claude/epr-meta/recipes.yaml";
 const PATHSPECS: [&str; 4] = [
     ":(glob)**/.epr-meta/*.stations.md",
@@ -143,6 +156,8 @@ struct Revision {
     sha: String,
     parent: Option<String>,
     changes: Vec<Change>,
+    /// Paths the check must read that are not UTF-8, escaped: each refuses the revision under 1.
+    unreadable: Vec<String>,
 }
 
 /// One path a revision changed: its status letter, its path and the object ID of its blob after
@@ -212,6 +227,7 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
             r.changes
                 .iter()
                 .any(|c| is_stations(&c.path) || (c.kind == 'D' && is_atom(&c.path)))
+                || !r.unreadable.is_empty()
         })
         .map(|r| r.sha)
         .collect();
@@ -264,14 +280,30 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
                 }
             }
         }
+        let judging = judged.contains(&revision.sha);
+        if judging {
+            for path in &revision.unreadable {
+                report.refusals.push(Refusal {
+                    revision: revision.sha.clone(),
+                    path: path.clone(),
+                    line: None,
+                    refusal: 1,
+                    message: NOT_UTF8.into(),
+                    cure: "rename it".into(),
+                });
+            }
+        }
         if touched.is_empty() {
+            if judging {
+                report.judged.push(revision.sha.clone());
+            }
             continue;
         }
         let now: BTreeMap<String, Option<Reading>> = touched
             .iter()
             .map(|habit| (habit.clone(), read_habit(habit, &tree)))
             .collect();
-        if judged.contains(&revision.sha) {
+        if judging {
             report.judged.push(revision.sha.clone());
             let step = Step {
                 root,
@@ -458,7 +490,7 @@ impl Step<'_> {
         habit: &str,
         reading: &Reading,
         carried: &BTreeSet<(String, String)>,
-        plans: &mut Option<Result<BTreeMap<String, BTreeSet<String>>, String>>,
+        plans: &mut Option<PlanReading>,
         refusals: &mut Vec<Refusal>,
     ) {
         let path = reading.path.as_str();
@@ -601,7 +633,14 @@ impl Step<'_> {
         // 10: "creates" is the first revision at which the habit's file loads, so a file created
         // unable to load is judged at its repair, against the plans of the repair's parent tree.
         if past.and_then(|p| p.last.as_ref()).is_none() {
+            let first = plans.is_none();
             let declared = plans.get_or_insert_with(|| self.plan_declared());
+            if let (true, Ok((_, unreadable))) = (first, &*declared) {
+                // Once per revision: a plan the check would read whose path is not UTF-8.
+                for plan in unreadable {
+                    refusals.push(self.refusal(plan, None, 1, NOT_UTF8.into(), "rename it".into()));
+                }
+            }
             match declared {
                 Err(why) => refusals.push(self.refusal(
                     path,
@@ -614,7 +653,7 @@ impl Step<'_> {
                     ),
                     "make the parent's recipe registry and plans readable".into(),
                 )),
-                Ok(map) => {
+                Ok((map, _)) => {
                     for name in map.get(habit).into_iter().flatten() {
                         if file.station(name).is_some()
                             || file.retired.iter().any(|r| &r.name == name)
@@ -705,9 +744,9 @@ impl Step<'_> {
     /// The plan-declared stations of each habit in the parent's tree (refusal 10), read with
     /// [`declared_captured`] from the tree's blobs. A station under `held/` counts: it is
     /// declared, only off the plate.
-    fn plan_declared(&self) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    fn plan_declared(&self) -> PlanReading {
         let Some(sha) = self.parent_sha else {
-            return Ok(BTreeMap::new());
+            return Ok((BTreeMap::new(), Vec::new()));
         };
         let root = self.root;
         let recipes = super::habits::cat_file_batch(root, &[format!("{sha}:{RECIPES}")])
@@ -716,7 +755,7 @@ impl Step<'_> {
             .next()
             .flatten();
         let Some(recipes) = recipes else {
-            return Ok(BTreeMap::new()); // D6
+            return Ok((BTreeMap::new(), Vec::new())); // D6
         };
         let registry: Registry = serde_yaml::from_str(&recipes)
             .map_err(|e| format!("{RECIPES} at {} does not parse: {e}", short(sha)))?;
@@ -731,20 +770,43 @@ impl Step<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         // `<mode> <type> <oid>\t<path>` per entry: the blob is read by its object ID, so no path
         // text crosses `cat-file --batch`'s newline framing.
-        let listing =
-            git(root, &["ls-tree", "-r", "-z", "--full-tree", sha]).map_err(|e| e.to_string())?;
-        let (documents, blobs): (Vec<String>, Vec<String>) = listing
-            .split('\0')
-            .filter_map(|entry| {
-                let (meta, path) = entry.split_once('\t')?;
-                let mut meta = meta.split(' ');
-                let (kind, oid) = (meta.nth(1)?, meta.next()?);
-                (kind == "blob"
-                    && is_oid(oid)
-                    && patterns.iter().any(|pat| pat.matches_with(path, options)))
-                .then(|| (path.to_string(), oid.to_string()))
-            })
-            .unzip();
+        // A plan path that is not UTF-8 is never decoded lossily: the plan reader is keyed by
+        // path, so two such paths could collide. Matched in its escaped form, it is set aside
+        // to refuse the revision under 1, and its plan is not read.
+        let listing = git_bytes(root, &["ls-tree", "-r", "-z", "--full-tree", sha])
+            .map_err(|e| e.to_string())?;
+        let mut documents: Vec<String> = Vec::new();
+        let mut blobs: Vec<String> = Vec::new();
+        let mut unreadable: Vec<String> = Vec::new();
+        for entry in listing.split(|b| *b == 0) {
+            let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            let Ok(meta) = std::str::from_utf8(&entry[..tab]) else {
+                continue;
+            };
+            let mut meta = meta.split(' ');
+            let (Some(kind), Some(oid)) = (meta.nth(1), meta.next()) else {
+                continue;
+            };
+            if kind != "blob" || !is_oid(oid) {
+                continue;
+            }
+            let bytes = &entry[tab + 1..];
+            let (path, readable) = match std::str::from_utf8(bytes) {
+                Ok(path) => (path.to_string(), true),
+                Err(_) => (escape(bytes), false),
+            };
+            if !patterns.iter().any(|pat| pat.matches_with(&path, options)) {
+                continue;
+            }
+            if readable {
+                documents.push(path);
+                blobs.push(oid.to_string());
+            } else {
+                unreadable.push(path);
+            }
+        }
         let texts = super::habits::cat_file_batch(root, &blobs).map_err(|e| e.to_string())?;
         let mut captured = Vec::with_capacity(documents.len());
         for (path, text) in documents.into_iter().zip(texts) {
@@ -768,7 +830,7 @@ impl Step<'_> {
         for station in declared_captured(&captured, &mut resolve).stations {
             out.entry(station.habit).or_default().insert(station.name);
         }
-        Ok(out)
+        Ok((out, unreadable))
     }
 }
 
@@ -855,7 +917,8 @@ fn parse_range(range: &str) -> FlowResult<(&str, &str)> {
     }
 }
 
-fn git(root: &Path, args: &[&str]) -> FlowResult<String> {
+/// Git's stdout as bytes: paths in it are compared as they are, never decoded lossily.
+fn git_bytes(root: &Path, args: &[&str]) -> FlowResult<Vec<u8>> {
     let output = crate::process::build_command("git", args, root, &[]).output()?;
     if !output.status.success() {
         return Err(FlowError::Unavailable(format!(
@@ -864,7 +927,12 @@ fn git(root: &Path, args: &[&str]) -> FlowResult<String> {
             String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
+}
+
+/// Git's stdout as text, for output that holds no path (object IDs, `true` or `false`).
+fn git(root: &Path, args: &[&str]) -> FlowResult<String> {
+    git_bytes(root, args).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 fn resolve(root: &Path, rev: &str) -> FlowResult<String> {
@@ -904,11 +972,17 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
         "--",
     ];
     args.extend(PATHSPECS);
-    let text = git(root, &args)?;
+    let out = git_bytes(root, &args)?;
     let mut revisions: Vec<Revision> = Vec::new();
-    let mut tokens = text.split('\0');
+    let mut tokens = out.split(|b| *b == 0);
     while let Some(token) = tokens.next() {
-        let token = token.trim_start_matches('\n');
+        let start = token
+            .iter()
+            .position(|b| *b != b'\n')
+            .unwrap_or(token.len());
+        let Ok(token) = std::str::from_utf8(&token[start..]) else {
+            continue;
+        };
         if let Some(raw) = token.strip_prefix(':') {
             let Some(path) = tokens.next() else {
                 break;
@@ -923,22 +997,38 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
             let Some(revision) = revisions.last_mut() else {
                 continue;
             };
-            if is_stations(path) || is_atom(path) {
-                revision.changes.push(Change {
-                    kind,
-                    path: path.to_string(),
-                    blob: (*blob).to_string(),
-                });
+            match std::str::from_utf8(path) {
+                Ok(path) => {
+                    if is_stations(path) || is_atom(path) {
+                        revision.changes.push(Change {
+                            kind,
+                            path: path.to_string(),
+                            blob: (*blob).to_string(),
+                        });
+                    }
+                }
+                // Not UTF-8: a stations file, or an atom removed or moved away, is a path the
+                // check must read and cannot pair by name, so it refuses the revision. An atom
+                // added or edited under such a path pairs with nothing the check reads.
+                Err(_) => {
+                    let raw = Path::new(OsStr::from_bytes(path));
+                    if keep_named(raw, FILE_SUFFIX)
+                        || (kind == 'D' && keep_named(raw, HABIT_SUFFIX))
+                    {
+                        revision.unreadable.push(escape(path));
+                    }
+                }
             }
         } else if let Some((sha, parent)) = header(token) {
             revisions.push(Revision {
                 sha,
                 parent,
                 changes: Vec::new(),
+                unreadable: Vec::new(),
             });
         }
     }
-    revisions.retain(|r| !r.changes.is_empty());
+    revisions.retain(|r| !r.changes.is_empty() || !r.unreadable.is_empty());
     Ok(revisions)
 }
 
@@ -951,6 +1041,20 @@ fn header(token: &str) -> Option<(String, Option<String>)> {
         return None;
     }
     Some((sha.to_string(), parents.first().map(|p| (*p).to_string())))
+}
+
+/// A path's bytes with every byte outside printable ASCII, and the backslash, written as
+/// `\xNN`, so two distinct paths never print alike.
+fn escape(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if (b.is_ascii_graphic() && b != b'\\') || b == b' ' {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out
 }
 
 /// A full object ID, SHA-1 or SHA-256, as git prints it.
