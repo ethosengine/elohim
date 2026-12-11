@@ -234,7 +234,10 @@ Any other key is ignored by this reader.
    - The separator is a space, an em dash (U+2014) and a space.
    - `<title>` is not empty after trimming.
    - `<capability>` matches `[a-z0-9][a-z0-9-]*`. Tags are split off the end of the line on
-     single spaces. Whitespace at the end of the line is passed over by the parser and kept in
+     runs of spaces or tabs, as the plan scanners split them, so a line that is a station in a
+     plan is one here with the same bytes; the bytes between tags stay in the wording span.
+     (As landed on 2026-12-11 the parser accepts runs of spaces and refuses a tab; the tab is
+     landing 4's.) Whitespace at the end of the line is passed over by the parser and kept in
      the wording span.
 4. *Everything else* is prose, with the exceptions listed under parse errors. Indentation has no
    meaning anywhere; only a station line's column 0 does. A paragraph that opens with a typed
@@ -804,11 +807,33 @@ made by hand that left the title part of the third form unbolded reads as differ
 `adopt` refuses the habit and says so.
 
 *Which `**` closes the name.* A title can hold bold of its own, so the close is found by
-pairing and not by counting. The `**` tokens of the declaring line are read left to right, as
-CommonMark pairs them: one that can open is held, and one that can close pairs with the nearest
-held opener before it. The name's close is the token that pairs with the opener before the
-name. So `**A — a **b** c** d` is written `- **A** — **a **b** c** d`, and a bold that opens
-after the name's close and ends on a later line of the paragraph is left where it stands.
+pairing and not by counting. The rule is this one's own, and it is fixed with the rewriting:
+
+- *A token* is a run of exactly two `*` outside a code span. A code span is a pair of backtick
+  runs of equal length, matched left to right on the line; an unmatched run is literal. A run of
+  stars of any other length is not a token and is copied.
+- *Whether a token can open or close* is CommonMark's flanking test. A character counts as
+  punctuation when it is ASCII punctuation or in `UNICODE_PUNCTUATION`
+  (`elohim/eprfs/epr-cli/src/flow/station_verbs.rs`); every other character, a combining mark
+  included, counts as a letter. No dependency is added for the full tables.
+- *Tokens pair by a stack*, read left to right: one that can open is held, and one that can
+  close pairs with the nearest held opener before it. The name's close is the token that pairs
+  with the opener before the name.
+
+So `**A — a **b** c** d` is written `- **A** — **a **b** c** d`, a `**` inside a glob in
+backticks is passed over, and a bold that opens after the name's close and ends on a later line
+of the paragraph is left where it stands.
+
+The set of punctuation and the definition of a token are part of the rule and not an
+approximation of another one. `adopt` applies the rewriting again each time a habit is adopted,
+so a change to either can make a station that adopted cleanly read as different words. Whoever
+changes them shows that no declaring line in the tree is rewritten differently, or keeps the old
+reading for lines already adopted.
+
+Measured on 2026-12-11 against a CommonMark parser (markdown-it-py) over the tree's 255
+label-form lines: the same token on 253. The other two bold the name and title together around
+a lone glob star (`pain/*`, `*_SECS`); a renderer pairs that star with half of the closing `**`
+and shows no bold, and this rule reads the bold the author wrote.
 
 *Every other byte is copied.* The rewriting moves the name's pair, adds the title's pair in the
 third form, and removes the `(serves …)` suffix with the whitespace before it. Nothing else
@@ -1221,7 +1246,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   together. §8 now says the pair of `**` around the name, and where it closes, is not words,
   and that a bold which closes part-way through the title is kept on the title. The review of
   that code added three things §8 now states: the close is found by pairing, every byte the
-  rewriting does not name is copied, and the declaring paragraph travels whole.
+  rewriting does not name is copied, and the declaring paragraph travels whole. Its last review
+  and a comparison with a CommonMark parser fixed what a token is: two stars outside a code
+  span, with a stated set of punctuation.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
