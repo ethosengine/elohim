@@ -429,6 +429,18 @@ habit which has one. It refuses a revision when any of these holds.
     A station declared by a plan under `held/` is required like any other: it is declared and
     only off the plate (§8).
 
+A revision can be refused under more than one number, and each is reported. Renaming a station
+back to an earlier name is the plain case: the earlier name is reused (5), and it is not born in
+this revision, so the name it replaces is unaccounted for (4). One cure answers both, a new name
+with a `Was:`.
+
+**Removing a habit.** A revision that removes a habit's atom and its stations file together is
+judged by 4 and not by 8. So every station still live in the parent must be carried by the
+`Was:` of a station born in that revision in another habit's file; a station that ends with its
+habit is retired first, with its reason, in an earlier revision. The retired list then leaves
+the tree with the file and stays in history, and 2 and 5 go on applying to that habit id if a
+file for it ever returns.
+
 What it reads: for 3, 4, 6, 9 and 10, every stations file, habit atom and plan at the revision
 and at its first parent; for 2, 5 and 7, the first-parent history of the stations files, followed
 by habit id and not by path. That history starts at the repository's first revision and not at
@@ -458,7 +470,12 @@ Why each exists:
 - 10 keeps a file made by hand from stranding a station that a plan declares.
 
 The pre-push preflight (the checks that answer in seconds before any gate, such as `doc-cut`)
-would call the verb for the pushed range on a push to dev or main.
+calls the verb for the pushed range on a push to dev or main. It is called before gate selection,
+beside `doc-cut`, so that a push which changes only a stations file and selects no gate is still
+checked. When the verb cannot be run (a device whose `epr` does not have it yet, a timeout) and
+the pushed range changes a stations file or a habit's atom, the preflight is red, as `doc-cut` is
+when it cannot run on a push to dev or main; when the range changes neither, it warns
+`unmeasured` and passes.
 
 Two branches that each raise a file to the same number are caught when the second lands. The
 repository's instructions have feature branches reach dev by fast-forward, so the second branch is
@@ -1109,6 +1126,11 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   the check was built: the check also reads a revision that removes or moves a habit's atom, and
   refuses under 1 a file left without one; the history that 2, 5 and 7 read starts at the first
   revision; and a station that a `held/` plan declares is required by 10.
+- **2026-12-11, the implementer of landing 2** (its report's concerns 1 to 3). A rename-back is
+  refused under both 4 and 5, and §5 now says a revision may be refused under several numbers.
+  Removing a habit with its file was refused for every station by 4 and 8; §5 now judges it by 4
+  alone. The preflight is called before gate selection, and is red when it cannot run on a range
+  that has something to judge.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
