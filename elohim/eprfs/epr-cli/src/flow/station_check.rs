@@ -2,8 +2,10 @@
 //! `genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md`.
 //!
 //! The verb reads each first-parent revision in the range that changes a stations file, or that
-//! adds, removes or moves the atom of a habit which has one (a file left without its atom does not
-//! load), and refuses a revision on any of the ten refusals. Refusals 2, 5 and 7 speak of any earlier revision, so the
+//! removes or moves a habit's atom (a file left without its atom does not load; with rename
+//! detection off a move is a delete and an add, so the delete is what is read), and refuses a
+//! revision on any of the ten refusals. A revision may be refused under several numbers, and each
+//! is reported. Refusals 2, 5 and 7 speak of any earlier revision, so the
 //! walk starts at the repository's first commit and carries each habit's history up to the range;
 //! the other refusals compare a revision with its first parent. Files are followed by habit id,
 //! the `<id>` of `<id>.stations.md`, and not by path, so a file that moves with its atom is the
@@ -24,14 +26,21 @@
 //! - D3. A habit's atom is found by its file name, `<id>.habit.md`, as `load` finds it.
 //! - D4. A name that was retired counts as "had and then retired" for refusal 5 even if it was
 //!   never live (a file born with it under `## Retired`).
-//! - D5. A range that changes no stations file and adds or removes no habit atom passes without
-//!   reading
-//!   the rest of the history, so a checkout cut short is refused only when there is something
+//! - D5. A range that changes no stations file and removes or moves no habit atom passes without
+//!   reading the rest of the history, so a checkout cut short is refused only when there is something
 //!   to judge.
 //! - D6. A parent tree whose recipe registry cannot be read refuses a revision that creates a
 //!   stations file under refusal 10, naming why: the plan declarations it would compare are
 //!   unknown. A parent tree with no registry declares no plan station.
 //! - D7. Refusals 2 and 3 are reported at the frontmatter's `version:` line.
+//! - D8. A stations file that leaves a tree holding no atom of its habit is judged as the habit's
+//!   removal, by 4 and not 8 (§5, "Removing a habit"), whether the atom left in the same revision
+//!   or in an earlier one (whose file was then refused under 1).
+//!
+//! D1 is split as §5 splits it: refusals 3, 4, 6 and 8 compare with the last declaration that
+//! loaded, while 9 and 10 read whether a file or atom is there in the actual trees.
+//!
+//! Paths are read NUL-delimited (`-z`), so a path git would quote is read as it is.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -187,9 +196,9 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
     let judged: BTreeSet<String> = log(root, &format!("{base}..{tip}"))?
         .into_iter()
         .filter(|r| {
-            r.changes.iter().any(|(kind, path)| {
-                is_stations(path) || (matches!(kind, 'A' | 'D') && is_atom(path))
-            })
+            r.changes
+                .iter()
+                .any(|(kind, path)| is_stations(path) || (*kind == 'D' && is_atom(path)))
         })
         .map(|r| r.sha)
         .collect();
@@ -235,7 +244,8 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
                 }
             } else {
                 tree.atoms.insert(path.clone());
-                // An atom added or moved in: a stations file of its habit is read again.
+                // An atom added or moved in: a stations file of its habit is read again, so the
+                // history follows it (a revision that only adds an atom is not judged).
                 if *kind == 'A' && tree.has_file(&habit).is_some() {
                     touched.insert(habit);
                 }
@@ -400,7 +410,8 @@ impl Step<'_> {
             .is_some_and(|p| p.ever_named.contains(name))
     }
 
-    /// The habit's file is gone from this revision's tree: 4, 8 and 9.
+    /// The habit's file is gone from this revision's tree: 4, 8 and 9. With its atom gone too,
+    /// the habit is removed, and that is judged by 4 alone (§5, "Removing a habit"; D8).
     fn removed(
         &self,
         habit: &str,
@@ -408,10 +419,14 @@ impl Step<'_> {
         refusals: &mut Vec<Refusal>,
     ) {
         let path = self.parent.has_file(habit).cloned().unwrap_or_default();
+        let atom_remains = self.tree.has_atom(habit);
         if let Some(last) = self.history(habit).and_then(|p| p.last.as_ref()) {
-            self.gone_names(&path, habit, last, None, carried, refusals);
+            self.dropped_live(&path, habit, last, None, carried, refusals);
+            if atom_remains {
+                self.dropped_retired(&path, last, None, refusals);
+            }
         }
-        if self.tree.has_atom(habit) {
+        if atom_remains {
             refusals.push(self.refusal(
                 &path,
                 None,
@@ -500,7 +515,8 @@ impl Step<'_> {
                 ));
             }
             // 4 and 8
-            self.gone_names(path, habit, last, Some(file), carried, refusals);
+            self.dropped_live(path, habit, last, Some(file), carried, refusals);
+            self.dropped_retired(path, last, Some(file), refusals);
             // 6
             for station in &file.stations {
                 let Some(before) = last.station(&station.name) else {
@@ -610,9 +626,9 @@ impl Step<'_> {
         }
     }
 
-    /// Refusals 4 and 8 for one habit: what the parent's file had that `now` does not account
-    /// for. `now` is `None` when the file is gone from the tree.
-    fn gone_names(
+    /// Refusal 4 for one habit: a live station of the last declaration that loaded which `now`
+    /// does not account for. `now` is `None` when the file is gone from the tree.
+    fn dropped_live(
         &self,
         path: &str,
         habit: &str,
@@ -642,6 +658,18 @@ impl Step<'_> {
                 ),
             ));
         }
+    }
+
+    /// Refusal 8 for one habit: an entry under `## Retired` in the last declaration that loaded
+    /// which `now` no longer lists.
+    fn dropped_retired(
+        &self,
+        path: &str,
+        last: &StationsFile,
+        now: Option<&StationsFile>,
+        refusals: &mut Vec<Refusal>,
+    ) {
+        let retired = |name: &str| now.is_some_and(|f| f.retired.iter().any(|r| r.name == name));
         for gone in &last.retired {
             if retired(&gone.name) {
                 continue;
@@ -842,6 +870,7 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
         "--no-renames",
         "--format=%x1e%H%x1f%P",
         "--name-status",
+        "-z",
         spec,
         "--",
     ];
@@ -849,17 +878,24 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
     let text = git(root, &args)?;
     let mut revisions = Vec::new();
     for record in text.split('\u{1e}').filter(|r| !r.trim().is_empty()) {
-        let mut lines = record.lines();
-        let Some((sha, parents)) = lines.next().and_then(|l| l.split_once('\u{1f}')) else {
+        // `<sha>\x1f<parents>\0\n` and then `<status>\0<path>\0` per change (`-z`, no renames).
+        let Some((header, rest)) = record.split_once('\0') else {
             continue;
         };
-        let changes: Vec<(char, String)> = lines
-            .filter_map(|line| {
-                let (kind, path) = line.split_once('\t')?;
-                let kind = kind.chars().next()?;
-                (is_stations(path) || is_atom(path)).then(|| (kind, path.to_string()))
-            })
-            .collect();
+        let Some((sha, parents)) = header.split_once('\u{1f}') else {
+            continue;
+        };
+        let rest = rest.strip_prefix('\n').unwrap_or(rest);
+        let mut fields = rest.split('\0');
+        let mut changes: Vec<(char, String)> = Vec::new();
+        while let (Some(kind), Some(path)) = (fields.next(), fields.next()) {
+            let Some(kind) = kind.chars().next() else {
+                break;
+            };
+            if is_stations(path) || is_atom(path) {
+                changes.push((kind, path.to_string()));
+            }
+        }
         if changes.is_empty() {
             continue;
         }

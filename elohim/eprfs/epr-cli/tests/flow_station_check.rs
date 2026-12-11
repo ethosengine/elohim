@@ -4,7 +4,7 @@
 //! Each case builds a scratch repository and commits revisions into it. Every refusal has a
 //! refusing case and a passing case beside it. Where a refusal speaks of any earlier revision (2, 5
 //! and 7), the earlier revision is committed before `<base>`, so the check is shown to read the
-//! history before the range. The decisions the module documents (D1 to D7) each have a case.
+//! history before the range. The decisions the module documents (D1 to D8) each have a case.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -252,22 +252,54 @@ fn an_atom_and_its_stations_file_moved_together_pass() {
 }
 
 #[test]
-fn a_revision_that_adds_the_atom_of_a_habit_with_a_file_is_judged() {
+fn a_revision_that_only_adds_an_atom_is_not_judged() {
     let repo = Repo::new();
     repo.write(ALPHA, &stations("alpha", 1, &st("Probe")));
     repo.commit("declare");
     repo.remove(ALPHA_ATOM);
     let base = repo.commit("before the check: the atom removed, the file left");
-    repo.write("elsewhere/.epr-meta/alpha.habit.md", &atom("alpha"));
-    let elsewhere = repo.commit("an atom added in another directory");
-    let report = repo.check(&base, &elsewhere);
-    assert_eq!(report.judged, vec![elsewhere.clone()]);
-    assert_eq!(numbers(&report), vec![1], "still no atom beside the file");
     repo.write(ALPHA_ATOM, &atom("alpha"));
-    let beside = repo.commit("the atom added back beside the file");
-    let report = repo.check(&elsewhere, &beside);
-    assert_eq!(report.judged, vec![beside]);
+    let added = repo.commit("the atom added back beside the file");
+    let report = repo.check(&base, &added);
+    assert!(report.judged.is_empty(), "{:?}", report.judged);
     passes(&report);
+    // The history still follows the file: its next change is compared with `Probe` at 1.
+    repo.write(
+        ALPHA,
+        &stations("alpha", 1, &format!("{}{}", st("Probe"), st("Q"))),
+    );
+    let next = repo.commit("Q added without a higher version");
+    let report = repo.check(&added, &next);
+    assert_eq!(report.judged, vec![next]);
+    assert_eq!(numbers(&report), vec![3]);
+}
+
+#[test]
+fn an_edit_to_an_atom_is_not_judged() {
+    let repo = Repo::new();
+    repo.write(ALPHA, &stations("alpha", 1, &st("Probe")));
+    let base = repo.commit("declare");
+    repo.write(ALPHA_ATOM, &format!("{}a delta\n", atom("alpha")));
+    let tip = repo.commit("a habit delta");
+    let report = repo.check(&base, &tip);
+    assert!(report.judged.is_empty(), "{:?}", report.judged);
+    passes(&report);
+}
+
+/// Paths are read NUL-delimited: a path git would quote (a tab in a directory name) is read.
+#[test]
+fn a_stations_file_under_a_directory_whose_name_holds_a_tab_is_read() {
+    let repo = Repo::new();
+    let file = "t\tab/.epr-meta/gamma.stations.md";
+    repo.write("t\tab/.epr-meta/gamma.habit.md", &atom("gamma"));
+    repo.write(file, &stations("gamma", 1, &st("A")));
+    let base = repo.commit("gamma, under a directory with a tab");
+    repo.write(file, &stations("gamma", 2, ""));
+    let tip = repo.commit("A dropped without a word");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip.clone()]);
+    assert_eq!(numbers(&report), vec![4], "{}", report.render());
+    assert_eq!(report.refusals[0].path, file);
 }
 
 /// D2: two files for one habit in one tree cannot both declare it.
@@ -661,6 +693,122 @@ fn refusal_9_passing_beside_it_the_file_moves_with_its_atom() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Removing a habit: its atom and its stations file together are judged by 4 and not 8
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn removing_a_habit_whose_stations_were_all_retired_earlier_passes() {
+    let repo = Repo::new();
+    repo.write(ALPHA, &stations("alpha", 1, &st("A")));
+    repo.commit("A");
+    repo.write(
+        ALPHA,
+        &stations("alpha", 2, &retired(&[("A", "the habit is done")])),
+    );
+    let base = repo.commit("A retired");
+    repo.remove(ALPHA);
+    repo.remove(ALPHA_ATOM);
+    let tip = repo.commit("the habit removed");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip]);
+    passes(&report);
+}
+
+#[test]
+fn removing_a_habit_with_a_live_station_not_carried_is_refused_under_4_only() {
+    let repo = Repo::new();
+    repo.write(
+        ALPHA,
+        &stations(
+            "alpha",
+            1,
+            &format!("{}{}", st("A"), retired(&[("R", "folded into A")])),
+        ),
+    );
+    let base = repo.commit("A live, R retired");
+    repo.remove(ALPHA);
+    repo.remove(ALPHA_ATOM);
+    let tip = repo.commit("the habit removed");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![4], "{}", report.render());
+    assert_eq!(report.refusals.len(), 1);
+    assert!(report.refusals[0].message.contains("`A`"));
+    assert_eq!(report.refusals[0].path, ALPHA);
+}
+
+#[test]
+fn removing_a_habit_whose_live_stations_are_carried_into_another_habit_passes() {
+    let repo = Repo::new();
+    repo.write(
+        ALPHA,
+        &stations(
+            "alpha",
+            1,
+            &format!(
+                "{}{}{}",
+                st("A"),
+                st("B"),
+                retired(&[("R", "folded into A")])
+            ),
+        ),
+    );
+    let base = repo.commit("A and B live");
+    repo.remove(ALPHA);
+    repo.remove(ALPHA_ATOM);
+    repo.write(
+        BETA,
+        &stations(
+            "beta",
+            1,
+            &format!("{}{}", st_was("A2", "alpha/A"), st_was("B2", "alpha/B")),
+        ),
+    );
+    let tip = repo.commit("alpha removed, its stations carried into beta");
+    passes(&repo.check(&base, &tip));
+}
+
+#[test]
+fn a_removed_habit_whose_file_returns_still_answers_to_2_and_5() {
+    let repo = Repo::new();
+    repo.write(ALPHA, &stations("alpha", 2, &st("A")));
+    repo.commit("A at 2");
+    repo.write(
+        ALPHA,
+        &stations("alpha", 3, &retired(&[("A", "the habit is done")])),
+    );
+    repo.commit("A retired");
+    repo.remove(ALPHA);
+    repo.remove(ALPHA_ATOM);
+    let base = repo.commit("the habit removed");
+    repo.write(ALPHA_ATOM, &atom("alpha"));
+    repo.write(ALPHA, &stations("alpha", 1, &st("A")));
+    let tip = repo.commit("the habit returns, A live again at 1");
+    assert_eq!(numbers(&repo.check(&base, &tip)), vec![2, 5]);
+}
+
+/// D8: a file removed after its atom left in an earlier revision is judged as the habit's removal.
+#[test]
+fn d8_a_file_removed_after_its_atom_is_judged_by_4_only() {
+    let repo = Repo::new();
+    repo.write(
+        ALPHA,
+        &stations(
+            "alpha",
+            1,
+            &format!("{}{}", st("A"), retired(&[("R", "folded into A")])),
+        ),
+    );
+    repo.commit("A live, R retired");
+    repo.remove(ALPHA_ATOM);
+    let base = repo.commit("the atom removed first (refused under 1 there)");
+    repo.remove(ALPHA);
+    let tip = repo.commit("then the file");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![4], "{}", report.render());
+    assert_eq!(report.refusals.len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
 // 10. A new file leaves out a plan-declared station
 // ---------------------------------------------------------------------------------------------
 
@@ -770,6 +918,70 @@ fn d1_an_unparsed_revision_before_the_range_is_passed_over() {
     repo.write(ALPHA, &stations("alpha", 2, &st("A")));
     let tip = repo.commit("repaired, without B");
     assert_eq!(numbers(&repo.check(&base, &tip)), vec![4]);
+}
+
+/// D1, the review's history: the repair is compared with `A,B@1`, the last declaration that
+/// loaded, and not with the unparsed parent; B is unaccounted for.
+#[test]
+fn d1_a_repair_after_an_unparsed_parent_is_compared_with_the_last_that_loaded() {
+    let repo = Repo::new();
+    repo.write(
+        ALPHA,
+        &stations("alpha", 1, &format!("{}{}", st("A"), st("B"))),
+    );
+    repo.commit("A and B at 1");
+    repo.write(ALPHA, "no frontmatter\n");
+    let base = repo.commit("unparsed");
+    repo.write(ALPHA, &stations("alpha", 2, &st_was("C", "alpha/A")));
+    let tip = repo.commit("C at 2, Was: A");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![4], "{}", report.render());
+    assert!(report.refusals[0].message.contains("`B`"));
+}
+
+/// D1: refusal 8 reads the last declaration that loaded.
+#[test]
+fn d1_refusal_8_reads_the_last_declaration_that_loaded() {
+    let repo = Repo::new();
+    repo.write(
+        ALPHA,
+        &stations(
+            "alpha",
+            1,
+            &format!("{}{}", st("A"), retired(&[("R", "folded into A")])),
+        ),
+    );
+    repo.commit("A live, R retired");
+    repo.write(ALPHA, "no frontmatter\n");
+    let base = repo.commit("unparsed");
+    repo.write(ALPHA, &stations("alpha", 1, &st("A")));
+    let tip = repo.commit("repaired without R");
+    assert_eq!(numbers(&repo.check(&base, &tip)), vec![8]);
+}
+
+/// D1: refusal 9 reads the actual tree: an unparsed file removed while its atom remains.
+#[test]
+fn d1_refusal_9_reads_the_actual_tree() {
+    let repo = Repo::new();
+    repo.write(ALPHA, &stations("alpha", 1, ""));
+    repo.commit("an empty file");
+    repo.write(ALPHA, "no frontmatter\n");
+    let base = repo.commit("unparsed");
+    repo.remove(ALPHA);
+    let tip = repo.commit("removed, the atom stays");
+    assert_eq!(numbers(&repo.check(&base, &tip)), vec![9]);
+}
+
+/// D1: refusal 10 reads the actual parent tree: a parent holding an unparsed file has a file, so
+/// its repair does not create one.
+#[test]
+fn d1_refusal_10_reads_the_actual_parent_tree() {
+    let (repo, _) = plan_repo();
+    repo.write(ALPHA, "no frontmatter\n");
+    let base = repo.commit("created unparsed (refused under 1 there)");
+    repo.write(ALPHA, &stations("alpha", 1, &st("H")));
+    let tip = repo.commit("repaired without S");
+    passes(&repo.check(&base, &tip));
 }
 
 #[test]
