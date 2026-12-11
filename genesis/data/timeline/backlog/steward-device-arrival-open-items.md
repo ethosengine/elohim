@@ -4467,7 +4467,7 @@ carry-watch was declared with a PATH that lacked `/projects/.claude-config/tools
 
 ## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (OPEN; owner: unassigned, epr bin / artifact store; 2026-12-11)
 
-The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings.
+The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings. shem's evidence (#7214): brit 0.3.23 built by follow on 2026-12-10 has 0 holders, while two gate-ingested epr releases (gateRun local-gate, pre-push) have 1 each, so it is specifically the releases that follow builds.
 
 ## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)
 
