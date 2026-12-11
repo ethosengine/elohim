@@ -1,0 +1,134 @@
+// station-check: a seconds check that runs `epr flow station check <base>..<tip>` for each pushed
+// dev or main ref, so a stations file's history (`<dir>/.epr-meta/<id>.stations.md`) is refused
+// before any gate when a revision breaks one of the ten refusals of §5 of
+// genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md:
+// a structure change without a higher `version`, a name dropped without a word, a reused name, a
+// `Was:` rewritten or naming nothing, a retired entry removed, a file removed while its atom
+// remains, a new file that strands a plan-declared station. Habit `careless-reds-cost-seconds`.
+//
+// The verb decides; this module only asks it and turns its lines into rows. Exit 0 is an `ok` row,
+// exit 3 one REFUSED row per line it printed (each names its revision, file, line, refusal and
+// cure). Any other outcome (an `epr` that predates the verb, a timeout, an error) is one WARN saying
+// the check is unmeasured, and the push continues: the device's landed `epr` is asked
+// (device-epr.mjs), and it lags the pushed source by one landing at least.
+//
+// WHAT IS JUDGED. Only refs/heads/dev and refs/heads/main; a push to any other ref adds no row. The
+// range is <destination tip>..<pushed tip>. One `git log --first-parent` over that range first asks
+// whether any revision changes a stations file or adds or removes a habit atom (the revisions the
+// verb reads); when none does, the ref adds no row and `epr` is not asked. A ref this push deletes, a destination tip this clone
+// does not hold, or a push that creates dev or main names no range the check can judge: one WARN
+// says why and the push continues, as the other checks do.
+//
+// `GATE_STATION_CHECK=refuse|warn|off`, default `refuse`: `warn` turns each refusal into a WARN,
+// `off` adds no read and no spawn.
+
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { deviceEpr } from './device-epr.mjs';
+import { parseRefs } from './doc-cut-guard.mjs';
+
+export const CHECK = 'station-check';
+export const EXIT_REFUSED = 3;
+export const EPR_TIMEOUT_MS = 60_000;
+const BUFFER = 64 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 20_000;
+const PROTECTED = new Set(['dev', 'main']);
+const isZero = sha => /^0+$/.test(String(sha ?? ''));
+const short = sha => String(sha ?? '').slice(0, 12);
+const row = (level, why, cure = '') => ({ check: CHECK, level, why, cure });
+const firstLine = text => String(text ?? '').trim().split('\n')[0];
+const PATHSPECS = [
+  ':(glob)**/.epr-meta/*.stations.md', ':(glob).epr-meta/*.stations.md',
+  ':(glob)**/.epr-meta/*.habit.md', ':(glob).epr-meta/*.habit.md',
+];
+
+/** The knob: 'refuse' (default), 'warn' or 'off'; any other value reads as refuse and says so. */
+export function modeOf(env = process.env) {
+  const value = String(env.GATE_STATION_CHECK ?? '').trim();
+  if (value === '' || value === 'refuse') return { mode: 'refuse' };
+  if (value === 'warn' || value === 'off') return { mode: value };
+  return { mode: 'refuse', unknown: value };
+}
+
+function resolves(spawn, root, sha) {
+  const r = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS });
+  return !r.error && r.status === 0;
+}
+
+/**
+ * Whether a first-parent revision of `range` changes a stations file or adds or removes a habit
+ * atom; true when git cannot say, so the verb decides.
+ */
+export function rangeTouchesStations({ spawn = spawnSync, root, range }) {
+  const r = spawn('git', ['-C', root, '-c', 'core.quotePath=false', 'log', '--first-parent', '--no-renames', '--format=', '--name-status', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
+  if (r.error || r.status !== 0) return true;
+  return String(r.stdout).split('\n').some(line => {
+    const [status, path] = line.split('\t');
+    if (!path) return false;
+    if (path.endsWith('.stations.md')) return true;
+    return path.endsWith('.habit.md') && /^[AD]/.test(status);
+  });
+}
+
+/**
+ * The rows for one verb run over `range`: `ok`, one REFUSED (or WARN under `warn`) per printed
+ * line on exit 3, else one WARN saying the check is unmeasured.
+ */
+export function rowsFromRun({ result, range, target, command, mode }) {
+  const again = `${command} flow station check ${range}`;
+  if (result.error || (result.status !== 0 && result.status !== EXIT_REFUSED)) {
+    const what = result.error?.code === 'ETIMEDOUT'
+      ? `timed out after ${EPR_TIMEOUT_MS / 1000}s`
+      : `exited ${result.status ?? result.error?.code}: ${firstLine(result.stderr || result.error?.message)}`;
+    return [row('WARN',
+      `push to ${target}: the station check is unmeasured: ${again} ${what}`,
+      'an epr that predates `flow station check` cannot judge it; the stations files of this range were not checked')];
+  }
+  if (result.status === 0) return [row('ok', `push to ${target}: ${firstLine(result.stdout) || `${range}: nothing refused`}`)];
+  const lines = String(result.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
+  const level = mode === 'warn' ? 'WARN' : 'REFUSED';
+  if (!lines.length) return [row(level, `push to ${target}: ${again} refused and printed no line`, `run ${again} to read it`)];
+  return lines.map(line => row(level, `push to ${target}: ${line}`, `the line names its cure; ${again} reads it again`));
+}
+
+/** The station-check rows for every pushed dev or main ref in GATE_PUSH_REFS. */
+export function checkStationHistory({ env = process.env, root = process.cwd(), spawn = spawnSync, epr = null } = {}) {
+  const { mode, unknown } = modeOf(env);
+  if (mode === 'off') return [];
+  if (env.GATE_PUSH_REFS === undefined) return [];
+  const rows = [];
+  if (unknown) rows.push(row('WARN', `GATE_STATION_CHECK=${unknown} is not refuse, warn or off, so it reads as refuse`, 'set GATE_STATION_CHECK=refuse, warn or off'));
+  const remoteName = env.GATE_PUSH_REMOTE || 'origin';
+  for (const ref of parseRefs(env.GATE_PUSH_REFS)) {
+    if (!PROTECTED.has(ref.branch)) continue;
+    const target = ref.branch;
+    const cannot = isZero(ref.local) ? 'this push deletes it'
+      : isZero(ref.remote) ? `this push creates ${target}, so there is no destination tip to compare with`
+        : !resolves(spawn, root, ref.remote) ? `the destination tip ${short(ref.remote)} is not in this clone (git fetch ${remoteName} ${target})`
+          : null;
+    if (cannot) {
+      rows.push(row('WARN', `push to ${target}: the station check names no range it can judge: ${cannot}`,
+        `run epr flow station check <base>..${short(ref.local)} by hand once the base is known`));
+      continue;
+    }
+    const range = `${ref.remote}..${ref.local}`;
+    if (!rangeTouchesStations({ spawn, root, range })) continue;
+    const command = epr ?? deviceEpr({ env });
+    const result = spawn(command, ['flow', 'station', 'check', range, '--root', root], { cwd: root, encoding: 'utf8', maxBuffer: BUFFER, timeout: EPR_TIMEOUT_MS });
+    rows.push(...rowsFromRun({ result, range, target, command, mode }));
+  }
+  return rows;
+}
+
+/** The early hook block's mark, as doc-cut's: the run writes the ref list it judged to this file. */
+export function stationCheckMarkHonoured(env = process.env) {
+  if (!env.GATE_STATION_CHECK_MARK || !env.GATE_PUSH_REFS) return false;
+  try { return readFileSync(env.GATE_STATION_CHECK_MARK, 'utf8') === env.GATE_PUSH_REFS; } catch { return false; }
+}
+
+// By hand: GATE_PUSH_REFS='refs/heads/dev <tip> <base>' node station-check-guard.mjs [root]
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  const rows = checkStationHistory({ root: process.argv[2] || process.cwd() });
+  for (const r of rows) process.stdout.write(`${r.level} ${r.check}: ${r.why}${r.cure ? `\n  cure: ${r.cure}` : ''}\n`);
+  if (!rows.length) process.stdout.write('clear: no pushed dev or main ref to judge\n');
+}

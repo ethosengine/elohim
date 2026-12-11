@@ -39,6 +39,9 @@ try { docCutGuard = await import('./doc-cut-guard.mjs'); } catch (error) { docCu
 let stationTickGuard = null;
 let stationTickGuardError = null;
 try { stationTickGuard = await import('./station-tick-guard.mjs'); } catch (error) { stationTickGuardError = error; }
+let stationCheckGuard = null;
+let stationCheckGuardError = null;
+try { stationCheckGuard = await import('./station-check-guard.mjs'); } catch (error) { stationCheckGuardError = error; }
 
 const ROOT = process.env.GATE_ROOT
   ? resolve(process.env.GATE_ROOT)
@@ -728,7 +731,7 @@ export function checkEvidenceRecordable({ root, projects, env = process.env, reu
   return rows;
 }
 
-export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {} }) {
+export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {}, stationCheck = {} }) {
   const read = memoRead(readSet);
   let reuse = [];
   try { reuse = JSON.parse(readFileSync(join(root, 'genesis/agentic/pool-policy.json'), 'utf8')).gate_reuse?.projects || []; }
@@ -770,6 +773,8 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...(docCutGuard?.docCutMarkHonoured(env) ? [] : timed(() => docCutRows(env, { root, ...docCut }))),
     // Same shape again (`--station-tick`), warn only: a tick the ledger does not read as fulfilled.
     ...(stationTickGuard?.stationTickMarkHonoured(env) ? [] : timed(() => stationTickRows(env, { root, ...stationTick }))),
+    // And again (`--station-check`): the ten refusals of a stations file's history, asked of `epr`.
+    ...(stationCheckGuard?.stationCheckMarkHonoured(env) ? [] : timed(() => stationCheckRows(env, { root, ...stationCheck }))),
   ];
 }
 
@@ -810,6 +815,20 @@ export function stationTickRows(env, options = {}, guard = stationTickGuard, loa
   return row('station-tick', 'WARN',
     `the station-tick check could not load, so it is unmeasured: ${String(loadError?.message || loadError).split('\n')[0]}`,
     'node genesis/orchestrator/station-tick-guard.mjs names the load error');
+}
+
+/**
+ * The station-check rows, from station-check-guard.mjs, or when that module cannot load, one row
+ * saying so: red on a push that names dev or main, a WARN otherwise, and nothing under `off`.
+ */
+export function stationCheckRows(env, options = {}, guard = stationCheckGuard, loadError = stationCheckGuardError) {
+  if (String(env.GATE_STATION_CHECK ?? '').trim() === 'off') return [];
+  if (guard) return guard.checkStationHistory({ env, ...options });
+  const refs = `${env.GATE_PUSH_TARGETS ?? ''}\n${env.GATE_PUSH_REFS ?? ''}`;
+  const deploys = /(^|\s)refs\/heads\/(dev|main)(\s|$)/m.test(refs);
+  return row('station-check', deploys ? 'REFUSED' : 'WARN',
+    `the station-check check could not load: ${String(loadError?.message || loadError).split('\n')[0]}`,
+    'node genesis/orchestrator/station-check-guard.mjs names the load error; fix it and push again');
 }
 
 /**
@@ -974,6 +993,16 @@ export function main(argv, env = process.env) {
       try { writeFileSync(process.env.GATE_STATION_TICK_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
     }
     return 0;
+  }
+  if (argv.includes('--station-check')) {
+    // As --doc-cut: project-independent, exit 3 when red, the judged ref list written to its mark.
+    const rows = [].concat(stationCheckRows(process.env, { root: ROOT }) ?? []);
+    for (const r of rows) process.stdout.write(`${formatRow(r)}\n`);
+    emitLive(rows);
+    if (process.env.GATE_STATION_CHECK_MARK && process.env.GATE_PUSH_REFS) {
+      try { writeFileSync(process.env.GATE_STATION_CHECK_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
+    }
+    return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
   }
   const index = argv.indexOf('--projects');
   const names = index >= 0 ? argv.slice(index + 1).filter(a => !a.startsWith('--')) : [];

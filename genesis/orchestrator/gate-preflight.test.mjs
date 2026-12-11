@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, runPreflight, checkSubmodulePins,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, runPreflight, checkSubmodulePins,
 } from './gate-preflight.mjs';
 import { orderByCost } from './gate-runner.mjs';
 import { appendEvent, closeRun, formatEvent, formatHarvest, harvest, openRun, outlook } from './gate-live.mjs';
@@ -614,6 +614,47 @@ test('station-tick: a guard module that cannot load gives one WARN, never a red,
   assert.equal(warn.level, 'WARN');
   assert.match(warn.why, /^the station-tick check could not load, so it is unmeasured: Cannot find module y$/);
   assert.deepEqual(stationTickRows({ GATE_STATION_TICK: 'off' }, {}, null, error), []);
+});
+
+test('station-check: a refused stations history on a dev push is a REFUSED preflight row that reaches the live run, and the mark skips it', (t) => {
+  const { dir, spawn } = fleetRepo(t);
+  const git = (...args) => { const r = spawn('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  put(dir, 'a/.epr-meta/alpha.habit.md', 'atom\n');
+  git('add', '-A'); git('commit', '--quiet', '-m', 'atom');
+  const base = git('rev-parse', 'HEAD');
+  put(dir, 'a/.epr-meta/alpha.stations.md', 'stations\n');
+  git('add', '-A'); git('commit', '--quiet', '-m', 'declare');
+  const tip = git('rev-parse', 'HEAD');
+  const line = `${tip.slice(0, 12)} a/.epr-meta/alpha.stations.md: refusal 9: removed — keep the file`;
+  const asked = [];
+  const eprSpawn = (cmd, args, opts) => {
+    if (cmd !== 'fake-epr') return spawn(cmd, args, opts);
+    asked.push(args);
+    return { status: 3, stdout: `${line}\n`, stderr: '' };
+  };
+  const env = { GATE_PUSH_TARGETS: 'refs/heads/dev', GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` };
+  const run = extra => runPreflight({ root: dir, projects: [], env: { ...env, ...extra }, spawn, registry: new Map(), changed: null, fleet: { root: dir, spawn }, docCut: { root: dir, spawn }, stationTick: { root: dir, spawn }, stationCheck: { root: dir, spawn: eprSpawn, epr: 'fake-epr' } });
+  const rows = run({});
+  const red = rows.find(r => r.check === 'station-check');
+  assert.equal(red?.level, 'REFUSED', JSON.stringify(rows));
+  assert.equal(red.why, `push to dev: ${line}`);
+  assert.deepEqual(asked, [['flow', 'station', 'check', `${base}..${tip}`, '--root', dir]]);
+  const appended = [];
+  emitLive(rows, { GATE_LIVE_RUN: '/run.jsonl' }, (path, event) => appended.push(event));
+  assert.equal(appended.find(e => e.failure?.class === 'station-check')?.project, 'preflight');
+  const mark = join(dir, 'sc-mark');
+  writeFileSync(mark, env.GATE_PUSH_REFS);
+  assert.equal(run({ GATE_STATION_CHECK_MARK: mark }).some(r => r.check === 'station-check'), false);
+  assert.equal(run({ GATE_STATION_CHECK: 'off' }).some(r => r.check === 'station-check'), false);
+});
+
+test('station-check: a guard module that cannot load still gives a row, red on a protected push, nothing under off', () => {
+  const error = new Error('Cannot find module z');
+  const red = stationCheckRows({ GATE_PUSH_TARGETS: 'refs/heads/dev' }, {}, null, error);
+  assert.equal(red.level, 'REFUSED');
+  assert.match(red.why, /^the station-check check could not load: Cannot find module z$/);
+  assert.equal(stationCheckRows({ GATE_PUSH_TARGETS: 'refs/heads/self/a' }, {}, null, error).level, 'WARN');
+  assert.deepEqual(stationCheckRows({ GATE_STATION_CHECK: 'off', GATE_PUSH_TARGETS: 'refs/heads/dev' }, {}, null, error), []);
 });
 
 test('fleet-roll: a guard module that cannot load still gives a row, red on a protected push in every mode', () => {
