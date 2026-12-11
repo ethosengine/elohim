@@ -638,16 +638,73 @@ fn was_naming_its_own_habit_is_normalized_to_the_bare_name() {
 }
 
 #[test]
-fn a_typed_line_inside_the_declaring_paragraph_is_part_of_it() {
-    let file = parses(&file("- **A** — t.\n  Checks: gate:eprfs\n"));
-    assert!(file.stations[0].checks.is_empty());
-    assert_eq!(file.stations[0].span, "**A** — t.\n  Checks: gate:eprfs");
+fn a_verify_line_inside_the_declaring_paragraph_is_part_of_it() {
+    let file = parses(&file("- **A** — t.\n  Verify: a check in words\n"));
+    assert_eq!(
+        file.stations[0].verify, None,
+        "it opens no paragraph of its own"
+    );
+    assert_eq!(
+        file.stations[0].span,
+        "**A** — t.\n  Verify: a check in words"
+    );
 }
 
+/// Before the checkbox rule a plan line in a stations file declared nothing and parsed; it is
+/// now refused, so a file never declares less than its author wrote.
 #[test]
-fn a_plan_checkbox_line_in_a_stations_file_is_prose() {
-    let file = parses(&file("- [ ] **A** — t (serves h)\n"));
-    assert!(file.stations.is_empty());
+fn a_plan_checkbox_station_line_is_refused_not_read_as_prose() {
+    assert!(parse("h", &file("- [ ] **A** — t (serves h)\n")).is_err());
+    let plain = parses(&file(
+        "- [ ] a working item with no bold name\n- [x] another\n",
+    ));
+    assert!(
+        plain.stations.is_empty(),
+        "a checkbox whose text is not bold stays prose"
+    );
+}
+
+/// Before the keyword-out-of-place rule, `Checks:` under the station line was read as part of
+/// the declaring paragraph, and the station silently had no checks.
+#[test]
+fn a_checks_line_under_the_station_line_is_refused_not_read_as_prose() {
+    assert!(parse("h", &file("- **A** — t.\n  Checks: gate:eprfs\n")).is_err());
+}
+
+/// Before the marker fix, `*` or `+` followed by more than one space, or a tab, was prose.
+#[test]
+fn an_other_marker_item_with_wide_spacing_is_refused_not_read_as_prose() {
+    assert!(parse("h", &file("*  **A** — t.\n")).is_err());
+    assert!(parse("h", &file("+\t**A** — t.\n")).is_err());
+    let bold = parses(&file("**Bold** prose at column 0, and *emphasis*.\n"));
+    assert!(
+        bold.stations.is_empty(),
+        "a bold paragraph is not a list item"
+    );
+}
+
+/// The three spellings of §3 give the same entries.
+#[test]
+fn the_three_keyword_spellings_give_the_same_entries() {
+    let mut read = Vec::new();
+    for keyword in ["Checks:", "**Checks**:", "**Checks:**"] {
+        let text = file(&format!(
+            "- **A** — t.\n\n  {keyword} gate:eprfs, concern:x\n"
+        ));
+        read.push(parses(&text).stations[0].checks.clone());
+    }
+    assert_eq!(read[0], ["gate:eprfs", "concern:x"]);
+    assert_eq!(read[1], read[0]);
+    assert_eq!(read[2], read[0]);
+}
+
+/// `Checks:** x`, with no opening `**`, is not a spelling: its first entry is `** x`.
+#[test]
+fn a_closing_bold_with_no_opening_bold_is_refused_in_the_first_entry() {
+    assert_eq!(
+        errors_of("- **A** — t.\n\n  Checks:** gate:eprfs, concern:x\n"),
+        [(8, Rule::ChecksMalformed)]
+    );
 }
 
 #[test]
@@ -810,9 +867,60 @@ fn error_station_line_malformed() {
 #[test]
 fn error_station_marker() {
     assert_eq!(
-        errors_of("* **A** — t.\n\n+ **B** — u.\n"),
-        [(6, Rule::StationMarker), (8, Rule::StationMarker)]
+        errors_of(
+            "* **A** — t.\n\n+ **B** — u.\n\n*  **C** — v.\n+\t**D** — w.\n*\t \t**E** — x.\n"
+        ),
+        [
+            (6, Rule::StationMarker),
+            (8, Rule::StationMarker),
+            (10, Rule::StationMarker),
+            (11, Rule::StationMarker),
+            (12, Rule::StationMarker),
+        ]
     );
+}
+
+#[test]
+fn error_checkbox_in_declaration() {
+    assert_eq!(
+        errors_of("- [ ] **A** — t.\n- [x] **B** — u.\n- [X]  **C** — v.\n\n## Retired\n\n- [x] **D** — r.\n"),
+        [
+            (6, Rule::CheckboxInDeclaration),
+            (7, Rule::CheckboxInDeclaration),
+            (8, Rule::CheckboxInDeclaration),
+            (12, Rule::CheckboxInDeclaration),
+        ]
+    );
+}
+
+#[test]
+fn error_typed_inside_paragraph() {
+    // Under the station line, in a prose paragraph, inside a typed paragraph, in bold forms, and
+    // in a retired item's block.
+    assert_eq!(
+        errors_of(
+            "- **A** — t.\n- **B** — title\n  After: A\n\n  Some prose.\n  **Checks:** gate:x\n\n  Checks: gate:y,\n  Was**: Old\n\n## Retired\n\n- **C** — r.\n  After: A\n"
+        ),
+        [
+            (8, Rule::TypedInsideParagraph),
+            (11, Rule::TypedInsideParagraph),
+            // The continuation line is still joined into the paragraph's entries.
+            (13, Rule::ChecksMalformed),
+            (14, Rule::TypedInsideParagraph),
+            (19, Rule::TypedInsideParagraph),
+        ]
+    );
+    // Verify: is exempt, and outside any station's block the keyword is prose.
+    assert!(parse(
+        "h",
+        &file("- **A** — t.\n  Verify: x\n\n  Prose.\n  Verify: y\n")
+    )
+    .is_ok());
+    assert!(parse(
+        "h",
+        &file("Preamble.\nChecks: gate:x\n\n# Heading\nAfter: A\n")
+    )
+    .is_ok());
 }
 
 #[test]

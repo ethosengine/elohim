@@ -81,8 +81,14 @@ pub enum Rule {
     RetiredHeadingMisspelt,
     /// A column-0 `- **` line that is not `- **<Name>** — <title>`.
     StationLineMalformed,
-    /// A column-0 item with marker `*` or `+` whose text starts with `**`.
+    /// A column-0 item with marker `*` or `+`, then spaces or tabs, whose text starts with `**`.
     StationMarker,
+    /// A column-0 checkbox item (`- [ ]`, `- [x]`, `- [X]`) whose text starts with `**`: a plan
+    /// line, and a declaration carries no state.
+    CheckboxInDeclaration,
+    /// Inside a station's block, an `After:`, `Checks:` or `Was:` line that does not open its
+    /// paragraph. A `Verify:` line is exempt.
+    TypedInsideParagraph,
     /// A trailing `@requires:` tag whose capability is not `[a-z0-9][a-z0-9-]*`.
     RequiresMalformed,
     /// A `@requires:` anywhere on a station line but at its end.
@@ -138,6 +144,8 @@ impl Rule {
             Rule::RetiredHeadingMisspelt => "retired-heading-misspelt",
             Rule::StationLineMalformed => "station-line-malformed",
             Rule::StationMarker => "station-marker",
+            Rule::CheckboxInDeclaration => "checkbox-in-declaration",
+            Rule::TypedInsideParagraph => "typed-inside-paragraph",
             Rule::RequiresMalformed => "requires-malformed",
             Rule::RequiresMisplaced => "requires-misplaced",
             Rule::ServesSuffix => "serves-suffix",
@@ -604,13 +612,22 @@ impl<'a> Parser<'a> {
                 self.item(line_no, raw);
                 continue;
             }
-            if (raw.starts_with("* ") || raw.starts_with("+ ")) && raw[2..].starts_with("**") {
-                self.close_paragraph();
-                self.error(
-                    line_no,
+            let misdeclared = if other_marker_item(raw) {
+                Some((
                     Rule::StationMarker,
                     "a station item uses the marker `-`; this line uses another",
-                );
+                ))
+            } else if checkbox_item(raw) {
+                Some((
+                    Rule::CheckboxInDeclaration,
+                    "a station item carries no checkbox: a declaration has no state",
+                ))
+            } else {
+                None
+            };
+            if let Some((rule, message)) = misdeclared {
+                self.close_paragraph();
+                self.error(line_no, rule, message);
                 self.block = Block::Broken;
                 self.paragraph = Paragraph::Declaring;
                 continue;
@@ -652,6 +669,21 @@ impl<'a> Parser<'a> {
             }
             self.paragraph = Paragraph::Prose;
             return;
+        }
+        // Not the first line of its paragraph. Inside a station's block an `After:`, `Checks:` or
+        // `Was:` line here would be read as nothing, so it is refused; `Verify:` stays part of the
+        // paragraph it continues.
+        if matches!(self.block, Block::Live(_) | Block::Retired(_)) {
+            if let Some(kind) = opens_typed(raw).filter(|k| *k != Typed::Verify) {
+                self.error(
+                    line_no,
+                    Rule::TypedInsideParagraph,
+                    format!(
+                        "`{}:` opens no paragraph here; put a blank line before it",
+                        kind.keyword()
+                    ),
+                );
+            }
         }
         self.prose_line(raw);
     }
@@ -968,6 +1000,30 @@ fn whole_number(value: &str) -> Option<u32> {
         return None;
     }
     value.parse::<u32>().ok().filter(|n| *n >= 1)
+}
+
+/// A column-0 list item with marker `*` or `+`, then one or more spaces or tabs, whose text
+/// starts with `**`. A bold paragraph (`**A** …`) has no whitespace after its first `*`.
+fn other_marker_item(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix('*').or_else(|| raw.strip_prefix('+')) else {
+        return false;
+    };
+    let text = rest.trim_start_matches([' ', '\t']);
+    text.len() < rest.len() && text.starts_with("**")
+}
+
+/// A column-0 checkbox item, `- [ ]`, `- [x]` or `- [X]`, whose text after the box starts with
+/// `**`, as a plan's station line does.
+fn checkbox_item(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("- [") else {
+        return false;
+    };
+    let mut chars = rest.chars();
+    matches!(chars.next(), Some(' ' | 'x' | 'X'))
+        && chars
+            .as_str()
+            .strip_prefix(']')
+            .is_some_and(|text| text.trim_start_matches([' ', '\t']).starts_with("**"))
 }
 
 /// The typed kind a paragraph's first line opens, if any: after `trim_start` and an optional
