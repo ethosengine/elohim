@@ -4581,6 +4581,8 @@ class CarryWatch:
             except (OSError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
             outcome, kind, detail, record = follow_answer(code, out, err)
+            if outcome == "refused" and kind == "arguments" and "unknown flag" in str(detail):
+                return self.follow_pre_f1(tool, start, detail)
             attempt = (record or {}).get("attempt") or {}
             head = attempt.get("head") if isinstance(attempt.get("head"), str) else None
             if outcome == "unfollowed":
@@ -4624,6 +4626,34 @@ class CarryWatch:
             return CARRY_REFRESH_EXIT
         self.barrier_heads = expected
         return None
+
+    def follow_pre_f1(self, tool, start, detail):
+        """F1 bootstrap gap (backlog row 218): the device head epr predates the follow form this
+        watcher calls, so the follow that would heal it is the call that fails. Follow `tool` once in
+        the pre-F1 form (`--repo R` only; that epr reads health from R, as it always did). A head that
+        moved is new bytes: exit 4 so the supervisor restarts on them, and the next barrier runs in
+        the F1 form. A head that did not move stops with 0 and the hand cure, since no restart of
+        these bytes can cure it; never 1, which the supervisor counts as an abnormal exit. Nothing is
+        carried either way."""
+        self.line(f"follow {tool} refused arguments: {_one_line(detail)}; the device head epr predates "
+                  f"the F1 follow form; following {tool} once in the pre-F1 form; no carry")
+        argv = [self.head, "bin", "--tool", tool, "follow", "--repo", self.repo, "--json"]
+        try:
+            code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, dict(os.environ),
+                                        lambda seconds: None)
+        except (OSError, subprocess.SubprocessError) as error:
+            code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
+        now = self.heads()
+        moved = [t for t in CARRY_FOLLOW_TOOLS if now.get(t) != start.get(t)]
+        if moved:
+            self.line(f"pre-F1 follow of {tool} moved the device head of {', '.join(moved)}; "
+                      "exiting 4 to run on the new bytes")
+            return CARRY_REFRESH_EXIT
+        why = _one_line(err) if code else _one_line(out)
+        self.line(f"pre-F1 follow of {tool} did not move the device head (exit {code}: {why}); cure by "
+                  f"hand from a clean worktree at origin/dev: `epr bin follow --tool brit --repo <wt>`, "
+                  f"then `--tool epr --repo <wt>`; exiting 0 (no restart cures this)")
+        return 0
 
     def run_pass(self):
         """'exit', 'idle', 'declined', 'skipped', 'carried', 'failed', 'retained', 'signer' or

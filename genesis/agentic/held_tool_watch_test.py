@@ -7394,6 +7394,9 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
             "\"restart\":{\"outcome\":\"deferred\"}}';;\n"
             "moved) move; echo '{\"followed\":false,\"why\":\"no source change\",\"attempt\":{\"outcome\":\"unchanged\","
             "\"kind\":\"no-source-change\",\"head\":\"'$head'\"}}';;\n"
+            "pref1|pref1stuck) case \"$*\" in *--health-repo*) "
+            "echo 'REFUSED arguments: unknown flag --health-repo' >&2; exit 2;; esac;\n"
+            "  [ $mode = pref1 ] && move; echo '{\"followed\":true}';;\n"
             "esac\n")
         head = self.bins / "epr" / self.OLD / "epr"
         head.parent.mkdir(parents=True)
@@ -7455,6 +7458,25 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
         self.assertTrue(all(line.endswith(" s); no carry meanwhile") for line in waiting), waiting)
         self.assertEqual(self.lines[-1], f"held-tool-watch carry-watch: follow epr unchanged at {self.OLD} "
                                          "(no-source-change)")
+
+    def test_pre_f1_head_follows_once_in_the_old_form_and_refreshes(self):
+        # Backlog row 218: a head epr older than --health-repo heals itself instead of exiting 1.
+        self.assertEqual(self.barrier(brit="pref1"), W["CARRY_REFRESH_EXIT"], self.lines)
+        follows = [argv for _, argv in self.follows()]
+        self.assertEqual(len(follows), 2, follows)
+        self.assertIn("--health-repo", follows[0])
+        self.assertTrue(follows[1].endswith(f"bin --tool brit follow --repo {self.code} --json"), follows[1])
+        self.assertIn("held-tool-watch carry-watch: follow brit refused arguments: unknown flag --health-repo; "
+                      "the device head epr predates the F1 follow form; following brit once in the pre-F1 form; "
+                      "no carry", self.lines)
+        self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: pre-F1 follow of brit moved the device head "
+                                         "of epr; exiting 4 to run on the new bytes")
+
+    def test_pre_f1_head_that_cannot_move_says_the_cure_and_exits_0(self):
+        self.assertEqual(self.barrier(brit="pref1stuck"), 0, self.lines)
+        self.assertEqual(len(self.follows()), 2)
+        self.assertIn("epr bin follow --tool brit --repo <wt>", self.lines[-1])
+        self.assertTrue(self.lines[-1].endswith("exiting 0 (no restart cures this)"), self.lines[-1])
 
     def test_head_change_refreshes(self):
         self.assertEqual(self.barrier(epr="adopt"), W["CARRY_REFRESH_EXIT"])
