@@ -74,7 +74,15 @@ test('exit 0 gives one ok row counting the revisions read, and none when the ver
   assert.deepEqual(run('station check a..b: 3 revision(s) judged, nothing refused\n').map(r => [r.level, r.why]),
     [['ok', '3 revision(s) read, nothing refused']]);
   assert.deepEqual(run('station check a..b: 0 revision(s) judged, nothing refused\n'), []);
-  assert.equal(run('something else\n')[0].why, 'push to dev: something else');
+  const unread = run('something else\n');
+  assert.deepEqual(unread.map(r => r.level), ['WARN']);
+  assert.match(unread[0].why, /^push to dev: the station check is unmeasured: .* exited 0 and printed no summary this guard reads: something else$/);
+});
+
+test('exit 0 with empty output is unmeasured, never an ok row', () => {
+  const rows = rowsFromRun({ result: { status: 0, stdout: '' }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse' });
+  assert.deepEqual(rows.map(r => r.level), ['WARN']);
+  assert.match(rows[0].why, /unmeasured: .* exited 0 and printed nothing$/);
 });
 
 test('exit 3 gives one REFUSED row per printed line, each naming its cure', (t) => {

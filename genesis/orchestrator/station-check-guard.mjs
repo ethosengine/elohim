@@ -7,8 +7,9 @@
 // remains, a new file that strands a plan-declared station. Habit `careless-reds-cost-seconds`.
 //
 // The verb decides; this module only asks it and turns its lines into rows. Exit 0 is one `ok` row,
-// `N revision(s) read, nothing refused`, when the verb read at least one revision, and no row when
-// it read none, so a push log shows the leg ran exactly when it had something to read; exit 3 is
+// `N revision(s) read, nothing refused`, when the verb's summary names at least one revision, no row
+// when it names none, and a WARN saying the leg is unmeasured when exit 0 prints no summary this
+// module reads (empty output among them), so a push log shows the leg ran exactly when it had something to read; exit 3 is
 // one REFUSED row per line it printed (each names its revision, file, line, refusal and
 // cure). Any other outcome (an `epr` that predates the verb, a timeout, an error) means the range
 // was not judged, and §5 makes that red: the range has something to judge, so one REFUSED row says
@@ -130,11 +131,17 @@ export function rowsFromRun({ result, range, target, command, mode, touched = tr
   }
   if (result.status === 0) {
     // The verb's summary: `station check <range>: N revision(s) judged, nothing refused`.
-    const read = /(\d+) revision\(s\) judged/.exec(String(result.stdout ?? ''));
-    if (read && Number(read[1]) === 0) return [];
-    return [row('ok', read
-      ? `${Number(read[1])} revision(s) read, nothing refused`
-      : `push to ${target}: ${firstLine(result.stdout) || `${range}: nothing refused`}`)];
+    // Only a recognised count is a reading: a positive one is the ok row, zero is no row, and
+    // anything else (empty output, an unrecognised summary) leaves the leg unmeasured.
+    const read = /(\d+) revision\(s\) judged, nothing refused/.exec(String(result.stdout ?? ''));
+    if (!read) {
+      const printed = firstLine(result.stdout);
+      return [row('WARN',
+        `push to ${target}: the station check is unmeasured: ${again} exited 0 and ${printed ? `printed no summary this guard reads: ${printed}` : 'printed nothing'}`,
+        'run the verb by hand and read its answer; an epr whose summary changed needs this guard to follow it')];
+    }
+    if (Number(read[1]) === 0) return [];
+    return [row('ok', `${Number(read[1])} revision(s) read, nothing refused`)];
   }
   const lines = String(result.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
   if (!lines.length) return [row(level, `push to ${target}: ${again} refused and printed no line`, `run ${again} to read it`)];
