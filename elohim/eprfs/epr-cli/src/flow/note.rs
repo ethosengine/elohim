@@ -1825,28 +1825,52 @@ fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>
         .rsplit_once('/')
         .ok_or_else(|| format!("`{address}` is not <habit>/<name>"))?;
     let in_file = path.ends_with(super::stations_file::FILE_SUFFIX);
-    // A station's wording span in one revision's text, and the same-file names it was before.
-    let span_in = |text: &str, name: &str| -> Option<(String, Vec<String>)> {
+    // A station's wording span in one revision's text, and the same-file names it was before:
+    // `Ok(None)` only when the text parses and lacks the station; a text that does not parse is
+    // missing evidence (confirmation review 3, item 4).
+    let span_in = |text: &str, name: &str| -> Result<Option<(String, Vec<String>)>, String> {
         if in_file {
-            let file = super::stations_file::parse(habit, text).ok()?;
-            file.station(name).map(|s| {
+            let file = super::stations_file::parse(habit, text)
+                .map_err(|_| format!("{path} does not parse in a revision the search reads"))?;
+            Ok(file.station(name).map(|s| {
                 let was = s.was.iter().filter(|w| !w.contains('/')).cloned().collect();
                 (s.span.clone(), was)
-            })
+            }))
         } else {
             let frontmatter = super::parse_frontmatter(text);
-            super::gaps::stations(text, &frontmatter)
+            Ok(super::gaps::stations(text, &frontmatter)
                 .stations
                 .into_iter()
                 .find(|s| s.name == name && s.habit == habit)
-                .map(|s| (s.span, Vec::new()))
+                .map(|s| (s.span, Vec::new())))
         }
     };
-    let at = |rev: &str| run(&["show", &format!("{rev}:{path}")]).ok();
-    let working = std::fs::read_to_string(root.join(path)).ok();
-    let head = at("HEAD");
-    let span_of = |text: Option<&str>, name: &str| text.and_then(|t| span_in(t, name)).map(|s| s.0);
-    if span_of(working.as_deref(), name) != span_of(head.as_deref(), name) {
+    // `path`'s text in `rev`: `Ok(None)` only when the path is proven absent from that tree; a
+    // failed read or a decode failure is missing evidence.
+    let at = |rev: &str| -> Result<Option<String>, String> {
+        let listed = run(&["ls-tree", "--name-only", rev, "--", path])?;
+        if listed.trim().is_empty() {
+            return Ok(None);
+        }
+        run(&["show", &format!("{rev}:{path}")]).map(Some)
+    };
+    let short = |commit: &str| commit[..commit.len().min(10)].to_string();
+    let span_at =
+        |text: Option<&str>, name: &str| -> Result<Option<(String, Vec<String>)>, String> {
+            match text {
+                Some(text) => span_in(text, name),
+                None => Ok(None),
+            }
+        };
+    let working = match std::fs::read_to_string(root.join(path)) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{path} could not be read ({error})")),
+    };
+    let head = at("HEAD")?;
+    if span_at(working.as_deref(), name)?.map(|s| s.0)
+        != span_at(head.as_deref(), name)?.map(|s| s.0)
+    {
         return Err(format!(
             "the wording of `{address}` in {path} differs from HEAD"
         ));
@@ -1856,52 +1880,52 @@ fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>
         .and_then(|p| std::fs::read_to_string(root.join(p.trim())).ok())
         .map(|t| t.lines().map(str::to_string).collect())
         .unwrap_or_default();
-    // The text of `path` in `commit`'s parent: `Ok(None)` when the parent lacks the file or the
-    // commit is a root, `Err` when the parent is missing evidence.
-    let parent_text = |commit: &str| -> Result<Option<String>, String> {
+    // `commit`'s first parent: `Ok(None)` for a root commit; `Err` when the parent is missing
+    // evidence (a cut-short history's boundary, or a parent that cannot be read).
+    let parent_of = |commit: &str| -> Result<Option<String>, String> {
         let parents = run(&["rev-list", "--parents", "-n", "1", commit])?;
         let Some(parent) = parents.split_whitespace().nth(1) else {
             if shallow.iter().any(|s| s == commit) {
                 return Err(format!(
                     "history is cut short at {} and the rewording may lie before it",
-                    &commit[..commit.len().min(10)]
+                    short(commit)
                 ));
             }
             return Ok(None);
         };
         if run(&["cat-file", "-e", &format!("{parent}^{{commit}}")]).is_err() {
-            return Err(format!(
-                "the parent of {} cannot be read",
-                &commit[..commit.len().min(10)]
-            ));
+            return Err(format!("the parent of {} cannot be read", short(commit)));
         }
-        Ok(at(parent))
+        Ok(Some(parent.to_string()))
     };
     let commits = run(&["log", "--format=%H", "--", path])?;
     let mut name = name.to_string();
     let mut reworded: Option<&str> = None;
     for commit in commits.lines() {
-        let Some((here, was)) = at(commit).as_deref().and_then(|t| span_in(t, &name)) else {
+        let Some((here, was)) = span_at(at(commit)?.as_deref(), &name)? else {
             continue;
         };
-        let before = parent_text(commit)?;
-        let before_span = before
-            .as_deref()
-            .and_then(|t| span_in(t, &name))
-            .map(|s| s.0);
+        let before = match parent_of(commit)? {
+            Some(parent) => at(&parent)?,
+            None => None,
+        };
+        let before_span = span_at(before.as_deref(), &name)?.map(|s| s.0);
         if before_span.as_deref() == Some(here.as_str()) {
             continue;
         }
         if before_span.is_none() {
             // Renamed here? Follow a same-file predecessor whose words are this station's.
-            let carried = was.iter().find(|old| {
-                before
-                    .as_deref()
-                    .and_then(|t| span_in(t, old))
-                    .is_some_and(|(span, _)| same_but_name(&span, old, &here, &name))
-            });
+            let mut carried = None;
+            for old in &was {
+                if let Some((span, _)) = span_at(before.as_deref(), old)? {
+                    if same_but_name(&span, old, &here, &name) {
+                        carried = Some(old.clone());
+                        break;
+                    }
+                }
+            }
             if let Some(old) = carried {
-                name = old.clone();
+                name = old;
                 continue;
             }
         }

@@ -1500,6 +1500,10 @@ fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byt
         ("**A — a **bold** word**", "**A** — a **bold** word"),
         ("**A — X** Y **Z**", "**A** — **X** Y **Z**"),
         ("**A — a **b** c** d", "**A** — **a **b** c** d"),
+        // Confirmation review 3, item 1: a combining mark is not punctuation (CommonMark's
+        // Unicode punctuation is categories P and S), so `**` after `é` (e, U+0301) closes.
+        ("**A — e\u{301}**x", "**A** — **e\u{301}**x"),
+        ("**A — a “**b**” c**", "**A** — a “**b**” c"),
         (
             "**G1 — Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\n  and more.**",
             "**G1** — **Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\nand more.**",
@@ -2258,6 +2262,49 @@ fn the_rewording_search_follows_a_rename_and_stops_unmeasured_at_a_cut_short_his
             "{stderr}"
         );
     }
+
+    // Confirmation review 3, item 4: only proven absence counts. S rewords A; T breaks B's
+    // syntax, so the file does not parse; U repairs B. The parent of U's commit does not parse,
+    // which is missing evidence, never "A changed here": S stays refused, and so does U.
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    fx.commit("v1");
+    let accepted = fx.accept("A");
+    fx.commit("accepted");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!("{}{}", station("A", "a, reworded"), station("B", "b")),
+        ),
+    );
+    attributed(&fx, "reword A", SESSION);
+    fx.put(
+        FILE,
+        &file(2, &format!("{}- **B** b\n\n", station("A", "a, reworded"))),
+    );
+    attributed(&fx, "break B", REVIEW_SESSION);
+    fx.put(
+        FILE,
+        &file(
+            3,
+            &format!("{}{}", station("A", "a, reworded"), station("B", "b")),
+        ),
+    );
+    attributed(&fx, "repair B", ACCEPT_SESSION);
+    let digest = fx.declared().find(&address("A")).unwrap().wording.clone();
+    for session in [SESSION, ACCEPT_SESSION] {
+        let out = ruling(&fx, &accepted, &digest, session);
+        assert!(!out.status.success(), "{session}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("unmeasured") && stderr.contains("does not parse"),
+            "{stderr}"
+        );
+    }
 }
 
 /// Confirmation review 2, item 3: a qualified habit's address splits at its LAST `/`, so the
@@ -2354,20 +2401,18 @@ fn a_qualified_station_clears_through_another_session_after_its_rewording() {
 }
 
 /// Confirmation review 2, item 6: adoption is atomic against an I/O failure. Every file is written
-/// to a temporary sibling first, so a plan whose temporary cannot be written leaves no stations
-/// file and the plan unchanged.
+/// to a temporary sibling before any is put in place, so a plan whose temporary cannot be created
+/// leaves no stations file, no temporary, and the plan unchanged. The failure is a name too long
+/// for the filesystem once the temporary's suffix is added: it fails the same way when the tests
+/// run as root, which permission bits do not stop.
 #[test]
 fn adopt_writes_nothing_when_one_file_cannot_be_written() {
-    let fx = Fixture::new(&plan(&[&line("A", "a"), "Verify: it holds."]));
-    let before = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
-    // A directory where the plan's temporary would go: the write fails, as a permission or disk
-    // error would, and it fails the same way when the tests run as root.
-    std::fs::create_dir_all(
-        fx.root
-            .join("genesis/docs/superpowers/plans/.switch.md.epr-adopt/x"),
-    )
-    .unwrap();
-    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    let fx = Fixture::new(&plan(&[]));
+    let long = format!("genesis/docs/superpowers/plans/{}.md", "p".repeat(230));
+    fx.put(&long, &plan(&[&line("A", "a"), "Verify: it holds."]));
+    fx.commit("a plan with a long name");
+    let before = std::fs::read_to_string(fx.root.join(&long)).unwrap();
+    let out = fx.epr(&["flow", "station", "adopt", &long, "--json"]);
     assert!(!out.status.success());
     let text = format!(
         "{}{}",
@@ -2376,11 +2421,106 @@ fn adopt_writes_nothing_when_one_file_cannot_be_written() {
     );
     assert!(text.contains("so nothing was written"), "{text}");
     assert!(!fx.root.join(FILE).exists());
-    assert!(!fx
-        .root
-        .join(".epr-meta/.alpha.stations.md.epr-adopt")
-        .exists());
+    let leftovers: Vec<String> = [".epr-meta", "genesis/docs/superpowers/plans"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(fx.root.join(dir)).unwrap())
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".epr-adopt-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(&long)).unwrap(),
+        before
+    );
+}
+
+/// Confirmation review 3, item 2: adopt's temporary files are created exclusively under names no
+/// other run predicts, so a symbolic link pre-placed at the old temporary name is never followed.
+#[test]
+fn adopt_never_follows_a_link_placed_where_a_temporary_was_once_named() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), "Verify: it holds."]));
+    let victim = fx.temporary.path().join("victim");
+    std::fs::write(&victim, "untouched").unwrap();
+    for old in [
+        ".epr-meta/.alpha.stations.md.epr-adopt",
+        "genesis/docs/superpowers/plans/.switch.md.epr-adopt",
+    ] {
+        std::os::unix::fs::symlink(&victim, fx.root.join(old)).unwrap();
+    }
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+    assert!(std::fs::read_to_string(fx.root.join(FILE))
+        .unwrap()
+        .contains("- **A** — a\n"));
+    let leftovers: Vec<String> = [".epr-meta", "genesis/docs/superpowers/plans"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(fx.root.join(dir)).unwrap())
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".epr-adopt-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// Confirmation review 3, item 3: every original is read before anything is written, and a read
+/// that fails aborts with nothing written.
+#[test]
+fn adopt_reads_every_original_before_writing_and_aborts_when_one_cannot_be_read() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), "Verify: it holds."]));
+    let before = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    // A directory where the stations file goes: it exists and cannot be read as a file.
+    std::fs::create_dir_all(fx.root.join(FILE).join("x")).unwrap();
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert!(!out.status.success());
     assert_eq!(std::fs::read_to_string(fx.root.join(PLAN)).unwrap(), before);
+    assert!(fx.root.join(FILE).is_dir());
+}
+
+/// Tags separated by more than one space are copied as written and the file parses (the parser
+/// trims after each tag), so the claim reads fresh; a tab between tags is a line the parser
+/// refuses, so adopt refuses its habit with nothing written.
+#[test]
+fn adopt_copies_tags_two_spaces_apart_and_refuses_a_tab_between_them() {
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A** — t (serves alpha) @requires:x  @requires:y",
+    ]));
+    let claim = commitment(&fx.claim(&address("A")));
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    assert!(
+        written.contains("- **A** — t @requires:x  @requires:y\n"),
+        "{written:?}"
+    );
+    fx.commit("adopt");
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let row = sealed["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["commitment"] == claim.as_str())
+        .unwrap();
+    assert_eq!(row["reading"], "cleared", "{sealed}");
+    assert!(!state_of(&fx, ATOM, "A").contains("stale"));
+
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A** — t (serves alpha) @requires:x\t@requires:y",
+    ]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!fx.root.join(FILE).exists());
 }
 
 /// A clearing ruling clears only when its `actor-claim:` is a registered actor claim naming the

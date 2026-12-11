@@ -547,10 +547,21 @@ fn blank(c: Option<char>) -> bool {
     c.is_none_or(char::is_whitespace)
 }
 
-/// Neither alphanumeric nor whitespace.
+/// A CommonMark punctuation character, as far as this crate can tell without a Unicode
+/// general-category table (none is in the eprfs lockfile, and adding one is not this landing's to
+/// do): ASCII punctuation, and an explicit list of the common Unicode punctuation (P) and symbol
+/// (S) characters. Everything else, a combining mark included, is not punctuation (Decision P1).
 fn punct(c: Option<char>) -> bool {
-    c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    c.is_some_and(|c| c.is_ascii_punctuation() || UNICODE_PUNCTUATION.contains(c))
 }
+
+/// The common non-ASCII characters of Unicode's P and S categories that [`punct`] recognises.
+const UNICODE_PUNCTUATION: &str = "\
+    ‐‑‒–—―‖‗‘’‚‛“”„‟†‡•‣․‥…‧‰‱′″‴‵‶‷‸‹›※‼‽‾⁁⁂⁃⁄⁅⁆⁇⁈⁉⁊⁋⁌⁍⁎⁏⁐⁑⁒⁓⁔⁕⁖⁗⁘⁙⁚⁛⁜⁝⁞\
+    ¡¢£¤¥¦§¨©«¬®¯°±´¶·¸»¿×÷\
+    ←↑→↓↔⇐⇒⇔∀∂∃∅∈∉∑−∓∗√∝∞∧∨∩∪∫≈≠≡≤≥⊂⊃⊆⊇⊕⊗\
+    ✓✔✗✘★☆■□▲△▶▷▼▽◆◇○●€₹™℃№\
+    、。〃〈〉《》「」『』【】〔〕〖〗〘〙〚〛〜〝〞〟・";
 
 /// CommonMark's left-flanking delimiter run, for the `**` at `at`.
 fn left_flanking(text: &str, at: usize) -> bool {
@@ -706,68 +717,132 @@ pub fn adopt(root: &Path, plan: &str) -> FlowResult<AdoptOutcome> {
     Ok(out)
 }
 
-/// Write every `(rel, text)` or none (confirmation review 2, item 6). Every path is checked
-/// ([`writable`]); each text is written to a sibling temporary file with the original's
-/// permissions, which is where a permission or disk error surfaces; only then is each renamed into
-/// place. If a rename fails, the files already renamed are restored from copies taken before, and
-/// the remaining temporaries are removed.
+/// Write every `(rel, text)` or none (confirmation reviews 2 and 3). Every target is checked
+/// ([`writable`]) and every original is read before anything is written; a read that fails aborts
+/// with nothing written. Each text goes to a new sibling created exclusively (`create_new`, which
+/// refuses an existing path or symbolic link) under a name no other run predicts, with the
+/// original's permissions; only then is each renamed into place. If a rename fails, each file
+/// already put in place is restored the same way, from its original's bytes, and a restore that
+/// fails is named: the error then says which files are left changed.
 fn write_all(root: &Path, writes: &[(String, String)]) -> FlowResult<()> {
     let targets: Vec<PathBuf> = writes
         .iter()
         .map(|(rel, _)| writable(root, rel))
         .collect::<FlowResult<_>>()?;
-    let temporary = |target: &Path| {
-        let name = target
-            .file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_default();
-        let mut sibling = std::ffi::OsString::from(".");
-        sibling.push(&name);
-        sibling.push(".epr-adopt");
-        target.with_file_name(sibling)
-    };
+    let mut originals: Vec<Option<(Vec<u8>, std::fs::Permissions)>> = Vec::new();
+    for target in &targets {
+        match std::fs::symlink_metadata(target) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => originals.push(None),
+            Err(error) => {
+                return Err(refuse(format!(
+                    "{} could not be read ({error}), so nothing was written",
+                    target.display()
+                )))
+            }
+            Ok(meta) => {
+                let bytes = std::fs::read(target).map_err(|error| {
+                    refuse(format!(
+                        "{} could not be read ({error}), so nothing was written",
+                        target.display()
+                    ))
+                })?;
+                originals.push(Some((bytes, meta.permissions())));
+            }
+        }
+    }
     let mut staged: Vec<PathBuf> = Vec::new();
-    let cleanup = |staged: &[PathBuf]| {
+    let discard = |staged: &[PathBuf]| {
         for path in staged {
             let _ = std::fs::remove_file(path);
         }
     };
-    for (target, (_, text)) in targets.iter().zip(writes) {
-        let temp = temporary(target);
-        let written = std::fs::write(&temp, text).and_then(|()| match std::fs::metadata(target) {
-            Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
-            Err(_) => Ok(()),
-        });
-        if let Err(error) = written {
-            if temp.is_file() {
-                let _ = std::fs::remove_file(&temp);
+    for ((target, (_, text)), original) in targets.iter().zip(writes).zip(&originals) {
+        let permissions = original.as_ref().map(|(_, p)| p.clone());
+        match stage(target, text.as_bytes(), permissions) {
+            Ok(temp) => staged.push(temp),
+            Err(error) => {
+                discard(&staged);
+                return Err(refuse(format!(
+                    "{} could not be written ({error}), so nothing was written",
+                    target.display()
+                )));
             }
-            cleanup(&staged);
-            return Err(refuse(format!(
-                "{} could not be written ({error}), so nothing was written",
-                target.display()
-            )));
         }
-        staged.push(temp);
     }
-    let originals: Vec<Option<Vec<u8>>> = targets.iter().map(|t| std::fs::read(t).ok()).collect();
     for (index, target) in targets.iter().enumerate() {
-        if let Err(error) = std::fs::rename(&staged[index], target) {
-            for (done, original) in targets.iter().zip(&originals).take(index) {
-                let _ = match original {
-                    Some(bytes) => std::fs::write(done, bytes),
-                    None => std::fs::remove_file(done),
-                };
+        let Err(error) = std::fs::rename(&staged[index], target) else {
+            continue;
+        };
+        discard(&staged[index..]);
+        let mut left: Vec<String> = Vec::new();
+        for (done, original) in targets.iter().zip(&originals).take(index) {
+            let restored = match original {
+                Some((bytes, permissions)) => stage(done, bytes, Some(permissions.clone()))
+                    .and_then(|temp| {
+                        std::fs::rename(&temp, done).inspect_err(|_| {
+                            let _ = std::fs::remove_file(&temp);
+                        })
+                    }),
+                None => std::fs::remove_file(done),
+            };
+            if let Err(why) = restored {
+                left.push(format!("{} ({why})", done.display()));
             }
-            cleanup(&staged[index..]);
-            return Err(refuse(format!(
-                "{} could not be put in place ({error}); the files written before it were \
-                 restored",
-                target.display()
-            )));
         }
+        return Err(refuse(if left.is_empty() {
+            format!(
+                "{} could not be put in place ({error}); every file put in place before it was \
+                 restored, so nothing was written",
+                target.display()
+            )
+        } else {
+            format!(
+                "{} could not be put in place ({error}), and these files are left changed: {}",
+                target.display(),
+                left.join(", ")
+            )
+        }));
     }
     Ok(())
+}
+
+/// `bytes` written to a new sibling of `target`, created exclusively under a name no other run
+/// predicts, with `permissions` when given; the sibling's path. Nothing existing is opened.
+fn stage(
+    target: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut name = std::ffi::OsString::from(".");
+    name.push(target.file_name().unwrap_or_default());
+    name.push(format!(
+        ".epr-adopt-{}-{nanos:x}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp = target.with_file_name(name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| match permissions {
+            Some(p) => std::fs::set_permissions(&temp, p),
+            None => Ok(()),
+        });
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(temp)
 }
 
 struct HabitEdits {
