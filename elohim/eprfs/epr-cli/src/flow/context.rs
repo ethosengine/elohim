@@ -191,7 +191,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         None => {}
     }
     let declared_here: Vec<&super::stations::Station> = match (&declared, &path) {
-        (Some(declared), Some(rel)) => declared.in_path(rel).collect(),
+        (Some(declared), Some(rel)) => declared.shown_at(rel),
         _ => Vec::new(),
     };
     let no_declarations = super::stations::Declared::default();

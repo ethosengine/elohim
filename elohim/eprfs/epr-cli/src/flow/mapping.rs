@@ -762,6 +762,18 @@ fn mapping_notes(records: &[(Cid, FlowRecord)]) -> impl Iterator<Item = (&Cid, &
     })
 }
 
+impl MappingReading {
+    /// Whether a reader of `address` shows this mapping: its destination, or a station the
+    /// destination's lineage resolves to now.
+    pub fn shown_under(&self, address: &str) -> bool {
+        if self.under.is_empty() {
+            self.station == address
+        } else {
+            self.under.iter().any(|u| u == address)
+        }
+    }
+}
+
 /// One record a followed mapping lists under its station.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReconstructedRecord {
@@ -782,6 +794,11 @@ pub struct ReconstructedRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct MappingReading {
     pub note: String,
+    /// The stations it is shown under now when its destination is no longer declared (design
+    /// 2026-12-10 §7, "A mapping follows its station"): the station that continues it, or each
+    /// station that descends from it, or the retired destination itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub under: Vec<String>,
     pub legacy_intent: String,
     pub legacy_id: Option<String>,
     /// The destination the note records.
@@ -837,6 +854,7 @@ pub fn readings(
             legacy_intent: event.resource.to_string(),
             legacy_id: slot(event, LEGACY_ID_SLOT).map(str::to_string),
             station: station.clone(),
+            under: Vec::new(),
             followed: false,
             conflicted: false,
             batch: slot(event, BATCH_SLOT).map(str::to_string),
@@ -867,15 +885,26 @@ pub fn readings(
                 ));
             }
             reading.legacy_id = id;
-            let destination = station_now(declared, &station)
-                .ok_or_else(|| format!("station `{station}` is not declared now"))?;
+            // The destination is read through the stations files' lineage (design 2026-12-10
+            // §7): to the station that continues it, else shown under each station descending
+            // from it, else under its own retired or dropped name.
+            let resolved = declared.resolve(&station);
+            let Some(path) = resolved.path.clone() else {
+                return Err(format!("station `{station}` is not declared now"));
+            };
+            let intent = match station.rsplit_once('/') {
+                Some((habit, name)) => stations::intent_for(habit, name)
+                    .map(|(cid, _)| cid.to_string())
+                    .map_err(|e| format!("station `{station}` has no intent: {e}"))?,
+                None => return Err(format!("`{station}` is no station address")),
+            };
             let recorded = slot(event, STATION_INTENT_SLOT).unwrap_or_default();
-            if recorded != destination.intent {
+            if recorded != intent {
                 return Err(format!(
-                    "its destination CID `{recorded}` is not station `{station}`'s intent {}",
-                    destination.intent
+                    "its destination CID `{recorded}` is not station `{station}`'s intent {intent}"
                 ));
             }
+            reading.under = resolved.under.clone();
             let mapper = pinned(&book, event)
                 .map_err(|why| format!("its mapper is unmeasured: {why}"))?
                 .clone();
@@ -904,7 +933,7 @@ pub fn readings(
                     return Err(format!("authority unmeasured: clause {covenant}: {why}"))
                 }
             };
-            match clause.judge(&mapper.session, &destination.path, at, now) {
+            match clause.judge(&mapper.session, &path, at, now) {
                 Authority::Valid(why) => Ok(format!("clause {covenant}: {why}")),
                 Authority::UnmeasuredAfter(until) => Ok(format!("unmeasured after {until}")),
                 Authority::Refused(why) => Err(why),

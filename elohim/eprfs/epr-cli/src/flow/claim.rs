@@ -270,7 +270,22 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     classified_as.extend(habit_evidence.iter().cloned());
     if let Some(station) = &station {
         classified_as.push(format!("{}{}", stations::WORDING_SLOT, station.wording));
-        classified_as.push(format!("{}{}", stations::DECLARED_IN_SLOT, station.path));
+        match &station.declaration {
+            // A station of a stations file names its line and pins the spec it was claimed
+            // against (design 2026-12-10 §5).
+            Some(declaration) => {
+                classified_as.push(format!(
+                    "{}{}:{}",
+                    stations::DECLARED_IN_SLOT,
+                    station.path,
+                    station.line
+                ));
+                if let Some(cid) = &declaration.spec_cid {
+                    classified_as.push(format!("{}{cid}", super::station_files::SPEC_SLOT));
+                }
+            }
+            None => classified_as.push(format!("{}{}", stations::DECLARED_IN_SLOT, station.path)),
+        }
         // A supersede on a station always appends (P2f ruling 1): it names the newest commitment
         // it takes over, so its bytes and CID are new and it becomes the newest. Idempotence can
         // then never hand back a history CID for a supersede.
@@ -397,7 +412,59 @@ fn station_target(root: &Path, on: &str) -> FlowResult<Option<stations::Station>
             collision.at.join(", ")
         )));
     }
-    Ok(declared.find(on).cloned())
+    match declared.find(on) {
+        Some(station) => {
+            refuse_uncommitted(station)?;
+            Ok(Some(station.clone()))
+        }
+        None => {
+            refuse_undeclared(&declared, on)?;
+            Ok(None)
+        }
+    }
+}
+
+/// A station of a stations file is claimed only against the file HEAD holds (design 2026-12-10
+/// §5): the claim pins the spec of a committed revision, and an uncommitted one has none.
+fn refuse_uncommitted(station: &stations::Station) -> FlowResult<()> {
+    let Some(declaration) = &station.declaration else {
+        return Ok(());
+    };
+    if declaration.uncommitted || declaration.revision == super::station_history::UNCOMMITTED {
+        return Err(FlowError::InvalidArguments(format!(
+            "station `{}` is declared in {}, which differs from HEAD; commit the stations file \
+             first, so the claim can pin the spec it was made against",
+            station.address, station.path
+        )));
+    }
+    Ok(())
+}
+
+/// A name of a habit that has a stations file is claimable only when the file declares it live
+/// (design 2026-12-10 §8): a proposal, a line under a file that does not parse, a retired or a
+/// removed name is refused, with what declares it or what it reads as now.
+fn refuse_undeclared(declared: &stations::Declared, on: &str) -> FlowResult<()> {
+    let Some((habit, name)) = on.rsplit_once('/') else {
+        return Ok(());
+    };
+    let Some(file) = declared.files.iter().find(|f| f.habit == habit) else {
+        return Ok(());
+    };
+    let line = declared.lines.iter().find(|l| l.address == on);
+    let why = match (line, &file.unreadable) {
+        (_, Some(unreadable)) => format!("{} reads `{unreadable}`", file.path),
+        (Some(line), None) => match &line.command {
+            Some(command) => format!(
+                "{}:{} proposes it; declare it with `{command}`, commit {}, then claim it",
+                line.path, line.line, file.path
+            ),
+            None => format!("{}:{} {}", line.path, line.line, line.reading),
+        },
+        (None, None) => format!("{} does not declare `{name}`", file.path),
+    };
+    Err(FlowError::InvalidArguments(format!(
+        "station `{on}` is not declared: {why}"
+    )))
 }
 
 /// The brief's canonical body address, refusing an unreadable path rather than dropping the

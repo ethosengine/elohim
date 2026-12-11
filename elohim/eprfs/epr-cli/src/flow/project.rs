@@ -142,6 +142,11 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
     // `(habit, name)` (station-identity design §4, §8).
     derive_stations(&declared, &mut deriv)?;
 
+    // The Knowledge plane of each habit with a stations file: one `ProcessSpec` for every
+    // revision of the file that parses, from HEAD's first-parent history (design 2026-12-10 §4,
+    // "Every version is derived"). Nothing is derived from an uncommitted edit.
+    derive_station_specs(&declared.history, &mut deriv)?;
+
     // The STANDARD plane. Not a recipe stage: the habit register is one file at one path and is
     // read whether or not any recipe names it, because the WIP fence is a property of the
     // repository's attention rather than of any one value chain.
@@ -993,11 +998,34 @@ fn derive_stations(
     deriv: &mut Derivation,
 ) -> FlowResult<()> {
     for station in &declared.stations {
+        // A station only the working tree's stations file declares is not yet made: the
+        // projector stages nothing for it (design 2026-12-10 §7, "An uncommitted file").
+        if station.declaration.as_ref().is_some_and(|d| d.uncommitted) {
+            continue;
+        }
         let (cid, intent) = station.intent()?;
         deriv.stage_record(
             FlowRecord::Intent(intent),
             cid,
             format!("intent:{}", station.address),
+        );
+    }
+    Ok(())
+}
+
+/// One `FlowRecord::Spec` per committed revision of every habit's stations file that parses,
+/// labelled `habit:<id>@<version>`. A revision that does not parse is passed over (§7).
+fn derive_station_specs(
+    history: &crate::flow::station_history::History,
+    deriv: &mut Derivation,
+) -> FlowResult<()> {
+    for (_, file) in history.parsed_files() {
+        let spec = crate::flow::stations_file::process_spec(file);
+        let cid = atom_cid(&spec)?;
+        deriv.stage_record(
+            FlowRecord::Spec(spec),
+            cid,
+            crate::flow::station_files::pin(&file.habit, file.version),
         );
     }
     Ok(())

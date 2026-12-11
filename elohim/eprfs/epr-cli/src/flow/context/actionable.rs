@@ -554,6 +554,8 @@ mod tests {
             collisions: vec![],
             stations_unavailable: None,
             mappings: vec![],
+            lines: vec![],
+            files: vec![],
         }
     }
     #[test]
@@ -629,6 +631,8 @@ mod tests {
             unrecognized_records: vec![],
             acceptance: "acceptance-unestablished".into(),
             history: None,
+            lineage: None,
+            spec: None,
             issues: vec![],
         });
         assert_eq!(action_for(&a, false), "resume-with-owner");

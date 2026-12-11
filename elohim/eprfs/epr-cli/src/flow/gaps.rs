@@ -333,6 +333,65 @@ fn station_title(body: &str) -> String {
     clean(&env_scope::strip_requires_tags(rest))
 }
 
+/// A declared station's title read as a plan line's title is read (markup, trailing tags and
+/// whitespace runs set aside), so the two compare for `differs from the declaration` (design
+/// 2026-12-10 §8).
+pub fn title_words(title: &str) -> String {
+    clean(&env_scope::strip_requires_tags(title))
+}
+
+/// A checkbox body with its trailing `(serves …)` suffix removed, every other byte kept: the
+/// form `epr flow station adopt` compares and copies (design 2026-12-10 §8).
+pub fn without_serves(body: &str) -> String {
+    let mut tags = String::new();
+    let mut tail = body.trim_end();
+    while let Some((head, last)) = tail.rsplit_once([' ', '\t']) {
+        if !last.starts_with("@requires:") {
+            break;
+        }
+        tags = format!(" {last}{tags}");
+        tail = head.trim_end();
+    }
+    match suffix_span(body) {
+        Some((at, _)) => format!("{}{tags}", body[..at].trim_end()),
+        None => body.to_string(),
+    }
+}
+
+/// The line range (0-based, end exclusive) of the `Verify:` paragraph [`wording_span`] reads for
+/// the station at `station`, when there is one: the paragraph `epr flow station adopt` moves.
+pub fn verify_paragraph(lines: &[&str], station: usize) -> Option<(usize, usize)> {
+    let mut at = paragraph_end(lines, station);
+    let mut paragraph_start = true;
+    while at < lines.len() {
+        let line = lines[at];
+        if is_heading(line) {
+            return None;
+        }
+        if let Some((_, body)) = checkbox(line) {
+            if station_name(body).is_some() {
+                return None;
+            }
+        }
+        if line.trim().is_empty() {
+            paragraph_start = true;
+            at += 1;
+            continue;
+        }
+        if paragraph_start && opens_verify(line) {
+            return Some((at, paragraph_end(lines, at)));
+        }
+        paragraph_start = false;
+        at += 1;
+    }
+    None
+}
+
+/// [`after_box`] for a caller outside this module: a checkbox line without its box prefix.
+pub fn after_box_of(line: &str) -> &str {
+    after_box(line)
+}
+
 /// The trailing `(serves …)` group of a checkbox body: its byte offset and its inner text.
 ///
 /// Only the LAST token of the line counts, after the title and any closing `**` (ruled

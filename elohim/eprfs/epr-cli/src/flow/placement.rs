@@ -839,7 +839,20 @@ fn roll_up_gaps(
             )
         } else {
             let named: Vec<_> = declared.in_path(&doc.path).collect();
-            let lines = named.iter().map(|station| station.line).collect();
+            // A line that refers to a station of a stations file is not counted: the station is
+            // counted once, at its declaration (design 2026-12-10 §8). A proposal, or a line
+            // under a file that does not parse, is counted by its typed box, as a draft is.
+            let lines = named
+                .iter()
+                .map(|station| station.line)
+                .chain(
+                    declared
+                        .lines
+                        .iter()
+                        .filter(|l| l.path == doc.path && l.counted_at_declaration())
+                        .map(|l| l.line),
+                )
+                .collect();
             (named, lines)
         };
         for station in &named {
@@ -897,7 +910,62 @@ fn roll_up_gaps(
             stale,
         });
     }
+    if declared.read_issue.is_none() {
+        count_declared_files(root, &declared, &ledger, available, known_caps, &mut rollup);
+    }
     rollup
+}
+
+/// Each stations file's live stations, counted once at their declaration (design 2026-12-10 §8):
+/// a station's requirement is its own tags, else the file's `requires_env:`. A station only the
+/// working tree declares is counted as a draft is, open.
+fn count_declared_files(
+    root: &Path,
+    declared: &super::stations::Declared,
+    ledger: &Result<Vec<(cid::Cid, elohim_epr_rea::FlowRecord)>, String>,
+    available: &std::collections::BTreeSet<String>,
+    known_caps: &std::collections::BTreeSet<String>,
+    rollup: &mut GapRollup,
+) {
+    for file in declared.files.iter().filter(|f| f.file.is_some()) {
+        let (mut open, mut claimed, mut blocked, mut stale) = (0usize, 0usize, 0usize, 0usize);
+        for station in declared.stations.iter().filter(|s| s.path == file.path) {
+            let resolved =
+                env_scope::resolved_requires_env(&station.requires_env, &file.requires_env);
+            if env_scope::gap_blocked(&resolved, available, known_caps) {
+                blocked += 1;
+                continue;
+            }
+            let Ok(records) = ledger else {
+                continue;
+            };
+            if super::reconciliation::station_stale(records, station) {
+                stale += 1;
+                continue;
+            }
+            match super::reconciliation::station_state_folded(root, records, station) {
+                "accepted" => {}
+                "fulfilled" => claimed += 1,
+                _ => open += 1,
+            }
+        }
+        if open + claimed + blocked + stale == 0 {
+            continue;
+        }
+        rollup.known = true;
+        rollup.docs_with_items += 1;
+        rollup.open += open;
+        rollup.claimed += claimed;
+        rollup.blocked += blocked;
+        rollup.stale += stale;
+        rollup.per_doc.push(GapDocRow {
+            doc: file.path.clone(),
+            open,
+            claimed,
+            blocked,
+            stale,
+        });
+    }
 }
 
 /// The ledger's records, an absent ledger read as empty; why, when it cannot be read or decoded.

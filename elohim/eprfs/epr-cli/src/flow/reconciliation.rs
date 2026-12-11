@@ -33,6 +33,14 @@ pub struct Reconciliation {
     /// (`epr flow context <old-intent-cid>`), so a mapping that is not followed is still shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<super::mapping::MappingReading>,
+    /// The document's named lines of habits that have a stations file, by §8's classes (design
+    /// 2026-12-10): references, proposals and the rest. Empty for a habit with no file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<stations::PlanLine>,
+    /// The stations files this reading names: the habit's own, on a habit atom or a stations
+    /// file; each file a reference line points into, on a plan.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<stations::DeclaringFile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +79,10 @@ pub struct StationLocation {
     /// never lost to a renumbering.
     pub requires_env: Vec<String>,
     pub wording: String,
+    /// What the station's stations file adds (design 2026-12-10): revision, spec, checks with
+    /// their commands, lineage, the plan lines that refer to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<Box<stations::FileStation>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +103,15 @@ pub struct CommitmentEvidence {
     /// the station's state and carries none (P2d ruling 1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<String>,
+    /// For a claim joined through a station's lineage (design 2026-12-10 §7): `as made when named
+    /// <P>` when it is folded into the station's state, `descends from <P>` when it is history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<String>,
+    /// For a claim on a station declared in a stations file: its `spec:` pin as read here,
+    /// `habit:<id>@<n>`, `claimed against @<n>`, `declared outside this tree's history` or
+    /// `unpinned` (§5). Information only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
     pub issues: Vec<String>,
 }
 
@@ -269,7 +290,7 @@ pub fn reconcile_declared(
     // could not read may collide with a line it did, so no station is read and no claim attached.
     let incomplete = declared.is_some_and(|d| d.read_issue.is_some());
     let declared_here: Vec<&Station> = match (declared, path) {
-        (Some(declared), Some(rel)) if !incomplete => declared.in_path(rel).collect(),
+        (Some(declared), Some(rel)) if !incomplete => declared.shown_at(rel),
         _ => Vec::new(),
     };
     for station in &declared_here {
@@ -278,11 +299,15 @@ pub fn reconcile_declared(
         };
         let mut commitments = Vec::new();
         let mut state_evidence = Vec::new();
+        // A station that continues another folds its records in (design 2026-12-10 §7): the
+        // carried commitments stay on their own addresses and are read here as the station's.
+        let folded = stations::folded_intents(station);
         // The newest commitment decides the station (P2d ruling 1); only its seal is judged.
-        let newest = newest_commitment(records, &id);
+        let newest = newest_commitment_among(records, &folded);
         for (cid, record) in records {
             if let FlowRecord::Commitment(c) = record {
-                if c.satisfies.contains(&id) {
+                let joined = folded.iter().find(|(i, _)| c.satisfies.contains(i));
+                if let Some((_, formerly)) = joined {
                     linked.insert(*cid);
                     let mut own_issues = issues.clone();
                     let sealed =
@@ -292,6 +317,11 @@ pub fn reconcile_declared(
                         None => "unsealed".to_string(),
                         Some(sealed) => match station.wording_verdict(sealed) {
                             super::edges::Verdict::Ok => "ok".to_string(),
+                            // A registered session checked the work against the new words and
+                            // recorded a ruling carrying them: fresh again (first slice §6).
+                            _ if stations::wording_cleared(records, cid, station) => {
+                                "ok".to_string()
+                            }
                             // An older commitment's stale seal is its own reading, never an issue
                             // that asks the station to revalidate.
                             _ if !decides => "stale".to_string(),
@@ -321,11 +351,34 @@ pub fn reconcile_declared(
                         state_evidence.push(evidence.clone());
                     }
                     evidence.wording = Some(wording);
+                    evidence.lineage = formerly.clone();
+                    if station.declaration.is_some() {
+                        evidence.spec = Some(super::station_files::pin_reading(
+                            station,
+                            &c.resource_spec.classified_as,
+                        ));
+                    }
                     commitments.push(evidence);
                 }
             }
         }
         mark_history(root, &mut commitments, &state_evidence, records);
+        // Descent carries no state (§7): the predecessors' records are listed as history.
+        for (intent, label) in stations::descended_intents(station) {
+            for (cid, record) in records {
+                if let FlowRecord::Commitment(c) = record {
+                    if c.satisfies.contains(&intent) {
+                        linked.insert(*cid);
+                        let mut evidence =
+                            commitment_evidence(root, cid, c, records, issues.clone());
+                        evidence.history =
+                            Some(commitment_state(root, &evidence, cid, records).to_string());
+                        evidence.lineage = Some(label.clone());
+                        commitments.push(evidence);
+                    }
+                }
+            }
+        }
         let state = station_state_of(root, &state_evidence, records);
         let state = if station_stale(records, station) {
             format!("{state}, {STALE_READING}")
@@ -344,17 +397,63 @@ pub fn reconcile_declared(
             title: station.title.clone(),
             requires_env: station.requires_env.clone(),
             wording: station.wording.clone(),
+            declaration: station.declaration.clone(),
         });
+        if station.declaration.as_ref().is_some_and(|d| d.uncommitted) {
+            row.naming = Some(
+                "uncommitted: declared in the working tree's stations file and not in HEAD's; \
+                 not claimable until the file is committed"
+                    .into(),
+            );
+        }
         row.mappings = declared
             .map(|d| {
                 d.mappings
                     .iter()
-                    .filter(|m| m.station == station.address)
+                    .filter(|m| m.shown_under(&station.address))
                     .cloned()
                     .collect()
             })
             .unwrap_or_default();
         assertions.push(row);
+    }
+    // On a habit's atom or its stations file: its retired stations and the names it dropped with
+    // no live successor, each with its records, so no record of theirs reads as an orphan (§7).
+    if let (Some(declared), Some(rel), false) = (declared, path, incomplete) {
+        for gone in declared.gone_at(rel) {
+            let Ok(id) = gone.intent.parse::<Cid>() else {
+                continue;
+            };
+            let mut commitments = Vec::new();
+            for (cid, record) in records {
+                if let FlowRecord::Commitment(c) = record {
+                    if c.satisfies.contains(&id) {
+                        linked.insert(*cid);
+                        commitments.push(commitment_evidence(
+                            root,
+                            cid,
+                            c,
+                            records,
+                            issues.clone(),
+                        ));
+                    }
+                }
+            }
+            let decided = commitments.clone();
+            mark_history(root, &mut commitments, &decided, records);
+            let state = station_state_of(root, &decided, records);
+            let standing = commitments.iter().any(|c| c.decides()) && state == "claimed";
+            let mut row = assertion(
+                Some(id.to_string()),
+                &[format!("{state}, {}", gone.reading), gone.address.clone()],
+                commitments,
+            );
+            row.naming = Some(gone.reading.clone());
+            if standing && gone.retired {
+                row.issues.push("claim on a retired station".into());
+            }
+            assertions.push(row);
+        }
     }
     for (id, record) in records {
         let FlowRecord::Intent(intent) = record else {
@@ -598,6 +697,19 @@ pub fn reconcile_declared(
             _ => Vec::new(),
         },
         stations_unavailable: declared.and_then(|d| d.read_issue.clone()),
+        lines: match (declared, path) {
+            (Some(declared), Some(rel)) => declared
+                .lines
+                .iter()
+                .filter(|l| l.path == rel)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        },
+        files: match (declared, path) {
+            (Some(declared), Some(rel)) => declared.files_at(rel),
+            _ => Vec::new(),
+        },
         mappings: match (declared, path) {
             (Some(declared), None) => declared
                 .mappings
@@ -634,6 +746,20 @@ pub fn station_state_of(
         .map_or("open", |(_, c, cid)| {
             commitment_state(root, c, &cid, records)
         })
+}
+
+/// The newest commitment satisfying any of `intents`, by ledger order: the one that decides a
+/// station whose lineage folds predecessors in (design 2026-12-10 §7).
+pub(crate) fn newest_commitment_among(
+    records: &[(Cid, FlowRecord)],
+    intents: &[(Cid, Option<String>)],
+) -> Option<Cid> {
+    records.iter().rev().find_map(|(cid, record)| match record {
+        FlowRecord::Commitment(c) if intents.iter().any(|(i, _)| c.satisfies.contains(i)) => {
+            Some(*cid)
+        }
+        _ => None,
+    })
 }
 
 /// The newest commitment satisfying `intent`, by ledger order: the one that decides a station.
@@ -873,18 +999,69 @@ pub const STALE_READING: &str = "stale: revalidate";
 /// P2d ruling 1) sealed a wording that no longer matches the declaration. Older seals are history,
 /// so an accepted revalidation reads clean; an unsealed newest commitment reads no staleness.
 pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
-    let Ok(intent) = station.intent.parse::<Cid>() else {
-        return false;
-    };
+    let folded = stations::folded_intents(station);
     records
         .iter()
         .rev()
-        .find_map(|(_, record)| match record {
-            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => Some(c),
+        .find_map(|(cid, record)| match record {
+            FlowRecord::Commitment(c) if folded.iter().any(|(i, _)| c.satisfies.contains(i)) => {
+                Some((cid, c))
+            }
             _ => None,
         })
-        .and_then(|c| stations::slot(&c.resource_spec.classified_as, stations::WORDING_SLOT))
-        .is_some_and(|sealed| !matches!(station.wording_verdict(sealed), super::edges::Verdict::Ok))
+        .is_some_and(|(cid, c)| commitment_stale(records, station, cid, c))
+}
+
+/// Whether one commitment's sealed wording no longer matches the station's span, after any
+/// clearing ruling (the first slice's §6): a `run:ruling` note on the commitment carrying the
+/// station's current `wording:` digest reads it fresh again. An unsealed commitment is not stale.
+pub fn commitment_stale(
+    records: &[(Cid, FlowRecord)],
+    station: &Station,
+    cid: &Cid,
+    commitment: &Commitment,
+) -> bool {
+    let Some(sealed) = stations::slot(
+        &commitment.resource_spec.classified_as,
+        stations::WORDING_SLOT,
+    ) else {
+        return false;
+    };
+    if matches!(station.wording_verdict(sealed), super::edges::Verdict::Ok) {
+        return false;
+    }
+    !stations::wording_cleared(records, cid, station)
+}
+
+/// The state one commitment reads on its own: `claimed`, `fulfilled`, `accepted` …
+pub(crate) fn commitment_state_of(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    cid: &Cid,
+    commitment: &Commitment,
+) -> &'static str {
+    let evidence = commitment_evidence(root, cid, commitment, records, Vec::new());
+    commitment_state(root, &evidence, cid, records)
+}
+
+/// The state of a station, its lineage folded in (design 2026-12-10 §7): what the arrival line
+/// and the placement budget read, as `context` reads it.
+pub fn station_state_folded(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    station: &Station,
+) -> &'static str {
+    let folded = stations::folded_intents(station);
+    let evidence: Vec<CommitmentEvidence> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Commitment(c) if folded.iter().any(|(i, _)| c.satisfies.contains(i)) => {
+                Some(commitment_evidence(root, cid, c, records, Vec::new()))
+            }
+            _ => None,
+        })
+        .collect();
+    station_state_of(root, &evidence, records)
 }
 
 /// The state of one station intent, for readers that do not run a whole reconciliation.
@@ -1137,6 +1314,8 @@ fn commitment_evidence(
         unrecognized_records,
         acceptance: status.into(),
         history: None,
+        lineage: None,
+        spec: None,
         issues,
     }
 }
@@ -1178,6 +1357,13 @@ impl Reconciliation {
             if let Some(naming) = &assertion.naming {
                 let _ = writeln!(text, "      {naming}");
             }
+            if let Some(d) = assertion
+                .station
+                .as_ref()
+                .and_then(|s| s.declaration.as_ref())
+            {
+                render_declaration(&mut text, d);
+            }
             for issue in &assertion.issues {
                 let _ = writeln!(text, "      {issue}");
             }
@@ -1193,12 +1379,68 @@ impl Reconciliation {
                 if let Some(history) = &c.history {
                     let _ = writeln!(text, "      history: {history}");
                 }
+                if let Some(lineage) = &c.lineage {
+                    let _ = writeln!(text, "      {lineage}");
+                }
+                if let Some(spec) = &c.spec {
+                    let _ = writeln!(text, "      spec: {spec}");
+                }
                 for issue in &c.issues {
                     let _ = writeln!(text, "      {issue}");
                 }
             }
             for mapping in &assertion.mappings {
                 render_mapping(&mut text, mapping);
+            }
+        }
+        if !self.lines.is_empty() {
+            let _ = writeln!(
+                text,
+                "  PLAN LINES ({}; named lines of habits that have a stations file)",
+                self.lines.len()
+            );
+            for line in self.lines.iter().take(limit) {
+                let _ = writeln!(
+                    text,
+                    "    {}:{} {} — {}{}",
+                    line.path,
+                    line.line,
+                    line.address,
+                    line.reading,
+                    line.differs
+                        .as_deref()
+                        .map(|d| format!("; {d}"))
+                        .unwrap_or_default()
+                );
+                if let Some(command) = &line.command {
+                    let _ = writeln!(text, "      declare it: {command}");
+                }
+            }
+        }
+        for file in &self.files {
+            let _ = writeln!(
+                text,
+                "  STATIONS FILE {} (habit {}; {}{})",
+                file.path,
+                file.habit,
+                file.spec.as_deref().unwrap_or("no spec"),
+                if file.uncommitted {
+                    ", uncommitted".to_string()
+                } else {
+                    format!(", read at {}", file.revision)
+                }
+            );
+            if let Some(unreadable) = &file.unreadable {
+                let _ = writeln!(text, "    {unreadable}");
+            }
+            for over in &file.passed_over {
+                let _ = writeln!(
+                    text,
+                    "    revision {over} does not parse; lineage passes over it"
+                );
+            }
+            if let Some(history) = &file.history {
+                let _ = writeln!(text, "    history: {history}");
             }
         }
         if !self.mappings.is_empty() {
@@ -1262,6 +1504,53 @@ impl Reconciliation {
             );
         }
         text
+    }
+}
+
+/// What a station's stations file says of it: where, which revision, its checks and lineage.
+fn render_declaration(text: &mut String, d: &stations::FileStation) {
+    use std::fmt::Write;
+    let _ = writeln!(
+        text,
+        "      declared in its stations file at {}{}",
+        d.revision,
+        d.spec
+            .as_deref()
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default()
+    );
+    for check in &d.checks {
+        match (&check.command, check.reading) {
+            (Some(command), _) => {
+                let _ = writeln!(text, "      check {}: {command}", check.id);
+            }
+            (None, reading) => {
+                let _ = writeln!(
+                    text,
+                    "      check {}: {}",
+                    check.id,
+                    reading.unwrap_or(super::station_files::UNKNOWN_CHECK)
+                );
+            }
+        }
+    }
+    if let Some(checked) = d.checked {
+        let _ = writeln!(text, "      {checked}");
+    }
+    for link in &d.lineage {
+        let _ = writeln!(
+            text,
+            "      {} {}{}",
+            link.relation.label(),
+            link.station,
+            link.via
+                .as_deref()
+                .map(|v| format!(" (through {v})"))
+                .unwrap_or_default()
+        );
+    }
+    for reference in &d.references {
+        let _ = writeln!(text, "      referred to at {reference}");
     }
 }
 

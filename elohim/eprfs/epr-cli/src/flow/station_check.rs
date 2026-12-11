@@ -155,21 +155,21 @@ impl Report {
 }
 
 /// One first-parent revision that touched a stations file or a habit atom.
-struct Revision {
-    sha: String,
-    parent: Option<String>,
-    changes: Vec<Change>,
+pub(crate) struct Revision {
+    pub(crate) sha: String,
+    pub(crate) parent: Option<String>,
+    pub(crate) changes: Vec<Change>,
     /// Paths the check must read that are not UTF-8, escaped: each refuses the revision under 1.
-    unreadable: Vec<String>,
+    pub(crate) unreadable: Vec<String>,
 }
 
 /// One path a revision changed: its status letter, its path and the object ID of its blob after
 /// the change (all zeros for a delete). Blobs are read by object ID, so no path text crosses
 /// `git cat-file --batch`'s newline framing.
-struct Change {
-    kind: char,
-    path: String,
-    blob: String,
+pub(crate) struct Change {
+    pub(crate) kind: char,
+    pub(crate) path: String,
+    pub(crate) blob: String,
 }
 
 /// A habit's stations file in one tree.
@@ -897,21 +897,21 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn sibling(path: &str, name: &str) -> String {
+pub(crate) fn sibling(path: &str, name: &str) -> String {
     match path.rsplit_once('/') {
         Some((dir, _)) => format!("{dir}/{name}"),
         None => name.to_string(),
     }
 }
 
-fn habit_of(path: &str) -> &str {
+pub(crate) fn habit_of(path: &str) -> &str {
     let name = file_name(path);
     name.strip_suffix(FILE_SUFFIX)
         .or_else(|| name.strip_suffix(HABIT_SUFFIX))
         .unwrap_or(name)
 }
 
-fn is_stations(path: &str) -> bool {
+pub(crate) fn is_stations(path: &str) -> bool {
     keep_named(Path::new(path), FILE_SUFFIX)
 }
 
@@ -956,7 +956,7 @@ fn resolve(root: &Path, rev: &str) -> FlowResult<String> {
 }
 
 /// Why the history is cut short, when it is.
-fn cut_short(root: &Path) -> FlowResult<Option<String>> {
+pub(crate) fn cut_short(root: &Path) -> FlowResult<Option<String>> {
     let shallow = git(root, &["rev-parse", "--is-shallow-repository"])?;
     Ok((shallow.trim() == "true")
         .then(|| "the clone is shallow: its oldest commits are not here".to_string()))
@@ -971,6 +971,13 @@ fn cut_short(root: &Path) -> FlowResult<Option<String>> {
 /// recognised by their fixed shape where one may stand; a path token is taken whole, whatever
 /// bytes it holds.
 fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
+    log_paths(root, spec, &PATHSPECS)
+}
+
+/// [`log`] over the given pathspecs: the station history reader (`flow/station_history.rs`) asks
+/// for the stations files alone. A change is kept only when its path is a stations file or a
+/// habit atom, whatever the pathspecs matched.
+pub(crate) fn log_paths(root: &Path, spec: &str, pathspecs: &[&str]) -> FlowResult<Vec<Revision>> {
     let mut args = vec![
         "log",
         "--first-parent",
@@ -984,7 +991,7 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
         spec,
         "--",
     ];
-    args.extend(PATHSPECS);
+    args.extend(pathspecs);
     let out = git_bytes(root, &args)?;
     let mut revisions: Vec<Revision> = Vec::new();
     let mut tokens = out.split(|b| *b == 0);

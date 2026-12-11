@@ -19,6 +19,10 @@ pub struct AcceptanceOptions {
     pub review: Option<String>,
     pub report: Option<String>,
     pub supersedes: Option<String>,
+    /// A ruling that clears a stale reading (the station-identity design's §6; design 2026-12-10
+    /// §8, `adopt --seal`): the wording digest the commitment's work was checked against. Only on
+    /// a ruling, on an exact commitment, under a registered session.
+    pub wording: Option<String>,
 }
 
 fn refused(message: impl Into<String>) -> FlowError {
@@ -470,6 +474,25 @@ impl AcceptanceOptions {
             || self.review.is_some()
             || self.report.is_some()
             || self.supersedes.is_some();
+        if let Some(digest) = &self.wording {
+            if kind != "run:ruling"
+                || has_acceptance
+                || self.appoint.is_some()
+                || self.bind_actor.is_some()
+            {
+                return Err(refused(
+                    "--wording belongs only to a ruling that clears a stale station claim",
+                ));
+            }
+            let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(refused(format!(
+                    "--wording `{digest}` is no wording digest"
+                )));
+            }
+            commitment(records, target)?;
+            return Ok(vec![format!("wording:{digest}")]);
+        }
         if let Some(actor) = &self.bind_actor {
             if kind != "run:ruling" || has_acceptance || self.appoint.is_some() {
                 return Err(refused(

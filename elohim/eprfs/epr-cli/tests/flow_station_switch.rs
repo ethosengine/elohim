@@ -1,0 +1,1294 @@
+//! The switch (design
+//! `genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md`,
+//! §15 landing 3): a habit's stations file declares its stations, every named plan line of that
+//! habit is read by §8's table, and a station's lineage is read from the file's history (§7).
+//!
+//! Each test builds a scratch repository and commits the revisions it reads. The first seven are
+//! the last seven scenes of `genesis/a2o/features/devflow/station-identity.feature`; then one per
+//! row of §8's table, one per row of §7's, and one per decision the modules name.
+#![cfg(unix)]
+use elohim_epr_cli::flow::{self, stations};
+use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+const HABIT: &str = "alpha";
+const OTHER: &str = "beta";
+const PLAN: &str = "genesis/docs/superpowers/plans/switch.md";
+const HELD_PLAN: &str = "genesis/docs/superpowers/held/plans/held.md";
+const ATOM: &str = ".epr-meta/alpha.habit.md";
+const FILE: &str = ".epr-meta/alpha.stations.md";
+const SESSION: &str = "switch-fixture";
+
+const RECIPES: &str = "version: 1\nrecipes:\n  - id: fixture\n    version: 1\n    description: Station fixture\n    stages:\n      - {name: spec, artifactKind: 'doc:spec', paths: ['genesis/docs/superpowers/specs/*.md']}\n      - {name: plan, artifactKind: 'doc:plan', paths: ['genesis/docs/superpowers/plans/*.md']}\n    edges: []\n";
+
+fn habit_atom(id: &str) -> String {
+    format!("---\nepr-habit-version: 1\nid: {id}\nstatus: red\nactive: true\ninvariant: Stations keep their records\nretire-when: The design retires\nchecks: [echo fixture]\n---\n")
+}
+
+/// A stations file of `HABIT` at `version` with `body`.
+fn file(version: u32, body: &str) -> String {
+    format!("---\nepr-stations-version: 1\nhabit: {HABIT}\nversion: {version}\n---\n\n{body}")
+}
+
+/// A live station block.
+fn station(name: &str, title: &str) -> String {
+    format!("- **{name}** — {title}\n\n")
+}
+
+fn station_was(name: &str, title: &str, was: &str) -> String {
+    format!("- **{name}** — {title}\n\n  Was: {was}\n\n")
+}
+
+/// A plan whose station lines serve `HABIT`.
+fn plan(lines: &[&str]) -> String {
+    let mut body = String::from("---\nid: switch\nkind: work\nstatus: open\n---\n\n# Switch\n\n");
+    for line in lines {
+        body.push_str(line);
+        body.push_str("\n\n");
+    }
+    body
+}
+
+fn line(name: &str, title: &str) -> String {
+    format!("- [ ] **{name}** — {title} (serves {HABIT})")
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let mut command = elohim_epr_cli::process::build_command("git", args, root, &[]);
+    let out = command
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+struct Fixture {
+    temporary: TempDir,
+    root: PathBuf,
+}
+
+impl Fixture {
+    /// A repository with habits `alpha` and `beta`, the recipes and `plan`, committed.
+    fn new(plan_text: &str) -> Self {
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-q"]);
+        write(
+            &root,
+            ".epr-meta/repository.yaml",
+            "version: 1\nagent: repo:fixture/switch\n",
+        );
+        for id in [HABIT, OTHER] {
+            write(&root, &format!(".epr-meta/{id}.habit.md"), &habit_atom(id));
+        }
+        write(&root, ".claude/epr-meta/recipes.yaml", RECIPES);
+        write(&root, PLAN, plan_text);
+        let fixture = Self { temporary, root };
+        fixture.commit("fixture");
+        fixture.ok(&[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@claude-opus-5-5",
+            "--session",
+            SESSION,
+            "--json",
+        ]);
+        fixture
+    }
+
+    fn commit(&self, message: &str) -> String {
+        git(&self.root, &["add", "-A"]);
+        git(&self.root, &["commit", "-qm", message]);
+        git(&self.root, &["rev-parse", "HEAD"])
+    }
+
+    fn put(&self, path: &str, text: &str) {
+        write(&self.root, path, text);
+    }
+
+    fn epr(&self, args: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
+        for (name, _) in std::env::vars().filter(|(name, _)| {
+            name.starts_with("ELOHIM_") || name.starts_with("EPR_") || name.starts_with("GIT_")
+        }) {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(&self.root)
+            .env("EPR_UNDER_TEST", "1")
+            .env("XDG_CONFIG_HOME", self.temporary.path().join("config"))
+            .env("XDG_CACHE_HOME", self.temporary.path().join("cache-home"))
+            .env(
+                "ELOHIM_DEVICE_KEY_FILE",
+                self.temporary.path().join("absent-device"),
+            )
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let out = self.epr(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {} {}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn refused(&self, args: &[&str]) -> String {
+        let out = self.epr(args);
+        assert!(
+            !out.status.success(),
+            "{args:?} should be refused: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        )
+    }
+
+    fn claim(&self, on: &str) -> Value {
+        self.ok(&["flow", "claim", "--on", on, "--session", SESSION, "--json"])
+    }
+
+    fn fulfil(&self, on: &str) -> Value {
+        self.put("reports/r.md", "# Report\n\nDone.\n");
+        self.ok(&[
+            "flow",
+            "fulfill",
+            "--on",
+            on,
+            "--report",
+            "reports/r.md",
+            "--status",
+            "DONE",
+            "--session",
+            SESSION,
+            "--json",
+        ])
+    }
+
+    fn reading(&self, path: &str) -> flow::reconciliation::Reconciliation {
+        flow::context::context(&self.root, path)
+            .unwrap()
+            .reconciliation
+    }
+
+    fn json(&self, path: &str) -> Value {
+        self.ok(&["flow", "context", path, "--json"])
+    }
+
+    fn text(&self, path: &str) -> String {
+        let out = self.epr(&["flow", "context", path]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn records(&self) -> Vec<(cid::Cid, FlowRecord)> {
+        SidecarFlowStore::open(&self.root)
+            .unwrap()
+            .records()
+            .unwrap()
+    }
+
+    fn declared(&self) -> stations::Declared {
+        stations::declared(&self.root)
+    }
+}
+
+fn address(name: &str) -> String {
+    format!("{HABIT}/{name}")
+}
+
+/// The assertion of `address` in a reading.
+fn assertion<'a>(
+    reading: &'a flow::reconciliation::Reconciliation,
+    address: &str,
+) -> &'a flow::reconciliation::Assertion {
+    reading
+        .assertions
+        .iter()
+        .find(|a| a.gap_id.as_deref() == Some(address))
+        .unwrap_or_else(|| {
+            panic!(
+                "no assertion {address} in {:?}",
+                reading
+                    .assertions
+                    .iter()
+                    .map(|a| a.gap_id.clone())
+                    .collect::<Vec<_>>()
+            )
+        })
+}
+
+fn state(reading: &flow::reconciliation::Reconciliation, address: &str) -> String {
+    assertion(reading, address)
+        .authored_state
+        .clone()
+        .unwrap_or_default()
+}
+
+fn plan_line<'a>(
+    reading: &'a flow::reconciliation::Reconciliation,
+    name: &str,
+) -> &'a stations::PlanLine {
+    reading
+        .lines
+        .iter()
+        .find(|l| l.name == name)
+        .unwrap_or_else(|| panic!("no plan line {name}"))
+}
+
+fn commitment(claim: &Value) -> String {
+    claim["commitment_cid"].as_str().unwrap().to_string()
+}
+
+// ── The story's last seven scenes ──────────────────────────────────────────────────────────
+
+/// Scene: a station declared in its stations file is listed under its habit with the file and the
+/// line, and the plan line that names it is shown as a reference.
+#[test]
+fn scene_a_station_declared_in_its_stations_file_is_listed_under_its_habit() {
+    let fx = Fixture::new(&plan(&[&line("S", "the station is built")]));
+    fx.put(FILE, &file(1, &station("S", "the station is built")));
+    fx.commit("declare S");
+    let on_atom = fx.reading(ATOM);
+    let row = assertion(&on_atom, &address("S"));
+    let at = row.station.as_ref().unwrap();
+    assert_eq!((at.path.as_str(), at.line), (FILE, 7));
+    let on_plan = fx.reading(PLAN);
+    let reference = plan_line(&on_plan, "S");
+    assert_eq!(reference.reading, "reference");
+    assert!(reference.differs.is_none(), "same title");
+    assert_eq!(state(&on_plan, &address("S")), "open");
+    assert!(fx.text(PLAN).contains("reference"));
+}
+
+/// Scene: moving a plan's stations into a new stations file keeps their records, and after the
+/// seal nothing reads stale. The intent CID is the same before and after (identity unmoved).
+#[test]
+fn scene_moving_a_plans_stations_into_a_new_file_keeps_records_and_reads_no_stale() {
+    let fx = Fixture::new(&plan(&[
+        &line("A", "the first station"),
+        "  Verify: the first check passes.",
+        &line("B", "the second station"),
+    ]));
+    let claim = fx.claim(&address("A"));
+    let before = assertion(&fx.reading(PLAN), &address("A")).intent.clone();
+    let adopted = fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(adopted["habits"][0]["created"], true, "{adopted}");
+    assert_eq!(
+        adopted["habits"][0]["declared"],
+        serde_json::json!(["A", "B"])
+    );
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    assert!(written.contains("version: 1"), "{written}");
+    assert!(written.contains("- **A** — the first station\n\n  Verify: the first check passes."));
+    let moved = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    assert!(
+        !moved.contains("Verify:"),
+        "the Verify: paragraph moved: {moved}"
+    );
+    assert!(
+        moved.contains(&line("A", "the first station")),
+        "the line stays: {moved}"
+    );
+    fx.commit("adopt");
+    let reading = fx.reading(PLAN);
+    assert_eq!(
+        assertion(&reading, &address("A")).intent,
+        before,
+        "identity unmoved"
+    );
+    assert_eq!(plan_line(&reading, "A").reading, "reference");
+    assert!(
+        state(&reading, &address("A")).contains("stale"),
+        "stale until sealed"
+    );
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert_eq!(sealed["rows"][0]["reading"], "cleared", "{sealed}");
+    let reading = fx.reading(PLAN);
+    let a = assertion(&reading, &address("A"));
+    assert_eq!(a.authored_state.as_deref(), Some("claimed"));
+    assert_eq!(a.commitments[0].commitment, commitment(&claim));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert!(reading.historical_candidates.is_empty());
+}
+
+/// Scene: a renamed station (`A1` with `Was: A`) shows A's claim as made when named A, and reads
+/// stale until a ruling clears it.
+#[test]
+fn scene_a_renamed_station_shows_the_claim_as_made_when_named_a_and_reads_stale() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "the station is built")));
+    fx.commit("v1");
+    let claim = fx.claim(&address("A"));
+    fx.put(
+        FILE,
+        &file(2, &station_was("A1", "the station is built", "A")),
+    );
+    fx.commit("v2: rename");
+    let reading = fx.reading(ATOM);
+    let a1 = assertion(&reading, &address("A1"));
+    let carried = a1
+        .commitments
+        .iter()
+        .find(|c| c.commitment == commitment(&claim))
+        .expect("A's claim is A1's");
+    assert_eq!(
+        carried.lineage.as_deref(),
+        Some("as made when named alpha/A")
+    );
+    let state = a1.authored_state.clone().unwrap();
+    assert!(
+        state.starts_with("claimed") && state.contains("stale"),
+        "{state}"
+    );
+    assert!(fx.text(ATOM).contains("as made when named alpha/A"));
+    // A ruling from a registered session, carrying the new words, clears the stale reading.
+    let digest = fx.declared().find(&address("A1")).unwrap().wording.clone();
+    fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        &commitment(&claim),
+        "--kind",
+        "ruling",
+        "--reason",
+        "checked against the renamed station",
+        "--wording",
+        &digest,
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert_eq!(state_of(&fx, ATOM, "A1"), "claimed");
+}
+
+fn state_of(fx: &Fixture, path: &str, name: &str) -> String {
+    state(&fx.reading(path), &address(name))
+}
+
+/// Scene: splitting A into A1 and A2 shows A's records under each as history it descends from;
+/// neither is fulfilled; A1 can then be claimed.
+#[test]
+fn scene_a_split_station_shows_history_it_descends_from_and_can_be_claimed() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "the station is built")));
+    fx.commit("v1");
+    let claim = fx.claim(&address("A"));
+    fx.fulfil(&address("A"));
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}{}",
+                station_was("A1", "the first half", "A"),
+                station_was("A2", "the second half", "A")
+            ),
+        ),
+    );
+    fx.commit("v2: split");
+    let reading = fx.reading(ATOM);
+    for name in ["A1", "A2"] {
+        let row = assertion(&reading, &address(name));
+        let history = row
+            .commitments
+            .iter()
+            .find(|c| c.commitment == commitment(&claim))
+            .unwrap_or_else(|| panic!("A's claim is history under {name}"));
+        assert_eq!(history.lineage.as_deref(), Some("descends from alpha/A"));
+        assert!(history.history.is_some(), "listed as history");
+        assert_eq!(
+            row.authored_state.as_deref(),
+            Some("open"),
+            "{name} not fulfilled"
+        );
+    }
+    fx.claim(&address("A1"));
+    assert_eq!(state_of(&fx, ATOM, "A1"), "claimed");
+}
+
+/// Scene: a plan line naming a station its habit's file never declared reads `proposal`, prints
+/// the command that declares it, and a claim on it is refused saying it is not declared.
+#[test]
+fn scene_a_proposal_prints_the_declare_command_and_its_claim_is_refused() {
+    let fx = Fixture::new(&plan(&[&line("Z", "a proposed station @requires:gpu")]));
+    fx.put(FILE, &file(1, &station("A", "the station is built")));
+    fx.commit("v1");
+    let reading = fx.reading(PLAN);
+    let z = plan_line(&reading, "Z");
+    assert_eq!(z.reading, "proposal");
+    assert_eq!(
+        z.command.as_deref(),
+        Some("epr flow station add alpha/Z --title 'a proposed station' --requires gpu")
+    );
+    assert!(fx
+        .text(PLAN)
+        .contains("declare it: epr flow station add alpha/Z"));
+    let refused = fx.refused(&["flow", "claim", "--on", &address("Z"), "--session", SESSION]);
+    assert!(
+        refused.contains("station `alpha/Z` is not declared"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("epr flow station add alpha/Z"),
+        "{refused}"
+    );
+}
+
+/// Scene: adding a station without raising the version is refused at push, in seconds.
+#[test]
+fn scene_adding_a_station_without_raising_the_version_is_refused_at_push() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "the station is built")));
+    let base = fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station("A", "the station is built"),
+                station("B", "b")
+            ),
+        ),
+    );
+    let tip = fx.commit("B, version unchanged");
+    let started = std::time::Instant::now();
+    let out = fx.epr(&["flow", "station", "check", &format!("{base}..{tip}")]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("version"), "{text}");
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
+
+/// Scene: deleting a claimed station B and raising the version is refused at push naming B; the
+/// station and its claim are still shown, and no record of B is listed as an orphan.
+#[test]
+fn scene_deleting_a_claimed_station_is_refused_and_its_claim_stays_shown() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    let base = fx.commit("v1");
+    let claim = fx.claim(&address("B"));
+    fx.put(FILE, &file(2, &station("A", "a")));
+    let tip = fx.commit("drop B");
+    let out = fx.epr(&["flow", "station", "check", &format!("{base}..{tip}")]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("`B`"), "{text}");
+    let reading = fx.reading(ATOM);
+    let b = assertion(&reading, &address("B"));
+    assert_eq!(b.commitments[0].commitment, commitment(&claim));
+    assert!(b
+        .naming
+        .as_deref()
+        .unwrap()
+        .contains("refers to alpha/B, since removed"));
+    assert!(reading
+        .historical_candidates
+        .iter()
+        .all(|c| c.record != commitment(&claim)));
+}
+
+// ── §8: one test per row of the table ──────────────────────────────────────────────────────
+
+/// Rows 1 to 3 are the first slice's: an unnamed line is a draft, a named line whose habit does
+/// not resolve is unplaced, and a habit with no file is declared by its plan line, read as before.
+#[test]
+fn row_unnamed_unplaced_and_plan_declared_read_as_the_first_slice_built_them() {
+    let fx = Fixture::new(&plan(&[
+        "- [ ] an unnamed working item",
+        "- [ ] **Q** — a station of no habit (serves nobody)",
+        &format!("- [ ] **P** — a plan-declared station (serves {OTHER})"),
+    ]));
+    let declared = fx.declared();
+    assert!(declared.files.is_empty() && declared.lines.is_empty());
+    let p = declared.find(&format!("{OTHER}/P")).unwrap();
+    assert!(p.declaration.is_none());
+    assert_eq!(p.path, PLAN);
+    assert!(declared.unplaced.iter().any(|u| u.path == PLAN));
+    let json = fx.json(PLAN);
+    assert!(
+        json["reconciliation"].get("lines").is_none(),
+        "no new field"
+    );
+    assert!(
+        json["reconciliation"].get("files").is_none(),
+        "no new field"
+    );
+}
+
+/// Row: the habit's file does not parse — `unreadable declaration`, and not claimable.
+#[test]
+fn row_a_file_that_does_not_parse_reads_unreadable_declaration() {
+    let fx = Fixture::new(&plan(&[&line("A", "a")]));
+    fx.put(FILE, "---\nhabit: alpha\n---\n");
+    fx.commit("broken file");
+    let reading = fx.reading(PLAN);
+    assert!(plan_line(&reading, "A")
+        .reading
+        .starts_with("unreadable declaration"));
+    let refused = fx.refused(&["flow", "claim", "--on", &address("A"), "--session", SESSION]);
+    assert!(refused.contains("unreadable declaration"), "{refused}");
+}
+
+/// Row: a live station — `reference`, and `differs from the declaration` when the title or the
+/// line's own tags differ; the `(serves …)` suffix and a tagless line's tags are not compared (S1).
+#[test]
+fn row_a_live_station_reads_reference_and_differs_when_its_words_differ() {
+    let fx = Fixture::new(&plan(&[
+        &line("A", "the station is built"),
+        &line("B", "another title"),
+        &line("C", "tagged @requires:gpu"),
+        &line("D", "tagless"),
+    ]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}{}{}",
+                station("A", "the station is built"),
+                station("B", "b"),
+                station("C", "tagged @requires:tpu"),
+                station("D", "tagless @requires:gpu")
+            ),
+        ),
+    );
+    fx.commit("v1");
+    let reading = fx.reading(PLAN);
+    assert!(plan_line(&reading, "A").differs.is_none());
+    assert_eq!(
+        plan_line(&reading, "B").differs.as_deref(),
+        Some("differs from the declaration (title)")
+    );
+    assert_eq!(
+        plan_line(&reading, "C").differs.as_deref(),
+        Some("differs from the declaration (@requires: tags)")
+    );
+    assert!(
+        plan_line(&reading, "D").differs.is_none(),
+        "no tags of its own"
+    );
+}
+
+/// Row: a retired station — `refers to a retired station`; the station is shown under its habit
+/// as `retired: <reason>`, and an open claim on it reads `claim on a retired station`.
+#[test]
+fn row_a_retired_station_is_referred_to_and_its_claim_is_named() {
+    let fx = Fixture::new(&plan(&[&line("B", "b")]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    fx.commit("v1");
+    fx.claim(&address("B"));
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}## Retired\n\n- **B** — no longer needed\n",
+                station("A", "a")
+            ),
+        ),
+    );
+    fx.commit("retire B");
+    assert_eq!(
+        plan_line(&fx.reading(PLAN), "B").reading,
+        "refers to a retired station"
+    );
+    let on_atom = fx.reading(ATOM);
+    let b = assertion(&on_atom, &address("B"));
+    assert_eq!(b.naming.as_deref(), Some("retired: no longer needed"));
+    assert!(b.issues.iter().any(|i| i == "claim on a retired station"));
+}
+
+/// Row: a name removed earlier — `refers to <old>, now <successors>`, recursively, with a retired
+/// successor dropped, and `refers to <old>, since retired` when every successor was retired.
+#[test]
+fn row_a_removed_name_refers_to_its_successors() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("X", "x")]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("X", "x"))),
+    );
+    fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}{}{}",
+                station_was("A1", "a1", "A"),
+                station_was("A2", "a2", "A"),
+                station_was("X1", "x1", "X")
+            ),
+        ),
+    );
+    fx.commit("v2");
+    fx.put(
+        FILE,
+        &file(
+            3,
+            &format!(
+                "{}{}{}## Retired\n\n- **X1** — dropped\n",
+                station("A1", "a1"),
+                station_was("A3", "a3", "A2"),
+                ""
+            ),
+        ),
+    );
+    fx.commit("v3");
+    let reading = fx.reading(PLAN);
+    assert_eq!(
+        plan_line(&reading, "A").reading,
+        "refers to alpha/A, now alpha/A1, alpha/A3"
+    );
+    assert_eq!(
+        plan_line(&reading, "X").reading,
+        "refers to alpha/X, since retired"
+    );
+}
+
+/// Row: a name in no revision — `proposal`, counted as a draft by its typed box in placement,
+/// while a reference is counted once, at the declaration.
+#[test]
+fn row_a_proposal_is_a_draft_and_a_station_is_counted_once_at_its_declaration() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("Z", "z")]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.put(
+        "genesis/docs/superpowers/plans/second.md",
+        &plan(&[&line("A", "a")]),
+    );
+    fx.commit("v1");
+    let report = flow::placement::placement(&fx.root, None).unwrap();
+    let row = |doc: &str| report.gaps.per_doc.iter().find(|r| r.doc == doc).cloned();
+    let plan_row = row(PLAN).unwrap();
+    assert_eq!(plan_row.open, 1, "Z as a draft; A not counted here");
+    let second = row("genesis/docs/superpowers/plans/second.md");
+    assert!(
+        second.is_none_or(|r| r.open + r.claimed + r.blocked + r.stale == 0),
+        "a plan of references counts nothing"
+    );
+    assert_eq!(row(FILE).unwrap().open, 1, "A counted once, at its file");
+}
+
+// ── §7: one test per row of the lineage table ──────────────────────────────────────────────
+
+/// `continues`: a single `Was: P`, P live in the parent and in no list now, no other station
+/// born naming P — the station reads `formerly P` and follows A's mapping.
+#[test]
+fn lineage_continues_reads_formerly_and_resolves_the_old_address() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(FILE, &file(2, &station_was("A1", "a", "A")));
+    fx.commit("v2");
+    let declared = fx.declared();
+    let a1 = declared.find(&address("A1")).unwrap();
+    let lineage = &a1.declaration.as_ref().unwrap().lineage;
+    assert_eq!(lineage.len(), 1);
+    assert_eq!(lineage[0].relation.label(), "formerly");
+    assert_eq!(lineage[0].station, address("A"));
+    // The lineage seam a mapping is read through: A's mapping now follows A1.
+    let resolved = declared.resolve(&address("A"));
+    assert_eq!(resolved.now.map(|s| s.address.clone()), Some(address("A1")));
+}
+
+/// `descends from`: two stations born naming P — neither continues it; a mapping to P is shown
+/// under both.
+#[test]
+fn lineage_two_stations_naming_one_predecessor_descend_from_it() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}{}",
+                station_was("A1", "a1", "A"),
+                station_was("A2", "a2", "A")
+            ),
+        ),
+    );
+    fx.commit("v2");
+    let declared = fx.declared();
+    for name in ["A1", "A2"] {
+        let lineage = &declared
+            .find(&address(name))
+            .unwrap()
+            .declaration
+            .as_ref()
+            .unwrap()
+            .lineage;
+        assert_eq!(lineage[0].relation.label(), "descends from", "{name}");
+    }
+    let resolved = declared.resolve(&address("A"));
+    assert!(resolved.now.is_none());
+    assert_eq!(resolved.under, vec![address("A1"), address("A2")]);
+}
+
+/// `descends from`: P is still listed in the file (here, retired) — the station descends.
+#[test]
+fn lineage_a_predecessor_still_listed_is_descended_from() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}## Retired\n\n- **A** — replaced\n",
+                station_was("A1", "a1", "A")
+            ),
+        ),
+    );
+    fx.commit("v2");
+    let lineage = fx
+        .declared()
+        .find(&address("A1"))
+        .unwrap()
+        .declaration
+        .clone()
+        .unwrap()
+        .lineage;
+    assert_eq!(lineage[0].relation.label(), "descends from");
+}
+
+/// `unknown predecessor`: a `Was:` naming nothing ever live (reachable only past the push check,
+/// so the working tree's file is read as the next revision).
+#[test]
+fn lineage_a_was_naming_nothing_reads_unknown_predecessor() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!("{}{}", station("A", "a"), station_was("N", "n", "Ghost")),
+        ),
+    );
+    let declared = fx.declared();
+    let n = declared.find(&address("N")).unwrap();
+    let d = n.declaration.as_ref().unwrap();
+    assert_eq!(d.lineage[0].relation.label(), "unknown predecessor");
+    assert!(
+        d.uncommitted,
+        "the working tree's file is read as the next revision"
+    );
+    assert_eq!(d.revision, "uncommitted");
+}
+
+/// `unresolved`: the birth revision is not in a cut-short clone's history.
+#[test]
+fn lineage_in_a_cut_short_clone_reads_unresolved() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(FILE, &file(2, &station_was("A1", "a1", "A")));
+    fx.commit("v2");
+    let shallow = fx.temporary.path().join("shallow");
+    let url = format!("file://{}", fx.root.display());
+    git(
+        fx.temporary.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &url,
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let declared = stations::declared(&shallow);
+    let a1 = declared.find(&address("A1")).unwrap();
+    let lineage = &a1.declaration.as_ref().unwrap().lineage;
+    assert_eq!(lineage[0].relation.label(), "unresolved", "{lineage:?}");
+}
+
+/// A revision that does not parse is passed over: lineage reads across it.
+#[test]
+fn lineage_passes_over_a_revision_that_does_not_parse() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(FILE, "---\nhabit: alpha\n---\nbroken\n");
+    fx.commit("broken");
+    fx.put(FILE, &file(2, &station_was("A1", "a1", "A")));
+    fx.commit("v2");
+    let declared = fx.declared();
+    let file = declared.files.iter().find(|f| f.habit == HABIT).unwrap();
+    assert_eq!(file.passed_over.len(), 1);
+    let lineage = &declared
+        .find(&address("A1"))
+        .unwrap()
+        .declaration
+        .as_ref()
+        .unwrap()
+        .lineage;
+    assert_eq!(lineage[0].relation.label(), "formerly");
+}
+
+/// An uncommitted file is read as the next revision: its new station reads `uncommitted` and is
+/// not claimable until the file is committed (S2).
+#[test]
+fn an_uncommitted_station_is_listed_and_not_claimable() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(
+        FILE,
+        &file(2, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    let reading = fx.reading(ATOM);
+    assert!(assertion(&reading, &address("B"))
+        .naming
+        .as_deref()
+        .unwrap()
+        .starts_with("uncommitted"));
+    let refused = fx.refused(&["flow", "claim", "--on", &address("B"), "--session", SESSION]);
+    assert!(refused.contains("differs from HEAD"), "{refused}");
+    let refused = fx.refused(&["flow", "claim", "--on", &address("A"), "--session", SESSION]);
+    assert!(refused.contains("commit the stations file"), "{refused}");
+    fx.commit("v2");
+    fx.claim(&address("B"));
+}
+
+// ── The claim's pin, checks and verbs ──────────────────────────────────────────────────────
+
+/// A claim pins `spec:` and `declared-in:<path>:<line>`; it reads `habit:alpha@1`, then
+/// `claimed against @1` once the file moves on; a claim made before the file reads `unpinned`.
+#[test]
+fn a_claim_pins_its_spec_and_reads_against_later_versions() {
+    let fx = Fixture::new(&plan(&[&line("U", "u")]));
+    fx.claim(&address("U"));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("U", "u"))),
+    );
+    fx.commit("v1");
+    let claim = fx.claim(&address("A"));
+    let records = fx.records();
+    let c = records
+        .iter()
+        .find_map(|(cid, r)| match r {
+            FlowRecord::Commitment(c) if cid.to_string() == commitment(&claim) => Some(c.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let slots = &c.resource_spec.classified_as;
+    assert!(
+        slots.iter().any(|s| s == &format!("declared-in:{FILE}:7")),
+        "{slots:?}"
+    );
+    assert!(slots.iter().any(|s| s.starts_with("spec:")), "{slots:?}");
+    let spec = |fx: &Fixture, name: &str| {
+        assertion(&fx.reading(ATOM), &address(name)).commitments[0]
+            .spec
+            .clone()
+    };
+    assert_eq!(spec(&fx, "A").as_deref(), Some("habit:alpha@1"));
+    assert_eq!(spec(&fx, "U").as_deref(), Some("unpinned"));
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}{}{}",
+                station("A", "a"),
+                station("U", "u"),
+                station("C", "c")
+            ),
+        ),
+    );
+    fx.commit("v2");
+    assert_eq!(spec(&fx, "A").as_deref(), Some("claimed against @1"));
+}
+
+/// A pin no revision of this tree derives reads `declared outside this tree's history`.
+#[test]
+fn a_pin_from_another_history_reads_declared_outside() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    let declared = fx.declared();
+    let a = declared.find(&address("A")).unwrap();
+    let foreign =
+        vec!["spec:bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()];
+    assert_eq!(
+        flow::station_files::pin_reading(a, &foreign),
+        "declared outside this tree's history"
+    );
+}
+
+/// `Checks:` print the command that runs each, `unknown check` for one that names nothing, and a
+/// `Verify:` with no `Checks:` reads `checked by reading only`.
+#[test]
+fn checks_print_their_commands_and_verify_alone_is_checked_by_reading() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        "genesis/a2o/features/devflow/example.feature",
+        "@concern:example-concern\nFeature: example\n",
+    );
+    fx.put(
+        "build-manifest.json",
+        r#"{"gate":{"projects":{"eprfs":{"dir":"elohim/eprfs"}}}}"#,
+    );
+    fx.put(
+        FILE,
+        &file(
+            1,
+            "- **A** — a\n\n  Checks: concern:example-concern, gate:eprfs, gate:nothing\n\n- **B** — b\n\n  Verify: read it.\n\n",
+        ),
+    );
+    fx.commit("v1");
+    let declared = fx.declared();
+    let a = declared
+        .find(&address("A"))
+        .unwrap()
+        .declaration
+        .clone()
+        .unwrap();
+    let commands: Vec<_> = a
+        .checks
+        .iter()
+        .map(|c| (c.id.clone(), c.command.clone(), c.reading))
+        .collect();
+    assert_eq!(
+        commands,
+        vec![
+            (
+                "concern:example-concern".into(),
+                Some("just test mesh genesis/a2o/features/devflow/example.feature".into()),
+                None
+            ),
+            ("gate:eprfs".into(), Some("just gate eprfs".into()), None),
+            ("gate:nothing".into(), None, Some("unknown check")),
+        ]
+    );
+    let b = declared
+        .find(&address("B"))
+        .unwrap()
+        .declaration
+        .clone()
+        .unwrap();
+    assert_eq!(b.checked, Some("checked by reading only"));
+    let text = fx.text(ATOM);
+    assert!(text.contains("check gate:eprfs: just gate eprfs"), "{text}");
+    assert!(text.contains("checked by reading only"), "{text}");
+}
+
+/// `fulfill` ticks every reference line of the station in its checkout and no other kind.
+#[test]
+fn fulfil_ticks_every_reference_line_and_no_other_kind() {
+    let second = "genesis/docs/superpowers/plans/second.md";
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("Z", "z")]));
+    fx.put(second, &plan(&[&line("A", "a")]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.claim(&address("A"));
+    let out = fx.fulfil(&address("A"));
+    let ticked = out["ticked"].as_str().unwrap_or_default().to_string();
+    assert!(ticked.contains(PLAN) && ticked.contains(second), "{out}");
+    let text = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    assert!(text.contains("- [x] **A** — a"), "{text}");
+    assert!(
+        text.contains("- [ ] **Z** — z"),
+        "a proposal is never ticked"
+    );
+    assert!(std::fs::read_to_string(fx.root.join(second))
+        .unwrap()
+        .contains("- [x] **A**"));
+    assert!(!std::fs::read_to_string(fx.root.join(FILE))
+        .unwrap()
+        .contains("[x]"));
+}
+
+/// The arrival line's pointer names the station's line in its stations file, and the scope
+/// reconciler reads a reference line by its station's requirement, never the plan's.
+#[test]
+fn arrival_points_at_the_file_and_scope_reads_the_stations_requirement() {
+    let fx = Fixture::new(&plan(&[&line("A", "a")]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    let pass = flow::arrival::pass(&fx.root, 0);
+    let next = pass.unclaimed.next.expect("A is next");
+    assert_eq!(
+        (next.address.as_str(), next.path.as_str(), next.line),
+        ("alpha/A", FILE, 7)
+    );
+}
+
+/// `station add` creates a file at version 1, then raises it by one per run, and refuses a name
+/// the file already declares.
+#[test]
+fn station_add_creates_then_raises_the_version_and_refuses_a_declared_name() {
+    let fx = Fixture::new(&plan(&[]));
+    let first = fx.ok(&[
+        "flow", "station", "add", "alpha/A", "--title", "a", "--json",
+    ]);
+    assert_eq!(
+        (first["created"].as_bool(), first["version"].as_u64()),
+        (Some(true), Some(1))
+    );
+    let second = fx.ok(&[
+        "flow",
+        "station",
+        "add",
+        "alpha/B",
+        "--title",
+        "b",
+        "--requires",
+        "gpu",
+        "--verify",
+        "it holds.",
+        "--json",
+    ]);
+    assert_eq!(second["version"], 2);
+    let text = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    assert!(
+        text.contains("- **B** — b @requires:gpu\n\n  Verify: it holds."),
+        "{text}"
+    );
+    let refused = fx.refused(&["flow", "station", "add", "alpha/A", "--title", "again"]);
+    assert!(refused.contains("already declares `A`"), "{refused}");
+}
+
+/// `adopt` refuses a habit whole: two plan lines with one name, or a held plan's station with
+/// no requirement, and writes nothing for it.
+#[test]
+fn adopt_refuses_a_habit_whole_and_writes_nothing_for_it() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("A", "a again")]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json["habits"][0]["refused"][0]
+        .as_str()
+        .unwrap()
+        .contains("two plan lines declare `alpha/A`"));
+    assert!(!fx.root.join(FILE).exists());
+
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(HELD_PLAN, &plan(&[&line("H", "held")]));
+    fx.put(PLAN, &plan(&[&line("B", "b")]));
+    fx.commit("held");
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("held plan"), "{text}");
+    assert!(!fx.root.join(FILE).exists());
+}
+
+/// `adopt` refuses a name the file already declares with different words; one with the same words
+/// is left as it is (V1: `**A — title**` and `**A** — title` are the same words).
+#[test]
+fn adopt_compares_words_with_suffix_whitespace_emphasis_and_frontmatter_tags_set_aside() {
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A — the first station** (serves alpha)",
+        &line("B", "b"),
+    ]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station("A", "the first station"),
+                station("B", "different")
+            ),
+        ),
+    );
+    fx.commit("hand-made file");
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let refused = json["habits"][0]["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 1, "{json}");
+    assert!(refused[0]
+        .as_str()
+        .unwrap()
+        .contains("`B` with different words"));
+    assert_eq!(
+        gaps_words("**A — t** (serves alpha) @requires:x", &[]),
+        gaps_words("**A** — t @requires:x", &[])
+    );
+    assert_eq!(
+        gaps_words("**A** — t", &[]),
+        gaps_words("**A** — t @requires:gpu", &["gpu".to_string()])
+    );
+}
+
+fn gaps_words(span: &str, set_aside: &[String]) -> String {
+    flow::station_verbs::adopt_words(span, set_aside)
+}
+
+/// The plan's requirement travels with each station as its own tags.
+#[test]
+fn adopt_writes_the_plans_requirement_as_each_stations_own_tags() {
+    let mut text = plan(&[&line("A", "a")]);
+    text = text.replacen("status: open\n", "status: open\nrequires_env: [gpu]\n", 1);
+    let fx = Fixture::new(&text);
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    assert!(written.contains("- **A** — a @requires:gpu"), "{written}");
+    assert!(
+        !written.contains("requires_env"),
+        "the file's requires_env is not written"
+    );
+}
+
+/// `--seal` refuses while the file differs from HEAD, lists an accepted claim without writing,
+/// and leaves a claim stale that was stale before the adoption (V2).
+#[test]
+fn seal_refuses_an_uncommitted_file_and_clears_only_what_the_adoption_moved() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), &line("B", "b")]));
+    fx.claim(&address("A"));
+    fx.claim(&address("B"));
+    // B's words change before the adoption: its claim is stale on its own account.
+    fx.put(PLAN, &plan(&[&line("A", "a"), &line("B", "b, reworded")]));
+    fx.commit("reword B");
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let refused = fx.refused(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+    ]);
+    assert!(refused.contains("differs from HEAD"), "{refused}");
+    fx.commit("adopt");
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let rows = sealed["rows"].as_array().unwrap();
+    let reading = |name: &str| {
+        rows.iter()
+            .find(|r| r["station"] == address(name))
+            .map(|r| r["reading"].as_str().unwrap().to_string())
+            .unwrap()
+    };
+    assert_eq!(reading("A"), "cleared");
+    assert!(reading("B").starts_with("left stale"), "{sealed}");
+}
+
+/// The projector stages one spec per committed revision of a stations file that parses, and
+/// none for a tree with no file.
+#[test]
+fn the_projector_stages_a_spec_for_every_parsing_revision() {
+    let fx = Fixture::new(&plan(&[]));
+    let specs = |fx: &Fixture| {
+        fx.records()
+            .iter()
+            .filter(|(_, r)| matches!(r, FlowRecord::Spec(s) if s.id == "habit:alpha"))
+            .count()
+    };
+    fx.ok(&["flow", "project", "--json"]);
+    assert_eq!(specs(&fx), 0);
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    fx.put(FILE, "---\nhabit: alpha\n---\nbroken\n");
+    fx.commit("broken");
+    fx.put(
+        FILE,
+        &file(2, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    fx.commit("v2");
+    fx.ok(&["flow", "project", "--json"]);
+    assert_eq!(
+        specs(&fx),
+        2,
+        "v1 and v2; the broken revision is passed over"
+    );
+}
+
+/// The scope reconciler reads a reference line by its station's requirement (its own tags, else
+/// its file's `requires_env:`), never the plan's: a plan that requires a capability that is down
+/// stays on the plate when its one line refers to a station that requires nothing.
+#[test]
+fn scope_reads_a_reference_line_by_its_stations_requirement() {
+    let mut text = plan(&[&line("A", "a")]);
+    text = text.replacen(
+        "status: open\n",
+        "status: open\nrequires_env: [absent-cap]\n",
+        1,
+    );
+    let fx = Fixture::new(&text);
+    fx.put(
+        "genesis/manifests/cluster-state.yaml",
+        "updated: 2026-12-11\nresources:\n  household-nodes:\n    role: the household mesh\n    available: true\n    provides_node_types: [household]\n  absent-cap:\n    role: down\n    available: false\n    provides_node_types: [remote]\n",
+    );
+    fx.commit("cluster state");
+    let held = |fx: &Fixture| {
+        flow::scope::scope_report(&fx.root, None)
+            .unwrap()
+            .to_held
+            .iter()
+            .any(|m| m.src == PLAN)
+    };
+    assert!(
+        held(&fx),
+        "before the file, the plan's requirement holds it"
+    );
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("declare A");
+    assert!(
+        !held(&fx),
+        "the reference reads A's requirement, which is none"
+    );
+}

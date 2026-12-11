@@ -156,9 +156,18 @@ pub fn pass(root: &Path, at: u64) -> Pass {
         let Ok(intent) = station.intent.parse::<Cid>() else {
             continue;
         };
-        match reconciliation::station_state(root, &records, &intent) {
+        // A station of a stations file reads its lineage folded in, as `context` does, and one
+        // only the working tree declares is not claimable yet (design 2026-12-10 §7, §8).
+        let state = match &station.declaration {
+            Some(d) if d.uncommitted => continue,
+            Some(_) => reconciliation::station_state_folded(root, &records, station),
+            None => reconciliation::station_state(root, &records, &intent),
+        };
+        match state {
             "claimed" => {
-                let Some((commitment, session)) = standing_session(&records, &intent) else {
+                let Some((commitment, session)) =
+                    standing_session(&records, &stations::folded_intents(station))
+                else {
                     continue;
                 };
                 out.sessions.entry(session).or_default().push(Held {
@@ -202,8 +211,11 @@ pub fn pass(root: &Path, at: u64) -> Pass {
 }
 
 /// The station's newest commitment and the session label it names, when it names one.
-fn standing_session(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<(Cid, String)> {
-    let newest = reconciliation::newest_commitment(records, intent)?;
+fn standing_session(
+    records: &[(Cid, FlowRecord)],
+    intents: &[(Cid, Option<String>)],
+) -> Option<(Cid, String)> {
+    let newest = reconciliation::newest_commitment_among(records, intents)?;
     records.iter().find_map(|(cid, record)| match record {
         FlowRecord::Commitment(c) if *cid == newest => {
             stations::slot(&c.resource_spec.classified_as, SESSION_SLOT)

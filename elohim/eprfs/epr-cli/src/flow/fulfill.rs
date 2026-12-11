@@ -999,6 +999,43 @@ fn tick_station_line(
     let station = declared
         .find(address)
         .ok_or_else(|| format!("station `{address}` has no declaring line in this checkout"))?;
+    // A station of a stations file is ticked on every plan line that refers to it, in this
+    // checkout, and on no other kind of line (design 2026-12-10 §9); the stations file itself
+    // carries no box.
+    if station.declaration.is_some() {
+        let mut ticked = Vec::new();
+        let mut refused = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for line in declared.lines.iter().filter(|l| {
+            l.address == station.address && l.class == super::stations::LineClass::Reference
+        }) {
+            if !seen.insert(line.path.clone()) {
+                continue;
+            }
+            match tick_file(
+                root,
+                &line.path,
+                &station.habit,
+                &station.name,
+                ledger,
+                before_rename,
+            ) {
+                Ok(at) => ticked.push(at),
+                Err(why) => refused.push(why),
+            }
+        }
+        if !refused.is_empty() {
+            return Err(refused.join("; "));
+        }
+        if ticked.is_empty() {
+            return Err(format!(
+                "station `{address}` is declared in {} and no plan line refers to it, so there \
+                 is no box to tick",
+                station.path
+            ));
+        }
+        return Ok(ticked.join(", "));
+    }
     tick_file(
         root,
         &station.path,

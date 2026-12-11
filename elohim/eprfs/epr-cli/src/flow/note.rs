@@ -1086,6 +1086,11 @@ fn note_with_claim_guard_with_runner(
             )));
         }
     }
+    if options.wording.is_some() && (on.parse::<Cid>().is_err() || observation.is_some()) {
+        return Err(FlowError::InvalidArguments(
+            "a ruling that clears a stale reading requires --on <exact-commitment-cid>".into(),
+        ));
+    }
     if options.bind_actor.is_some() && (on.parse::<Cid>().is_err() || observation.is_some()) {
         return Err(FlowError::InvalidArguments(
             "actor binding requires --on <exact-commitment-cid> without measurement metadata"
@@ -1206,9 +1211,14 @@ fn note_with_claim_guard_with_runner(
             ..Attribution::claimed(identity, &steward)
         };
     }
-    if options.purpose.as_deref() == Some("acceptance") || options.bind_actor.is_some() {
+    if options.purpose.as_deref() == Some("acceptance")
+        || options.bind_actor.is_some()
+        || options.wording.is_some()
+    {
         let purpose = if options.bind_actor.is_some() {
             "actor binding"
+        } else if options.wording.is_some() {
+            "clearing a stale reading"
         } else {
             "acceptance"
         };

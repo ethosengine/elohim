@@ -49,6 +49,9 @@ pub mod seal;
 pub mod sense;
 pub mod stasis;
 pub mod station_check;
+pub mod station_files;
+pub mod station_history;
+pub mod station_verbs;
 pub mod stations;
 pub mod stations_file;
 pub mod stocks;
@@ -2394,6 +2397,7 @@ pub fn note_usage() -> String {
      --on <commitment-cid|gap-id|path>   what the note is about\n    \
      --reason <text>                     the authored body (required)\n    \
      --bind-actor <actor-claim-cid>       attribution-only ruling on an exact commitment CID;\n                                        requires explicit --session and original provider identity\n    \
+     --wording <digest>                   ruling on an exact station commitment that clears its stale\n                                        reading: the work was checked against these words; requires\n                                        a registered --session\n    \
      --switched-to <text>                the consequence, on --kind failed-approach\n    \
      --closes <correction-cid>           the correction this note discharges; refused on\n                                        \
      --kind failed-approach\n    \
@@ -2547,12 +2551,23 @@ fn wants_help(args: &[String]) -> bool {
 
 /// `epr flow station check <base>..<tip>`: the ten refusals of §5 of the stations design, over
 /// the first-parent revisions of the range. Exit 0 when nothing is refused, 3 when something is.
+/// `epr flow station add` and `epr flow station adopt [--seal]` edit stations files (§7, §8).
 fn run_station(args: &[String]) -> FlowResult<ExitCode> {
-    const USAGE: &str = "usage: epr flow station check <base>..<tip> [--json] [--root DIR]";
+    const USAGE: &str =
+        "usage: epr flow station check <base>..<tip> [--json] [--root DIR]\n       \
+         epr flow station add <habit>/<name> --title <text> [--requires <cap>]... \
+         [--checks <id,…>] [--after <name,…>] [--verify <text>] [--json] [--root DIR]\n       \
+         epr flow station adopt <plan> [--json]\n       \
+         epr flow station adopt <plan> --seal --session <id> [--json] [--root <ledger checkout>]";
     let (opts, rest) = parse_global(args)?;
     if wants_help(&rest) {
         println!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
+    }
+    match rest.first().map(String::as_str) {
+        Some("add") => return run_station_add(&opts, &rest[1..], USAGE),
+        Some("adopt") => return run_station_adopt(&opts, &rest[1..], USAGE),
+        _ => {}
     }
     let [verb, range] = rest.as_slice() else {
         return Err(FlowError::InvalidArguments(USAGE.into()));
@@ -2567,6 +2582,85 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
         print!("{}", report.render());
     }
     Ok(if report.refused() {
+        ExitCode::from(station_check::EXIT_REFUSED)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn comma_list(value: Option<String>) -> Vec<String> {
+    value
+        .map(|v| {
+            v.split(',')
+                .map(|e| e.trim().to_string())
+                .filter(|e| !e.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run_station_add(opts: &GlobalOpts, rest: &[String], usage: &str) -> FlowResult<ExitCode> {
+    let Some(address) = rest.first().filter(|a| !a.starts_with("--")) else {
+        return Err(FlowError::InvalidArguments(usage.into()));
+    };
+    let rest = &rest[1..];
+    let station = station_verbs::NewStation {
+        name: String::new(),
+        title: take_opt(rest, "--title")?.unwrap_or_default(),
+        requires: take_opts_all(rest, "--requires")?,
+        after: comma_list(take_opt(rest, "--after")?),
+        checks: comma_list(take_opt(rest, "--checks")?),
+        verify: take_opt(rest, "--verify")?
+            .map(|v| vec![format!("Verify: {v}")])
+            .unwrap_or_default(),
+    };
+    let outcome = station_verbs::add(&opts.root, address, station)?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+    } else {
+        println!(
+            "declared {} in {} ({}, version {}); commit the file before claiming it",
+            outcome.address,
+            outcome.file,
+            if outcome.created {
+                "created"
+            } else {
+                "extended"
+            },
+            outcome.version
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_station_adopt(opts: &GlobalOpts, rest: &[String], usage: &str) -> FlowResult<ExitCode> {
+    let Some(plan) = rest.first().filter(|a| !a.starts_with("--")) else {
+        return Err(FlowError::InvalidArguments(usage.into()));
+    };
+    let rest = &rest[1..];
+    let seal = rest.iter().any(|a| a == "--seal");
+    let checkout = station_verbs::checkout_here(&opts.root);
+    if seal {
+        let session = take_opt(rest, "--session")?.ok_or_else(|| {
+            FlowError::InvalidArguments(
+                "adopt --seal records rulings, which need a registered --session".into(),
+            )
+        })?;
+        let outcome = station_verbs::seal(&checkout, &opts.root, plan, &session)?;
+        if opts.json {
+            println!("{}", serde_json::to_string_pretty(&outcome)?);
+        } else {
+            print!("{}", outcome.render());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let outcome = station_verbs::adopt(&checkout, plan)?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+    } else {
+        print!("{}", outcome.render());
+    }
+    Ok(if outcome.refused() {
         ExitCode::from(station_check::EXIT_REFUSED)
     } else {
         ExitCode::SUCCESS
@@ -2715,6 +2809,7 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
         review: take_opt(&rest, "--review")?,
         report: take_opt(&rest, "--report")?,
         supersedes: take_opt(&rest, "--supersedes")?,
+        wording: take_opt(&rest, "--wording")?,
     };
     // Acceptance and appointment are the main ledger's (§7.1). The core refuses them in a linked
     // worktree; here, where the arguments are known, the refusal prints the exact command.

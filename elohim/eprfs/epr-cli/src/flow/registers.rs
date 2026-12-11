@@ -381,6 +381,48 @@ struct BuildManifest {
     gate: Option<GateSection>,
 }
 
+/// Every gate project named under `gate.projects` in any `build-manifest.json` of the tree, the
+/// names a station's `gate:<project>` check resolves against (design 2026-12-10 §6). Manifests
+/// are listed from git's index and untracked files; a tree git cannot list names none.
+pub(crate) fn gate_project_names(root: &Path) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let Ok(output) = crate::process::build_command(
+        "git",
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "*build-manifest.json",
+        ],
+        root,
+        &[],
+    )
+    .output() else {
+        return names;
+    };
+    for raw in output.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let Ok(rel) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        if !rel.ends_with(BUILD_MANIFEST_NAME) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        if let Ok(BuildManifest {
+            gate: Some(section),
+        }) = serde_json::from_str::<BuildManifest>(&text)
+        {
+            names.extend(section.projects.into_keys());
+        }
+    }
+    names
+}
+
 /// The gate that owns a path: project name, the command to run it, and the cargo environment
 /// the manifest declares — or, when more than one entry covers the path equally well, the tie
 /// itself.

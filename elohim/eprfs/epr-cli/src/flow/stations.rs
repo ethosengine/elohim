@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use super::edges::{derive_verdict, EdgePlane, IndexedEdge, SealForm, Verdict};
 use super::registry::Registry;
+pub use super::station_files::{DeclaringFile, FileStation, LineClass, PlanLine};
 use super::{canonical_body, gaps, habits, parse_frontmatter, registers, FlowResult};
 
 /// Slot 0 of a station intent.
@@ -75,6 +76,11 @@ pub struct Station {
     pub intent: String,
     #[serde(skip)]
     pub span: String,
+    /// For a station declared in its habit's stations file (design 2026-12-10 §3): what the file
+    /// says of it beyond the first slice's fields. `None` for a plan-declared station, whose
+    /// reading is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<Box<FileStation>>,
 }
 
 impl Station {
@@ -136,6 +142,16 @@ pub struct Declared {
     /// Every mapping as it reads now, followed or shown, set by [`super::mapping::attach`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<super::mapping::MappingReading>,
+    /// Every habit's stations file in the tree being read (design 2026-12-10 §3), whether or not
+    /// it parses. Empty in a tree with none, which then reads exactly as the first slice built it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<DeclaringFile>,
+    /// Each named plan line of a habit that has a stations file, by its §8 reading.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<PlanLine>,
+    /// The stations files' history, the lineage reader's input (§7).
+    #[serde(skip)]
+    pub history: super::station_history::History,
 }
 
 impl Declared {
@@ -196,6 +212,211 @@ impl Declared {
     pub fn declares(&self, address: &str) -> bool {
         self.find(address).is_some() || self.collisions.iter().any(|c| c.address == address)
     }
+}
+
+/// A station of a habit's stations file that is no longer live: retired, or dropped with no live
+/// successor. Shown on its habit with its records, so none of them reads as an orphan (§7).
+#[derive(Debug, Clone)]
+pub struct Gone {
+    pub address: String,
+    pub intent: String,
+    pub reading: String,
+    pub retired: bool,
+}
+
+impl Declared {
+    /// The stations a reading of `rel` shows: those declared in it (a plan, or a stations file),
+    /// those of the habit whose atom `rel` is, and those a reference line of `rel` refers to.
+    pub fn shown_at(&self, rel: &str) -> Vec<&Station> {
+        let mut out: Vec<&Station> = self
+            .stations
+            .iter()
+            .filter(|s| s.path == rel || s.declaration.as_ref().is_some_and(|d| d.atom == rel))
+            .collect();
+        for line in self
+            .lines
+            .iter()
+            .filter(|l| l.path == rel && l.class == LineClass::Reference)
+        {
+            if let Some(station) = self.find(&line.address) {
+                if !out.iter().any(|o| o.address == station.address) {
+                    out.push(station);
+                }
+            }
+        }
+        out
+    }
+
+    /// The stations files a reading of `rel` names: the file itself, the file beside the atom
+    /// `rel` is, or each file a reference or other classified line of `rel` points into.
+    pub fn files_at(&self, rel: &str) -> Vec<DeclaringFile> {
+        let habits: BTreeSet<&str> = self
+            .lines
+            .iter()
+            .filter(|l| l.path == rel)
+            .map(|l| l.habit.as_str())
+            .collect();
+        self.files
+            .iter()
+            .filter(|f| f.path == rel || f.atom == rel || habits.contains(f.habit.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// The retired and dropped stations of the habit whose atom or stations file `rel` is.
+    pub fn gone_at(&self, rel: &str) -> Vec<Gone> {
+        let mut out = Vec::new();
+        for file in self.files.iter().filter(|f| f.path == rel || f.atom == rel) {
+            for retired in &file.retired {
+                out.push(Gone {
+                    address: retired.address.clone(),
+                    intent: retired.intent.clone(),
+                    reading: format!("retired: {}", retired.reason),
+                    retired: true,
+                });
+            }
+            for removed in &file.removed {
+                if removed.reading.contains(", now ") {
+                    continue; // shown under its successors
+                }
+                out.push(Gone {
+                    address: removed.address.clone(),
+                    intent: removed.intent.clone(),
+                    reading: format!("removed in {}: {}", removed.removed_in, removed.reading),
+                    retired: false,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Where an address that a record names reads now (design 2026-12-10 §7, "A mapping follows its
+/// station"): the live station of that name or the one that continues it, else the stations that
+/// descend from it, else the retired or dropped name itself on its habit.
+#[derive(Debug, Clone, Default)]
+pub struct Resolved<'a> {
+    /// The live station that is the address or continues it.
+    pub now: Option<&'a Station>,
+    /// The addresses a reader shows it under.
+    pub under: Vec<String>,
+    /// The path a covenant clause is judged against: the station's, or its habit's file.
+    pub path: Option<String>,
+}
+
+impl Declared {
+    /// Resolve `address` through the stations files' lineage (§7).
+    pub fn resolve(&self, address: &str) -> Resolved<'_> {
+        if let Some(station) = self.find(address) {
+            return Resolved {
+                now: Some(station),
+                under: vec![station.address.clone()],
+                path: Some(station.path.clone()),
+            };
+        }
+        let related = |relation: super::station_history::Relation| {
+            self.stations.iter().filter(move |s| {
+                s.declaration.as_ref().is_some_and(|d| {
+                    d.lineage
+                        .iter()
+                        .any(|l| l.relation == relation && l.station == address)
+                })
+            })
+        };
+        if let Some(station) = related(super::station_history::Relation::Formerly).next() {
+            return Resolved {
+                now: Some(station),
+                under: vec![station.address.clone()],
+                path: Some(station.path.clone()),
+            };
+        }
+        let descendants: Vec<&Station> =
+            related(super::station_history::Relation::DescendsFrom).collect();
+        if let Some(first) = descendants.first() {
+            return Resolved {
+                now: None,
+                under: descendants.iter().map(|s| s.address.clone()).collect(),
+                path: Some(first.path.clone()),
+            };
+        }
+        for file in &self.files {
+            let gone = file.retired.iter().any(|r| r.address == address)
+                || file.removed.iter().any(|r| r.address == address);
+            if gone {
+                return Resolved {
+                    now: None,
+                    under: vec![address.to_string()],
+                    path: Some(file.path.clone()),
+                };
+            }
+        }
+        Resolved::default()
+    }
+}
+
+/// The intents whose commitments a station's state is folded from: its own, then each it
+/// continues (`formerly <P>`, design 2026-12-10 §7), each with the label its records carry.
+pub fn folded_intents(station: &Station) -> Vec<(Cid, Option<String>)> {
+    let mut out = Vec::new();
+    if let Ok(own) = station.intent.parse::<Cid>() {
+        out.push((own, None));
+    }
+    if let Some(declaration) = &station.declaration {
+        for link in &declaration.lineage {
+            if link.relation != super::station_history::Relation::Formerly {
+                continue;
+            }
+            if let Some((cid, _)) = link
+                .station
+                .rsplit_once('/')
+                .and_then(|(h, n)| intent_for(h, n).ok())
+            {
+                out.push((cid, Some(format!("as made when named {}", link.station))));
+            }
+        }
+    }
+    out
+}
+
+/// The intents a station descends from (§7): their records are history under it, never state.
+pub fn descended_intents(station: &Station) -> Vec<(Cid, String)> {
+    let Some(declaration) = &station.declaration else {
+        return Vec::new();
+    };
+    declaration
+        .lineage
+        .iter()
+        .filter(|l| l.relation == super::station_history::Relation::DescendsFrom)
+        .filter_map(|link| {
+            let (h, n) = link.station.rsplit_once('/')?;
+            let (cid, _) = intent_for(h, n).ok()?;
+            let label = match &link.via {
+                Some(via) => format!("descends from {} (through {via})", link.station),
+                None => format!("descends from {}", link.station),
+            };
+            Some((cid, label))
+        })
+        .collect()
+}
+
+/// The slot a clearing ruling carries: the station's wording digest it was checked against.
+pub const CLEARED_WORDING_SLOT: &str = "wording:";
+
+/// Whether a registered session cleared a commitment's stale reading against the station's
+/// current words: a `run:ruling` note on the commitment carrying `wording:<current digest>` and
+/// an `actor-claim:` (the first slice's §6; design 2026-12-10 §8, `adopt --seal`).
+pub fn wording_cleared(records: &[(Cid, FlowRecord)], commitment: &Cid, station: &Station) -> bool {
+    records.iter().any(|(_, record)| match record {
+        FlowRecord::Event(e) => {
+            e.resource == *commitment
+                && e.classified_as.first().map(String::as_str) == Some("run:ruling")
+                && slot(&e.classified_as, CLEARED_WORDING_SLOT) == Some(station.wording.as_str())
+                && e.classified_as
+                    .iter()
+                    .any(|s| s.starts_with("actor-claim:"))
+        }
+        _ => false,
+    })
 }
 
 /// `<habit>/<name>`.
@@ -573,9 +794,14 @@ pub fn declared_with(root: &Path, registry: &Registry) -> Declared {
 }
 
 fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
+    let working = super::station_history::discover(root);
+    let history = super::station_history::History::read(root, &working);
     let mut resolver = HabitResolver::new(root);
+    let files = super::station_files::read_files(root, &history);
+    let with_file: BTreeSet<String> = files.iter().map(|f| f.habit.clone()).collect();
     let mut found: Vec<Station> = Vec::new();
     let mut unplaced: Vec<Unplaced> = Vec::new();
+    let mut named: Vec<(String, gaps::StationLine)> = Vec::new();
     let mut texts: Vec<(String, String)> = Vec::new();
     let mut unread: Option<String> = None;
     for rel in documents {
@@ -598,13 +824,20 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
             &rel,
             &text,
             &mut |habit| resolver.resolve(habit),
+            &with_file,
             &mut found,
             &mut unplaced,
+            &mut named,
         );
         texts.push((rel, text));
     }
     let (mut stations, mut collisions) = refuse_collisions(found);
-    let (superseded, named_not_station) = positions(&texts, &stations, &unplaced, &collisions);
+    let lines = super::station_files::classify(root, &files, &history, named);
+    stations.extend(super::station_files::stations_of(
+        root, &files, &history, &lines,
+    ));
+    let (superseded, named_not_station) =
+        positions(&texts, &stations, &unplaced, &collisions, &lines);
     let read_issue = unread.or(resolver.issue);
     // Partial declarations are never used (P2c ruling 5): an incomplete set carries its reason
     // and no station, so no reader or verb can act on a line a hidden document may collide with.
@@ -626,6 +859,9 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
             .collect(),
         mapped: HashSet::new(),
         mappings: Vec::new(),
+        files,
+        lines,
+        history,
     }
 }
 
@@ -641,19 +877,34 @@ fn positions(
     stations: &[Station],
     unplaced: &[Unplaced],
     collisions: &[Collision],
+    lines: &[PlanLine],
 ) -> Positions {
     let mut superseded = HashSet::new();
     let mut named = HashMap::new();
     for (rel, text) in texts {
+        // A reference line stands for its declared station, so it mints no positional item and
+        // its old positional records are history, as a placed station's are (§8).
         let placed: HashSet<usize> = stations
             .iter()
             .filter(|s| &s.path == rel)
             .map(|s| s.line)
+            .chain(
+                lines
+                    .iter()
+                    .filter(|l| &l.path == rel && l.class == LineClass::Reference)
+                    .map(|l| l.line),
+            )
             .collect();
         let mut why: HashMap<usize, String> = unplaced
             .iter()
             .filter(|u| &u.path == rel)
             .map(|u| (u.line, u.reason.clone()))
+            .chain(
+                lines
+                    .iter()
+                    .filter(|l| &l.path == rel && l.class != LineClass::Reference)
+                    .map(|l| (l.line, l.reading.clone())),
+            )
             .collect();
         for collision in collisions {
             for at in &collision.at {
@@ -735,6 +986,7 @@ fn station_from(rel: &str, line: gaps::StationLine, intent: Cid) -> Station {
         wording: line.wording,
         span: line.span,
         intent: intent.to_string(),
+        declaration: None,
     }
 }
 
@@ -743,8 +995,10 @@ fn read_document(
     rel: &str,
     text: &str,
     resolve: &mut dyn FnMut(&str) -> Result<(), String>,
+    with_file: &BTreeSet<String>,
     found: &mut Vec<Station>,
     unplaced: &mut Vec<Unplaced>,
+    named: &mut Vec<(String, gaps::StationLine)>,
 ) {
     let fm = parse_frontmatter(text);
     let lines = gaps::stations(text, &fm);
@@ -765,6 +1019,11 @@ fn read_document(
                     line.name, line.habit
                 ),
             });
+            continue;
+        }
+        // A habit with a stations file declares its stations there; the line is read by §8.
+        if with_file.contains(&line.habit) {
+            named.push((rel.to_string(), line));
             continue;
         }
         match intent_for(&line.habit, &line.name) {
@@ -850,11 +1109,22 @@ pub fn declared_captured(
 ) -> Declared {
     let mut found = Vec::new();
     let mut unplaced = Vec::new();
+    let mut named = Vec::new();
+    let none = BTreeSet::new();
     for (rel, text) in documents {
-        read_document(rel, text, resolve, &mut found, &mut unplaced);
+        read_document(
+            rel,
+            text,
+            resolve,
+            &none,
+            &mut found,
+            &mut unplaced,
+            &mut named,
+        );
     }
     let (stations, collisions) = refuse_collisions(found);
-    let (superseded, named_not_station) = positions(documents, &stations, &unplaced, &collisions);
+    let (superseded, named_not_station) =
+        positions(documents, &stations, &unplaced, &collisions, &[]);
     Declared {
         stations,
         unplaced,
@@ -868,6 +1138,9 @@ pub fn declared_captured(
             .collect(),
         mapped: HashSet::new(),
         mappings: Vec::new(),
+        files: Vec::new(),
+        lines: Vec::new(),
+        history: super::station_history::History::none(),
     }
 }
 

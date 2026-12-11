@@ -512,11 +512,25 @@ fn effective_available(path: &Path, text: &str, sub: &Substrate) -> BTreeSet<Str
 /// The doc's LIVE frontmatter `requires_env` is the inheritance default, read fresh from the file,
 /// so a doc-level scope change takes effect immediately. Its own stations supply the per-gap
 /// `@requires:` OVERRIDES; a doc with no extractable stations decides purely on the default.
+#[cfg(test)]
 fn scope_verdict(
     path: &Path,
     text: &str,
     available: &BTreeSet<String>,
     known: &BTreeSet<String>,
+) -> (Verdict, Vec<String>) {
+    scope_verdict_with(path, text, available, known, &BTreeMap::new())
+}
+
+/// [`scope_verdict`], with each reference line (by line number) read by the requirement of the
+/// station it refers to (design 2026-12-10 §8): that station's own tags, else its stations file's
+/// `requires_env:`, never the plan's.
+fn scope_verdict_with(
+    path: &Path,
+    text: &str,
+    available: &BTreeSet<String>,
+    known: &BTreeSet<String>,
+    references: &BTreeMap<usize, Vec<String>>,
 ) -> (Verdict, Vec<String>) {
     let doc_req: Vec<String> = declared_caps(path, text)
         .into_iter()
@@ -546,7 +560,10 @@ fn scope_verdict(
             let mut blocked_caps: BTreeSet<String> = BTreeSet::new();
             let mut satisfiable = false;
             for item in &decomposition.items {
-                let resolved = env_scope::resolved_requires_env(&item.requires_env, &doc_req);
+                let resolved = match references.get(&item.line) {
+                    Some(station) => station.clone(),
+                    None => env_scope::resolved_requires_env(&item.requires_env, &doc_req),
+                };
                 if env_scope::gap_blocked(&resolved, available, known) {
                     blocked_caps.extend(
                         resolved
@@ -629,6 +646,35 @@ fn rel(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// For each plan with a line that refers to a station of a stations file: that line's number and
+/// the station's resolved requirement. Empty, and nothing read, in a tree with no stations file.
+fn reference_requirements(root: &Path) -> BTreeMap<String, BTreeMap<usize, Vec<String>>> {
+    let mut out: BTreeMap<String, BTreeMap<usize, Vec<String>>> = BTreeMap::new();
+    if super::station_history::discover(root).is_empty() {
+        return out;
+    }
+    let declared = super::stations::declared(root);
+    for line in declared
+        .lines
+        .iter()
+        .filter(|l| l.class == super::stations::LineClass::Reference)
+    {
+        let Some(station) = declared.find(&line.address) else {
+            continue;
+        };
+        let file = station
+            .declaration
+            .as_ref()
+            .map(|d| d.file_requires_env.clone())
+            .unwrap_or_default();
+        out.entry(line.path.clone()).or_default().insert(
+            line.line,
+            env_scope::resolved_requires_env(&station.requires_env, &file),
+        );
+    }
+    out
+}
+
 /// Derive the whole scope reading. Pure — no side effects.
 pub fn scope_report(root: &Path, cluster_state_override: Option<&Path>) -> FlowResult<ScopeReport> {
     let sub = substrate(root, cluster_state_override);
@@ -636,6 +682,9 @@ pub fn scope_report(root: &Path, cluster_state_override: Option<&Path>) -> FlowR
     let mut to_live = Vec::new();
     let mut vocab = Vec::new();
     let mut held_anomalies = Vec::new();
+    let references = reference_requirements(root);
+    let none = BTreeMap::new();
+    let refs_of = |path: &Path| references.get(&rel(root, path)).unwrap_or(&none);
 
     for (live_rel, held_rel) in ZONES {
         let live = root.join(live_rel);
@@ -646,7 +695,8 @@ pub fn scope_report(root: &Path, cluster_state_override: Option<&Path>) -> FlowR
             };
             record_vocab(&path, &text, &sub, &mut vocab, root);
             let available = effective_available(&path, &text, &sub);
-            let (verdict, caps) = scope_verdict(&path, &text, &available, &sub.known);
+            let (verdict, caps) =
+                scope_verdict_with(&path, &text, &available, &sub.known, refs_of(&path));
             if verdict == Verdict::Held {
                 let suffix = path.strip_prefix(&live).unwrap_or(&path);
                 let destination = held.join(suffix);
@@ -667,7 +717,8 @@ pub fn scope_report(root: &Path, cluster_state_override: Option<&Path>) -> FlowR
             };
             record_vocab(&path, &text, &sub, &mut vocab, root);
             let available = effective_available(&path, &text, &sub);
-            let (verdict, caps) = scope_verdict(&path, &text, &available, &sub.known);
+            let (verdict, caps) =
+                scope_verdict_with(&path, &text, &available, &sub.known, refs_of(&path));
             match verdict {
                 Verdict::Live => {
                     let suffix = path.strip_prefix(&held).unwrap_or(&path);
