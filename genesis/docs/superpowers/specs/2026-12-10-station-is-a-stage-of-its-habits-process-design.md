@@ -249,6 +249,10 @@ divided into paragraphs by blank lines.
   leading `**` set aside, starts with `After:`, `Checks:`, `Was:` or `Verify:`, or with the bold
   form `Verify**:` that plans use (and the same form of the other three). Keywords are
   case-sensitive. Typed paragraphs may come in any order, and after prose paragraphs.
+- Three spellings of a keyword are read, and they give the same entries: `Checks: x`,
+  `**Checks**: x` and `**Checks:** x`. In the third the bold closes after the colon, and that
+  closing `**` is not part of the first entry. `Checks:** x`, with no opening `**`, is not a
+  spelling: its first entry is `** x`, which fits no form and is refused.
 - A `Verify:` line that follows the station line with no blank line between is part of the
   declaring paragraph, as it is in a plan. The other three keywords are refused there (below).
 - The entries of `After:`, `Checks:` and `Was:` are the paragraph's text after the keyword's
