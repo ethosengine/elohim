@@ -2718,10 +2718,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-05 (CD-read-selects, ThinkPad replay on dd16f2e33e). Over 30 settled dev pushes, off and shadow kept all ordinary selections. Add kept them and selected three recipe-verified additions (3/3, estimated 2,952 extra gate-seconds) versus 4/12 true old candidates. A cross-file eprfs reader remains diagnostic. The separate b8f60c283b..cecab9d08 policies.yaml incident adds eprfs alone and excludes all five bridges. Evidence under genesis/docs/superpowers/sprints/2026-12-05-cd-read-selects. Default off.
-    evidence-fingerprint: sha256:a4bc7c7c811fdc1f
-    evidence-bytes: 54493
-    evidence-entries: 59
+      DELTA 2026-12-11 (no status flip; a gate that was stopped paid again). Five pushes were refused on 2026-12-11 with nothing wrong in the change: io-guard stopped the eprfs gate's own test run (56 pauses that day, 36 to 108 s each) and a stopped tree failed the timeouts its tests carry, `session_envelope` first and then `bin_nonbuilder`, so each push ran its gates again from the start. The steward fixed the I/O backpressure and ruled the guard may be disabled; `pool-policy.json io.guard_mode` is `observe` (the commit before this one), and the daemon on shem has observed since 11:35:37Z. One eprfs gate run has passed with the guard observing (shem, landed 11:52:26Z; the guard logged thirteen pauses it did not make). Not shown yet: the same on a second device. Backlog `steward-device-arrival-open-items` row 246.
+    evidence-fingerprint: sha256:551f083ef18ab782
+    evidence-bytes: 55314
+    evidence-entries: 60
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
