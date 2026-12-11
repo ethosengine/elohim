@@ -199,14 +199,21 @@ station moved from a plan keeps its words.
 **The parser** is a pure function of the habit id taken from the file name and the file's bytes.
 It returns the declaration, or every error it found, in file order, each with a line number
 counted from 1 at the file's first line. Lines are split on `\n`. A blank line is one that is
-empty after trimming whitespace.
+empty after trimming whitespace. The parser is `parse` in `flow/stations_file.rs`; `load` beside
+it reads a path and adds the three conditions that need the file system (below).
 
-**Frontmatter** is read as the repository reads any document's. Keys this format reads:
+**The tests fix what this section leaves.** Landing 1's tests and fixtures hold one case for
+each rule here and for each smaller choice its implementer made (listed in that landing's
+report, 23 in all). Where a test and this section disagree, one of them has a defect and it is
+reported, not worked around.
+
+**Frontmatter** opens the file and is read as the repository reads any document's, so when a key
+is written twice the last one counts. Keys this format reads:
 
 | Key | Rule |
 |---|---|
-| `epr-stations-version` | required; `1` |
-| `habit` | required; equal to the id in the file name |
+| `epr-stations-version` | required; written as bare digits like `version`; `1` |
+| `habit` | required; matches `[a-z0-9][a-z0-9-]*` and equals the id in the file name |
 | `version` | required; decimal digits with no sign, quotes, leading zero or fraction; from 1 to 4294967295, which is what `ProcessSpec.version` (a `u32`) holds |
 | `requires_env` | optional; the three shapes a plan's frontmatter uses (a scalar, a flow list, a block list) |
 
@@ -215,7 +222,9 @@ Any other key is ignored by this reader.
 **Body lines** are classified in this order:
 
 1. *Fence.* A line whose first non-space characters are three backticks or three tildes opens a
-   fence that the next such line closes. Everything inside is prose.
+   fence that the next such line closes. Everything inside is prose. A fence does not end a
+   station's block, and fenced lines that follow a paragraph with no blank line between belong
+   to that paragraph.
 2. *Heading*, as `is_heading` reads it. The heading `## Retired`, in exactly that form, starts the
    retired list: every station item from there to the end of the file is retired. Any other
    heading is prose and ends the block of the station above it.
@@ -224,9 +233,12 @@ Any other key is ignored by this reader.
    - `<Name>` matches `[A-Za-z0-9][A-Za-z0-9.-]*`, the first slice's grammar (§5 there).
    - The separator is a space, an em dash (U+2014) and a space.
    - `<title>` is not empty after trimming.
-   - `<capability>` matches `[a-z0-9][a-z0-9-]*`.
-4. *Everything else* is prose. Indentation has no meaning anywhere; only a station line's
-   column 0 does.
+   - `<capability>` matches `[a-z0-9][a-z0-9-]*`. Tags are split off the end of the line on
+     single spaces. Whitespace at the end of the line is passed over by the parser and kept in
+     the wording span.
+4. *Everything else* is prose, with the exceptions listed under parse errors. Indentation has no
+   meaning anywhere; only a station line's column 0 does. A paragraph that opens with a typed
+   keyword outside any station's block (before the first station, or after a heading) is prose.
 
 **A station's block** runs from its line to the next station line, heading or end of file, and is
 divided into paragraphs by blank lines.
@@ -237,6 +249,8 @@ divided into paragraphs by blank lines.
   leading `**` set aside, starts with `After:`, `Checks:`, `Was:` or `Verify:`, or with the bold
   form `Verify**:` that plans use (and the same form of the other three). Keywords are
   case-sensitive. Typed paragraphs may come in any order, and after prose paragraphs.
+- A `Verify:` line that follows the station line with no blank line between is part of the
+  declaring paragraph, as it is in a plan. The other three keywords are refused there (below).
 - The entries of `After:`, `Checks:` and `Was:` are the paragraph's text after the keyword's
   colon, with its lines joined by a space, split on commas, each entry trimmed.
 
@@ -245,26 +259,44 @@ divided into paragraphs by blank lines.
 | Paragraph | An entry is |
 |---|---|
 | `After:` | a `<Name>` |
-| `Was:` | a `<Name>`, or `<habit>/<Name>` where `<habit>` matches `[a-z0-9][a-z0-9-]*`. This habit's own id before the slash is read as the bare name, before any check or comparison is made |
-| `Checks:` | `concern:<x>` or `gate:<x>`, where `<x>` matches `[A-Za-z0-9][A-Za-z0-9._-]*`. The parser does not look up whether that tag or project exists; a reader that finds none prints `unknown check` |
+| `Was:` | a `<Name>`, or `<habit>/<Name>` with exactly one slash, where `<habit>` matches `[a-z0-9][a-z0-9-]*`. This habit's own id before the slash is read as the bare name, before any check or comparison is made |
+| `Checks:` | `concern:<x>` or `gate:<x>`, the prefix in lower case, where `<x>` matches `[A-Za-z0-9][A-Za-z0-9._-]*`. The parser does not look up whether that tag or project exists; a reader that finds none prints `unknown check` |
 
 **Parse errors.**
 
-- Bytes: a line that ends in a carriage return.
-- Frontmatter: a required key missing or outside its rule.
-- Headings: a second `## Retired`; any other heading whose text, lowercased, is `retired`.
+- Bytes: a line that ends in a carriage return. Each such line is reported once and then read
+  without it.
+- Frontmatter: none at the top of the file, or never closed; a required key missing (reported at
+  line 1) or outside its rule (reported at its line).
+- Headings: a second `## Retired`; any other heading whose text, with its hashes removed and
+  ASCII case ignored, is `retired`.
 - Station lines: a column-0 line that starts `- **` and does not fit the form; a column-0 list
-  item with the marker `*` or `+` whose text starts with `**`; `@requires:` anywhere on the line
-  except in the trailing tags; a trailing `(serves …)` suffix; a reserved name; a name used
-  twice, in the live list or across it and the retired list.
-- Typed paragraphs: a kind repeated in one block; an empty entry; an entry listed twice; an entry
-  that does not fit its form (which includes `habit:<id>` written by an author).
-- `After:`: an entry that is not a live station of this file, or that makes a cycle.
+  item with the marker `*` or `+` whose text starts with `**`; a column-0 checkbox item
+  (`- [ ]`, `- [x]`) whose text starts with `**`, which is a plan's station line and carries
+  state a declaration does not have; `@requires:` anywhere on the line except in the trailing
+  tags; a trailing tag whose capability does not fit; a trailing `(serves …)` suffix, read as the
+  plan grammar reads one; a reserved name; a name used twice, in the live list or across it and
+  the retired list, reported at each later use.
+- Typed paragraphs: a kind repeated in one block; an empty entry; an entry listed twice, after
+  `Was:` entries are read as above; an entry that does not fit its form (which includes
+  `habit:<id>` written by an author). Each is reported at the paragraph's first line.
+- A keyword out of place: inside a station's block, a line that is not the first of its
+  paragraph and opens with `After:`, `Checks:` or `Was:`. Read as prose it would leave an edge,
+  a check or an ancestor out of what the author wrote.
+- `After:`: an entry that is not a live station of this file (a retired one included); a cycle,
+  reported once for each set of stations that reach each other, naming them in file order.
 - `Was:`: an entry that names the station itself.
-- Retired items: a tag on the line; a typed paragraph in the block.
+- Retired items: a line that does not fit the station line's form; `@requires:` anywhere on it;
+  a typed paragraph in the block. A `(serves …)` in a reason is allowed, because a reason is
+  prose.
 
-One more condition is the caller's and not the parser's, and is reported in the same way: no
-`<id>.habit.md` in the directory where the file was found.
+The two refusals of prose that looks like a declaration (the checkbox item, the keyword out of
+place) exist for one reason: a file that parses and declares less than its author wrote is the
+failure this design removes.
+
+Three more conditions are `load`'s and not the parser's, and are reported in the same way: the
+name does not end in `.stations.md`; the file cannot be read; there is no `<id>.habit.md` in the
+directory where it was found.
 
 A file with a parse error declares nothing, and every reader says so (§8 gives what its habit's
 plan lines read as).
@@ -1050,6 +1082,12 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   resolves by lookup in the ledger and is information only; that the mapping verb is the first
   slice's work and sits beside the landings. The grammar was sent to the implementer of landing
   1 before this revision was committed.
+- **2026-12-11, the implementer of landing 1** (its report's "Grammar decisions", 23 items, by
+  way of the session that built the first slice). None departed from the grammar it was sent.
+  Twenty-one are taken into §3 as built. Two were tightened at the author's request before the
+  landing, because each let a line that changes the spec or the lineage be read as prose: a
+  pasted plan checkbox line, and an `After:`, `Checks:` or `Was:` line with no blank line above
+  it.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
