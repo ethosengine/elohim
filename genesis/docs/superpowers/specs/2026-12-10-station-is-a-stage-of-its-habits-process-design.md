@@ -249,10 +249,11 @@ divided into paragraphs by blank lines.
   leading `**` set aside, starts with `After:`, `Checks:`, `Was:` or `Verify:`, or with the bold
   form `Verify**:` that plans use (and the same form of the other three). Keywords are
   case-sensitive. Typed paragraphs may come in any order, and after prose paragraphs.
-- Three spellings of a keyword are read, and they give the same entries: `Checks: x`,
-  `**Checks**: x` and `**Checks:** x`. In the third the bold closes after the colon, and that
-  closing `**` is not part of the first entry. `Checks:** x`, with no opening `**`, is not a
-  spelling: its first entry is `** x`, which fits no form and is refused.
+- Four spellings of a keyword are read, and they give the same entries: `Checks: x`,
+  `**Checks**: x`, `**Checks:** x` and `Checks**: x`. In the third the bold closes after the
+  colon, and that closing `**` is not part of the first entry. The fourth has no opening `**`;
+  it is read because `opens_verify` reads `Verify**:` so in a plan. `Checks:** x`, with no
+  opening `**`, is not a spelling: its first entry is `** x`, which fits no form and is refused.
 - A `Verify:` line that follows the station line with no blank line between is part of the
   declaring paragraph, as it is in a plan. The other three keywords are refused there (below).
 - The entries of `After:`, `Checks:` and `Was:` are the paragraph's text after the keyword's
@@ -274,8 +275,11 @@ divided into paragraphs by blank lines.
   line 1) or outside its rule (reported at its line).
 - Headings: a second `## Retired`; any other heading whose text, with its hashes removed and
   ASCII case ignored, is `retired`.
-- Station lines: a column-0 line that starts `- **` and does not fit the form; a column-0 list
-  item with the marker `*` or `+` whose text starts with `**`; a column-0 checkbox item
+- Station lines: a column-0 line that starts `- **` and does not fit the form; a column-0 `-`
+  followed by any other run of spaces or tabs and then `**` (the marker takes exactly one
+  space, so that a station line has one spelling and its span one beginning); a column-0 list
+  item with the marker `*` or `+` whose text starts with `**`, whatever whitespace follows the
+  marker; a column-0 checkbox item
   (`- [ ]`, `- [x]`) whose text starts with `**`, which is a plan's station line and carries
   state a declaration does not have; `@requires:` anywhere on the line except in the trailing
   tags; a trailing tag whose capability does not fit; a trailing `(serves …)` suffix, read as the
@@ -284,9 +288,11 @@ divided into paragraphs by blank lines.
 - Typed paragraphs: a kind repeated in one block; an empty entry; an entry listed twice, after
   `Was:` entries are read as above; an entry that does not fit its form (which includes
   `habit:<id>` written by an author). Each is reported at the paragraph's first line.
-- A keyword out of place: inside a station's block, a line that is not the first of its
-  paragraph and opens with `After:`, `Checks:` or `Was:`. Read as prose it would leave an edge,
-  a check or an ancestor out of what the author wrote.
+- A keyword out of place: inside the block of a live or a retired station, a line that is not
+  the first of its paragraph and opens with `After:`, `Checks:` or `Was:`. Read as prose it
+  would leave an edge, a check or an ancestor out of what the author wrote. The line stays in
+  its paragraph. A fenced line is not refused, because a fence is prose. Nothing more is
+  reported inside the block of a line that already failed to parse as a station line.
 - `After:`: an entry that is not a live station of this file (a retired one included); a cycle,
   reported once for each set of stations that reach each other, naming them in file order.
 - `Was:`: an entry that names the station itself.
