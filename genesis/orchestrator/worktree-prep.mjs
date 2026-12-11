@@ -326,10 +326,20 @@ export function peerArrival(root, spawn = spawnSync, log = console.log) {
         log(`[prep] installed EPR ${recorder.sourceCommit} and ${producer.version} fail recorder qualification; verified upgrade order: Brit 0.3.16, EPR b5d0d6f7c, Brit 0.3.20`);
       }
     }
+    // Brit first (unattended-carry F1): a pin move on dev must reach this device's brit, and
+    // arrival above skips both tools, so without this a device sits on an old brit indefinitely.
+    const settled = tool => [`no ${tool} source change since the landed head`,
+      "the landed head is this checkout's HEAD"];
+    const britFollow = bin('follow', 'brit');
+    if (britFollow.followed === false && !settled('brit').includes(britFollow.why)) {
+      throw new Error(`brit: ${britFollow.why}`);
+    }
+    const brit = bin('status', 'brit');
+    if (!brit.verifiedCurrent || !brit.head) throw new Error('Brit head failed verification');
+    log(`[prep] Brit head: ${brit.head}${britFollow.followed ? ' (followed)' : ''}`);
     const seed = before.head ? null : bin('bootstrap');
     const result = bin('follow');
-    if (result.followed === false && !['no epr source change since the landed head',
-      "the landed head is this checkout's HEAD"].includes(result.why)) throw new Error(result.why);
+    if (result.followed === false && !settled('epr').includes(result.why)) throw new Error(result.why);
     const current = bin('status');
     if (!current.verifiedCurrent || !current.head) throw new Error('EPR head failed verification');
     bin('install-launcher');

@@ -627,7 +627,10 @@ test('peer prep uses this worktree and reports a usable runtime after a qualifie
     return ok('{}');
   };
   assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 0);
-  assert.deepEqual(calls.map(({args}) => args[1]), ['arrive', 'supervise', 'status', 'follow', 'status', 'install-launcher', 'status']);
+  assert.deepEqual(calls.map(({args}) => args[1]),
+    ['arrive', 'supervise', 'status', 'follow', 'status', 'follow', 'status', 'install-launcher', 'status']);
+  const tool = ({args}) => args[args.indexOf('--tool') + 1];
+  assert.deepEqual(calls.filter(({args}) => args[1] === 'follow').map(tool), ['brit', 'epr']);
   for (const { opts } of calls) {
     assert.equal(opts.cwd, '/linked');
     assert.equal(opts.env.EPR_BERTH_BIN, '/linked/genesis/agentic/bin/berth');
@@ -660,4 +663,47 @@ test('peer prep explains the observed recorder bridge to an older installed EPR'
   };
   assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 1);
   assert.match(messages[0], /668a11d22.*brit 0\.3\.20.*Brit 0\.3\.16, EPR b5d0d6f7c, Brit 0\.3\.20/);
+});
+
+test('peer prep follows brit before epr, so a dev pin move reaches the device', () => {
+  const calls = [];
+  const spawn = (_command, args) => {
+    calls.push(args);
+    if (args[1] === 'status') return ok(JSON.stringify({head: 'h', verifiedCurrent: true}));
+    if (args[1] === 'follow') return args.includes('brit')
+      ? ok(JSON.stringify({followed: true}))
+      : ok(JSON.stringify({followed: false, why: 'no epr source change since the landed head'}));
+    return ok('{}');
+  };
+  const messages = [];
+  assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 0);
+  const follows = calls.filter(args => args[1] === 'follow').map(args => args[args.indexOf('--tool') + 1]);
+  assert.deepEqual(follows, ['brit', 'epr']);
+  assert.match(messages.join(' '), /Brit head: h \(followed\)/);
+});
+
+test('a refused brit follow refuses prep before epr is followed', () => {
+  const calls = [];
+  const messages = [];
+  const spawn = (_command, args) => {
+    calls.push(args);
+    if (args[1] === 'follow' && args.includes('brit')) {
+      return ok(JSON.stringify({followed: false, why: 'brit sources are dirty in this checkout'}));
+    }
+    return ok(JSON.stringify({head: 'h', verifiedCurrent: true}));
+  };
+  assert.equal(peerArrival('/linked', spawn, line => messages.push(line)), 1);
+  assert.ok(!calls.some(args => args[1] === 'follow' && args.includes('epr')));
+  assert.match(messages.at(-1), /REFUSED: brit: brit sources are dirty/);
+});
+
+test('a settled brit with no source change still lets epr follow', () => {
+  const spawn = (_command, args) => {
+    if (args[1] === 'status') return ok(JSON.stringify({head: 'h', verifiedCurrent: true}));
+    if (args[1] === 'follow') return ok(JSON.stringify({followed: false,
+      why: args.includes('brit') ? 'no brit source change since the landed head'
+        : "the landed head is this checkout's HEAD"}));
+    return ok('{}');
+  };
+  assert.equal(peerArrival('/linked', spawn, () => {}), 0);
 });
