@@ -192,3 +192,56 @@ test('the mark skips a second run for the same ref list only', (t) => {
   assert.equal(stationTickMarkHonoured({ GATE_STATION_TICK_MARK: join(dir, 'm'), GATE_PUSH_REFS: 'refs/heads/dev a c' }), false);
   assert.equal(stationTickMarkHonoured({}), false);
 });
+
+// A habit with a stations file (design 2026-12-10 §8): the plan's named lines arrive under
+// `reconciliation.lines`, and the declared station's assertion carries the stations file's path.
+const FILE = 'genesis/orchestrator/.epr-meta/careless-reds-cost-seconds.stations.md';
+const switched = (lines, assertions = []) => ({
+  reconciliation: {
+    assertions: assertions.map(([name, state]) => ({ gap_id: `careless-reds-cost-seconds/${name}`, authored_state: state, station: { path: FILE, line: 6 } })),
+    unplaced: [],
+    lines: lines.map(([name, cls, reading, command]) => ({
+      path: PLAN, line: LINE[name], habit: 'careless-reds-cost-seconds', name,
+      address: `careless-reds-cost-seconds/${name}`, class: cls, reading, ...(command ? { command } : {}),
+    })),
+  },
+});
+
+test('a tick on a reference line is judged by the declared station it refers to', (t) => {
+  const { dir, commit } = repo(t);
+  const base = commit({ [PLAN]: plan() });
+  const tip = commit({ [PLAN]: plan({ a: 'x', b: 'x' }) });
+  const rows = push(dir, tip, base, fakeSpawn({
+    [PLAN]: switched([['A', 'reference', 'reference'], ['B', 'reference', 'reference']], [['A', 'fulfilled'], ['B', 'claimed']]),
+  }));
+  assert.equal(rows.length, 2, JSON.stringify(rows));
+  const [a, b] = rows;
+  assert.equal(a.level, 'ok');
+  assert.match(a.why, /careless-reds-cost-seconds\/A ticked at .*:6 is fulfilled$/);
+  assert.equal(b.level, 'WARN');
+  assert.match(b.why, /ticks station careless-reds-cost-seconds\/B, which this checkout's ledger reads as claimed/);
+});
+
+test('a tick on a proposal line warns that no declared station stands behind it, naming the declare command', (t) => {
+  const { dir, commit } = repo(t);
+  const base = commit({ [PLAN]: plan() });
+  const tip = commit({ [PLAN]: plan({ a: 'x' }) });
+  const declare = "epr flow station add careless-reds-cost-seconds/A --title 'the first station'";
+  const rows = push(dir, tip, base, fakeSpawn({ [PLAN]: switched([['A', 'proposal', 'proposal', declare]]) }));
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0].level, 'WARN');
+  assert.match(rows[0].why, /ticks careless-reds-cost-seconds\/A, which reads as proposal/);
+  assert.match(rows[0].why, /names no declared station/);
+  assert.ok(rows[0].cure.includes(declare), rows[0].cure);
+  assert.equal(rows.some(r => r.level === 'REFUSED'), false, 'warn only');
+});
+
+test('a tick on a line naming a retired station warns with its reading', (t) => {
+  const { dir, commit } = repo(t);
+  const base = commit({ [PLAN]: plan() });
+  const tip = commit({ [PLAN]: plan({ b: 'x' }) });
+  const rows = push(dir, tip, base, fakeSpawn({ [PLAN]: switched([['B', 'refers-retired', 'refers to a retired station']]) }));
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.equal(rows[0].level, 'WARN');
+  assert.match(rows[0].why, /reads as refers to a retired station/);
+});

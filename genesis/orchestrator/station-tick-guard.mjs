@@ -15,6 +15,10 @@
 // diff and is not judged; a removed tick is not judged. A tick whose line `epr` does not read as a
 // station (an unnamed box, a named line it could not place, a collision) is not judged.
 //
+// A HABIT WITH A STATIONS FILE (design 2026-12-10 §8): its plan lines are listed under
+// `reconciliation.lines` by class. A reference is judged by the state of the station it refers to;
+// a proposal and every other class warns with its reading, since no station stands behind the box.
+//
 // WHERE STATE COMES FROM. Never a parse of plan state here: one `epr flow context <doc> --json` per
 // touched document (`epr` resolved as device-epr.mjs resolves a device act) gives each station's
 // address, declaring line and state computed from the ledger (`reconciliation.assertions[].station`
@@ -116,6 +120,13 @@ export function tickRow({ target, path, line, station, where = '' }) {
   if (/^(fulfilled|accepted)\b/.test(state)) {
     return row('ok', `push to ${target}: ${station.address} ticked at ${at} is ${state}${where ? ` ${where}` : ''}`);
   }
+  if (station.command || /^(proposal|unreadable declaration|refers to)/.test(state)) {
+    return row('WARN',
+      `push to ${target}: ${at} ticks ${station.address}, which reads as ${state}${where ? ` ${where}` : ''}; ${MEANING}, and this line names no declared station`,
+      station.command
+        ? `leave the box unticked; declare the station with ${station.command}, commit it, then claim and fulfil it`
+        : 'leave the box unticked; a box is ticked by epr flow fulfill on a declared station');
+  }
   return row('WARN',
     `push to ${target}: ${at} ticks station ${station.address}, which this checkout's ledger reads as ${state}${where ? ` ${where}` : ''}; ${MEANING}`,
     `record the fulfilment: epr flow fulfill --on ${station.address} --report <report> --status DONE --session <id> (from the session that claimed it), or leave the box unticked; this check only warns until records cross devices`);
@@ -144,9 +155,23 @@ export function stationsFromContext(text, path) {
     return { ok: false, why: `epr could not read the station declarations: ${reconciliation.stations_unavailable}` };
   }
   const stations = new Map();
+  const byAddress = new Map();
   for (const a of reconciliation.assertions ?? []) {
-    if (!a?.station || a.station.path !== path || !a.gap_id) continue;
+    if (!a?.station || !a.gap_id) continue;
+    byAddress.set(a.gap_id, a.authored_state);
+    if (a.station.path !== path) continue;
     stations.set(Number(a.station.line), { address: a.gap_id, state: a.authored_state });
+  }
+  // A habit with a stations file (design 2026-12-10 §8): its named plan lines are read by class.
+  // A reference is judged by its declared station's state; a proposal, a line under a file that
+  // does not parse, or a line naming a retired or removed station has no station to fulfil, so its
+  // reading is the state it warns with.
+  for (const l of reconciliation.lines ?? []) {
+    if (!l || l.path !== path) continue;
+    const station = l.class === 'reference'
+      ? { address: l.address, state: byAddress.get(l.address) ?? 'open' }
+      : { address: l.address, state: l.reading, command: l.command };
+    stations.set(Number(l.line), station);
   }
   return { ok: true, stations };
 }
