@@ -7467,8 +7467,12 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
         self.assertIn("--health-repo", follows[0])
         self.assertTrue(follows[1].endswith(f"bin --tool brit follow --repo {self.code} --json"), follows[1])
         self.assertIn("held-tool-watch carry-watch: follow brit refused arguments: unknown flag --health-repo; "
-                      "the device head epr predates the F1 follow form; following brit once in the pre-F1 form; "
+                      "the device head epr predates the F1 follow form; following brit, epr once each in the pre-F1 form; "
                       "no carry", self.lines)
+        # shem's review of 063f6a6de: each old-form follow names its argv before it runs.
+        self.assertTrue(any(line.startswith("held-tool-watch carry-watch: pre-F1 follow of brit: ")
+                            and line.endswith(f"bin --tool brit follow --repo {self.code} --json")
+                            for line in self.lines), self.lines)
         self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: pre-F1 follow of brit moved the device head "
                                          "of epr; exiting 4 to run on the new bytes")
 

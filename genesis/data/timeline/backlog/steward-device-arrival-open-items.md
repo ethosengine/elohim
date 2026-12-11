@@ -4452,3 +4452,31 @@ Open after this: the same on a second device, whose daemon keeps enforcing until
 Still to do for the first finding: time the shift-process guardian's start on shem idle and under one eprfs gate, and say what it reads.
 
 The family, with row 245: a cost that grows with the flow stores or with the device's I/O, paid per call or per item, measured against a fixed number that nobody had counted. A count pinned in a test (store reads per verb, steps of a budget) catches each of them before a landing; a clock does not.
+
+## Row 218, delta 1 (2026-12-11) — STAGED recovery met on the VMZB carrier; the tick is the steward's
+
+The first staged run on did:key:…VMZB (18:31Z) was NOT recovered: c2cb3501a followed only brit in the old form, brit had nothing to move, and epr was never followed. It was restored by hand. 063f6a6de follows every tool from the refused one on. Its re-stage (22:06:24Z, `bin land --revert` to the pre-F1 epr `bafyreielbf547w…`, inside Codex's window) was healed with no hand step by 22:07:44Z. The store records the landing at 22:07:29.8Z at carry-root's commit 3c2c9db6c, and only the watcher uses carry-root as its code root. Reviewer shem (#7212) reads it as met as STAGED. Three caveats: it re-chose a release the device already held, so nothing was built or drawn; the landing record names no invoker (row 252); and the watcher printed no line for the epr follow (it was ended mid-follow, row 251). Receipt: `genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/`, plus the failed first run under `…-20261211/`.
+
+## Row 247 — a worktree-bound session cannot write a carry grant's Commitment (OPEN; owner: unassigned, epr covenant; 2026-12-11)
+
+`epr covenant record --kind grantsCarry` run from a worktree refused with "peer serves /projects/elohim… pass --root", but covenant record has no `--root`. With `--repo /projects/elohim` it refused envelope-checkout-mismatch, and `epr session open` from the main checkout refused session-conflict. The Commitment was written by a headless session started in the main checkout. Cure: let covenant record take `--root`, or let a worktree session write to its main checkout's peer.
+
+## Row 248 — a watcher whose PATH lacks the brit bin dir says only "grant unreadable at start" (OPEN; owner: unassigned, held-tool-watch; 2026-12-11)
+
+carry-watch was declared with a PATH that lacked `/projects/.claude-config/tools/bin-store/bin` (brit, brit-build-ref). It exited 1 with "grant unreadable at start", and the missing tool was not named. Cure: name the command that failed and its error.
+
+## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (OPEN; owner: unassigned, epr bin / artifact store; 2026-12-11)
+
+The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings.
+
+## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)
+
+It failed one dev push with an IndexError and passed 3/3 alone. The harvest records agentic-tools red in 2 of the last 10 runs. The retried push landed 063f6a6de.
+
+## Row 251 — a landing during an old-form follow ends the watcher mid-follow and leaves `held-tool-watch.carry.running` (OPEN; owner: unassigned, held-tool-watch / epr bin land; 2026-12-11)
+
+In the 22:06Z re-stage, the pre-F1 follow's landing restarted carry-watch before the watcher could print its exit-4 line. The next start then reported "an earlier start left … carry.running: one abnormal exit", which counts toward the abnormal-exit bound (compare row 220). The nits commit after 063f6a6de prints each old-form follow's argv before it runs, so the log now shows the follow that ran. The marker and the count remain.
+
+## Row 252 — the epr landing record names no invoking binary or `--repo`, and follow.json keeps only the last attempt (OPEN; owner: unassigned, epr bin; 2026-12-11)
+
+`current.json` holds cid, commit, landedAt and previous. Tying the 22:07:29Z heal to the watcher took the commit (carry-root's HEAD) and ark's death times. The record of the follow attempt that wrote it was overwritten 18 s later by an unchanged follow. Cure: record the invoker and source on the landing, or keep a short history of follow attempts.

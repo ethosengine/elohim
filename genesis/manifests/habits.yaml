@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-11c (station identity landings 2–4, shem; status unchanged): this habit's plans now declare their stations in `genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.stations.md`, and a station is addressed `<habit>/<name>` with its records carried across rewording, moves and adoption. Landing 2 `0501594dd9` (`epr flow station check` on pre-push), landing 3 `686713dd2f` (the switch), 4a `8dfd84f015` (code-span tags, tabs, star runs), 4b `3c2c9db6c8` (both CI/CD plans adopted: 9 habits' stations files, 6 documents edited, none near doc-cut). Evidence: four gates green on each head; Codex LAND on 4a; `epr flow context` on the carry plan reads 11 stations by address with their mapped claims, fulfilments and verdicts, where on 2026-12-08 it read 0; seal under the steward's word (clause bafyreiflo6qrhjwlymgbhjkl7jgmfk5e5efkr5f6vhky3oeiqnaj2ec7fe) wrote 0 rulings and left every intent CID unchanged. Records still do not cross devices (landing L3 of the seated slice).
-    evidence-fingerprint: sha256:afae9490849ecb66
-    evidence-bytes: 88017
-    evidence-entries: 80
+      DELTA 2026-12-11d (F1 staged recovery, VMZB carrier; status unchanged, F1 unticked, the tick is the steward's): STAGED regression, healed unattended. On 18:31Z, c2cb3501a was NOT recovered (old-form brit only; epr never followed; restored by hand). 063f6a6de follows every tool from the refused one on (held_tool_watch_test 406 passed). The 22:06:24Z re-stage (pre-F1 epr bafyreielbf547w…) was back at bafyreicdvt7y… by 22:07:44Z with no hand step; the store landing at 22:07:29.8Z was at carry-root's commit. Limits: it re-chose a release already held (no build, no draw); the landing record names no invoker; the watcher printed no line for the epr follow (backlog rows 251, 252). Receipt genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/. Reviewer shem: met as STAGED.
+    evidence-fingerprint: sha256:66bbcdc9d185aa4e
+    evidence-bytes: 88804
+    evidence-entries: 81
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
