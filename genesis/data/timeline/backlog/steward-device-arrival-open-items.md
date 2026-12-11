@@ -4371,3 +4371,18 @@ Still open under this row:
 **A second finding from making the change: an edited pinned program is found late.** `genesis/orchestrator/gate-bootstrap-inventory.json` holds a sha256 for berth and for each other program a gate's bootstrap reads. The first push of this fix changed berth and not its hash. The focused suite and the `agentic-shift` gate were green; the push was refused after 2329 s with 22 reds in `orchestrator-tree` and 2 in `agentic-tools`, each reading `unaudited bootstrap program: genesis/agentic/bin/berth`. `d337e50cb7` moved the pin. `node --test genesis/orchestrator/gate-bootstrap-inventory.test.mjs` names an unmoved pin in 36 s, and nothing runs it when a pinned file is edited or before the gates of a push. Proposed, not made: `gate-preflight.mjs` compares each pinned program's hash in the pushed commit with the inventory's, which costs seconds and reads only git objects. Owner: unassigned.
 
 **A brit cost seen on the way.** `brit merge --ff-only origin/dev` in the main checkout (brit 0.3.5 on shem, 124 changed paths, 48 commits) held the repository guard for about three minutes and its process counted about 16 GB written. A push by another session that reaches its transfer in that time waits on the guard or is refused. Not investigated; for the brit lane.
+
+## Row 246 — two tests fail a push on a fixed wall-clock budget when two gates run at once (OPEN; owner: unassigned, the agentic-tools and eprfs gate lanes; 2026-12-11)
+
+Two findings on shem in one night, one class. Each test waits a fixed number of seconds of wall clock for a subprocess, and each turned a gate red while a second gate ran beside it. Neither change under test touched the code the test covers.
+
+| Test | Budget | What happened | Cost |
+|---|---|---|---|
+| `genesis/agentic/shift_process_test.py`, `wait_for` (line 84, `timeout=10`) | 10 s for a spawned guardian to write its controller | `test_expiry_stops_agent_outside_conversation` timed out once in the `agentic-shift` gate at about 00:45Z, load average about 11, while another session's eprfs gate ran. Its suite then passed three of three alone, and the gate passed on its second run. The change under test was berth's settle floor (row 245) | one gate run, 251 s |
+| `genesis/agentic/session_envelope_test.py`, `run` (line 106, `timeout=45`) | 45 s for one `epr` command | in eprfs's `session_envelope` binary: `session close`, then `actor witness`, then on a hand rerun `actor claim`, each a 45 s timeout. The failing set changed between runs (three tests, then one), at load 10 to 14 with two eprfs gates running. The same binary had passed in full twice that night on the same change, which touches only `flow/` and `covenant/mapping.rs` (the station-identity session's finding and words, 2026-12-11) | one refused push |
+
+Both read as contention and not as a defect. Neither has been reproduced on demand, so that reading is a judgment.
+
+What is not known: why a plain `epr session close` can take 45 s on this device under two gates. A command that slow is a finding of its own, whatever the test's budget. `epr peer leases --json` went from about 0.5 s to about 2 s in a month for a known reason, the flow store it reads (row 245); whether these commands read the same store was not checked.
+
+Not proposed: raising either number. A raised budget hides the slow command and fails again later (a limit raise is a design signal). To do, in order: time the three `epr` commands on shem idle and under one eprfs gate, and say what they read; then decide whether the cure is the command's cost, one seat for gates that spawn timed subprocesses, or a budget that follows a measured cost as berth's floor now does.
