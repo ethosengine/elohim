@@ -7472,9 +7472,20 @@ class SupervisedFollowBarrierTest(EnrolledCodeRoot):
         self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: pre-F1 follow of brit moved the device head "
                                          "of epr; exiting 4 to run on the new bytes")
 
+    def test_pre_f1_head_follows_epr_even_when_brit_moves_nothing(self):
+        # F1 staged recovery 2026-12-11 (genesis/a2o/reports/recovery/f1-staged-recovery-20261211):
+        # brit's old-form follow moved nothing, the watcher stopped there, and epr was never followed.
+        self.assertEqual(self.barrier(brit="pref1stuck", epr="pref1"), W["CARRY_REFRESH_EXIT"], self.lines)
+        follows = [argv for _, argv in self.follows()]
+        self.assertEqual(len(follows), 3, follows)
+        self.assertTrue(follows[1].endswith(f"bin --tool brit follow --repo {self.code} --json"), follows[1])
+        self.assertTrue(follows[2].endswith(f"bin --tool epr follow --repo {self.code} --json"), follows[2])
+        self.assertEqual(self.lines[-1], "held-tool-watch carry-watch: pre-F1 follow of brit, epr moved the "
+                                         "device head of epr; exiting 4 to run on the new bytes")
+
     def test_pre_f1_head_that_cannot_move_says_the_cure_and_exits_0(self):
-        self.assertEqual(self.barrier(brit="pref1stuck"), 0, self.lines)
-        self.assertEqual(len(self.follows()), 2)
+        self.assertEqual(self.barrier(brit="pref1stuck", epr="pref1stuck"), 0, self.lines)
+        self.assertEqual(len(self.follows()), 3)
         self.assertIn("epr bin follow --tool brit --repo <wt>", self.lines[-1])
         self.assertTrue(self.lines[-1].endswith("exiting 0 (no restart cures this)"), self.lines[-1])
 
