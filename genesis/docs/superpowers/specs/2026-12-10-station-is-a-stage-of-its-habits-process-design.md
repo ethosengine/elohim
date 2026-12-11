@@ -405,8 +405,8 @@ the same structure when their specs are equal apart from `version`.
 file.
 
 **The check.** A native verb, `epr flow station check <base>..<tip>`, reads each first-parent
-revision in the range that changes a stations file, or that adds, removes or moves the atom of a
-habit which has one. It refuses a revision when any of these holds.
+revision in the range that changes a stations file, or that removes or moves a habit's atom. It
+refuses a revision when any of these holds.
 
 1. The file does not load: it does not parse, or one of `load`'s own conditions holds (§3). A
    revision that removes or moves a habit's atom and leaves its stations file behind is refused
@@ -473,9 +473,11 @@ The pre-push preflight (the checks that answer in seconds before any gate, such 
 calls the verb for the pushed range on a push to dev or main. It is called before gate selection,
 beside `doc-cut`, so that a push which changes only a stations file and selects no gate is still
 checked. When the verb cannot be run (a device whose `epr` does not have it yet, a timeout) and
-the pushed range changes a stations file or a habit's atom, the preflight is red, as `doc-cut` is
-when it cannot run on a push to dev or main; when the range changes neither, it warns
-`unmeasured` and passes.
+the pushed range changes a stations file, or removes or moves a habit's atom, the preflight is
+red, as `doc-cut` is when it cannot run on a push to dev or main. Otherwise it warns `unmeasured`
+and passes. An edit to an atom's content is in the second case: no refusal reads an atom's
+content, only whether the atom is there (1 and 9), so a habit delta is never held up by a device
+whose `epr` has not followed dev.
 
 Two branches that each raise a file to the same number are caught when the second lands. The
 repository's instructions have feature branches reach dev by fast-forward, so the second branch is
