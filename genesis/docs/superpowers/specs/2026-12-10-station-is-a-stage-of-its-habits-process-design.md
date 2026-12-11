@@ -781,14 +781,29 @@ compares the old and new words of each station with the suffix, each line's lead
 and any tags it added from the plan's frontmatter set aside. "Different words" above means
 different under this comparison.
 
-**Where the name's bold closes is not words.** A plan bolds the name alone (`**A** — title`),
-the name and title together (`**A — title**`), or nothing; the file's form bolds the name alone
-(§3). So `adopt` writes `- **A** — <title>`, and when the `**` that opens before the name closes
-after the separator, the title is written without that one closing `**`. The comparison sets
-aside the pair of `**` around the name and where it closes, and nothing else: any other `**` on
-the line is part of the words, in the title as written and in the comparison. Without this,
-every plan line of the second form would read as reworded by its own adoption (246 lines in the
-tree on 2026-12-11, by the count of the session building `adopt`).
+**Where the name's bold closes is not words; the title's own bold is.** A plan bolds the name
+alone (`**A** — title`), the name and title together (`**A — title**`), the name and part of the
+title (`**A — title** and a note`), or nothing. The file's form bolds the name alone (§3). So
+`adopt` rewrites each declaring line in one fixed way:
+
+| The plan's line, after the checkbox | Written to the file |
+|---|---|
+| `**A** — X` or `A — X` | `- **A** — X` |
+| `**A — X**`, with nothing after the close but whitespace, the suffix and tags | `- **A** — X` |
+| `**A — X** Y`, with `Y` not empty | `- **A** — **X** Y` |
+
+In the third form the bold marks where the title ends and a note begins, so it is kept: the
+name's pair closes after the name and the title part gets a pair of its own, closing where the
+old one closed. Any other `**` on the line is copied as it is. "The same words" is then one
+test and no second normalisation: the file's line equals this rewriting of the plan's line,
+byte for byte, with the suffix, leading whitespace and added tags set aside as above. A file
+made by hand that left the title part of the third form unbolded reads as different words, and
+`adopt` refuses the habit and says so.
+
+Without the rewriting every line of the second and third forms would read as reworded by its
+own adoption: 255 lines in the tree on 2026-12-11, 58 of them of the third form, by the count of
+the session building `adopt`. The first wording of this rule, the same day, dropped the bold of
+the third form; it was changed when that count showed the form is one line in four.
 
 Clearing is a second step, because a claim is made against a committed declaration (§5). `adopt`
 edits the files and stops. After that edit is committed, `epr flow station adopt <plan> --seal`
@@ -1187,7 +1202,8 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   read found two more ways through, so the rule is stated once for every changed path and every
   path under the plan roots.
 - **2026-12-11, building landing 4.** `adopt` met plan lines that bold the name and title
-  together. §8 now says the pair of `**` around the name, and where it closes, is not words.
+  together. §8 now says the pair of `**` around the name, and where it closes, is not words,
+  and that a bold which closes part-way through the title is kept on the title.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
