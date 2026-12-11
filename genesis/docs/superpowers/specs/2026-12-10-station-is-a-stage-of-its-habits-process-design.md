@@ -467,6 +467,15 @@ history is cut short, the verb says so and refuses, because it could not judge 2
 range that holds no such revision passes whatever the history: there is nothing to judge, and
 the range itself can always be read.
 
+**Paths are compared as they are.** A stations file is paired with its habit's atom by the
+directory the two share, and a plan is told from another by its path, so the check compares
+paths byte for byte and never after a decode that can lose bytes. Two directories whose names
+differ only in bytes that are not valid UTF-8 would otherwise read as one, and a stations file
+would pass 1 beside an atom that is not its own. When a path the check has to read (a stations
+file, a habit's atom, a plan) is not valid UTF-8, the revision is refused under 1, the path is
+printed escaped, and the cure is to rename it. No path in this repository is such a path, so
+this refuses nothing that exists.
+
 Why each exists:
 
 - 2 and 3 keep `habit:<id>@<n>` naming one structure along dev's history.
@@ -1155,6 +1164,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
 - **2026-12-11, the second round of landing 2.** One gap, found by the session building it:
   refusal 10 never judged a file created unable to load and then repaired. §5 now reads
   "creates" as the first revision at which the file loads.
+- **2026-12-11, the third round of landing 2.** The code review found that a lossy decode let
+  two directories collide. The session building the check ruled it and §5 records the ruling:
+  paths are compared byte for byte, and one that is not valid UTF-8 refuses under 1.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
