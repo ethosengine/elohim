@@ -239,6 +239,8 @@ Any other key is ignored by this reader.
      (As landed on 2026-12-11 the parser accepts runs of spaces and refuses a tab; the tab is
      landing 4's.) Whitespace at the end of the line is passed over by the parser and kept in
      the wording span.
+   - `@requires:` inside a code span is words: it is not a tag and not an error. A line can
+     talk about a tag without carrying it. Code spans are read as §8 reads them.
 4. *Everything else* is prose, with the exceptions listed under parse errors. Indentation has no
    meaning anywhere; only a station line's column 0 does. A paragraph that opens with a typed
    keyword outside any station's block (before the first station, or after a heading) is prose.
@@ -285,7 +287,7 @@ divided into paragraphs by blank lines.
   marker; a column-0 checkbox item
   (`- [ ]`, `- [x]`) whose text starts with `**`, which is a plan's station line and carries
   state a declaration does not have; `@requires:` anywhere on the line except in the trailing
-  tags; a trailing tag whose capability does not fit; a trailing `(serves …)` suffix, read as the
+  tags or inside a code span; a trailing tag whose capability does not fit; a trailing `(serves …)` suffix, read as the
   plan grammar reads one; a reserved name; a name used twice, in the live list or across it and
   the retired list, reported at each later use.
 - Typed paragraphs: a kind repeated in one block; an empty entry; an entry listed twice, after
@@ -299,7 +301,8 @@ divided into paragraphs by blank lines.
 - `After:`: an entry that is not a live station of this file (a retired one included); a cycle,
   reported once for each set of stations that reach each other, naming them in file order.
 - `Was:`: an entry that names the station itself.
-- Retired items: a line that does not fit the station line's form; `@requires:` anywhere on it;
+- Retired items: a line that does not fit the station line's form; `@requires:` anywhere on it
+  outside a code span;
   a typed paragraph in the block. A `(serves …)` in a reason is allowed, because a reason is
   prose.
 
@@ -776,6 +779,17 @@ creates is at version 1; a file it adds to has its `version` raised by one for t
   plan whose frontmatter has `requires_env:`, is written with those capabilities as its own
   `@requires:` tags. A file can collect stations from plans with different requirements, so
   `adopt` does not write the file's `requires_env:`.
+- **Adoption changes no station's requirement.** The plan grammar finds a tag anywhere on the
+  line, inside a code span too; the file's grammar reads one only at the end (§3). So when a
+  plan line's tag is inside a code span, `adopt` copies the line's words unchanged and also
+  writes the capability as a trailing tag, handled as a tag it adds from frontmatter is. It
+  lists each such station under a heading of its own, so the author can remove a tag the
+  station only talked about. A tag in the middle of the line outside a code span is something
+  the file cannot hold: `adopt` refuses the habit, and the author moves the tag to the end of
+  the plan line. On 2026-12-11 the tree had 27 station lines with a tag: 26 trailing, one inside
+  a code span and none of the last kind.
+- **A reader of a stations file takes requirements from the parsed tags**, and not by searching
+  the line's text as the plan grammar does. Otherwise a mention reads as a tag again.
 
 The address is unchanged, so every station-identity record keeps its target.
 
@@ -1248,7 +1262,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   that code added three things §8 now states: the close is found by pairing, every byte the
   rewriting does not name is copied, and the declaring paragraph travels whole. Its last review
   and a comparison with a CommonMark parser fixed what a token is: two stars outside a code
-  span, with a stated set of punctuation.
+  span, with a stated set of punctuation. Its dry run met one plan line that mentions a
+  `@requires:` tag inside a code span, which the plan grammar reads as the station's own. §3 now
+  reads such a mention as words, and §8 has `adopt` carry the requirement the plan resolved.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
