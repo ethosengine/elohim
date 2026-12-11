@@ -1285,10 +1285,16 @@ fn render_mapping(text: &mut String, mapping: &super::mapping::MappingReading) {
     for record in &mapping.records {
         let _ = writeln!(
             text,
-            "        {} {} ({}){}",
+            "        {} {} ({}, in {}){}",
             record.kind,
             record.record,
             record.reading,
+            record
+                .found_in
+                .iter()
+                .map(|p| p.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             record
                 .independence
                 .as_deref()

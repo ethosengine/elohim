@@ -45,6 +45,12 @@ pub const COVENANT_SLOT: &str = "covenant:";
 pub const ADMITTED_AT_SLOT: &str = "admitted-at:";
 /// What every mapping's reason says, so no reader takes it for a record made at the time.
 pub const RECONSTRUCTED: &str = "reconstructed after the fact";
+/// The run that admitted the note: every note one run appends carries the same id. The store has
+/// no rollback, so all-or-none is the reader's: a batch is followed only when every one of its
+/// rows is present and valid. A single `flow note --station` is a batch of one.
+pub const BATCH_SLOT: &str = "batch:";
+/// How many notes the run appended, so a reader can tell a whole batch from a partial one.
+pub const BATCH_ROWS_SLOT: &str = "batch-rows:";
 
 const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
 const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
@@ -131,8 +137,9 @@ fn other_stores(main: &Path) -> Vec<(Provenance, PathBuf)> {
     stores
 }
 
-/// The complete lines of `bytes` that contain `needle`, decoded and CID-verified; an unterminated
-/// last line (an append in progress) and a line that does not verify are not read.
+/// The complete lines of `bytes` that contain `needle` (every line when `needle` is empty),
+/// decoded and CID-verified; an unterminated last line (an append in progress) and a line that
+/// does not verify are not read.
 fn matching_rows(bytes: &[u8], needle: &[u8]) -> Vec<(Cid, FlowRecord)> {
     let mut rows = Vec::new();
     let mut start = 0;
@@ -142,7 +149,7 @@ fn matching_rows(bytes: &[u8], needle: &[u8]) -> Vec<(Cid, FlowRecord)> {
         };
         let line = &bytes[start..start + end + 1];
         start += end + 1;
-        if !contains(line, needle) {
+        if !needle.is_empty() && !contains(line, needle) {
             continue;
         }
         if let Ok(text) = std::str::from_utf8(line) {
@@ -234,6 +241,67 @@ fn legacy_at(main: &Path, records: &[(Cid, FlowRecord)], cid: &Cid) -> Option<Le
         .filter(|t| stations::is_positional_intent(&t.intent))
 }
 
+/// Every record of every other store, read as a ledger (§7.1): linked history that lives only in
+/// an archive or a worktree is followed there too.
+fn other_records(main: &Path) -> Vec<(Provenance, Vec<(Cid, FlowRecord)>)> {
+    other_stores(main)
+        .into_iter()
+        .filter_map(|(at, path)| {
+            let bytes = std::fs::read(&path).ok()?;
+            Some((at, matching_rows(&bytes, b"")))
+        })
+        .collect()
+}
+
+/// A registered actor claim: its CID, session and identity.
+#[derive(Debug, Clone)]
+struct Claimed {
+    cid: Cid,
+    session: String,
+    identity: String,
+}
+
+/// Every actor claim the reader can resolve a pin against: the main checkout's actor log, and the
+/// actor log beside each other store's ledger.
+fn claim_book(main: &Path) -> HashMap<Cid, Claimed> {
+    let mut logs = vec![main.join(ACTOR_LOG_REL)];
+    for (_, ledger) in other_stores(main) {
+        if let Some(dir) = ledger.parent() {
+            logs.push(dir.join("actors.jsonl"));
+        }
+    }
+    let mut book = HashMap::new();
+    for log in logs {
+        let Ok(text) = std::fs::read_to_string(&log) else {
+            continue;
+        };
+        let end = text.rfind('\n').map_or(0, |at| at + 1);
+        let Ok(rows) = elohim_epr_rea::decode_actor_records(&text[..end]) else {
+            continue;
+        };
+        for (cid, record) in rows {
+            if let elohim_epr_rea::ActorRecord::Claim(claim) = record {
+                book.entry(cid).or_insert(Claimed {
+                    cid,
+                    session: claim.session,
+                    identity: claim.claimed.0,
+                });
+            }
+        }
+    }
+    book
+}
+
+/// The registered claim an event's `actor-claim:` pin resolves to.
+fn pinned<'a>(book: &'a HashMap<Cid, Claimed>, event: &FlowEvent) -> Result<&'a Claimed, String> {
+    let pin = slot(event, "actor-claim:").ok_or("it carries no actor-claim pin")?;
+    let pin: Cid = pin
+        .parse()
+        .map_err(|_| format!("its actor-claim pin `{pin}` is not a CID"))?;
+    book.get(&pin)
+        .ok_or_else(|| format!("its pinned claim {pin} is in no actor log read here"))
+}
+
 // ---------------------------------------------------------------------------
 // writing
 // ---------------------------------------------------------------------------
@@ -323,6 +391,8 @@ struct Admitted {
 
 /// Record mappings, all or none (§7.2 Admission). Every row is admitted before the append lock is
 /// taken, and checked again for a conflicting mapping under it; one refused row refuses the batch.
+/// The notes of one run carry one batch id and the run's row count, and a reader follows a batch
+/// only whole, because an append that fails part-way cannot be rolled back.
 pub fn map(
     root: &Path,
     rows: &[MapRow],
@@ -494,8 +564,10 @@ pub fn map(
     // ── under the append lock: no mapping of the same intent to a different station. ──
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
-    let mut outcomes = Vec::new();
-    let mut appends = Vec::new();
+    // Which rows are new: a row already recorded is a no-op, and a row repeated in the request
+    // is one note.
+    let mut fresh: Vec<&Admitted> = Vec::new();
+    let mut existing_of: Vec<Option<Cid>> = Vec::new();
     for row in &admitted {
         let existing: Vec<(Cid, String)> = mapping_notes(&records)
             .filter(|(_, e)| e.resource == row.target.cid)
@@ -508,6 +580,30 @@ pub fn map(
                 row.target.cid
             )));
         }
+        let first = existing.first().map(|(note, _)| *note);
+        if first.is_none()
+            && !fresh
+                .iter()
+                .any(|f| f.target.cid == row.target.cid && f.station.address == row.station.address)
+        {
+            fresh.push(row);
+        }
+        existing_of.push(first);
+    }
+    // The batch: one id for every note this run appends, and their count.
+    let batch_rows = fresh.len();
+    let batch = super::body_cid(&format!(
+        "mapping batch\n{session}\n{covenant}\n{admitted_at}\n{}",
+        fresh
+            .iter()
+            .map(|f| format!("{}\t{}", f.target.cid, f.station.address))
+            .collect::<Vec<_>>()
+            .join("\n")
+    ))
+    .to_string();
+    let mut outcomes = Vec::new();
+    let mut appends: Vec<(Cid, FlowRecord)> = Vec::new();
+    for (row, existing) in admitted.iter().zip(&existing_of) {
         let outcome = |record_cid: String, appended: bool| MapOutcome {
             legacy_intent: row.target.cid.to_string(),
             legacy_id: row.legacy_id.clone(),
@@ -522,7 +618,7 @@ pub fn map(
             record_cid,
             appended,
         };
-        if let Some((note, _)) = existing.first() {
+        if let Some(note) = existing {
             outcomes.push(outcome(note.to_string(), false));
             continue;
         }
@@ -535,6 +631,8 @@ pub fn map(
             format!("{LEGACY_ID_SLOT}{}", row.legacy_id),
             format!("{COVENANT_SLOT}{covenant}"),
             format!("{ADMITTED_AT_SLOT}{admitted_at}"),
+            format!("{BATCH_SLOT}{batch}"),
+            format!("{BATCH_ROWS_SLOT}{batch_rows}"),
         ];
         super::note::Attribution::pinned(pin, identity.clone(), clause.party.clone())
             .append_slots(&mut classified_as);
@@ -555,13 +653,21 @@ pub fn map(
             occurred_at: occurred_at.clone(),
         });
         let record_cid = record.cid()?;
-        let appended = !records.iter().any(|(cid, _)| *cid == record_cid)
-            && !appends.iter().any(|(cid, _)| *cid == record_cid);
-        if appended {
-            appends.push((record_cid, record));
+        match appends.iter().find(|(_, r)| match r {
+            FlowRecord::Event(e) => {
+                e.resource == row.target.cid && slot(e, STATION_SLOT) == Some(&row.station.address)
+            }
+            _ => false,
+        }) {
+            Some((first, _)) => outcomes.push(outcome(first.to_string(), false)),
+            None => {
+                appends.push((record_cid, record));
+                outcomes.push(outcome(record_cid.to_string(), true));
+            }
         }
-        outcomes.push(outcome(record_cid.to_string(), appended));
     }
+    // The store has no rollback: a failure part-way leaves a partial batch, which every reader
+    // shows as incomplete and does not follow.
     for (_, record) in appends {
         store.append(record)?;
     }
@@ -655,6 +761,8 @@ pub struct ReconstructedRecord {
     /// Always `reconstructed`: a mapped record keeps its own standing, never more (§7.5).
     pub reading: &'static str,
     pub provider: String,
+    /// Every store the record was read from: `main`, `retired <archive>`, `worktree <name>`.
+    pub found_in: Vec<Provenance>,
     /// For a verdict: `independent`, `not independent: <why>` or `unmeasured: <why>`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub independence: Option<String>,
@@ -669,6 +777,13 @@ pub struct MappingReading {
     /// The destination the note records.
     pub station: String,
     pub followed: bool,
+    /// `true` when another mapping note of the same intent names a different station, whether or
+    /// not either passes its own re-check.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflicted: bool,
+    /// The run that admitted it, and how many notes that run appended.
+    pub batch: Option<String>,
+    pub batch_rows: Option<usize>,
     /// `reconstructed` when followed; otherwise `shown, not followed: <why>`.
     pub reading: String,
     pub authority: String,
@@ -677,32 +792,13 @@ pub struct MappingReading {
     pub records: Vec<ReconstructedRecord>,
 }
 
-/// The mapper session and identity behind a note's `actor-claim:` pin, read from the actor log.
-fn mapper_of(root: &Path, event: &FlowEvent) -> Result<(String, String), String> {
-    let pin = slot(event, "actor-claim:")
-        .ok_or("the note pins no registered actor claim, so its mapper is unmeasured")?;
-    let pin: Cid = pin
-        .parse()
-        .map_err(|_| format!("its actor-claim pin `{pin}` is not a CID"))?;
-    let text = std::fs::read_to_string(root.join(ACTOR_LOG_REL)).map_err(|e| {
-        format!("the actor log could not be read ({e}), so its mapper is unmeasured")
-    })?;
-    let end = text.rfind('\n').map_or(0, |at| at + 1);
-    let rows = elohim_epr_rea::decode_actor_records(&text[..end])
-        .map_err(|e| format!("the actor log could not be decoded ({e})"))?;
-    rows.into_iter()
-        .find_map(|(cid, record)| match record {
-            elohim_epr_rea::ActorRecord::Claim(claim) if cid == pin => {
-                Some((claim.session, claim.claimed.0))
-            }
-            _ => None,
-        })
-        .ok_or_else(|| format!("its pinned claim {pin} is not in the actor log"))
-}
-
 /// Re-check every mapping note against the declarations, the stores and its clause, and join the
 /// followed ones to the station they continue (§7.2 "On read"). Returns nothing, cheaply, when no
 /// mapping note exists.
+///
+/// A note is followed only when (1) it passes its own re-check, (2) no mapping note of the same
+/// intent, valid or not, names a different station, and (3) every row of its batch is present and
+/// passes (1) and (2).
 pub fn readings(
     root: &Path,
     records: &[(Cid, FlowRecord)],
@@ -713,10 +809,14 @@ pub fn readings(
         return Vec::new();
     }
     let main = main_checkout(root);
+    let book = claim_book(&main);
     let now = Utc::now();
     let mut clauses: HashMap<String, MappingClauseStatus> = HashMap::new();
     let mut targets: HashMap<Cid, Option<LegacyTarget>> = HashMap::new();
+    let mut mappers: HashMap<String, Claimed> = HashMap::new();
     let mut out: Vec<MappingReading> = Vec::new();
+    // Each note's own failure, if any.
+    let mut own: Vec<Option<String>> = Vec::new();
     for (note, event) in notes {
         let station = slot(event, STATION_SLOT).unwrap_or_default().to_string();
         let mut reading = MappingReading {
@@ -725,6 +825,9 @@ pub fn readings(
             legacy_id: slot(event, LEGACY_ID_SLOT).map(str::to_string),
             station: station.clone(),
             followed: false,
+            conflicted: false,
+            batch: slot(event, BATCH_SLOT).map(str::to_string),
+            batch_rows: slot(event, BATCH_ROWS_SLOT).and_then(|n| n.parse().ok()),
             reading: String::new(),
             authority: "unmeasured".into(),
             mapper: None,
@@ -761,8 +864,17 @@ pub fn readings(
                     destination.intent
                 ));
             }
-            let (session, identity) = mapper_of(root, event)?;
-            reading.mapper = Some(identity);
+            let mapper = pinned(&book, event)
+                .map_err(|why| format!("its mapper is unmeasured: {why}"))?
+                .clone();
+            reading.mapper = Some(mapper.identity.clone());
+            mappers.insert(note.to_string(), mapper.clone());
+            if reading.batch.is_none() || reading.batch_rows.is_none() {
+                return Err(
+                    "it names no batch and row count, so whether its batch is whole is unmeasured"
+                        .into(),
+                );
+            }
             let covenant = slot(event, COVENANT_SLOT)
                 .ok_or("it cites no covenant clause")?
                 .to_string();
@@ -781,7 +893,7 @@ pub fn readings(
                     return Err(format!("authority unmeasured: clause {covenant}: {why}"))
                 }
             };
-            match clause.judge(&session, &destination.path, at, now) {
+            match clause.judge(&mapper.session, &destination.path, at, now) {
                 Authority::Valid(why) => Ok(format!("clause {covenant}: {why}")),
                 Authority::UnmeasuredAfter(until) => Ok(format!("unmeasured after {until}")),
                 Authority::Refused(why) => Err(why),
@@ -789,58 +901,132 @@ pub fn readings(
         })();
         match verdict {
             Ok(authority) => {
-                reading.followed = true;
                 reading.authority = authority;
-                reading.reading = "reconstructed".into();
+                own.push(None);
             }
             Err(why) => {
                 if why.contains("authority revoked") {
                     reading.authority = "authority revoked".into();
                 }
-                reading.reading = format!("shown, not followed: {why}");
+                own.push(Some(why));
             }
         }
         out.push(reading);
     }
-    // Two followed mappings of one intent to different stations are a conflict: neither is
-    // followed, and each names the other.
+
+    // (2) Conflict over every mapping note of an intent, valid or not.
     let mut stations_of: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for r in out.iter().filter(|r| r.followed) {
+    let mut notes_of: HashMap<String, Vec<String>> = HashMap::new();
+    for r in &out {
         stations_of
             .entry(r.legacy_intent.clone())
             .or_default()
             .insert(r.station.clone());
+        notes_of
+            .entry(r.legacy_intent.clone())
+            .or_default()
+            .push(format!("{} → {}", r.note, r.station));
     }
-    let notes_of: HashMap<String, Vec<String>> =
-        out.iter()
-            .filter(|r| r.followed)
-            .fold(HashMap::new(), |mut acc, r| {
-                acc.entry(r.legacy_intent.clone())
-                    .or_default()
-                    .push(format!("{} → {}", r.note, r.station));
-                acc
-            });
     for r in &mut out {
-        if r.followed
-            && stations_of
-                .get(&r.legacy_intent)
-                .is_some_and(|s| s.len() > 1)
-        {
-            r.followed = false;
-            r.reading = format!(
-                "shown, not followed: conflict: {} is mapped to more than one station ({})",
-                r.legacy_intent,
-                notes_of
-                    .get(&r.legacy_intent)
-                    .map(|n| n.join("; "))
-                    .unwrap_or_default()
-            );
+        r.conflicted = stations_of
+            .get(&r.legacy_intent)
+            .is_some_and(|s| s.len() > 1);
+    }
+
+    // (3) A batch is whole when every row is present, and good when each passes (1) and (2).
+    let mut members: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, r) in out.iter().enumerate() {
+        if let Some(batch) = &r.batch {
+            members.entry(batch.clone()).or_default().push(i);
         }
     }
-    let mapping_cids: HashSet<String> = out.iter().map(|r| r.note.clone()).collect();
-    for r in out.iter_mut().filter(|r| r.followed) {
-        if let Ok(target) = r.legacy_intent.parse::<Cid>() {
-            r.records = linked(records, &target, r.mapper.as_deref(), &mapping_cids);
+    let batch_issue = |i: usize| -> Option<String> {
+        let r = &out[i];
+        let batch = r.batch.as_ref()?;
+        let rows = members.get(batch).map_or(&[][..], Vec::as_slice);
+        let declared_rows: BTreeSet<Option<usize>> =
+            rows.iter().map(|&j| out[j].batch_rows).collect();
+        if declared_rows.len() != 1 || r.batch_rows != Some(rows.len()) {
+            return Some(format!(
+                "incomplete batch {batch}: {} of {} rows present",
+                rows.len(),
+                r.batch_rows.map_or_else(|| "?".into(), |n| n.to_string())
+            ));
+        }
+        let bad: Vec<&str> = rows
+            .iter()
+            .filter(|&&j| own[j].is_some() || out[j].conflicted)
+            .map(|&j| out[j].note.as_str())
+            .collect();
+        (!bad.is_empty()).then(|| {
+            format!(
+                "incomplete batch {batch}: {} of {} rows do not hold ({})",
+                bad.len(),
+                rows.len(),
+                bad.join(", ")
+            )
+        })
+    };
+    let readings: Vec<(bool, String)> = (0..out.len())
+        .map(|i| {
+            let r = &out[i];
+            if r.conflicted {
+                let mut why = format!(
+                    "conflict: {} is mapped to more than one station ({})",
+                    r.legacy_intent,
+                    notes_of
+                        .get(&r.legacy_intent)
+                        .map(|n| n.join("; "))
+                        .unwrap_or_default()
+                );
+                if let Some(also) = &own[i] {
+                    why.push_str(&format!("; this note also fails: {also}"));
+                }
+                return (false, format!("shown, not followed: {why}"));
+            }
+            if let Some(why) = &own[i] {
+                return (false, format!("shown, not followed: {why}"));
+            }
+            match batch_issue(i) {
+                Some(why) => (false, format!("shown, not followed: {why}")),
+                None => (true, "reconstructed".into()),
+            }
+        })
+        .collect();
+    for (r, (followed, reading)) in out.iter_mut().zip(readings) {
+        r.followed = followed;
+        r.reading = reading;
+    }
+
+    // Reconstruction: the main ledger and every other store, read as ledgers, deduplicated by CID.
+    if out.iter().any(|r| r.followed) {
+        let mut union: Vec<(Cid, FlowRecord)> = Vec::new();
+        let mut found: HashMap<Cid, BTreeSet<Provenance>> = HashMap::new();
+        let mut take = |at: Provenance, rows: Vec<(Cid, FlowRecord)>, union: &mut Vec<_>| {
+            for (cid, record) in rows {
+                let seen = found.entry(cid).or_default();
+                if seen.is_empty() {
+                    union.push((cid, record));
+                }
+                seen.insert(at.clone());
+            }
+        };
+        take(Provenance("main".into()), records.to_vec(), &mut union);
+        for (at, rows) in other_records(&main) {
+            take(at, rows, &mut union);
+        }
+        let mapping_cids: HashSet<String> = out.iter().map(|r| r.note.clone()).collect();
+        for r in out.iter_mut().filter(|r| r.followed) {
+            if let Ok(target) = r.legacy_intent.parse::<Cid>() {
+                r.records = linked(
+                    &union,
+                    &found,
+                    &target,
+                    mappers.get(&r.note),
+                    &book,
+                    &mapping_cids,
+                );
+            }
         }
     }
     out.sort_by(|a, b| {
@@ -849,13 +1035,15 @@ pub fn readings(
     out
 }
 
-/// The records in `records` whose chain reaches `target` by links (§7.3): the intent, the
-/// commitments satisfying it, the fulfilments of those, and the notes on any of them. The mapping
-/// notes themselves are not history.
+/// The records whose chain reaches `target` by links (§7.3): the intent, the commitments
+/// satisfying it, the fulfilments of those, and the notes on any of them, in whichever store each
+/// is held. The mapping notes themselves are not history.
 fn linked(
     records: &[(Cid, FlowRecord)],
+    found: &HashMap<Cid, BTreeSet<Provenance>>,
     target: &Cid,
-    mapper: Option<&str>,
+    mapper: Option<&Claimed>,
+    book: &HashMap<Cid, Claimed>,
     mapping_cids: &HashSet<String>,
 ) -> Vec<ReconstructedRecord> {
     let mut set: HashSet<Cid> = HashSet::from([*target]);
@@ -885,15 +1073,15 @@ fn linked(
             break;
         }
     }
-    // The implementers: whoever produced a fulfilment of a mapped commitment.
-    let implementers: HashSet<String> = records
+    // The implementers: the fulfilments of a mapped commitment.
+    let fulfilments: Vec<&FlowEvent> = records
         .iter()
         .filter_map(|(_, record)| match record {
             FlowRecord::Event(e)
                 if e.action == ReaVerb::Produce
                     && e.fulfills.iter().any(|c| commitments.contains(c)) =>
             {
-                Some(e.provider.0.clone())
+                Some(e)
             }
             _ => None,
         })
@@ -912,11 +1100,10 @@ fn linked(
             FlowRecord::Event(e)
                 if e.classified_as.first().map(String::as_str) == Some("run:verdict") =>
             {
-                let reviewer = e.provider.0.clone();
                 (
                     "verdict",
-                    reviewer.clone(),
-                    Some(independence(&reviewer, mapper, &implementers)),
+                    e.provider.0.clone(),
+                    Some(independence(e, mapper, &fulfilments, book)),
                 )
             }
             FlowRecord::Event(e) => ("note", e.provider.0.clone(), None),
@@ -927,31 +1114,63 @@ fn linked(
             kind,
             reading: "reconstructed",
             provider,
+            found_in: found
+                .get(cid)
+                .map(|f| f.iter().cloned().collect())
+                .unwrap_or_default(),
             independence,
         });
     }
     out
 }
 
-/// Whether a mapped review is independent: its reviewer is neither the mapper nor an implementer
-/// (§7.2). An identity that is not a registered participant shape cannot be compared, and reads
-/// unmeasured.
-fn independence(reviewer: &str, mapper: Option<&str>, implementers: &HashSet<String>) -> String {
-    let registered = |who: &str| who.starts_with("agent:") || who.starts_with("human:");
-    if !registered(reviewer) {
-        return format!("unmeasured: reviewer `{reviewer}` is not a registered participant");
+/// Whether a mapped review is independent (§7.2). A provider string is never registration: a
+/// review reads `independent` only when the verdict and every fulfilment carry actor-claim pins
+/// this reader resolves to registered claims, and the reviewer's claim and session differ from the
+/// mapper's and from every implementer's. The same provider string, or the same claim or session,
+/// reads `not independent`; anything not observed reads `unmeasured`.
+fn independence(
+    verdict: &FlowEvent,
+    mapper: Option<&Claimed>,
+    fulfilments: &[&FlowEvent],
+    book: &HashMap<Cid, Claimed>,
+) -> String {
+    use crate::session_envelope::same_session;
+    let reviewer = &verdict.provider.0;
+    if mapper.is_some_and(|m| m.identity == *reviewer) {
+        return "not independent: the reviewer is the mapper".into();
     }
+    if fulfilments.iter().any(|f| f.provider.0 == *reviewer) {
+        return "not independent: the reviewer is the implementer".into();
+    }
+    let claim = match pinned(book, verdict) {
+        Ok(claim) => claim,
+        Err(why) => return format!("unmeasured: the verdict's reviewer is not observed: {why}"),
+    };
     let Some(mapper) = mapper else {
         return "unmeasured: the mapper is unmeasured".into();
     };
-    if reviewer == mapper {
+    let same = |other: &Claimed| {
+        other.cid == claim.cid
+            || other.identity == claim.identity
+            || same_session(&other.session, &claim.session)
+    };
+    if same(mapper) {
         return "not independent: the reviewer is the mapper".into();
     }
-    if implementers.contains(reviewer) {
-        return "not independent: the reviewer is the implementer".into();
+    if fulfilments.is_empty() {
+        return "unmeasured: no fulfilment of the mapped commitments is observed".into();
     }
-    if implementers.is_empty() || implementers.iter().any(|i| !registered(i)) {
-        return "unmeasured: the implementer is not observed as a registered participant".into();
+    for fulfilment in fulfilments {
+        match pinned(book, fulfilment) {
+            Ok(implementer) if same(implementer) => {
+                return "not independent: the reviewer is the implementer".into()
+            }
+            Ok(_) => {}
+            Err(why) => {
+                return format!("unmeasured: an implementer is not observed: {why}");
+            }
+        }
     }
     "independent".into()
 }
@@ -991,25 +1210,34 @@ pub fn gap_id_station(
         return Ok(None);
     }
     attach(root, records, &mut declared);
-    let followed: Vec<&MappingReading> = declared
+    // Every mapping of an intent labelled `on`, followed or not: a conflicted intent, or intents
+    // mapped to different stations, make `on` ambiguous before anything is filtered.
+    let all: Vec<&MappingReading> = declared
         .mappings
         .iter()
-        .filter(|r| r.followed && r.legacy_id.as_deref() == Some(on))
+        .filter(|r| r.legacy_id.as_deref() == Some(on))
         .collect();
-    let stations: BTreeSet<&str> = followed.iter().map(|r| r.station.as_str()).collect();
-    match stations.len() {
-        0 => Ok(None),
-        1 => Ok(stations.into_iter().next().map(str::to_string)),
-        _ => Err(FlowError::InvalidArguments(format!(
-            "`{on}` is ambiguous: it names legacy intents mapped to different stations; pass the \
-             intent CID or the station address instead:\n{}",
-            followed
-                .iter()
-                .map(|r| format!("  {} → {}", r.legacy_intent, r.station))
+    let stations: BTreeSet<&str> = all.iter().map(|r| r.station.as_str()).collect();
+    if stations.len() > 1 || all.iter().any(|r| r.conflicted) {
+        return Err(FlowError::InvalidArguments(format!(
+            "`{on}` is ambiguous: the intents it names are mapped to different stations or are \
+             conflicted; pass the exact intent CID or the station address instead:\n{}",
+            all.iter()
+                .map(|r| format!(
+                    "  {} → {} ({})",
+                    r.legacy_intent,
+                    r.station,
+                    if r.followed {
+                        "followed"
+                    } else {
+                        r.reading.as_str()
+                    }
+                ))
                 .collect::<Vec<_>>()
                 .join("\n")
-        ))),
+        )));
     }
+    Ok(all.iter().find(|r| r.followed).map(|r| r.station.clone()))
 }
 
 /// [`gap_id_station`] for a verb that has not read the ledger yet: a byte scan for the id's

@@ -31,6 +31,8 @@ const MATTHEW: &str = "human:matthew";
 const MAPPER: &str = "map-session";
 /// An implementer seat, for claims made before the line was named.
 const IMPLEMENTER: &str = "impl-session";
+/// A reviewer seat with its own registered claim.
+const REVIEWER: &str = "review-session";
 const PLAN: &str = "genesis/docs/superpowers/plans/unnamed.md";
 const LEDGER: &str = ".eprfs/status/flows.jsonl";
 const HABIT: &str = "push-gate-pays-once";
@@ -439,6 +441,21 @@ impl Fixture {
                 _ => None,
             })
             .unwrap()
+    }
+
+    /// The CID of the actor claim `session` registered.
+    fn claim_pin(&self, session: &str) -> String {
+        let text = std::fs::read_to_string(self.root().join(".eprfs/status/actors.jsonl")).unwrap();
+        elohim_epr_rea::decode_actor_records(&text)
+            .unwrap()
+            .into_iter()
+            .find_map(|(cid, record)| match record {
+                elohim_epr_rea::ActorRecord::Claim(claim) if claim.session == session => {
+                    Some(cid.to_string())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{session} registered a claim"))
     }
 
     fn append(&self, event: FlowEvent) -> Cid {
@@ -956,6 +973,7 @@ fn an_admission_instant_outside_the_clause_validity_is_not_followed() {
             ("station-intent:", &n2_intent.to_string()),
             ("legacy-id:", &fx.ids(BEFORE)[1]),
             ("admitted-at:", "2020-01-01T00:00:00Z"),
+            ("batch:", "hand-written"),
         ],
     );
     event.resource = other;
@@ -1133,9 +1151,103 @@ fn a_mapped_review_reads_independent_only_from_neither_mapper_nor_implementer() 
             .unwrap()
             .to_string()
     };
-    assert_eq!(of(reviewer), "independent");
+    // A provider string is not registration: an unpinned review is unmeasured, never independent.
+    assert!(of(reviewer).starts_with("unmeasured"), "{}", of(reviewer));
     assert!(of(own).contains("the reviewer is the implementer"));
     assert!(of(mapper).contains("the reviewer is the mapper"));
+}
+
+#[test]
+fn a_pinned_review_from_another_claim_and_session_reads_independent() {
+    let fx = Fixture::bare();
+    fx.ok(&[
+        "actor",
+        "claim",
+        "--as",
+        "agent:reviewer@codex",
+        "--session",
+        REVIEWER,
+        "--json",
+    ]);
+    fx.edit(PLAN, BEFORE);
+    let id = fx.ids(BEFORE)[0].clone();
+    let claim = fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        &id,
+        "--session",
+        IMPLEMENTER,
+        "--json",
+    ]);
+    let commitment: Cid = claim["commitment_cid"].as_str().unwrap().parse().unwrap();
+    let implementer_pin = format!("actor-claim:{}", fx.claim_pin(IMPLEMENTER));
+    let reviewer_pin = format!("actor-claim:{}", fx.claim_pin(REVIEWER));
+    let event = |provider: &str, action: ReaVerb, slots: &[&str]| FlowEvent {
+        action,
+        provider: AgentRef(provider.into()),
+        receiver: AgentRef("repo:ethosengine/elohim".into()),
+        resource: flow::body_cid(&format!("{provider} {slots:?}")),
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "task-report".into(),
+        },
+        process: None,
+        in_scope_of: flow::body_cid(BEFORE),
+        fulfills: vec![commitment],
+        satisfies: vec![],
+        occurred_at: "2026-12-09T00:00:00Z".into(),
+        classified_as: slots.iter().map(|s| s.to_string()).collect(),
+    };
+    fx.append(event(
+        "agent:implementer@claude-opus-5-5",
+        ReaVerb::Produce,
+        &["run:report", &implementer_pin],
+    ));
+    let reviewer = fx.append(event(
+        "agent:reviewer@codex",
+        ReaVerb::Cite,
+        &[
+            "run:verdict",
+            "x",
+            "reason:ok",
+            "verdict:approved",
+            &reviewer_pin,
+        ],
+    ));
+    // Another provider string, but the implementer's own pinned claim.
+    let borrowed = fx.append(event(
+        "agent:someone-else@x",
+        ReaVerb::Cite,
+        &[
+            "run:verdict",
+            "y",
+            "reason:borrowed",
+            "verdict:approved",
+            &implementer_pin,
+        ],
+    ));
+    fx.edit(PLAN, AFTER);
+    let clause = fx.grant();
+    fx.mapped(&fx.old_intent(BEFORE, &id).to_string(), &n1(), &clause);
+    let m = &fx.station_mappings(&n1())[0];
+    let of = |cid: Cid| {
+        m["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["record"] == cid.to_string())
+            .unwrap_or_else(|| panic!("{cid} is listed: {m}"))["independence"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(of(reviewer), "independent", "{m}");
+    assert!(
+        of(borrowed).contains("the reviewer is the implementer"),
+        "{}",
+        of(borrowed)
+    );
 }
 
 // ── Other stores and old ids ───────────────────────────────────────────────────────────────────
@@ -1317,4 +1429,246 @@ fn a_headerless_map_reads_intent_station_and_reason_columns() {
     assert_eq!(rows[0].station, "push-gate-pays-once/A");
     assert!(rows[0].reason.ends_with(": why"), "{}", rows[0].reason);
     assert!(rows[0].reason.contains("row 3"), "{}", rows[0].reason);
+}
+
+// ── Review fixes: conflicts, batches, aliases, archived history ────────────────────────────────
+
+#[test]
+fn a_conflict_holds_when_one_member_fails_its_recheck() {
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    let old = fx.old_intent(BEFORE, &fx.ids(BEFORE)[0]).to_string();
+    let made = fx.mapped(&old, &n1(), &clause);
+    let base = fx.note(made["record_cid"].as_str().unwrap());
+    let (n2_intent, _) = flow::stations::intent_for(HABIT, "N2").unwrap();
+    fx.append(variant(
+        &base,
+        &[
+            ("station:", &n2()),
+            ("station-intent:", &n2_intent.to_string()),
+            ("batch:", "hand-written"),
+        ],
+    ));
+    // N2 is no longer declared: the second mapping fails its own re-check, and the intent is
+    // still conflicted.
+    fx.edit(
+        PLAN,
+        "---\nkind: work\n---\n\n# N\n\n- [ ] **N1** — plain work (serves push-gate-pays-once)\n- [ ] other plain work\n",
+    );
+    let m = &fx.station_mappings(&n1())[0];
+    assert_eq!(m["followed"], false, "{m}");
+    assert_eq!(m["conflicted"], true, "{m}");
+    assert!(m["reading"].as_str().unwrap().contains("conflict"), "{m}");
+}
+
+#[test]
+fn a_partial_batch_is_shown_incomplete_and_not_followed() {
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    let ids = fx.ids(BEFORE);
+    let first = fx.old_intent(BEFORE, &ids[0]);
+    let second = fx.old_intent(BEFORE, &ids[1]);
+    let made = fx.mapped(&first.to_string(), &n1(), &clause);
+    assert_eq!(fx.station_mappings(&n1())[0]["followed"], true);
+    let base = fx.note(made["record_cid"].as_str().unwrap());
+    let (n2_intent, _) = flow::stations::intent_for(HABIT, "N2").unwrap();
+    // A run of two rows whose second append never landed.
+    let mut row = variant(
+        &base,
+        &[
+            ("station:", &n2()),
+            ("station-intent:", &n2_intent.to_string()),
+            ("legacy-id:", &ids[1]),
+            ("batch:", "two-row-run"),
+            ("batch-rows:", "2"),
+        ],
+    );
+    row.resource = second;
+    row.classified_as[1] = second.to_string();
+    fx.append(row);
+    let m = &fx.station_mappings(&n2())[0];
+    assert_eq!(m["followed"], false, "{m}");
+    assert!(
+        m["reading"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete batch two-row-run: 1 of 2"),
+        "{m}"
+    );
+    // The missing row arrives: the batch is whole and both rows are followed.
+    fx.append(variant(
+        &base,
+        &[("batch:", "two-row-run"), ("batch-rows:", "2")],
+    ));
+    let m = &fx.station_mappings(&n2())[0];
+    assert_eq!(m["followed"], true, "{m}");
+}
+
+#[test]
+fn every_note_of_one_run_carries_its_batch_and_row_count() {
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    let ids = fx.ids(BEFORE);
+    let map = format!(
+        "{}\t{}\tline one\n{}\t{}\tline two\n",
+        fx.old_intent(BEFORE, &ids[0]),
+        n1(),
+        fx.old_intent(BEFORE, &ids[1]),
+        n2()
+    );
+    write(fx.root(), "map.tsv", &map);
+    let outcomes = fx.ok(&[
+        "flow",
+        "reconcile",
+        "--map",
+        "map.tsv",
+        "--covenant",
+        &clause,
+        "--session",
+        MAPPER,
+        "--json",
+    ]);
+    let slots = |o: &Value| {
+        let note = fx.note(o["record_cid"].as_str().unwrap());
+        let get = |p: &str| {
+            note.classified_as
+                .iter()
+                .find_map(|s| s.strip_prefix(p).map(str::to_string))
+                .unwrap()
+        };
+        (get("batch:"), get("batch-rows:"))
+    };
+    let outcomes = outcomes.as_array().unwrap();
+    let (a, b) = (slots(&outcomes[0]), slots(&outcomes[1]));
+    assert_eq!(a, b);
+    assert_eq!(a.1, "2");
+    // A single note is a batch of one.
+    let lone = Fixture::new();
+    let clause = lone.grant();
+    let made = lone.mapped(
+        &lone.old_intent(BEFORE, &lone.ids(BEFORE)[0]).to_string(),
+        &n1(),
+        &clause,
+    );
+    let note = lone.note(made["record_cid"].as_str().unwrap());
+    assert!(note.classified_as.iter().any(|s| s == "batch-rows:1"));
+}
+
+#[test]
+fn a_conflicted_slug_id_is_ambiguous_even_when_another_revision_maps_cleanly() {
+    let fx = Fixture::bare();
+    fx.edit(PLAN, BEFORE);
+    let middle =
+        "---\nkind: work\n---\n\n# N, revised\n\n- [ ] plain work\n- [ ] other plain work\n";
+    fx.edit(PLAN, middle);
+    fx.edit(PLAN, AFTER);
+    let clause = fx.grant();
+    let id = fx.ids(BEFORE)[0].clone();
+    let first = fx.old_intent(BEFORE, &id);
+    let made = fx.mapped(&first.to_string(), &n1(), &clause);
+    let (n2_intent, _) = flow::stations::intent_for(HABIT, "N2").unwrap();
+    fx.append(variant(
+        &fx.note(made["record_cid"].as_str().unwrap()),
+        &[
+            ("station:", &n2()),
+            ("station-intent:", &n2_intent.to_string()),
+            ("batch:", "hand-written"),
+        ],
+    ));
+    // The other revision's intent maps cleanly to N1; the old id must still refuse.
+    let other = fx.old_intent(middle, &id);
+    fx.mapped(&other.to_string(), &n1(), &clause);
+    let out = fx.run(&[
+        "flow",
+        "claim",
+        "--on",
+        &id,
+        "--session",
+        IMPLEMENTER,
+        "--json",
+    ]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success()
+            && error.contains("ambiguous")
+            && error.contains(&first.to_string())
+            && error.contains(&other.to_string()),
+        "{error}"
+    );
+}
+
+#[test]
+fn history_held_only_in_an_archive_is_reconstructed_from_there() {
+    let elsewhere = Fixture::bare();
+    let other = "genesis/docs/superpowers/plans/archived.md";
+    let text = "---\nkind: work\n---\n\n# A\n\n- [ ] archived work\n";
+    write(elsewhere.root(), other, text);
+    git(elsewhere.root(), &["add", "-A"]);
+    git(elsewhere.root(), &["commit", "-qm", "archived"]);
+    elsewhere.ok(&["flow", "project", "--json"]);
+    let id = gaps::decompose(&gaps::slug_for(Path::new(other)), text, Vec::new()).items[0]
+        .id
+        .clone();
+    let claim = elsewhere.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        &id,
+        "--session",
+        IMPLEMENTER,
+        "--json",
+    ]);
+    let commitment: Cid = claim["commitment_cid"].as_str().unwrap().parse().unwrap();
+    let fulfilment = elsewhere.append(FlowEvent {
+        action: ReaVerb::Produce,
+        provider: AgentRef("agent:implementer@claude-opus-5-5".into()),
+        receiver: AgentRef("repo:ethosengine/elohim".into()),
+        resource: flow::body_cid("archived report"),
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "task-report".into(),
+        },
+        process: None,
+        in_scope_of: flow::body_cid(text),
+        fulfills: vec![commitment],
+        satisfies: vec![],
+        occurred_at: "2026-12-01T00:00:00Z".into(),
+        classified_as: vec!["run:report".into()],
+    });
+    let intent = elsewhere
+        .records()
+        .into_iter()
+        .find_map(|(cid, record)| match record {
+            FlowRecord::Intent(i)
+                if i.resource_spec.classified_as.get(1).map(String::as_str) == Some(&id) =>
+            {
+                Some(cid)
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    let fx = Fixture::new();
+    write(
+        fx.root(),
+        ".eprfs/status/retired/one-20261201/flows.jsonl",
+        &std::fs::read_to_string(elsewhere.root().join(LEDGER)).unwrap(),
+    );
+    let clause = fx.grant();
+    fx.mapped(&intent.to_string(), &n1(), &clause);
+    let m = &fx.station_mappings(&n1())[0];
+    assert_eq!(m["followed"], true, "{m}");
+    let records = m["records"].as_array().unwrap();
+    for (cid, kind) in [
+        (intent, "intent"),
+        (commitment, "commitment"),
+        (fulfilment, "fulfilment"),
+    ] {
+        let r = records
+            .iter()
+            .find(|r| r["record"] == cid.to_string())
+            .unwrap_or_else(|| panic!("{kind} {cid} is listed: {m}"));
+        assert_eq!(r["kind"], kind);
+        assert_eq!(r["found_in"], json!(["retired one-20261201"]), "{r}");
+    }
 }

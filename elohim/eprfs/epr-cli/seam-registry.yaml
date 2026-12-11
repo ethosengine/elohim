@@ -3287,25 +3287,34 @@ decisionPoints:
   - id: C1
     status: partial
     justification: Authority is one exact covenant clause read through Brit's verified CID lookup, by
-      the steward of record, in the mapper's own session. A mapped review counts as independent only when
-      its reviewer is neither the mapper nor an implementer; the claims compared are local honour-system
-      claims.
+      the steward of record, in the mapper's own session. A mapped review reads independent only when the
+      verdict and every fulfilment carry actor-claim pins the reader resolves, with claims and sessions
+      distinct from the mapper's and the implementers'; a provider string is never registration, and the
+      claims compared are local honour-system claims.
   - id: C2
     status: answered
     justification: Append only. Old records are never rewritten or copied; a mapping is one new note, the
       same mapping again is a no-op, and a conflicting second mapping is refused under the append lock.
+      The store has no rollback, so every note of one run carries its batch id and row count and a reader
+      follows a batch only whole.
   - id: C4
     status: answered
     justification: A mapping that fails any re-check (clause, revocation, validity of the admission instant,
-      destination CID, legacy target, conflict) is shown with its reason and not followed; an incomplete
-      revocation scan reads unmeasured, never valid.
+      destination CID, legacy target) is shown with its reason and not followed; two mapping notes of one
+      intent to different stations are both shown and neither followed, valid or not; an incomplete batch
+      is not followed; an incomplete revocation scan reads unmeasured, never valid.
   - id: C6a
     status: partial
     justification: Readers do nothing when no mapping note exists. When one does, a target absent from the
-      main ledger is looked up by byte scan over every archived and worktree store, with no time budget.
+      main ledger is looked up by byte scan over every archived and worktree store, and when any mapping
+      is followed every such store is decoded whole to reconstruct linked history, with no time budget.
   contractTests:
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapping_records_its_station_clause_and_admission_and_lists_old_records_as_reconstructed, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapping_raises_no_records_standing, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_clause_revoked_after_mapping_reads_authority_revoked_and_is_not_followed, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: two_mappings_of_one_intent_to_different_stations_are_a_conflict, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapped_review_reads_independent_only_from_neither_mapper_nor_implementer, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_pinned_review_from_another_claim_and_session_reads_independent, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_conflict_holds_when_one_member_fails_its_recheck, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_partial_batch_is_shown_incomplete_and_not_followed, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: history_held_only_in_an_archive_is_reconstructed_from_there, kind: integration }
