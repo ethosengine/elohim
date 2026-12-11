@@ -486,6 +486,25 @@ pub fn declared(root: &Path) -> Declared {
 /// read as complete (P2b ruling 1): a document it hid could collide with a line it did read. The
 /// error names the path that could not be read.
 pub fn station_documents(root: &Path, registry: &Registry) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for pattern in station_patterns(registry) {
+        let full = root.join(&pattern);
+        let Some(pat) = full.to_str() else {
+            return Err(format!("station pattern `{pattern}` is not valid UTF-8"));
+        };
+        let paths = glob::glob(pat)
+            .map_err(|error| format!("station pattern `{pattern}` does not parse: {error}"))?;
+        found.extend(paths.map(|entry| {
+            entry.map_err(|error| (error.path().to_path_buf(), error.error().to_string()))
+        }));
+    }
+    documents_from(root, found)
+}
+
+/// The repository-relative globs [`station_documents`] expands: each recipe's station stages,
+/// plus the held directory the scope mover pairs with each live one. The station check of §5
+/// matches them against a revision's tree, where there is no working tree to expand them in.
+pub(crate) fn station_patterns(registry: &Registry) -> BTreeSet<String> {
     let mut patterns: BTreeSet<String> = BTreeSet::new();
     for recipe in &registry.recipes {
         for stage in STATION_STAGES {
@@ -502,19 +521,7 @@ pub fn station_documents(root: &Path, registry: &Registry) -> Result<Vec<String>
             }
         }
     }
-    let mut found = Vec::new();
-    for pattern in patterns {
-        let full = root.join(&pattern);
-        let Some(pat) = full.to_str() else {
-            return Err(format!("station pattern `{pattern}` is not valid UTF-8"));
-        };
-        let paths = glob::glob(pat)
-            .map_err(|error| format!("station pattern `{pattern}` does not parse: {error}"))?;
-        found.extend(paths.map(|entry| {
-            entry.map_err(|error| (error.path().to_path_buf(), error.error().to_string()))
-        }));
-    }
-    documents_from(root, found)
+    patterns
 }
 
 /// The walk's documents from its traversal, refusing the whole set on the first path it could

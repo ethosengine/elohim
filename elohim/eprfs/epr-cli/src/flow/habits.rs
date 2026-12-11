@@ -895,7 +895,7 @@ fn first_parent_revisions(root: &Path) -> FlowResult<Vec<Revision>> {
 
 /// Read many `<rev>:<path>` blobs with one `git cat-file --batch`, in order. `None` for any that
 /// git reports missing.
-fn cat_file_batch(root: &Path, specs: &[String]) -> FlowResult<Vec<Option<String>>> {
+pub(super) fn cat_file_batch(root: &Path, specs: &[String]) -> FlowResult<Vec<Option<String>>> {
     if specs.is_empty() {
         return Ok(Vec::new());
     }

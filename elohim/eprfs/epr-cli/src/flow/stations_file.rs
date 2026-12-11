@@ -14,7 +14,8 @@
 //! `tests/flow_stations_file.rs` pins: a change that moves those bytes is a new
 //! `epr-stations-version`.
 //!
-//! Nothing reads this module yet (landing 1 of §15).
+//! The check of §5 (`flow/station_check.rs`) reads it through [`load_from`]; nothing else reads
+//! it yet (landing 2 of §15).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -304,6 +305,23 @@ fn is_check_tail(s: &str) -> bool {
 /// Read a stations file from disk: the file-name and habit-atom checks, then [`parse`]. Errors
 /// from both are returned together, in line order.
 pub fn load(path: &Path) -> Result<StationsFile, Vec<ParseError>> {
+    let atom_present = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(habit_of_file_name)
+        .is_some_and(|habit| path.with_file_name(format!("{habit}.habit.md")).is_file());
+    let read = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+    load_from(path, read, atom_present)
+}
+
+/// [`load`] over bytes already read, for a reader with no checkout of the tree (the check of §5
+/// reads a revision's blobs): `read` is the file's text or why it could not be read, and
+/// `atom_present` says whether `<id>.habit.md` sits in the same directory in that tree.
+pub fn load_from(
+    path: &Path,
+    read: Result<String, String>,
+    atom_present: bool,
+) -> Result<StationsFile, Vec<ParseError>> {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let Some(habit) = habit_of_file_name(file_name) else {
         return Err(vec![ParseError {
@@ -312,18 +330,17 @@ pub fn load(path: &Path) -> Result<StationsFile, Vec<ParseError>> {
             message: format!("`{file_name}` is not named `<habit-id>{FILE_SUFFIX}`"),
         }]);
     };
-    let text = match std::fs::read_to_string(path) {
+    let text = match read {
         Ok(text) => text,
-        Err(e) => {
+        Err(why) => {
             return Err(vec![ParseError {
                 line: 1,
                 rule: Rule::Unreadable,
-                message: format!("{}: {e}", path.display()),
+                message: why,
             }])
         }
     };
-    let atom = path.with_file_name(format!("{habit}.habit.md"));
-    let caller = if atom.is_file() {
+    let caller = if atom_present {
         None
     } else {
         Some(ParseError {

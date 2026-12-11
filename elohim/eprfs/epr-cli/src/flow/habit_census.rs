@@ -59,12 +59,19 @@ pub fn parse_habit(path: &Path, text: &str) -> FlowResult<HabitEntry> {
 /// Whether `path` is a habit declaration the census reads — shared with the history walk in
 /// [`super::habits`], so a path the census ignores is never derived from either.
 pub(super) fn keep(path: &Path) -> bool {
+    keep_named(path, ".habit.md")
+}
+
+/// Whether `path` is a governance file ending in `suffix` that sits directly in an `.epr-meta`
+/// directory the census reads: [`keep`] for habit atoms, and the station check of §5 for
+/// `<id>.stations.md` files beside them, so the two never disagree on which trees count.
+pub(super) fn keep_named(path: &Path, suffix: &str) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == ".epr-meta")
         && path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(".habit.md"))
+            .is_some_and(|name| name.to_string_lossy().ends_with(suffix))
         && !path.components().any(|part| {
             matches!(
                 part.as_os_str().to_str(),

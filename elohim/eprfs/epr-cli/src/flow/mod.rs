@@ -48,6 +48,7 @@ pub mod scope;
 pub mod seal;
 pub mod sense;
 pub mod stasis;
+pub mod station_check;
 pub mod stations;
 pub mod stations_file;
 pub mod stocks;
@@ -306,6 +307,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "habit" => run_habit(&args[1..]),
         "stations" => arrival::run(&args[1..]),
         "reconcile" => run_reconcile(&args[1..]),
+        "station" => run_station(&args[1..]),
         other => Err(FlowError::InvalidArguments(format!(
             "unknown flow subcommand `{other}`{}\n{}",
             crate::hint::did_you_mean(other, "epr flow", &SUBCOMMANDS),
@@ -2543,6 +2545,34 @@ fn wants_help(args: &[String]) -> bool {
     args.iter().any(|a| a == "--help" || a == "-h")
 }
 
+/// `epr flow station check <base>..<tip>`: the ten refusals of §5 of the stations design, over
+/// the first-parent revisions of the range. Exit 0 when nothing is refused, 3 when something is.
+fn run_station(args: &[String]) -> FlowResult<ExitCode> {
+    const USAGE: &str = "usage: epr flow station check <base>..<tip> [--json] [--root DIR]";
+    let (opts, rest) = parse_global(args)?;
+    if wants_help(&rest) {
+        println!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let [verb, range] = rest.as_slice() else {
+        return Err(FlowError::InvalidArguments(USAGE.into()));
+    };
+    if verb != "check" || range.starts_with("--") {
+        return Err(FlowError::InvalidArguments(USAGE.into()));
+    }
+    let report = station_check::check(&opts.root, range)?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", report.render());
+    }
+    Ok(if report.refused() {
+        ExitCode::from(station_check::EXIT_REFUSED)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
 /// `epr flow habit spend --habit <id> --hours <h> --meter <pipeline|gate|session|other>
 /// --evidence <ref> [--as …] [--session …]` — record hours spent on a habit.
 ///
@@ -3174,6 +3204,9 @@ fn usage() -> String {
      | context <dir> --participate [--limit N] [--json] [--root DIR] \
      (the participation read: open stations, commitments, habits, landing intents and notes under \
      <dir>, from this device's own stores, opening nothing that creates)\n  \
+     | station check <base>..<tip> [--json] [--root DIR] \
+     (the ten refusals of a stations file's history, over the range's first-parent revisions; \
+     exit 3 when something is refused)\n  \
      | stations --arrival [--session <id>] [--root DIR] \
      (an arriving session's stations, its predecessor's, and the next unclaimed station under an \
      active habit, from the rows the SessionStart headline pass wrote on this device)\n  \
