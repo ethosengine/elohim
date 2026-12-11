@@ -4374,6 +4374,8 @@ Still open under this row:
 
 **A second brit gap, the same day (the station-identity session's finding).** `brit rebase` could not continue a rebase in `.worktrees/stations-l2`: its journal would have passed brit's 1 GiB scratch limit (217 MB held, 651 MB for the step). While that rebase was pending it blocked brit mutations in every worktree of the repository, not only its own; aborting it cleared them. For the brit lane: the limit against this repository's size, and a pending replay in one worktree holding the others.
 
+**The reach is the defect, seen again the same afternoon (14:17Z).** A rebase that was running, not stopped, in `.worktrees/stations-l3` (four inputs, a 14 MB journal, no conflict; it finished by itself in a few minutes) made `brit fetch origin` from the main checkout fail with `pending replay in …/worktrees/stations-l3; recover its internal session`. So for as long as any worktree's rebase runs, no checkout of the repository can fetch or mutate, and the error tells the caller to recover a session that needs no recovery. With several sessions on one device that is minutes at a time, several times a day. For the brit lane: scope the hold to the worktree being rebased, or say in the message that a replay is in progress and will clear.
+
 ## Row 246 — two tests fail a push on a fixed wall-clock budget when two gates run at once (OPEN, cause found for the second; owner: unassigned, the io-guard lane and the two harnesses; 2026-12-11)
 
 Two findings on shem in one night, one class. Each test waits a fixed number of seconds of wall clock for a subprocess, and each turned a gate red while a second gate ran beside it. Neither change under test touched the code the test covers.
