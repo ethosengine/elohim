@@ -18,7 +18,9 @@
 // WHAT IS JUDGED. Only refs/heads/dev and refs/heads/main; a push to any other ref adds no row. The
 // range is <destination tip>..<pushed tip>. One `git log --first-parent -z` over that range first
 // asks whether any revision changes a stations file or removes or moves a habit atom (the revisions
-// the verb reads; with renames off a move is a delete and an add, so the delete is what counts).
+// the verb reads; with renames off a move is a delete and an add, so the delete is what counts), or
+// changes any stations file or atom at a path that is not UTF-8 (read as bytes; the verb refuses
+// such a path under 1).
 // When none does, the ref adds no row and `epr` is not asked, so an edit to an atom's content (a
 // habit delta) is never held up by a device whose `epr` has not followed dev. A ref this push deletes, a destination tip this clone
 // does not hold, or a push that creates dev or main names no range the check can judge: one WARN
@@ -27,6 +29,7 @@
 // `GATE_STATION_CHECK=refuse|warn|off`, default `refuse`: `warn` turns each refusal into a WARN,
 // `off` adds no read and no spawn.
 
+import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { deviceEpr } from './device-epr.mjs';
@@ -71,19 +74,33 @@ const STATUS = /^[A-Z][0-9]*$/;
  * hold: each revision is a header token (its full object ID) and each change a status token and
  * then its path token. A header or status token is recognised by its fixed shape where one may
  * stand; a path token is taken whole, whatever bytes it holds (a tab, a newline, 0x1e).
+ *
+ * The output is read as bytes, and a revision is chosen by the bytes of its paths (§5): a path
+ * that is not UTF-8 is one the verb reads and refuses under 1, so any such path among the
+ * stations files and atoms the pathspecs select means the range has something to judge.
  */
 export function rangeTouchesStations({ spawn = spawnSync, root, range }) {
-  const r = spawn('git', ['-C', root, 'log', '--first-parent', '--no-renames', '--format=%H', '--name-status', '-z', range, '--', ...PATHSPECS], { encoding: 'utf8', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
+  const r = spawn('git', ['-C', root, 'log', '--first-parent', '--no-renames', '--format=%H', '--name-status', '-z', range, '--', ...PATHSPECS], { encoding: 'buffer', maxBuffer: BUFFER, timeout: GIT_TIMEOUT_MS });
   if (r.error || r.status !== 0) return null;
-  const tokens = String(r.stdout).split('\0');
+  const out = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(String(r.stdout ?? ''));
+  const tokens = [];
+  for (let start = 0; start <= out.length;) {
+    const end = out.indexOf(0, start);
+    tokens.push(out.subarray(start, end === -1 ? out.length : end));
+    if (end === -1) break;
+    start = end + 1;
+  }
   for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i].replace(/^\n+/, '');
+    // latin1 maps each byte to one character, so a token's shape is read byte for byte.
+    const token = tokens[i].toString('latin1').replace(/^\n+/, '');
     if (OID.test(token) || !STATUS.test(token)) continue;
     const path = tokens[i + 1];
     i += 1;
     if (path === undefined) break;
-    if (path.endsWith('.stations.md')) return true;
-    if (path.endsWith('.habit.md') && token.startsWith('D')) return true;
+    if (!isUtf8(path)) return true;
+    const name = path.toString('latin1');
+    if (name.endsWith('.stations.md')) return true;
+    if (name.endsWith('.habit.md') && token.startsWith('D')) return true;
   }
   return false;
 }

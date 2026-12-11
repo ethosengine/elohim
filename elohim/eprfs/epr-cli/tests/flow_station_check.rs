@@ -340,14 +340,14 @@ fn refusal_1_a_stations_file_whose_path_is_not_utf8() {
     let report = repo.check(&base, &tip);
     assert_eq!(report.judged, vec![tip.clone()]);
     assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    let paths: Vec<&str> = report.refusals.iter().map(|r| r.path.as_str()).collect();
     assert_eq!(
-        report.refusals.len(),
-        1,
-        "the atom added under 0xff is not read"
-    );
-    assert_eq!(
-        report.refusals[0].path,
-        "r\\xfes/.epr-meta/gamma.stations.md"
+        paths,
+        vec![
+            "r\\xfes/.epr-meta/gamma.stations.md",
+            "r\\xffs/.epr-meta/gamma.habit.md"
+        ],
+        "every path in the revision's changes that is not UTF-8 refuses it"
     );
     let line = report.refusals[0].to_string();
     assert!(
@@ -357,6 +357,97 @@ fn refusal_1_a_stations_file_whose_path_is_not_utf8() {
         ),
         "{line}"
     );
+}
+
+/// A revision is chosen by the bytes of its paths: one whose only change is a stations file
+/// created in a directory that is not UTF-8 is read, and refused under 1, never skipped.
+#[test]
+fn refusal_1_a_stations_file_created_alone_in_a_directory_that_is_not_utf8() {
+    let repo = Repo::new();
+    let base = repo.commit("before");
+    repo.write_bytes(
+        b"r\xfes/.epr-meta/gamma.stations.md",
+        &stations("gamma", 1, &st("A")),
+    );
+    let tip = repo.commit("gamma's file under 0xfe, nothing else");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip.clone()]);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(
+        report.refusals[0].path,
+        "r\\xfes/.epr-meta/gamma.stations.md"
+    );
+}
+
+/// Codex's third confirmation, first counterexample: a stations file removed while its atom
+/// moves into a directory that is not UTF-8. Dropping the destination would leave no atom in the
+/// tree, and the removal would pass where refusal 9 applies; the moved atom's path refuses the
+/// revision under 1.
+#[test]
+fn refusal_1_an_atom_moved_into_a_directory_that_is_not_utf8_as_its_file_is_removed() {
+    let repo = Repo::new();
+    repo.write("g/.epr-meta/gamma.habit.md", &atom("gamma"));
+    repo.write("g/.epr-meta/gamma.stations.md", &stations("gamma", 1, ""));
+    let base = repo.commit("gamma, an empty stations file beside its atom");
+    repo.remove("g/.epr-meta/gamma.stations.md");
+    repo.remove("g/.epr-meta/gamma.habit.md");
+    repo.write_bytes(b"r\xffs/.epr-meta/gamma.habit.md", &atom("gamma"));
+    let tip = repo.commit("the file removed, the atom moved under 0xff");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    let paths: Vec<&str> = report.refusals.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec!["r\\xffs/.epr-meta/gamma.habit.md"],
+        "{}",
+        report.render()
+    );
+}
+
+/// Codex's third confirmation, second counterexample: `plans/?.md` selects `plans/<0xff>.md` on
+/// its bytes, where the escaped text (four characters) would not match and the plan would be
+/// skipped without a word.
+#[test]
+fn refusal_1_a_plan_a_pattern_selects_on_its_bytes_is_never_skipped() {
+    let repo = Repo::new();
+    repo.write(
+        ".claude/epr-meta/recipes.yaml",
+        &RECIPES.replace("genesis/docs/superpowers/plans/*.md", "plans/?.md"),
+    );
+    repo.write_bytes(
+        b"plans/\xff.md",
+        "---\nserves: [alpha]\n---\n\n- [ ] **A — the first**\n",
+    );
+    let base = repo.commit("a plan for alpha under a one-byte name that is not UTF-8");
+    repo.write(ALPHA, &stations("alpha", 1, &st("C")));
+    let tip = repo.commit("alpha's file loads for the first time");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(report.refusals[0].path, "plans/\\xff.md");
+    assert_eq!(report.refusals[0].cure, "rename it");
+}
+
+/// §5's one rule covers any path a read revision changes, not only stations files and atoms.
+#[test]
+fn refusal_1_any_path_a_read_revision_changes_that_is_not_utf8() {
+    let repo = Repo::new();
+    let base = repo.commit("before");
+    repo.write(ALPHA, &stations("alpha", 1, &st("A")));
+    repo.write_bytes(b"notes/\xfe.txt", "a note\n");
+    let tip = repo.commit("alpha declared, and a note under a name that is not UTF-8");
+    let report = repo.check(&base, &tip);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(report.refusals[0].path, "notes/\\xfe.txt");
+}
+
+/// A revision the check does not read is not refused for such a path elsewhere.
+#[test]
+fn a_revision_the_check_does_not_read_passes_beside_a_path_that_is_not_utf8() {
+    let repo = Repo::new();
+    let base = repo.commit("before");
+    repo.write_bytes(b"notes/\xfe.txt", "a note\n");
+    let tip = repo.commit("a note under a name that is not UTF-8, no stations file");
+    passes(&repo.check(&base, &tip));
 }
 
 #[test]

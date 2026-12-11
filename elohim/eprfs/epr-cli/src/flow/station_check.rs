@@ -45,9 +45,12 @@
 //! Paths are read NUL-delimited (`-z`), records are framed by token shape and never by a byte a
 //! path may hold, and blobs are read by object ID, so a path holding a tab, a newline or any
 //! other byte is read as it is. Git's output is read as bytes and never decoded lossily where
-//! identity is compared: a path the check must read (a stations file, or an atom it removes or
-//! moves, or a plan refusal 10 reads) that is not UTF-8 refuses its revision under refusal 1,
-//! named in an escaped form
+//! identity is compared, and a revision is chosen for reading by the bytes of its paths. One
+//! blanket rule covers a path that is not UTF-8 (the coordinator's ruling on the review's third
+//! confirmation, 2026-12-11; §5 at 718acb53f5): a revision the check reads refuses under
+//! refusal 1 when any path it changes (any path, of any status, both sides of a move) is not UTF-8,
+//! and when refusal 10 reads the parent tree's plans, every path under a plan root that is not
+//! UTF-8 refuses it under 1, matched on its bytes. Each such path is named in an escaped form
 //! (`\xfe`) so that two such paths never print alike (the coordinator's ruling on the review's
 //! confirmation, 2026-12-11).
 
@@ -281,11 +284,20 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
             }
         }
         let judging = judged.contains(&revision.sha);
-        if judging {
-            for path in &revision.unreadable {
+        // A revision the check reads (a stations file or an atom it follows changed, or such a
+        // path that is not UTF-8) refuses under 1 for every path it changes that is not UTF-8,
+        // whatever the path: §5's one rule (commit 718acb53f5).
+        if judging && (!touched.is_empty() || !revision.unreadable.is_empty()) {
+            let mut unreadable: BTreeSet<String> = revision.unreadable.iter().cloned().collect();
+            unreadable.extend(changed_not_utf8(
+                root,
+                &revision.sha,
+                revision.parent.as_deref(),
+            )?);
+            for path in unreadable {
                 report.refusals.push(Refusal {
                     revision: revision.sha.clone(),
-                    path: path.clone(),
+                    path,
                     line: None,
                     refusal: 1,
                     message: NOT_UTF8.into(),
@@ -764,15 +776,18 @@ impl Step<'_> {
             require_literal_separator: true,
             require_literal_leading_dot: false,
         };
-        let patterns = station_patterns(&registry)
-            .into_iter()
-            .map(|p| glob::Pattern::new(&p).map_err(|e| format!("station pattern `{p}`: {e}")))
+        let patterns = station_patterns(&registry);
+        let roots: Vec<&[u8]> = patterns.iter().map(|p| plan_root(p)).collect();
+        let patterns = patterns
+            .iter()
+            .map(|p| glob::Pattern::new(p).map_err(|e| format!("station pattern `{p}`: {e}")))
             .collect::<Result<Vec<_>, _>>()?;
         // `<mode> <type> <oid>\t<path>` per entry: the blob is read by its object ID, so no path
         // text crosses `cat-file --batch`'s newline framing.
-        // A plan path that is not UTF-8 is never decoded lossily: the plan reader is keyed by
-        // path, so two such paths could collide. Matched in its escaped form, it is set aside
-        // to refuse the revision under 1, and its plan is not read.
+        // A path that is not UTF-8 is never decoded lossily, nor matched in its escaped form (an
+        // escape is four characters where a pattern's `?` stands for one): any such path under a
+        // plan root, matched on its bytes, is set aside to refuse the revision under 1, and is
+        // not read.
         let listing = git_bytes(root, &["ls-tree", "-r", "-z", "--full-tree", sha])
             .map_err(|e| e.to_string())?;
         let mut documents: Vec<String> = Vec::new();
@@ -785,6 +800,13 @@ impl Step<'_> {
             let Ok(meta) = std::str::from_utf8(&entry[..tab]) else {
                 continue;
             };
+            let bytes = &entry[tab + 1..];
+            let Ok(path) = std::str::from_utf8(bytes) else {
+                if roots.iter().any(|root| bytes.starts_with(root)) {
+                    unreadable.push(escape(bytes));
+                }
+                continue;
+            };
             let mut meta = meta.split(' ');
             let (Some(kind), Some(oid)) = (meta.nth(1), meta.next()) else {
                 continue;
@@ -792,19 +814,9 @@ impl Step<'_> {
             if kind != "blob" || !is_oid(oid) {
                 continue;
             }
-            let bytes = &entry[tab + 1..];
-            let (path, readable) = match std::str::from_utf8(bytes) {
-                Ok(path) => (path.to_string(), true),
-                Err(_) => (escape(bytes), false),
-            };
-            if !patterns.iter().any(|pat| pat.matches_with(&path, options)) {
-                continue;
-            }
-            if readable {
-                documents.push(path);
+            if patterns.iter().any(|pat| pat.matches_with(path, options)) {
+                documents.push(path.to_string());
                 blobs.push(oid.to_string());
-            } else {
-                unreadable.push(path);
             }
         }
         let texts = super::habits::cat_file_batch(root, &blobs).map_err(|e| e.to_string())?;
@@ -1007,14 +1019,12 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
                         });
                     }
                 }
-                // Not UTF-8: a stations file, or an atom removed or moved away, is a path the
-                // check must read and cannot pair by name, so it refuses the revision. An atom
-                // added or edited under such a path pairs with nothing the check reads.
+                // Not UTF-8: whatever its status, a stations file or an atom at such a path makes
+                // the revision one the check reads, and refuses it under 1 (the check cannot pair
+                // it by name, and a move into such a path would hide an atom from refusal 9).
                 Err(_) => {
                     let raw = Path::new(OsStr::from_bytes(path));
-                    if keep_named(raw, FILE_SUFFIX)
-                        || (kind == 'D' && keep_named(raw, HABIT_SUFFIX))
-                    {
+                    if keep_named(raw, FILE_SUFFIX) || keep_named(raw, HABIT_SUFFIX) {
                         revision.unreadable.push(escape(path));
                     }
                 }
@@ -1032,6 +1042,22 @@ fn log(root: &Path, spec: &str) -> FlowResult<Vec<Revision>> {
     Ok(revisions)
 }
 
+/// Every path `sha` changes against its first parent (both sides of a move, since renames are
+/// off) that is not UTF-8, escaped. Read only for a revision the check reads and judges.
+fn changed_not_utf8(root: &Path, sha: &str, parent: Option<&str>) -> FlowResult<Vec<String>> {
+    let mut args = vec!["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
+    match parent {
+        Some(parent) => args.extend([parent, sha]),
+        None => args.extend(["--root", sha]),
+    }
+    let out = git_bytes(root, &args)?;
+    Ok(out
+        .split(|b| *b == 0)
+        .filter(|path| !path.is_empty() && std::str::from_utf8(path).is_err())
+        .map(escape)
+        .collect())
+}
+
 /// A `%H %P` header token: the revision and its first parent.
 fn header(token: &str) -> Option<(String, Option<String>)> {
     let mut parts = token.split(' ');
@@ -1041,6 +1067,15 @@ fn header(token: &str) -> Option<(String, Option<String>)> {
         return None;
     }
     Some((sha.to_string(), parents.first().map(|p| (*p).to_string())))
+}
+
+/// A plan pattern's root: its directories before the first glob character (`*`, `?` or `[`), so
+/// every path the pattern could select starts with these bytes. A pattern whose first directory
+/// already holds a glob character has the whole tree as its root.
+fn plan_root(pattern: &str) -> &[u8] {
+    let literal = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
+    let root = pattern[..literal].rfind('/').map_or(0, |slash| slash + 1);
+    &pattern.as_bytes()[..root]
 }
 
 /// A path's bytes with every byte outside printable ASCII, and the backslash, written as

@@ -155,6 +155,34 @@ test('a stations file under a directory whose name holds a tab is read (paths ar
   assert.equal(calls.length, 1);
 });
 
+test('a stations file created in a directory whose name is not UTF-8 is selected (paths are read as bytes)', (t) => {
+  const r = repo(t);
+  const base = r.commit({ 'README.md': 'x\n' }, 'root');
+  const dir = Buffer.concat([Buffer.from(`${r.dir}/r`), Buffer.from([0xfe]), Buffer.from('s/.epr-meta')]);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(Buffer.concat([dir, Buffer.from('/gamma.stations.md')]), 'stations\n');
+  r.git('add', '-A');
+  r.git('commit', '--quiet', '-m', 'gamma declared under 0xfe, nothing else');
+  const tip = r.git('rev-parse', 'HEAD');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
+  const { spawn, calls } = fakeEpr({ status: EXIT_REFUSED, stdout: 'x refusal 1: the path is not UTF-8 — rename it\n' });
+  const rows = checkStationHistory({ env: { GATE_PUSH_REFS: `refs/heads/dev ${tip} ${base}` }, root: r.dir, spawn, epr: FAKE });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(rows.map(row => row.level), ['REFUSED']);
+});
+
+test('an atom added at a path that is not UTF-8 is selected, since the verb refuses it under 1', (t) => {
+  const r = repo(t);
+  const base = r.commit({ 'README.md': 'x\n' }, 'root');
+  const dir = Buffer.concat([Buffer.from(`${r.dir}/r`), Buffer.from([0xff]), Buffer.from('s/.epr-meta')]);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(Buffer.concat([dir, Buffer.from('/gamma.habit.md')]), 'atom\n');
+  r.git('add', '-A');
+  r.git('commit', '--quiet', '-m', 'an atom under 0xff');
+  const tip = r.git('rev-parse', 'HEAD');
+  assert.equal(rangeTouchesStations({ spawn: spawnSync, root: r.dir, range: `${base}..${tip}` }), true);
+});
+
 test('a range that removes a habit atom is asked about, since it may leave a file without one', (t) => {
   const r = repo(t);
   const base = r.commit({ [ATOM]: 'atom\n', [STATIONS]: 'stations\n' }, 'root');
