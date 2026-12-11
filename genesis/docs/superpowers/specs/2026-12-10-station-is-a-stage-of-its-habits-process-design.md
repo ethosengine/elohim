@@ -781,6 +781,15 @@ compares the old and new words of each station with the suffix, each line's lead
 and any tags it added from the plan's frontmatter set aside. "Different words" above means
 different under this comparison.
 
+**Where the name's bold closes is not words.** A plan bolds the name alone (`**A** — title`),
+the name and title together (`**A — title**`), or nothing; the file's form bolds the name alone
+(§3). So `adopt` writes `- **A** — <title>`, and when the `**` that opens before the name closes
+after the separator, the title is written without that one closing `**`. The comparison sets
+aside the pair of `**` around the name and where it closes, and nothing else: any other `**` on
+the line is part of the words, in the title as written and in the comparison. Without this,
+every plan line of the second form would read as reworded by its own adoption (246 lines in the
+tree on 2026-12-11, by the count of the session building `adopt`).
+
 Clearing is a second step, because a claim is made against a committed declaration (§5). `adopt`
 edits the files and stops. After that edit is committed, `epr flow station adopt <plan> --seal`
 computes each station's digest from the committed file, and refuses if the file differs from
@@ -1177,6 +1186,8 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   paths are compared byte for byte, and one that is not valid UTF-8 refuses under 1. A fourth
   read found two more ways through, so the rule is stated once for every changed path and every
   path under the plan roots.
+- **2026-12-11, building landing 4.** `adopt` met plan lines that bold the name and title
+  together. §8 now says the pair of `**` around the name, and where it closes, is not words.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
