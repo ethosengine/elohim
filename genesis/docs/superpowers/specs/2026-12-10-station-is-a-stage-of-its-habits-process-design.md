@@ -405,10 +405,12 @@ the same structure when their specs are equal apart from `version`.
 file.
 
 **The check.** A native verb, `epr flow station check <base>..<tip>`, reads each first-parent
-revision in the range that changes a stations file. It refuses a revision when any of these
-holds.
+revision in the range that changes a stations file, or that adds, removes or moves the atom of a
+habit which has one. It refuses a revision when any of these holds.
 
-1. The file does not parse.
+1. The file does not load: it does not parse, or one of `load`'s own conditions holds (§3). A
+   revision that removes or moves a habit's atom and leaves its stations file behind is refused
+   here, because the file then has no atom beside it.
 2. `version` is lower than the highest `version` any earlier revision gave this habit.
 3. The structure or `epr-stations-version` differs from the parent's and `version` is not higher.
 4. A name that was live in the parent is gone, and is neither under `## Retired` nor named in
@@ -424,10 +426,15 @@ holds.
 10. The revision creates a habit's stations file and leaves out a name that was a plan-declared
     station of that habit in the parent's tree. A name under `## Retired` is not left out. A name
     that two plan lines declared, for which the first slice derives no station, is not required.
+    A station declared by a plan under `held/` is required like any other: it is declared and
+    only off the plate (§8).
 
 What it reads: for 3, 4, 6, 9 and 10, every stations file, habit atom and plan at the revision
 and at its first parent; for 2, 5 and 7, the first-parent history of the stations files, followed
-by habit id and not by path. When a habit has no file in the parent, 3, 4 and 6 have nothing to
+by habit id and not by path. That history starts at the repository's first revision and not at
+`<base>`: "an earlier revision" in 2, 5 and 7 is any earlier one. The plans of the parent's tree
+are read from its bytes (`stations::declared_captured`), never from the working tree. When a
+habit has no file in the parent, 3, 4 and 6 have nothing to
 compare and do not apply; 2 and 5 still apply against any file the habit had earlier. In a
 checkout whose history is cut short the verb says so and refuses, because it could not judge 2, 5
 and 7.
@@ -1098,6 +1105,10 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   landing, because each let a line that changes the spec or the lineage be read as prose: a
   pasted plan checkbox line, and an `After:`, `Checks:` or `Was:` line with no blank line above
   it.
+- **2026-12-11, reading the brief for landing 2.** Three points of §5 were made explicit before
+  the check was built: the check also reads a revision that removes or moves a habit's atom, and
+  refuses under 1 a file left without one; the history that 2, 5 and 7 read starts at the first
+  revision; and a station that a `held/` plan declares is required by 10.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
