@@ -947,12 +947,7 @@ fn an_admission_instant_outside_the_clause_validity_is_not_followed() {
     // The same mapping for N2's old intent, appended outside the verb with an instant before
     // the clause was valid.
     let other = fx.old_intent(BEFORE, &fx.ids(BEFORE)[1]);
-    let base = fx.note(
-        &fx.station_mappings(&n1())[0]["note"]
-            .as_str()
-            .unwrap()
-            .to_string(),
-    );
+    let base = fx.note(fx.station_mappings(&n1())[0]["note"].as_str().unwrap());
     let (n2_intent, _) = flow::stations::intent_for(HABIT, "N2").unwrap();
     let mut event = variant(
         &base,
