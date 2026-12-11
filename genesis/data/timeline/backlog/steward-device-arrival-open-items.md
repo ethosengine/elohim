@@ -4172,9 +4172,11 @@ The roll of 2026-12-05 left the DNA pipeline red (Edge 1954 deploy refused, DNA 
 
 `elohim/holochain/dna/elohim/flake.nix` asks `main-0.7` while `flake.lock` records `main-0.6`, so each run re-locks to upstream's tip, and the persistent cargo target keeps build scripts whose loader is gone. Described in `genesis/data/timeline/backlog/ci-sweettest-target-cache-outlives-nix-shell.md` (lands separately). Would close it: the lock regenerated against `main-0.7` at the rev CI runs, and the target keyed on the nix shell (`e4e356426d`).
 
-## Row 218 — a carrier whose epr predates the watcher's follow form cannot heal itself (OPEN; owner: ethosengine carry session; 2026-12-05)
+## Row 218 — a carrier whose epr predates the watcher's follow form cannot heal itself (LANDED c2cb3501a, real-device recovery owed; owner: ethosengine carry session; 2026-12-05)
 
 Seen on Ethosengine on 2026-12-05. The watcher at dev calls `epr bin follow … --health-repo` (added in `bbd72935a1`), but the device's head epr (`bafyreif5l5…`) was built before that flag, and nothing rebuilds it. Every start printed `follow brit refused arguments: unknown flag --health-repo; no carry`, then `stopped by the follow of brit; exiting 1`, and the supervisor restarted it four times. It was healed by hand, from a clean linked worktree at origin/dev: `epr bin follow --tool brit --repo <wt>`, then `--tool epr --repo <wt>`. brit went from 0.3.13 to 0.3.20 and epr to `bafyreihwtj2z…`. Would close it: a watcher that detects an epr older than the form it calls and either follows with the old form or says what to do, instead of counting abnormal exits.
+
+Landed 2026-12-11 as `c2cb3501a`: on that refusal the watcher follows the tool once in the pre-F1 form; a moved head exits 4 (restart on new bytes), an unmoved one exits 0 and prints the hand cure above. Closes when a real carrier with a pre-F1 head epr records the recovery unattended (unattended-carry F1).
 
 ## Row 219 — `--ready-line` kills a watcher that execs python (OPEN; owner: shem carry session; 2026-12-05)
 
