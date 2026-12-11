@@ -58,6 +58,7 @@ export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   'genesis/orchestrator/fleet-roll-guard.mjs',
   'genesis/orchestrator/doc-cut-guard.mjs',
   'genesis/orchestrator/station-tick-guard.mjs',
+  'genesis/orchestrator/station-check-guard.mjs',
   'genesis/orchestrator/c-baseline.mjs',
   'genesis/orchestrator/suite-run.mjs',
   'genesis/orchestrator/suite-env.mjs',
