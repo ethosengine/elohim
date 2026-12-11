@@ -370,7 +370,7 @@
     },
     "genesis/orchestrator/station-check-guard.mjs": {
       "mode": "100644",
-      "sha256": "09f51a521ca4e20c1e4795ab6cafad1ec35b6456953d8a37643b143e1c98d29f",
+      "sha256": "c3b6dbbf025b39f88a3f143cabfb327c7f997cbeab06dccb2ab14d583a0bdb7e",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-tick-guard.mjs": {

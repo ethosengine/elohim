@@ -130,10 +130,16 @@ export function rowsFromRun({ result, range, target, command, mode, touched = tr
       'git could not say whether the range has anything to judge, and the verb could not run; the stations files of this range were not checked')];
   }
   if (result.status === 0) {
-    // The verb's summary: `station check <range>: N revision(s) judged, nothing refused`.
-    // Only a recognised count is a reading: a positive one is the ok row, zero is no row, and
-    // anything else (empty output, an unrecognised summary) leaves the leg unmeasured.
-    const read = /(\d+) revision\(s\) judged, nothing refused/.exec(String(result.stdout ?? ''));
+    // The verb's summary, its whole output on exit 0: exactly one line,
+    // `station check <range>: N revision(s) judged, nothing refused`, for the range asked, with N
+    // a count written without sign or leading zero. Only that is a reading: a positive count is
+    // the ok row, zero is no row, and anything else (empty output, a second line, another range,
+    // a signed or embedded count) leaves the leg unmeasured.
+    const printedLines = String(result.stdout ?? '').split('\n').filter(l => l.trim() !== '');
+    const summary = printedLines.length === 1
+      ? /^station check (\S+): (0|[1-9]\d*) revision\(s\) judged, nothing refused$/.exec(printedLines[0])
+      : null;
+    const read = summary && summary[1] === range ? [summary[0], summary[2]] : null;
     if (!read) {
       const printed = firstLine(result.stdout);
       return [row('WARN',

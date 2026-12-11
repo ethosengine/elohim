@@ -79,6 +79,21 @@ test('exit 0 gives one ok row counting the revisions read, and none when the ver
   assert.match(unread[0].why, /^push to dev: the station check is unmeasured: .* exited 0 and printed no summary this guard reads: something else$/);
 });
 
+test('exit 0 reads only the whole summary line for the range asked, with an unsigned count', () => {
+  const run = stdout => rowsFromRun({ result: { status: 0, stdout }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse' });
+  for (const stdout of [
+    'station check a..b: -1 revision(s) judged, nothing refused\n',
+    'example: 1 revision(s) judged, nothing refused is the old format\n',
+    'station check c..d: 1 revision(s) judged, nothing refused\n',
+    'station check a..b: 01 revision(s) judged, nothing refused\n',
+    'station check a..b: 1 revision(s) judged, nothing refused\nstation check a..b: 2 revision(s) judged, nothing refused\n',
+  ]) {
+    const rows = run(stdout);
+    assert.deepEqual(rows.map(r => r.level), ['WARN'], stdout);
+    assert.match(rows[0].why, /the station check is unmeasured: .* exited 0 and printed no summary this guard reads/, stdout);
+  }
+});
+
 test('exit 0 with empty output is unmeasured, never an ok row', () => {
   const rows = rowsFromRun({ result: { status: 0, stdout: '' }, range: 'a..b', target: 'dev', command: FAKE, mode: 'refuse' });
   assert.deepEqual(rows.map(r => r.level), ['WARN']);
