@@ -4338,7 +4338,7 @@ Cure (`genesis/agentic/stasis_control.py`): every `snapshot` that gets a native 
 Evidence: `stasis_control_test.py` 54 tests OK, eleven new; each fix's test fails with that fix undone. Review: a Codex round and its one confirmation round under a bar stated in the first prompt (receipts `review-stasis-a.md` and `review-stasis-b.md` under `genesis/local-dev/toolchain-sprint/`, on Shem). The first round's P1s were fixed. The confirmation found three more, each fixed with its own failing-without-fix test and not re-reviewed: a failed policy read after native answered still allowed a recall; 6,000 parked asks ran 0.5 s past the deadline (now refused over 256 KiB; the largest admitted journal, about 1,100 parks, runs the whole call under the 0.15 s reserve quiet and 0.2-0.48 s under a running gate); a buffered stream could rewrite a receipt after its rollback (now unbuffered). The confirmation's item 5 confirmed the guard test passes either way by design. Residuals: under heavy load the work after the recall can run up to a few hundred milliseconds past the hook's inner deadline (the sensor has already disarmed its deadline check there, and the harness's own limit is far off). The parked-ask batch is not cured: a Stop with a parked ask reads as stalled, and a stalled Stop acts only on native presence, which a remembered verdict does not carry, so on such a device the batch still waits for a native read that fits (by design here, not widened). An answer given more than an hour after the last successful native read on a device where native never fits the budget is still not recorded; the deeper cure is a native status read that fits the sensor's budget, or a native delivery owner (the transport's own retire-when).
 
 
-## Row 245 — a lane claim can be refused at random on shem: the lease view now costs about what berth's settle floor allows (OPEN; owner: shem session 0e8227cb once its write-set covers `genesis/agentic/**`; 2026-12-10)
+## Row 245 — a lane claim can be refused at random on shem: the lease view now costs about what berth's settle floor allows (LANDED 2026-12-11 and in effect on shem; second-device run OPEN; owner: shem session 0e8227cb; 2026-12-10)
 
 Found by the station-identity session on 2026-12-10 while landing a docs-only push to dev. Its first try was refused at the lease step with `the steward lease view did not answer … timed out after 2.0 s`. Its retry claimed in 12 s and held, and the landing settled at 23:10:30Z.
 
@@ -4348,4 +4348,24 @@ Cure proposed, not made: let the floor follow the view's own cost. The settle lo
 
 The deeper cost is the view reading the whole flow store on every call. That is the reader's, in `epr`, and is the same growth the first slice's design names as one store for each repository (`2026-12-08-station-seated-in-habit-scope-design` §14). This row does not take it.
 
-Rung: `berth_test.py` for the changed floor, then one landing on shem and one on ethosengine, because a change to a concurrency gate is not called met on one device. No change has been made.
+Rung: `berth_test.py` for the changed floor, then one landing on shem and one on ethosengine, because a change to a concurrency gate is not called met on one device.
+
+**2026-12-11: the floor follows the view's cost (`b0e1e4fa0b`, on dev as part of `d337e50cb701`).** The steward widened this session's write paths for this fix. A settle read is now given no less than twice the slowest lease-view read the process has timed, 2.0 s at least and `PEER_TIMEOUT_S` (10 s) at most, through one helper, `_settle_read`. A settle may overrun its deadline by one read's allowance: 2.0 s when the view is fast, up to 10 s when it is slow.
+
+| Evidence | Result |
+|---|---|
+| `berth_test.py` | 405 pass. The new slow-view test (a view that costs 2.2 s) fails when the factor is set to 0, which is the old fixed floor |
+| Push gate on shem | all clear in 1725 s: `agentic-shift`, `agentic-tools`, `orchestrator`, `orchestrator-tree` |
+| In effect on shem | the main checkout, which is where this device runs berth from, was fast-forwarded to `d337e50cb701` at about 02:40Z |
+| Real claims with the new berth on shem | one: the station-identity session's landing of `00e9a7743e` claimed `dev-integration` in 11 s with no refusal (its report). The view was fast at that moment, so this shows the claim still works and does not show the slow case |
+| Second device | not run. No session was live on ethosengine or the third device on 2026-12-11 |
+
+Still open under this row:
+
+1. **A run on ethosengine**: fast-forward its main checkout, run `python3 genesis/agentic/berth_test.py` there, and make one landing. Until then the change is landed, not met.
+2. **The slow case on a real claim.** No refusal has been watched for since the change. The next `timed out after` refusal at the lease step on either device reopens this row.
+3. **The cost itself** is untouched, as above.
+
+**A second finding from making the change: an edited pinned program is found late.** `genesis/orchestrator/gate-bootstrap-inventory.json` holds a sha256 for berth and for each other program a gate's bootstrap reads. The first push of this fix changed berth and not its hash. The focused suite and the `agentic-shift` gate were green; the push was refused after 2329 s with 22 reds in `orchestrator-tree` and 2 in `agentic-tools`, each reading `unaudited bootstrap program: genesis/agentic/bin/berth`. `d337e50cb7` moved the pin. `node --test genesis/orchestrator/gate-bootstrap-inventory.test.mjs` names an unmoved pin in 36 s, and nothing runs it when a pinned file is edited or before the gates of a push. Proposed, not made: `gate-preflight.mjs` compares each pinned program's hash in the pushed commit with the inventory's, which costs seconds and reads only git objects. Owner: unassigned.
+
+**A brit cost seen on the way.** `brit merge --ff-only origin/dev` in the main checkout (brit 0.3.5 on shem, 124 changed paths, 48 commits) held the repository guard for about three minutes and its process counted about 16 GB written. A push by another session that reaches its transfer in that time waits on the guard or is refused. Not investigated; for the brit lane.
