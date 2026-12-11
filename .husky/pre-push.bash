@@ -80,7 +80,7 @@ export GATE_READING_ROWS
 # that sees GATE_READING_PUSH never appends on its own, and the hook reports the drop once.
 GATE_READING_PUSH=1
 export GATE_READING_PUSH
-GATE_READING_LEGS=$'submodules\tnone\tchecked-out submodule worktrees and gitlink state\nsecurity-paydown\tnone\tpushed commit trees, origin/dev when used as fallback, working-tree policy/checker bytes, SECURITY_PAYDOWN and host Python\nrust-style\tnone\tpushed commit trees, origin/dev when used as fallback, working-tree policy bytes, Rust ownership state and host tools\ninput-policy\tnone\tthe Brit executable/capabilities, input policy, mode and device state\nfleet-roll\tnone\tpushed ref ranges/commit messages, destination objects, committed manifests/fleet policy and Node version\ndoc-cut\tnone\tpushed ref ranges, destination/pushed document blobs and commit messages, committed guard bytes and Node version\nstation-tick\tnone\tpushed ref ranges and station document diffs, working-tree documents, the device head epr and its ledger reading, GATE_STATION_TICK and Node version\npackage-projections\tnone\tthe committed package tree, generated runtime projections, projector bytes and Node version\nhook-boundary-tests\tnone\tthe working-tree hook/tests, host Python/Git behavior and temporary-repository state\nhabit-register\tnone\tcommitted habit atoms/manifests, projector/library, generated register and Python version\nagentic-library-harnesses\tnone\tthe working-tree governance library/harnesses, HARNESS_JOBS, host tools and temporary-repository state\nci-ignore\tnone\tthe pushed changed-path union, committed .ci-ignore/parser bytes and Node version\nelohim-agent-test\tnone\tthe working-tree agent manifest/schema workspace, pnpm/Node and installed dependencies\nproject-selection\tnone\tworking-tree build manifests, pushed changed paths/gitlinks, Brit oracle/capability and device gate-cost state\npreflight\tnone\tselected project closures/prerequisites, working-tree policy, device/pool state and installed tools\nhumans-presences\tnone\tworking-tree human/presence sources and generated JSON, pnpm/Node and installed seeder dependencies\ncid-artifacts\tnone\tworking-tree content sources/generated twins, pnpm/Node and installed seeder dependencies\ndevice-archetypes\tnone\tworking-tree device sources/generated JSON, pnpm/Node and installed seeder dependencies\ndeployments-conformance\tnone\tworking-tree deployments/human manifests/budgets/validator, pnpm/Node and installed dependencies\nruntime-manifest-pins\tnone\tworking-tree runtime manifests/generated resources/Cargo sources, pool state and installed Rust toolchain/dependencies\naccount-packages\tnone\tworking-tree account packages/human sources/schema, pnpm/Node and installed seeder dependencies\nci-ignore-freshness\tnone\tworking-tree root compose manifest, projector/generated .ci-ignore and Python version\nepr-meta-compose\tnone\tthe pushed range, moving origin/dev, working-tree compose policy/scripts, EPR_META_ACK and host Python/Git\nt2-receipt\tnone\tpushed changed paths, working-tree mtimes/reports, device validation refs and T2_RECEIPT\nsweettest\tnone\tselected projects, push destinations and SKIP_SWEETTEST/RUN_SWEETTEST overrides\nresource-check\tnone\tdevice volume pressure, working-tree pool policy/tools, live cargo state and resource overrides\nepr-landing\tnone\tthe pushed dev head, gate selection, working-tree binaries and mutable device bin-store/head state\nbrit-advisory\tnone\tmoving origin/dev, repository object/integrity state, Brit executable/device state and BRIT_ADVISORY\nhandover-record\tnone\tall pushed refs, gate verdicts and mutable native hand-over/device state'
+GATE_READING_LEGS=$'submodules\tnone\tchecked-out submodule worktrees and gitlink state\nsecurity-paydown\tnone\tpushed commit trees, origin/dev when used as fallback, working-tree policy/checker bytes, SECURITY_PAYDOWN and host Python\nrust-style\tnone\tpushed commit trees, origin/dev when used as fallback, working-tree policy bytes, Rust ownership state and host tools\ninput-policy\tnone\tthe Brit executable/capabilities, input policy, mode and device state\nfleet-roll\tnone\tpushed ref ranges/commit messages, destination objects, committed manifests/fleet policy and Node version\ndoc-cut\tnone\tpushed ref ranges, destination/pushed document blobs and commit messages, committed guard bytes and Node version\nstation-check\tnone\tpushed ref ranges and their stations-file and habit-atom history, committed guard bytes, the device head epr, GATE_STATION_CHECK and Node version\nstation-tick\tnone\tpushed ref ranges and station document diffs, working-tree documents, the device head epr and its ledger reading, GATE_STATION_TICK and Node version\npackage-projections\tnone\tthe committed package tree, generated runtime projections, projector bytes and Node version\nhook-boundary-tests\tnone\tthe working-tree hook/tests, host Python/Git behavior and temporary-repository state\nhabit-register\tnone\tcommitted habit atoms/manifests, projector/library, generated register and Python version\nagentic-library-harnesses\tnone\tthe working-tree governance library/harnesses, HARNESS_JOBS, host tools and temporary-repository state\nci-ignore\tnone\tthe pushed changed-path union, committed .ci-ignore/parser bytes and Node version\nelohim-agent-test\tnone\tthe working-tree agent manifest/schema workspace, pnpm/Node and installed dependencies\nproject-selection\tnone\tworking-tree build manifests, pushed changed paths/gitlinks, Brit oracle/capability and device gate-cost state\npreflight\tnone\tselected project closures/prerequisites, working-tree policy, device/pool state and installed tools\nhumans-presences\tnone\tworking-tree human/presence sources and generated JSON, pnpm/Node and installed seeder dependencies\ncid-artifacts\tnone\tworking-tree content sources/generated twins, pnpm/Node and installed seeder dependencies\ndevice-archetypes\tnone\tworking-tree device sources/generated JSON, pnpm/Node and installed seeder dependencies\ndeployments-conformance\tnone\tworking-tree deployments/human manifests/budgets/validator, pnpm/Node and installed dependencies\nruntime-manifest-pins\tnone\tworking-tree runtime manifests/generated resources/Cargo sources, pool state and installed Rust toolchain/dependencies\naccount-packages\tnone\tworking-tree account packages/human sources/schema, pnpm/Node and installed seeder dependencies\nci-ignore-freshness\tnone\tworking-tree root compose manifest, projector/generated .ci-ignore and Python version\nepr-meta-compose\tnone\tthe pushed range, moving origin/dev, working-tree compose policy/scripts, EPR_META_ACK and host Python/Git\nt2-receipt\tnone\tpushed changed paths, working-tree mtimes/reports, device validation refs and T2_RECEIPT\nsweettest\tnone\tselected projects, push destinations and SKIP_SWEETTEST/RUN_SWEETTEST overrides\nresource-check\tnone\tdevice volume pressure, working-tree pool policy/tools, live cargo state and resource overrides\nepr-landing\tnone\tthe pushed dev head, gate selection, working-tree binaries and mutable device bin-store/head state\nbrit-advisory\tnone\tmoving origin/dev, repository object/integrity state, Brit executable/device state and BRIT_ADVISORY\nhandover-record\tnone\tall pushed refs, gate verdicts and mutable native hand-over/device state'
 
 gate_reading_lookup() {
   local wanted=$1 row_name row_policy row_reason
@@ -2133,6 +2133,39 @@ if [ -n "$GATE_PUSH_REFS" ]; then
   fi
 fi
 # ── Doc cut end
+
+# Station check (seconds): does a pushed dev or main range break one of the ten refusals of a
+# stations file's history (§5 of the 2026-12-10 station design)? A push that changes only a
+# stations file selects no gate project, so it runs here beside doc-cut, with its own mark, and
+# the later preflight does not ask epr again. GATE_STATION_CHECK=refuse|warn|off (in the guard).
+GATE_STATION_CHECK_MARK=$(mktemp 2>/dev/null) || GATE_STATION_CHECK_MARK=""
+gate_remove_station_check_mark() { [ -z "$GATE_STATION_CHECK_MARK" ] || rm -f -- "$GATE_STATION_CHECK_MARK"; }
+HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_station_check_mark"
+export GATE_STATION_CHECK_MARK
+if [ -n "$GATE_PUSH_REFS" ]; then
+  READING_STARTED_S=$SECONDS
+  READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  node genesis/orchestrator/gate-preflight.mjs --station-check
+  SC_STATUS=$?
+  READING_ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  gate_step_reading "$SC_STATUS" station-check ran \
+    "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
+  SC_STATUS=$?
+  if [ "$SC_STATUS" -eq 3 ]; then
+    leg_red station-check "the station check is red (above); each line names its cure"
+  elif [ "$SC_STATUS" -ne 0 ]; then
+    SC_PROTECTED=""
+    while IFS= read -r SC_LINE; do
+      case "$SC_LINE" in "refs/heads/dev "* | "refs/heads/main "*) SC_PROTECTED=1 ;; esac
+    done <<<"$GATE_PUSH_REFS"
+    if [ -n "$SC_PROTECTED" ]; then
+      leg_red station-check "the station check could not run (node exit $SC_STATUS, above) on a push to dev or main"
+    else
+      echo "[preflight] WARN station-check: the check could not run (node exit $SC_STATUS, above); no pushed ref is dev or main, so this is not a red"
+    fi
+  fi
+fi
+# ── Station check end
 
 # Station tick (seconds, warn only): does the push tick a station's box (`- [ ]` → `- [x]`) that this
 # checkout's ledger does not read as fulfilled? A box means fulfilled by a registered actor
