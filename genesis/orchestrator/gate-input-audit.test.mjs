@@ -612,12 +612,17 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // station-declaration readers the audit now finds in epr-cli's flow module. Computed against dev
   // b224e1bd71: each read set differs from that dev's by those two paths and nothing was removed;
   // elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-11 (stations file, landing 1 of the complete model): cargo-bridge and jenkins-bridge
+  // each gained one read, the directory elohim/eprfs/epr-cli/tests/fixtures/stations, which
+  // tests/flow_stations_file.rs reads (the declaration shapes and the two plans' real stations).
+  // Computed against dev 3e064adb0a: each read set differs from that dev's by that one path and
+  // nothing was removed; elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '146389f9517ce67ee35ed41defec763afd15735e047a450cc4f37f77edd49dbb'],
-    ['jenkins-bridge', 'c61d4ebd106f9e5cb41aabf5addb374e2ddcbf461d8579609d9c363bd16ca154'],
+    ['cargo-bridge', '85caf55d53cc274860a962fb9a33765169b880304166695fedc019e3f19ef185'],
+    ['jenkins-bridge', '066af8fc844ee8817b265ceac3903d4c3fd2f5689348bf78f7cc6c33a5ed7fcd'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
