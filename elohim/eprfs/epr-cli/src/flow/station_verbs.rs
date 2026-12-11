@@ -528,9 +528,13 @@ fn split_tags(line: &str) -> (&str, &str) {
 /// an opener left unpaired on the line included (it may close on a continuation line). `None` when
 /// the name's opener has no partner on its own line.
 fn name_bold_close(rest: &str) -> Option<usize> {
+    let spans = code_spans(rest);
     // Openers not yet paired, as byte offsets; `None` is the one before the name.
     let mut open: Vec<Option<usize>> = vec![None];
     for (at, _) in rest.match_indices("**") {
+        if spans.iter().any(|&(start, end)| start <= at && at < end) {
+            continue;
+        }
         if right_flanking(rest, at) && !open.is_empty() {
             if open.pop() == Some(None) {
                 return Some(at);
@@ -540,6 +544,39 @@ fn name_bold_close(rest: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// The byte ranges of `text`'s code-span contents, as CommonMark binds them before emphasis: a
+/// backtick run is closed by the next run of the same length, left to right on the one line; a
+/// run that no later run matches is literal text. A `**` inside a range is not a delimiter.
+fn code_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'`' {
+            let start = at;
+            while at < bytes.len() && bytes[at] == b'`' {
+                at += 1;
+            }
+            runs.push((start, at - start));
+        } else {
+            at += 1;
+        }
+    }
+    let mut spans = Vec::new();
+    let mut next = 0;
+    while next < runs.len() {
+        let (start, len) = runs[next];
+        match (next + 1..runs.len()).find(|&j| runs[j].1 == len) {
+            Some(close) => {
+                spans.push((start + len, runs[close].0));
+                next = close + 1;
+            }
+            None => next += 1,
+        }
+    }
+    spans
 }
 
 /// Whitespace, or the end of the text.

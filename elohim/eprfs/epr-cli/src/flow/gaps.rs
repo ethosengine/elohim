@@ -308,6 +308,12 @@ fn lent_habit(frontmatter: &super::Frontmatter) -> Result<String, String> {
 }
 
 /// The name: the token before the first ` — ` (space, em dash, space), `**` stripped.
+/// The station name a raw checkbox line declares, placed or not: what the rewording search reads
+/// against a revision's unplaced lines.
+pub(crate) fn line_station_name(raw: &str) -> Option<String> {
+    checkbox(raw).and_then(|(_, body)| station_name(body))
+}
+
 fn station_name(body: &str) -> Option<String> {
     let (token, _) = body.split_once(" — ")?;
     let name = token.replace("**", "");

@@ -1504,6 +1504,14 @@ fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byt
         // Unicode punctuation is categories P and S), so `**` after `é` (e, U+0301) closes.
         ("**A — e\u{301}**x", "**A** — **e\u{301}**x"),
         ("**A — a “**b**” c**", "**A** — a “**b**” c"),
+        // Code spans bind before emphasis: a `**` inside one is not a delimiter, and an unmatched
+        // backtick run is literal text. The span is copied byte for byte.
+        (
+            "**G1 — Gate `a/**` as a struct** tail",
+            "**G1** — **Gate `a/**` as a struct** tail",
+        ),
+        ("**A — x ``a ` **`` y** z", "**A** — **x ``a ` **`` y** z"),
+        ("**A — `x** y", "**A** — **`x** y"),
         (
             "**G1 — Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\n  and more.**",
             "**G1** — **Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\nand more.**",
@@ -2304,6 +2312,70 @@ fn the_rewording_search_follows_a_rename_and_stops_unmeasured_at_a_cut_short_his
             stderr.contains("unmeasured") && stderr.contains("does not parse"),
             "{stderr}"
         );
+    }
+}
+
+/// Confirmation review 4, item 3: for a station declared only in a plan, a revision whose
+/// frontmatter does not close, or in which the station cannot be placed, is missing evidence and
+/// never absence. S rewords accepted A; T breaks the plan (the closing fence removed, or a
+/// `serves` naming two habits); U repairs it. S stays refused, and so does U.
+#[test]
+fn a_plan_revision_that_cannot_place_the_station_is_unmeasured() {
+    let ruling = |fx: &Fixture, on: &str, digest: &str, session: &str| {
+        fx.epr(&[
+            "flow",
+            "note",
+            "--on",
+            on,
+            "--kind",
+            "ruling",
+            "--reason",
+            "checked",
+            "--wording",
+            digest,
+            "--session",
+            session,
+            "--json",
+        ])
+    };
+    let attributed = |fx: &Fixture, message: &str, session: &str| {
+        git(&fx.root, &["add", "-A"]);
+        git(
+            &fx.root,
+            &[
+                "commit",
+                "-qm",
+                &format!("{message}\n\nClaude-Session: {session}"),
+            ],
+        );
+    };
+    let doc = |head: &str, a: &str| {
+        format!("---\nid: switch\nkind: work\nstatus: open\n{head}\n# Switch\n\n- [ ] **A** — {a}\n\n- [ ] **B** — b\n")
+    };
+    let closed = "serves: alpha\n---\n";
+    for (broken, says) in [
+        ("serves: alpha\n", "does not close"),
+        ("serves:\n  - alpha\n  - beta\n---\n", "cannot be placed"),
+    ] {
+        let fx = Fixture::new(&doc(closed, "a"));
+        let accepted = fx.accept("A");
+        fx.commit("accepted");
+        fx.put(PLAN, &doc(closed, "a, reworded"));
+        attributed(&fx, "reword A", SESSION);
+        fx.put(PLAN, &doc(broken, "a, reworded"));
+        attributed(&fx, "break the plan", REVIEW_SESSION);
+        fx.put(PLAN, &doc(closed, "a, reworded"));
+        attributed(&fx, "repair the plan", ACCEPT_SESSION);
+        let digest = fx.declared().find(&address("A")).unwrap().wording.clone();
+        for session in [SESSION, ACCEPT_SESSION] {
+            let out = ruling(&fx, &accepted, &digest, session);
+            assert!(!out.status.success(), "{says}: {session}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("unmeasured") && stderr.contains(says),
+                "{stderr}"
+            );
+        }
     }
 }
 

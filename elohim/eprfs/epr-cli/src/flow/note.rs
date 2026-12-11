@@ -1837,8 +1837,28 @@ fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>
                 (s.span.clone(), was)
             }))
         } else {
+            // A frontmatter that opens and never closes reads as none, and a station that cannot
+            // be placed is not listed: both are missing evidence, never absence (confirmation
+            // review 4, item 3).
+            let mut lines = text.lines();
+            if lines.next().map(str::trim) == Some("---") && !lines.any(|l| l.trim() == "---") {
+                return Err(format!(
+                    "{path}'s frontmatter does not close in a revision the search reads"
+                ));
+            }
             let frontmatter = super::parse_frontmatter(text);
-            Ok(super::gaps::stations(text, &frontmatter)
+            let read = super::gaps::stations(text, &frontmatter);
+            let raw: Vec<&str> = text.lines().collect();
+            if read.unplaced.iter().any(|u| {
+                raw.get(u.line.wrapping_sub(1))
+                    .and_then(|l| super::gaps::line_station_name(l))
+                    .is_some_and(|n| n == name)
+            }) {
+                return Err(format!(
+                    "`{name}` cannot be placed in {path} in a revision the search reads"
+                ));
+            }
+            Ok(read
                 .stations
                 .into_iter()
                 .find(|s| s.name == name && s.habit == habit)
