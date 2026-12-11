@@ -4372,7 +4372,7 @@ Still open under this row:
 
 **A brit cost seen on the way.** `brit merge --ff-only origin/dev` in the main checkout (brit 0.3.5 on shem, 124 changed paths, 48 commits) held the repository guard for about three minutes and its process counted about 16 GB written. A push by another session that reaches its transfer in that time waits on the guard or is refused. Not investigated; for the brit lane.
 
-## Row 246 — two tests fail a push on a fixed wall-clock budget when two gates run at once (OPEN; owner: unassigned, the agentic-tools and eprfs gate lanes; 2026-12-11)
+## Row 246 — two tests fail a push on a fixed wall-clock budget when two gates run at once (OPEN, cause found for the second; owner: unassigned, the io-guard lane and the two harnesses; 2026-12-11)
 
 Two findings on shem in one night, one class. Each test waits a fixed number of seconds of wall clock for a subprocess, and each turned a gate red while a second gate ran beside it. Neither change under test touched the code the test covers.
 
@@ -4381,8 +4381,32 @@ Two findings on shem in one night, one class. Each test waits a fixed number of 
 | `genesis/agentic/shift_process_test.py`, `wait_for` (line 84, `timeout=10`) | 10 s for a spawned guardian to write its controller | `test_expiry_stops_agent_outside_conversation` timed out once in the `agentic-shift` gate at about 00:45Z, load average about 11, while another session's eprfs gate ran. Its suite then passed three of three alone, and the gate passed on its second run. The change under test was berth's settle floor (row 245) | one gate run, 251 s |
 | `genesis/agentic/session_envelope_test.py`, `run` (line 106, `timeout=45`) | 45 s for one `epr` command | in eprfs's `session_envelope` binary: `session close`, then `actor witness`, then on a hand rerun `actor claim`, each a 45 s timeout. The failing set changed between runs (three tests, then one), at load 10 to 14 with two eprfs gates running. The same binary had passed in full twice that night on the same change, which touches only `flow/` and `covenant/mapping.rs` (the station-identity session's finding and words, 2026-12-11) | one refused push |
 
-Both read as contention and not as a defect. Neither has been reproduced on demand, so that reading is a judgment.
+**The cause of the second, found the same day by the station-identity session and checked here against io-guard's own log: the test tree is stopped, and the budget is wall clock.** io-guard pauses the newest compile tree with SIGSTOP when the host's I/O pressure reaches its `high` level, and a `cargo test` tree is a compile tree to it. A stop freezes the Rust test, the Python harness it runs and the harness's `epr` child together. `subprocess.run(timeout=45)` measures a clock that keeps running while the process is stopped, so on resume the call has lost the length of the stop and raises. The pauses in `/projects/.claude-config/io-guard/events.jsonl` on 2026-12-11 (UTC; 46 that day, all `tier1`) last 36 to 108 s, most of them 41 to 47 s, against a budget of 45:
 
-What is not known: why a plain `epr session close` can take 45 s on this device under two gates. A command that slow is a finding of its own, whatever the test's budget. `epr peer leases --json` went from about 0.5 s to about 2 s in a month for a known reason, the flow store it reads (row 245); whether these commands read the same store was not checked.
+| Refused push | Pauses of an eprfs `cargo test` tree in its window |
+|---|---|
+| the mapping verb, first try | 04:37:53 to 04:38:40 and 04:37:59 to 04:38:45 (`hard`); 04:39:10 to 04:39:57 and 04:39:16 to 04:40:02 (`high`) |
+| the mapping reader fix | 06:56:01 (42 s), 07:06:11 (36 s), 07:09:33 and 07:09:39 (47 and 46 s, `hard`), 07:11:15 and 07:11:21, then 07:19:09 to 07:24:07: eight pauses of 41 to 62 s, four of them naming `cargo test -p elohim-epr-cli --test session_envelope` itself |
 
-Not proposed: raising either number. A raised budget hides the slow command and fails again later (a limit raise is a design signal). To do, in order: time the three `epr` commands on shem idle and under one eprfs gate, and say what they read; then decide whether the cure is the command's cost, one seat for gates that spawn timed subprocesses, or a budget that follows a measured cost as berth's floor now does.
+That explains what contention did not: why the failing set changes from run to run (whichever `epr` call is in flight when the stop comes), why a plain `epr session close` seemed to take 45 s (it did not run for most of them), and why it takes two eprfs gates (their writes together carry the pressure over io-guard's line). CLAUDE.md says of an io-guard stop that `just gate` and the pre-push hook wait through it and are not exposed. The gate is not; a wall-clock budget inside a paused tree is.
+
+**The first is a different mechanism and is not explained.** The shift-process harness is a Python `unittest` and not a cargo tree, and no io-guard event names it. Its refusal file was written at 00:44:25Z, so its 10 s wait began at about 00:44:15, and io-guard's nearest pause (of another session's eprfs tree) began at 00:44:40. The pressure that made io-guard act was building while the wait ran, and nothing stopped the test. So that one still reads as I/O starvation, by judgment, with one occurrence.
+
+**2026-12-11, a third instance of the same family, found the same night: a reader that re-read whole stores per item (the station-identity session's finding, measurements and fix).** After the mapping verb landed and 174 legacy mappings were applied at about 05:55Z, `epr flow context` on shem took about six minutes, and so did every reader that attaches mappings. Measured on the unattended-carry plan, optimized builds, this device:
+
+| State | `epr flow context` |
+|---|---|
+| before any mapping existed | 5 s |
+| the mapping verb as landed, 174 mappings | 418 s |
+| fixed | 10 s (8 s on the parent plan) |
+
+Two causes. Each mapped intent re-read every retired and worktree flow store, about 69 MB, so about 12 GB per call. And the link walk made several full passes over the union of about 160,000 records for each mapping, encoding each event's CID to a string on every pass. Both are now built once per verb, and the fix is pinned by a count and not by a clock: three stores give three reads, for one mapping note and for fifty. About 5 s more than before mappings remains, which is decoding about 130,000 records of the other stores once per call; no cache was added. At the time of writing the fix is built and tested and not on dev: its push is the second one in the table above.
+
+Not proposed: raising either number. The stops ran to 108 s, so no fixed budget is safe, and a raised one hides a command that is slow for its own reasons. Two cures for the stopped budget, neither chosen:
+
+1. **The harness counts only time it was running.** Replace `subprocess.run(timeout=45)` and the `wait_for` loop with a poll that adds a fixed step for each turn of the loop and never the clock's difference, so a turn that took 40 s because the process was stopped counts as one step. A dozen lines in each of the two harnesses, no change to io-guard, and it also covers a stop from any other cause. This row's author would do this first.
+2. **io-guard does not stop a tree that is running tests.** It would pause `rustc`, linkers and C compilers under a `cargo test` and leave the test binary and its children running. That keeps the guard's relief for the compile phase, which is where the writes are, and it is the io-guard lane's to weigh: a test that writes heavily would then be outside the guard.
+
+Still to do for the first finding: time the shift-process guardian's start on shem idle and under one eprfs gate, and say what it reads.
+
+The family, with row 245: a cost that grows with the flow stores or with the device's I/O, paid per call or per item, measured against a fixed number that nobody had counted. A count pinned in a test (store reads per verb, steps of a budget) catches each of them before a landing; a clock does not.
