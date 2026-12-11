@@ -266,11 +266,16 @@ impl Fixture {
     /// Claim `name`, fulfil it, review it from another session, appoint an independent acceptor
     /// and accept it: returns the commitment's CID.
     fn accept(&self, name: &str) -> String {
+        self.accept_at(&address(name))
+    }
+
+    /// [`Self::accept`] for a station at any address, a qualified habit's included.
+    fn accept_at(&self, address: &str) -> String {
         let acceptor = self.actor("agent:acceptor@claude-opus-5-5", ACCEPT_SESSION);
         self.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
-        let claim = self.claim(&address(name));
+        let claim = self.claim(address);
         let on = commitment(&claim);
-        let delivered = self.fulfil(&address(name));
+        let delivered = self.fulfil(address);
         let review = self.review(&on, REVIEW_SESSION);
         let appointment = self.ok(&[
             "flow",
@@ -774,15 +779,17 @@ fn row_a_live_station_reads_reference_and_differs_when_its_words_differ() {
     let fx = Fixture::new(&plan(&[
         "- [ ] **E — short** and more (serves alpha)",
         "- [ ] **F — title** (serves alpha)",
+        "- [ ] **G** — t (serves alpha) @requires:x  ",
     ]));
     fx.put(
         FILE,
         &file(
             1,
             &format!(
-                "{}{}",
+                "{}{}{}",
                 station("E", "short and more"),
-                station("F", "title")
+                station("F", "title"),
+                station("G", "t @requires:x  ")
             ),
         ),
     );
@@ -793,6 +800,8 @@ fn row_a_live_station_reads_reference_and_differs_when_its_words_differ() {
         Some("differs from the declaration (title)")
     );
     assert!(plan_line(&reading, "F").differs.is_none());
+    // Confirmation review 2, item 2: identical words with trailing whitespace after the tags.
+    assert!(plan_line(&reading, "G").differs.is_none());
 }
 
 /// Row: a retired station — `refers to a retired station`; the station is shown under its habit
@@ -1502,6 +1511,16 @@ fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byt
             "**A** — t @requires:x  @requires:y",
         ),
         ("**A — t** (serves h)  ", "**A** — t  "),
+        // Confirmation review 2, item 1: trailing whitespace is passed over before the tags are
+        // read, and more than one space between tags reads as one boundary.
+        (
+            "**A — t** (serves alpha) @requires:x  ",
+            "**A** — t @requires:x  ",
+        ),
+        (
+            "**A — t** (serves alpha) @requires:x  @requires:y ",
+            "**A** — t @requires:x  @requires:y ",
+        ),
     ] {
         assert_eq!(plan_words(plan_line), written, "{plan_line:?}");
     }
@@ -2139,6 +2158,229 @@ fn the_session_that_reworded_an_accepted_station_does_not_clear_it() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Confirmation review 2, items 4 and 5: the rewording search follows the station through a
+/// rename in its file, and a parent revision it cannot read is missing evidence, never a change.
+#[test]
+fn the_rewording_search_follows_a_rename_and_stops_unmeasured_at_a_cut_short_history() {
+    let ruling = |fx: &Fixture, on: &str, digest: &str, session: &str| {
+        fx.epr(&[
+            "flow",
+            "note",
+            "--on",
+            on,
+            "--kind",
+            "ruling",
+            "--reason",
+            "checked",
+            "--wording",
+            digest,
+            "--session",
+            session,
+            "--json",
+        ])
+    };
+    let attributed = |fx: &Fixture, message: &str, session: &str| {
+        git(&fx.root, &["add", "-A"]);
+        git(
+            &fx.root,
+            &[
+                "commit",
+                "-qm",
+                &format!("{message}\n\nClaude-Session: {session}"),
+            ],
+        );
+        git(&fx.root, &["rev-parse", "HEAD"])
+    };
+    // T renames accepted A to B, then S rewords B: S is refused, T is not.
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("A", "a")));
+    fx.commit("v1");
+    let accepted = fx.accept("A");
+    fx.commit("accepted");
+    fx.put(FILE, &file(2, &station_was("B", "a", "A")));
+    attributed(&fx, "rename A to B", REVIEW_SESSION);
+    fx.put(FILE, &file(3, &station_was("B", "a, reworded", "A")));
+    attributed(&fx, "reword B", SESSION);
+    let digest = fx.declared().find(&address("B")).unwrap().wording.clone();
+    let out = ruling(&fx, &accepted, &digest, SESSION);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("the session that reworded station"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = ruling(&fx, &accepted, &digest, REVIEW_SESSION);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // S rewords A before the boundary of a cut-short history whose boundary commit, T's, only
+    // edits B: the seat is unmeasured, so neither clears.
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("A", "a"), station("B", "b"))),
+    );
+    fx.commit("v1");
+    let accepted = fx.accept("A");
+    fx.commit("accepted");
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!("{}{}", station("A", "a, reworded"), station("B", "b")),
+        ),
+    );
+    attributed(&fx, "reword A", SESSION);
+    fx.put(
+        FILE,
+        &file(
+            3,
+            &format!(
+                "{}{}",
+                station("A", "a, reworded"),
+                station("B", "b, edited")
+            ),
+        ),
+    );
+    let boundary = attributed(&fx, "edit B", REVIEW_SESSION);
+    std::fs::write(fx.root.join(".git/shallow"), format!("{boundary}\n")).unwrap();
+    let digest = fx.declared().find(&address("A")).unwrap().wording.clone();
+    for session in [SESSION, REVIEW_SESSION] {
+        let out = ruling(&fx, &accepted, &digest, session);
+        assert!(!out.status.success(), "{session}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("unmeasured") && stderr.contains("cut short"),
+            "{stderr}"
+        );
+    }
+}
+
+/// Confirmation review 2, item 3: a qualified habit's address splits at its LAST `/`, so the
+/// rewording guard reads `modules/tool#native/Q1` as habit `modules/tool#native`, station `Q1`, on
+/// a habit with no stations file: the rewording session is refused and another clears.
+#[test]
+fn a_qualified_station_clears_through_another_session_after_its_rewording() {
+    let fx = Fixture::new(&plan(&[]));
+    let source = fx.temporary.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    write(
+        &source,
+        ".epr-meta/repository.yaml",
+        "version: 1\nagent: repo:fixture/tool\n",
+    );
+    write(&source, ".epr-meta/native.habit.md", &habit_atom("native"));
+    git(&source, &["add", ".epr-meta"]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "owner",
+        ],
+    );
+    git(
+        &fx.root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "modules/tool",
+        ],
+    );
+    fx.put(
+        PLAN,
+        &plan(&["- [ ] **Q1** — qualified (serves modules/tool#native)"]),
+    );
+    fx.commit("a qualified station");
+    let q1 = "modules/tool#native/Q1";
+    let accepted = fx.accept_at(q1);
+    fx.commit("accepted");
+    fx.put(
+        PLAN,
+        &plan(&["- [x] **Q1** — qualified, reworded (serves modules/tool#native)"]),
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(
+        &fx.root,
+        &[
+            "commit",
+            "-qm",
+            &format!("reword Q1\n\nClaude-Session: {SESSION}"),
+        ],
+    );
+    let digest = fx.declared().find(q1).unwrap().wording.clone();
+    let ruling = |session: &str| {
+        fx.epr(&[
+            "flow",
+            "note",
+            "--on",
+            &accepted,
+            "--kind",
+            "ruling",
+            "--reason",
+            "checked",
+            "--wording",
+            &digest,
+            "--session",
+            session,
+            "--json",
+        ])
+    };
+    let out = ruling(SESSION);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("the session that reworded station"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = ruling(REVIEW_SESSION);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Confirmation review 2, item 6: adoption is atomic against an I/O failure. Every file is written
+/// to a temporary sibling first, so a plan whose temporary cannot be written leaves no stations
+/// file and the plan unchanged.
+#[test]
+fn adopt_writes_nothing_when_one_file_cannot_be_written() {
+    let fx = Fixture::new(&plan(&[&line("A", "a"), "Verify: it holds."]));
+    let before = std::fs::read_to_string(fx.root.join(PLAN)).unwrap();
+    // A directory where the plan's temporary would go: the write fails, as a permission or disk
+    // error would, and it fails the same way when the tests run as root.
+    std::fs::create_dir_all(
+        fx.root
+            .join("genesis/docs/superpowers/plans/.switch.md.epr-adopt/x"),
+    )
+    .unwrap();
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert!(!out.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("so nothing was written"), "{text}");
+    assert!(!fx.root.join(FILE).exists());
+    assert!(!fx
+        .root
+        .join(".epr-meta/.alpha.stations.md.epr-adopt")
+        .exists());
+    assert_eq!(std::fs::read_to_string(fx.root.join(PLAN)).unwrap(), before);
 }
 
 /// A clearing ruling clears only when its `actor-claim:` is a registered actor claim naming the

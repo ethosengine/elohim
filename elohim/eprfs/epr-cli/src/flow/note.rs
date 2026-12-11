@@ -1781,11 +1781,14 @@ fn rewording_seat(
         ))
     };
     let declared = super::stations::declared(root);
-    let path = declared
-        .resolve(&address)
-        .path
-        .ok_or_else(|| unmeasured("the station is not declared in this checkout"))?;
-    let seats = rewording_seats(root, &path, &address).map_err(|why| unmeasured(&why))?;
+    // The station as it stands now, through §7's lineage: its history is read under its current
+    // name, and under each earlier name before a rename (confirmation review 2, item 4).
+    let resolved = declared.resolve(&address);
+    let now = resolved
+        .now
+        .ok_or_else(|| unmeasured("the station has no single live successor in this checkout"))?;
+    let path = now.path.clone();
+    let seats = rewording_seats(root, &path, &now.address).map_err(|why| unmeasured(&why))?;
     let session = session.unwrap_or_default();
     if seats
         .iter()
@@ -1802,8 +1805,12 @@ fn rewording_seat(
 /// The session trailers of the commit that last changed station `address`'s wording span in
 /// `path`, or why they cannot be read. The file's history is walked newest first to the commit
 /// whose span differs from its parent's; a later commit that changed only other lines of the file
-/// is not the rewording (confirmation review item 4). A span that differs between the working
-/// tree and HEAD is an uncommitted rewording, so the seat is unmeasured.
+/// is not the rewording. A rename within the file (`Was:` naming a station of the same file whose
+/// words, the name and the `Was:` line set aside, are the same) is followed to the earlier name.
+/// A span that differs between the working tree and HEAD is an uncommitted rewording, and a
+/// parent revision that cannot be read (a cut-short clone's boundary) is missing evidence: both
+/// leave the seat unmeasured. The address splits at its LAST `/`, so a qualified habit
+/// (`modules/tool#native/Q1`) keeps its own slashes.
 fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>, String> {
     let run = |args: &[&str]| -> Result<String, String> {
         let output = crate::process::build_command("git", args, root, &[])
@@ -1815,40 +1822,95 @@ fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>
         String::from_utf8(output.stdout).map_err(|_| "git printed bytes that are not UTF-8".into())
     };
     let (habit, name) = address
-        .split_once('/')
+        .rsplit_once('/')
         .ok_or_else(|| format!("`{address}` is not <habit>/<name>"))?;
-    let span_in = |text: &str| -> Option<String> {
-        if path.ends_with(super::stations_file::FILE_SUFFIX) {
+    let in_file = path.ends_with(super::stations_file::FILE_SUFFIX);
+    // A station's wording span in one revision's text, and the same-file names it was before.
+    let span_in = |text: &str, name: &str| -> Option<(String, Vec<String>)> {
+        if in_file {
             let file = super::stations_file::parse(habit, text).ok()?;
-            file.station(name).map(|s| s.span.clone())
+            file.station(name).map(|s| {
+                let was = s.was.iter().filter(|w| !w.contains('/')).cloned().collect();
+                (s.span.clone(), was)
+            })
         } else {
             let frontmatter = super::parse_frontmatter(text);
             super::gaps::stations(text, &frontmatter)
                 .stations
                 .into_iter()
                 .find(|s| s.name == name && s.habit == habit)
-                .map(|s| s.span)
+                .map(|s| (s.span, Vec::new()))
         }
     };
     let at = |rev: &str| run(&["show", &format!("{rev}:{path}")]).ok();
     let working = std::fs::read_to_string(root.join(path)).ok();
     let head = at("HEAD");
-    if working.as_deref().and_then(span_in) != head.as_deref().and_then(span_in) {
+    let span_of = |text: Option<&str>, name: &str| text.and_then(|t| span_in(t, name)).map(|s| s.0);
+    if span_of(working.as_deref(), name) != span_of(head.as_deref(), name) {
         return Err(format!(
             "the wording of `{address}` in {path} differs from HEAD"
         ));
     }
+    let shallow: Vec<String> = run(&["rev-parse", "--git-path", "shallow"])
+        .ok()
+        .and_then(|p| std::fs::read_to_string(root.join(p.trim())).ok())
+        .map(|t| t.lines().map(str::to_string).collect())
+        .unwrap_or_default();
+    // The text of `path` in `commit`'s parent: `Ok(None)` when the parent lacks the file or the
+    // commit is a root, `Err` when the parent is missing evidence.
+    let parent_text = |commit: &str| -> Result<Option<String>, String> {
+        let parents = run(&["rev-list", "--parents", "-n", "1", commit])?;
+        let Some(parent) = parents.split_whitespace().nth(1) else {
+            if shallow.iter().any(|s| s == commit) {
+                return Err(format!(
+                    "history is cut short at {} and the rewording may lie before it",
+                    &commit[..commit.len().min(10)]
+                ));
+            }
+            return Ok(None);
+        };
+        if run(&["cat-file", "-e", &format!("{parent}^{{commit}}")]).is_err() {
+            return Err(format!(
+                "the parent of {} cannot be read",
+                &commit[..commit.len().min(10)]
+            ));
+        }
+        Ok(at(parent))
+    };
     let commits = run(&["log", "--format=%H", "--", path])?;
-    let reworded = commits
-        .lines()
-        .find(|commit| {
-            let here = at(commit).as_deref().and_then(span_in);
-            let before = at(&format!("{commit}^")).as_deref().and_then(span_in);
-            here != before
-        })
-        .ok_or_else(|| {
-            format!("no commit in {path}'s history changed the wording of `{address}`")
-        })?;
+    let mut name = name.to_string();
+    let mut reworded: Option<&str> = None;
+    for commit in commits.lines() {
+        let Some((here, was)) = at(commit).as_deref().and_then(|t| span_in(t, &name)) else {
+            continue;
+        };
+        let before = parent_text(commit)?;
+        let before_span = before
+            .as_deref()
+            .and_then(|t| span_in(t, &name))
+            .map(|s| s.0);
+        if before_span.as_deref() == Some(here.as_str()) {
+            continue;
+        }
+        if before_span.is_none() {
+            // Renamed here? Follow a same-file predecessor whose words are this station's.
+            let carried = was.iter().find(|old| {
+                before
+                    .as_deref()
+                    .and_then(|t| span_in(t, old))
+                    .is_some_and(|(span, _)| same_but_name(&span, old, &here, &name))
+            });
+            if let Some(old) = carried {
+                name = old.clone();
+                continue;
+            }
+        }
+        reworded = Some(commit);
+        break;
+    }
+    let reworded = reworded.ok_or_else(|| {
+        format!("no commit in {path}'s history changed the wording of `{address}`")
+    })?;
     let trailers = run(&[
         "log",
         "-1",
@@ -1868,6 +1930,25 @@ fn rewording_seats(root: &Path, path: &str, address: &str) -> Result<Vec<String>
         ));
     }
     Ok(seats)
+}
+
+/// Whether `old` (station `old_name`'s span) and `new` (`new_name`'s) are the same words with the
+/// name on the declaring line and the `Was:` lines set aside: a rename, not a rewording.
+fn same_but_name(old: &str, old_name: &str, new: &str, new_name: &str) -> bool {
+    let words = |span: &str, name: &str| -> Vec<String> {
+        span.split('\n')
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty() && !line.trim_start().starts_with("Was:"))
+            .map(|(i, line)| {
+                if i == 0 {
+                    line.replacen(&format!("**{name}**"), "**\u{0}**", 1)
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect()
+    };
+    words(old, old_name) == words(new, new_name)
 }
 
 /// Resolve `--on` to `(resource CID, human label)`.

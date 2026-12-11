@@ -505,15 +505,18 @@ pub(crate) fn canonical_line(line: &str) -> Option<String> {
 }
 
 /// `line` and its trailing ` @requires:<cap>` tags, apart.
+///
+/// Trailing whitespace is passed over before each tag is read, so tags followed by whitespace, or
+/// separated by more than one space, split as the declaration parser reads them (confirmation
+/// review 2, item 1); the bytes after the head are returned as they are.
 fn split_tags(line: &str) -> (&str, &str) {
-    let mut head = line;
-    while let Some((before, last)) = head.rsplit_once(' ') {
+    let mut head = line.trim_end();
+    while let Some((before, last)) = head.rsplit_once(char::is_whitespace) {
         if !last.starts_with("@requires:") {
             break;
         }
-        head = before;
+        head = before.trim_end();
     }
-    let head = head.trim_end();
     (head, &line[head.len()..])
 }
 
@@ -699,14 +702,72 @@ pub fn adopt(root: &Path, plan: &str) -> FlowResult<AdoptOutcome> {
             out.plans_edited.push(path);
         }
     }
-    // Whole or nothing across files: every path is checked before any is written.
-    for (rel, _) in &writes {
-        writable(root, rel)?;
-    }
-    for (rel, text) in &writes {
-        write(root, rel, text)?;
-    }
+    write_all(root, &writes)?;
     Ok(out)
+}
+
+/// Write every `(rel, text)` or none (confirmation review 2, item 6). Every path is checked
+/// ([`writable`]); each text is written to a sibling temporary file with the original's
+/// permissions, which is where a permission or disk error surfaces; only then is each renamed into
+/// place. If a rename fails, the files already renamed are restored from copies taken before, and
+/// the remaining temporaries are removed.
+fn write_all(root: &Path, writes: &[(String, String)]) -> FlowResult<()> {
+    let targets: Vec<PathBuf> = writes
+        .iter()
+        .map(|(rel, _)| writable(root, rel))
+        .collect::<FlowResult<_>>()?;
+    let temporary = |target: &Path| {
+        let name = target
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        let mut sibling = std::ffi::OsString::from(".");
+        sibling.push(&name);
+        sibling.push(".epr-adopt");
+        target.with_file_name(sibling)
+    };
+    let mut staged: Vec<PathBuf> = Vec::new();
+    let cleanup = |staged: &[PathBuf]| {
+        for path in staged {
+            let _ = std::fs::remove_file(path);
+        }
+    };
+    for (target, (_, text)) in targets.iter().zip(writes) {
+        let temp = temporary(target);
+        let written = std::fs::write(&temp, text).and_then(|()| match std::fs::metadata(target) {
+            Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
+            Err(_) => Ok(()),
+        });
+        if let Err(error) = written {
+            if temp.is_file() {
+                let _ = std::fs::remove_file(&temp);
+            }
+            cleanup(&staged);
+            return Err(refuse(format!(
+                "{} could not be written ({error}), so nothing was written",
+                target.display()
+            )));
+        }
+        staged.push(temp);
+    }
+    let originals: Vec<Option<Vec<u8>>> = targets.iter().map(|t| std::fs::read(t).ok()).collect();
+    for (index, target) in targets.iter().enumerate() {
+        if let Err(error) = std::fs::rename(&staged[index], target) {
+            for (done, original) in targets.iter().zip(&originals).take(index) {
+                let _ = match original {
+                    Some(bytes) => std::fs::write(done, bytes),
+                    None => std::fs::remove_file(done),
+                };
+            }
+            cleanup(&staged[index..]);
+            return Err(refuse(format!(
+                "{} could not be put in place ({error}); the files written before it were \
+                 restored",
+                target.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 struct HabitEdits {
