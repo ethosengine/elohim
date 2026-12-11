@@ -1341,14 +1341,15 @@ fn adopt_compares_words_with_only_what_section_8_sets_aside() {
         ("**A — title**", "**A** — title", vec![]),
         ("**A — a **bold** word**", "**A** — a **bold** word", vec![]),
         (
-            "**A — short** and more prose",
-            "**A** — short and more prose",
+            "**A — short** and more",
+            "**A** — **short** and more",
             vec![],
         ),
+        ("A — t", "**A** — t", vec![]),
     ] {
         assert_eq!(
-            gaps_words(plan_words, &[]),
-            gaps_words(file_words, &set_aside),
+            flow::station_verbs::plan_words(plan_words),
+            flow::station_verbs::file_words(file_words, &set_aside),
             "{plan_words:?} and {file_words:?} are the same words"
         );
     }
@@ -1365,21 +1366,20 @@ fn adopt_compares_words_with_only_what_section_8_sets_aside() {
         ("**A** — t\nVerify: x", "**A** — t\n\nVerify: x"),
         ("**A** — t", "**A** — t @requires:gpu"),
         ("**A — t", "**A** — t"),
+        ("**A — short** and more", "**A** — short and more"),
+        ("**A1 — X.** Y", "**A1** — X. Y"),
     ] {
         assert_ne!(
-            gaps_words(plan_words, &[]),
-            gaps_words(file_words, &[]),
+            flow::station_verbs::plan_words(plan_words),
+            flow::station_verbs::file_words(file_words, &[]),
             "{plan_words:?} and {file_words:?} are different words"
         );
     }
 }
 
-fn gaps_words(span: &str, set_aside: &[String]) -> String {
-    flow::station_verbs::adopt_words(span, set_aside)
-}
-
-/// D-adopt-label in the written file: `**A — title**` is written `- **A** — title`, the title's
-/// own bold kept and the name's closing `**` dropped wherever it falls, and the moved claims seal.
+/// D-adopt-label in the written file, the canonical rewriting: `**A — title**` is written
+/// `- **A** — title` (its tags kept as its own), `**A — X** Y` is written `- **A** — **X** Y`,
+/// the title's own bold kept; and the moved claims seal.
 /// A name whose bold never closes cannot be written with the same words, and its habit is refused.
 /// A declaring paragraph's continuation lines move into the file's declaring paragraph.
 #[test]
@@ -1397,9 +1397,10 @@ fn adopt_writes_the_names_bold_as_the_file_does_and_copies_continuation_lines() 
     let fx = Fixture::new(&plan(&[
         "- [ ] **A — a **bold** word** (serves alpha)",
         "- [ ] **B — short** and more prose (serves alpha)",
+        "- [ ] **D — title** (serves alpha) @requires:x",
         "- [ ] **C** — the third station, whose words (serves alpha)\n  run on to a second line",
     ]));
-    let claims: Vec<String> = ["A", "B", "C"]
+    let claims: Vec<String> = ["A", "B", "C", "D"]
         .iter()
         .map(|n| commitment(&fx.claim(&address(n))))
         .collect();
@@ -1407,7 +1408,8 @@ fn adopt_writes_the_names_bold_as_the_file_does_and_copies_continuation_lines() 
     let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
     for expected in [
         "- **A** — a **bold** word\n",
-        "- **B** — short and more prose\n",
+        "- **B** — **short** and more prose\n",
+        "- **D** — title @requires:x\n",
         "- **C** — the third station, whose words\n  run on to a second line\n",
     ] {
         assert!(written.contains(expected), "{expected:?} in {written}");
@@ -1424,7 +1426,7 @@ fn adopt_writes_the_names_bold_as_the_file_does_and_copies_continuation_lines() 
         "--json",
     ]);
     let rows = sealed["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 3, "{sealed}");
+    assert_eq!(rows.len(), 4, "{sealed}");
     for claim in &claims {
         let row = rows
             .iter()
@@ -1432,6 +1434,22 @@ fn adopt_writes_the_names_bold_as_the_file_does_and_copies_continuation_lines() 
             .unwrap();
         assert_eq!(row["reading"], "cleared", "{sealed}");
     }
+}
+
+/// Every file `adopt` would write is parsed first: a line whose true suffix leaves a title ending
+/// in a second `(serves …)` group would not parse in the file, so its habit is refused with the
+/// parse error and nothing is written.
+#[test]
+fn adopt_refuses_a_habit_whose_file_would_not_parse() {
+    let fx = Fixture::new(&plan(&["- [ ] **A** — t (serves beta) (serves alpha)"]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("would not parse, so nothing was written"),
+        "{text}"
+    );
+    assert!(!fx.root.join(FILE).exists());
 }
 
 /// The plan's requirement travels with each station as its own tags.

@@ -14,18 +14,20 @@
 //! - V1. `adopt` compares words as §8 sets it: the `(serves …)` suffix, each line's leading
 //!   whitespace and the tags it added from the plan's frontmatter are set aside. A declaring
 //!   paragraph's continuation lines are copied into the file's declaring paragraph.
-//! - D-adopt-label (§8 as amended 2026-12-11, "Where the name's bold closes is not words"). A
-//!   plan bolds the name alone (`**A** — title`) or the name and title together
-//!   (`**A — title**`); `adopt` writes `- **A** — <title>`, without the one `**` that closes the
-//!   bold opened before the name, and the comparison sets that pair aside and nothing else: every
-//!   other `**`, in the title or in `Verify:`, `Checks:` or prose, is words. This rests on §3:
-//!   the grammar agrees with the plan scanners "so that a station moved from a plan keeps its
-//!   words". The closing `**` is found by pairing the title's own bold first: reading left to
-//!   right, a `**` after whitespace (or at the start) and before a non-space opens an inner pair,
-//!   any other closes the innermost open one, and the first that closes none closes the name's.
-//!   So `**A — a **bold** word**` keeps its inner pair, and `**A — short** and more prose` is the
-//!   title `short and more prose`, accepted. A line whose name's bold never closes is compared as
-//!   written.
+//! - D-adopt-label (§8 as amended 2026-12-11). `adopt` writes one canonical rewriting of the
+//!   plan line's declaring line, after §8's set-asides (the `(serves …)` suffix, leading
+//!   whitespace, the tags it added): `**A** — X` and `A — X` become `**A** — X`; `**A — X**`, with
+//!   nothing but whitespace and tags after the close, becomes `**A** — X`; `**A — X** Y`, with Y
+//!   not empty, becomes `**A** — **X** Y`, the name's pair closing after the name and the title
+//!   part taking its own pair where the old one closed. The close is found by pairing the title's
+//!   own bold first: reading left to right, a `**` after whitespace (or at the start) and before a
+//!   non-space opens an inner pair, any other closes the innermost open one, and the first that
+//!   closes none closes the name's; so `**A — a **bold** word**` keeps its inner pair. "Same
+//!   words" is one test: the file's line equals that rewriting byte for byte. A name whose bold
+//!   never closes has no rewriting and its habit is refused. This rests on §3: the grammar agrees
+//!   with the plan scanners "so that a station moved from a plan keeps its words". Every file
+//!   `adopt` writes is parsed first, and a parse error refuses the habit with nothing written (a
+//!   title left ending in a second `(serves …)` group, for one).
 //! - V2. `--seal` clears a claim only when the words it was sealed against are the words the
 //!   adoption moved, and those are still the committed declaration's under §8's comparison. The
 //!   moved words are the plan line's span in the parent of the commit at which the station was
@@ -383,16 +385,31 @@ struct Source {
     held: bool,
 }
 
-/// Words compared under §8, and nothing else set aside (V1): the `(serves …)` suffix, each
-/// line's leading whitespace, and the trailing `@requires:` tags `adopt` added from the plan's
-/// frontmatter (`set_aside`).
-pub fn adopt_words(span: &str, set_aside: &[String]) -> String {
+/// A plan line's words as `adopt` writes them (§8, V1, D-adopt-label): each line's leading
+/// whitespace set aside, and on the declaring line the `(serves …)` suffix removed and the label
+/// rewritten canonically ([`canonical_line`]). "Same words" is [`file_words`] of the file's
+/// station equal to this, byte for byte.
+pub fn plan_words(span: &str) -> String {
     let mut out = Vec::new();
     for (i, line) in span.split('\n').enumerate() {
         let mut line = line.trim_start().to_string();
         if i == 0 {
             line = gaps::without_serves(&line);
-            let mut added: Vec<String> = set_aside
+            line = canonical_line(&line).unwrap_or(line);
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// A file station's words, with each line's leading whitespace and the trailing `@requires:`
+/// tags `adopt` added from the plan's frontmatter (`added`) set aside, and nothing else.
+pub fn file_words(span: &str, added: &[String]) -> String {
+    let mut out = Vec::new();
+    for (i, line) in span.split('\n').enumerate() {
+        let mut line = line.trim_start().to_string();
+        if i == 0 {
+            let mut added: Vec<String> = added
                 .iter()
                 .map(|cap| format!(" @requires:{cap}"))
                 .collect();
@@ -401,36 +418,50 @@ pub fn adopt_words(span: &str, set_aside: &[String]) -> String {
                 let tag = added.remove(at);
                 line.truncate(line.len() - tag.len());
             }
-            line = label_normal(&line);
         }
         out.push(line);
     }
     out.join("\n")
 }
 
-/// A declaring line with its label written `**A** — …` (D-adopt-label): the `**` that closes the
-/// bold opened before the name is dropped from after the dash. A line in any other form is
-/// returned as it is.
-fn label_normal(line: &str) -> String {
-    match label_parts(line) {
-        Some((name, rest)) => format!("**{name}** — {rest}"),
-        None => line.to_string(),
-    }
+/// The canonical rewriting of a declaring line (D-adopt-label), its trailing `@requires:` tags
+/// kept after it: `**A** — X` for `**A** — X`, `A — X` and `**A — X**`, and `**A** — **X** Y` for
+/// `**A — X** Y`. `None` for a line that is not `name — title`, or whose name's bold never
+/// closes.
+pub(crate) fn canonical_line(line: &str) -> Option<String> {
+    let (head, tags) = split_tags(line);
+    let (token, rest) = head.split_once(" — ")?;
+    let canonical = if let Some(name) = token.strip_prefix("**").and_then(|t| t.strip_suffix("**"))
+    {
+        stations_file::is_station_name(name).then(|| format!("**{name}** — {rest}"))?
+    } else if let Some(name) = token.strip_prefix("**") {
+        if name.contains("**") || !stations_file::is_station_name(name) {
+            return None;
+        }
+        let close = name_bold_close(rest)?;
+        let (title, after) = (&rest[..close], &rest[close + 2..]);
+        if after.trim().is_empty() {
+            format!("**{name}** — {title}")
+        } else {
+            format!("**{name}** — **{title}**{after}")
+        }
+    } else {
+        stations_file::is_station_name(token).then(|| format!("**{token}** — {rest}"))?
+    };
+    Some(format!("{canonical}{tags}"))
 }
 
-/// `(name, title)` of a line whose label is `**A — …**`, the label's closing `**` taken out of
-/// the title; `None` for any other form, or when the name's bold never closes.
-fn label_parts(line: &str) -> Option<(String, String)> {
-    let (token, rest) = line.split_once(" — ")?;
-    let name = token.strip_prefix("**")?;
-    if name.contains("**") || !stations_file::is_station_name(name) {
-        return None;
+/// `line` and its trailing ` @requires:<cap>` tags, apart.
+fn split_tags(line: &str) -> (&str, &str) {
+    let mut head = line;
+    while let Some((before, last)) = head.rsplit_once(' ') {
+        if !last.starts_with("@requires:") {
+            break;
+        }
+        head = before;
     }
-    let close = name_bold_close(rest)?;
-    Some((
-        name.to_string(),
-        format!("{}{}", &rest[..close], &rest[close + 2..]),
-    ))
+    let head = head.trim_end();
+    (head, &line[head.len()..])
 }
 
 /// The byte offset in `rest` of the `**` that closes the name's bold: the first `**` that closes
@@ -488,15 +519,13 @@ fn new_station(root: &Path, source: &Source) -> NewStation {
     let raw = lines.get(source.line - 1).copied().unwrap_or_default();
     let body = gaps::without_serves(gaps::after_box_of(raw));
     let body = super::env_scope::strip_requires_tags(&body);
-    // D-adopt-label: `**A — title**` is written `**A** — title`.
-    let title = match label_parts(&body) {
-        Some((_, title)) => title.trim().to_string(),
-        None => body
-            .split_once(" — ")
-            .map_or(body.as_str(), |(_, rest)| rest)
-            .trim()
-            .to_string(),
-    };
+    // D-adopt-label: the title of the canonical rewriting.
+    let rewritten = canonical_line(body.trim_end()).unwrap_or_else(|| body.to_string());
+    let title = rewritten
+        .split_once(" — ")
+        .map_or(rewritten.as_str(), |(_, rest)| rest)
+        .trim()
+        .to_string();
     let continuation: Vec<String> = source
         .span
         .split('\n')
@@ -690,7 +719,7 @@ fn adopt_habit(
                         let declared_station = parsed.station(&line.name);
                         let theirs = declared_station.map(|d| d.span.clone()).unwrap_or_default();
                         let set_aside = added_tags(&source);
-                        if adopt_words(&source.span, &[]) != adopt_words(&theirs, &set_aside) {
+                        if plan_words(&source.span) != file_words(&theirs, &set_aside) {
                             row.refused.push(format!(
                                 "{} already declares `{}` with different words than {}:{}",
                                 file.path, line.name, line.path, line.line
@@ -744,7 +773,7 @@ fn adopt_habit(
         let block = station.block();
         let theirs = block.strip_prefix("- ").unwrap_or(&block);
         let theirs = theirs.strip_suffix('\n').unwrap_or(theirs);
-        if adopt_words(&source.span, &[]) != adopt_words(theirs, &added_tags(source)) {
+        if plan_words(&source.span) != file_words(theirs, &added_tags(source)) {
             row.refused.push(format!(
                 "`{habit}/{}` at {}:{} cannot be written in the file's grammar with the same \
                  words",
@@ -935,7 +964,7 @@ pub fn seal(
                     "left stale: sealed {sealed}, which is not the words the adoption moved ({})",
                     m.digest
                 )),
-                Some(m) if adopt_words(&m.span, &[]) != adopt_words(current, &m.added) => Some(
+                Some(m) if plan_words(&m.span) != file_words(current, &m.added) => Some(
                     "left stale: the declaration's words are not the words the adoption moved"
                         .to_string(),
                 ),
