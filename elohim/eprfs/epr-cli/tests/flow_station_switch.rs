@@ -1477,10 +1477,12 @@ fn adopt_refuses_a_habit_whose_file_would_not_parse() {
     assert!(!fx.root.join(FILE).exists());
 }
 
-/// Item 1 of the confirmation review: the name's close is the one `**` token of the title left
-/// unpaired, found by counting the tokens and CommonMark's delimiter rule, never by whether an
-/// inner opener follows whitespace. Item 2: every byte not named is copied, so the spaces between a
-/// line's own tags are compared as written.
+/// Item 1 of the confirmation review, by the rule §8's author set: the first line's `**` tokens
+/// are read left to right, an opener pushed and a closer pairing with the nearest unpaired opener
+/// before it; the one that pairs with the opener before the name is its close, and every other
+/// token is copied where it stands, an opener that closes on a continuation line included. Item 2:
+/// every byte not named is copied, so the spaces between a line's own tags are compared as
+/// written.
 #[test]
 fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byte() {
     use flow::station_verbs::{file_words, plan_words};
@@ -1488,6 +1490,11 @@ fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byt
         ("**A — a (**bold**) word**", "**A** — a (**bold**) word"),
         ("**A — a **bold** word**", "**A** — a **bold** word"),
         ("**A — X** Y **Z**", "**A** — **X** Y **Z**"),
+        ("**A — a **b** c** d", "**A** — **a **b** c** d"),
+        (
+            "**G1 — Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\n  and more.**",
+            "**G1** — **Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\nand more.**",
+        ),
         ("**A — short** and more", "**A** — **short** and more"),
         ("**A — X.** Y", "**A** — **X.** Y"),
         (
@@ -1507,6 +1514,52 @@ fn adopt_rewriting_pairs_the_titles_own_bold_by_count_and_copies_every_other_byt
         file_words("**A** — t @requires:gpu  ", &["gpu".to_string()]),
         plan_words("**A** — t (serves h)  ")
     );
+}
+
+/// An opener left unpaired on the declaring line closes on its continuation line and is copied
+/// where it stands, so the line adopts (the shape of holonic-capacity…pivot.md:384); only a name
+/// whose own bold runs past its line is refused, naming the line.
+#[test]
+fn adopt_copies_an_opener_that_closes_on_the_continuation_line() {
+    let fx = Fixture::new(&plan(&[
+        "- [x] **G1 — Gate x as a struct** (§5) — **RESOLVED 2026-08-12, (serves alpha)\n  done.**",
+    ]));
+    let claim = commitment(&fx.claim(&address("G1")));
+    fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
+    let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
+    let expected = "- **G1** — **Gate x as a struct** (§5) — **RESOLVED 2026-08-12,\n  done.**\n";
+    assert!(written.contains(expected), "{expected:?} in {written:?}");
+    fx.commit("adopt");
+    let sealed = fx.ok(&[
+        "flow",
+        "station",
+        "adopt",
+        PLAN,
+        "--seal",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let row = sealed["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["commitment"] == claim.as_str())
+        .unwrap();
+    assert_eq!(row["reading"], "cleared", "{sealed}");
+
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A — runs on (serves alpha)\n  past its line**",
+    ]));
+    let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
+    assert_eq!(out.status.code(), Some(3));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(&format!("at {PLAN}:9 cannot be written"))
+            && text.contains("does not close on its own line"),
+        "{text}"
+    );
+    assert!(!fx.root.join(FILE).exists());
 }
 
 /// Trailing whitespace is words (§3; the 2026-12-09 ruling on the wording span): a hard-break line

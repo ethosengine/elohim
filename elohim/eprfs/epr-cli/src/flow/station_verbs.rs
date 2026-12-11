@@ -23,9 +23,10 @@
 //!   the suffix goes with the whitespace before it, the line's own tags and trailing whitespace
 //!   stay as written (trailing whitespace is words, §3 and the 2026-12-09 ruling), and tags `adopt`
 //!   adds from the frontmatter go before the trailing whitespace, each after one space. The name's
-//!   close is the one `**` token of the title left unpaired: an even count has none, and with three
-//!   or more the first odd-placed token that can close under CommonMark's flanking rule while the
-//!   rest pair as opener then closer (`**A — a (**bold**) word**` keeps its inner pair). "Same
+//!   close is read as §8's author set it: the first line's `**` tokens left to right, an opener
+//!   (left-flanking) pushed, a closer (right-flanking) pairing with the nearest unpaired opener
+//!   before it; the token that pairs with the opener before the name is its close, and every other
+//!   token is copied where it stands (`**A — a **b** c** d` is `**A** — **a **b** c** d`). "Same
 //!   words" is one test: `file_words` of the file's line equals `plan_words` of the plan's, byte
 //!   for byte. A name whose bold never closes has no rewriting and its habit is refused. This rests
 //!   on §3: the grammar agrees
@@ -516,26 +517,26 @@ fn split_tags(line: &str) -> (&str, &str) {
     (head, &line[head.len()..])
 }
 
-/// The byte offset in `rest` of the `**` that closes the name's bold (D-adopt-label): the title's
-/// own `**` tokens are counted, and the name's close is the one left unpaired. With an even count
-/// none is, and the name's bold never closes. With three or more, which one is unpaired is read
-/// by CommonMark's delimiter rule: the first odd-placed token that can close (right-flanking)
-/// while every token before it and after it pairs as opener (left-flanking) then closer. So
-/// `a (**bold**) word**` closes at the last, and `X** Y **Z**` at the first.
+/// The byte offset in `rest` of the `**` that closes the name's bold (D-adopt-label), the rule
+/// §8's author set: the line's `**` tokens are read left to right, the bold opened before the name
+/// first on the stack; a token that can close (right-flanking) pairs with the nearest unpaired
+/// opener before it, else one that can open (left-flanking) is pushed. The name's close is the
+/// token that pairs with the opener before the name; every other token is copied where it stands,
+/// an opener left unpaired on the line included (it may close on a continuation line). `None` when
+/// the name's opener has no partner on its own line.
 fn name_bold_close(rest: &str) -> Option<usize> {
-    let tokens: Vec<usize> = rest.match_indices("**").map(|(at, _)| at).collect();
-    if tokens.len().is_multiple_of(2) {
-        return None;
+    // Openers not yet paired, as byte offsets; `None` is the one before the name.
+    let mut open: Vec<Option<usize>> = vec![None];
+    for (at, _) in rest.match_indices("**") {
+        if right_flanking(rest, at) && !open.is_empty() {
+            if open.pop() == Some(None) {
+                return Some(at);
+            }
+        } else if left_flanking(rest, at) {
+            open.push(Some(at));
+        }
     }
-    let pairs = |range: &[usize]| {
-        range
-            .chunks(2)
-            .all(|pair| left_flanking(rest, pair[0]) && right_flanking(rest, pair[1]))
-    };
-    (0..tokens.len()).step_by(2).find_map(|k| {
-        (right_flanking(rest, tokens[k]) && pairs(&tokens[..k]) && pairs(&tokens[k + 1..]))
-            .then_some(tokens[k])
-    })
+    None
 }
 
 /// Whitespace, or the end of the text.
@@ -855,7 +856,7 @@ fn adopt_habit(
         if station.line.is_none() {
             row.refused.push(format!(
                 "`{habit}/{}` at {}:{} cannot be written in the file's grammar with the same \
-                 words: the bold opened before the name never closes",
+                 words: the bold opened before the name does not close on its own line",
                 source.name, source.path, source.line
             ));
             continue;
