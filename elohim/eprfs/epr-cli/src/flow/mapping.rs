@@ -940,31 +940,30 @@ pub fn readings(
     }
 
     // (3) A batch is whole when every row is present, and good when each passes (1) and (2).
-    let mut members: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, r) in out.iter().enumerate() {
-        if let Some(batch) = &r.batch {
-            members.entry(batch.clone()).or_default().push(i);
+    // Notes group by (batch id, clause, mapper session): a note from another context that copies
+    // an id forms its own group, fails recomputation there, and cannot touch the genuine batch.
+    type BatchKey = (String, Option<String>, Option<String>);
+    let key_of = |j: usize| -> Option<BatchKey> {
+        Some((
+            out[j].batch.clone()?,
+            covenant_of[j].clone(),
+            mappers.get(&out[j].note).map(|m| m.session.clone()),
+        ))
+    };
+    let mut members: HashMap<BatchKey, Vec<usize>> = HashMap::new();
+    for j in 0..out.len() {
+        if let Some(key) = key_of(j) {
+            members.entry(key).or_default().push(j);
         }
     }
     let batch_issue = |i: usize| -> Option<String> {
-        let r = &out[i];
-        let batch = r.batch.as_ref()?;
-        let rows = members.get(batch).map_or(&[][..], Vec::as_slice);
-        // Every note of a batch shares one clause and one mapper session.
-        let clauses: BTreeSet<Option<&str>> =
-            rows.iter().map(|&j| covenant_of[j].as_deref()).collect();
-        let sessions: BTreeSet<Option<&str>> = rows
-            .iter()
-            .map(|&j| mappers.get(&out[j].note).map(|m| m.session.as_str()))
-            .collect();
-        let (Some(Some(clause)), Some(Some(session)), 1, 1) = (
-            clauses.first(),
-            sessions.first(),
-            clauses.len(),
-            sessions.len(),
-        ) else {
+        let key = key_of(i)?;
+        let rows = members.get(&key).map_or(&[][..], Vec::as_slice);
+        let (batch, clause, session) = &key;
+        let (Some(clause), Some(session)) = (clause, session) else {
             return Some(format!(
-                "incomplete batch {batch}: its notes do not share one clause and one mapper session"
+                "incomplete batch {batch}: this note names no clause or resolves no mapper \
+                 session, so its batch cannot be recomputed"
             ));
         };
         // The distinct pairs present must recompute the batch: a duplicate is idempotent, and a
@@ -975,8 +974,8 @@ pub fn readings(
             .collect();
         if batch_id(&pairs, clause, session) != *batch {
             return Some(format!(
-                "incomplete batch {batch}: the {} distinct mapping(s) present do not make up the \
-                 batch, so a row is missing",
+                "incomplete batch {batch}: the {} distinct mapping(s) under clause {clause} and \
+                 session {session} do not make up the batch",
                 pairs.len()
             ));
         }

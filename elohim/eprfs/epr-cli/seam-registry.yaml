@@ -3296,7 +3296,8 @@ decisionPoints:
     justification: Append only. Old records are never rewritten or copied; a mapping is one new note, the
       same mapping again is a no-op, and a conflicting second mapping is refused under the append lock.
       The store has no rollback, so every note carries a content-derived batch id (the CID of its pairs,
-      clause and session); a reader follows a batch only when the distinct pairs present recompute it, and
+      clause and session); a reader groups notes by (batch id, clause, mapper session) and follows a group only
+      when its distinct pairs recompute its id, so a copied id from another context cannot touch the batch, and
       rerunning the same map appends only the missing rows.
   - id: C4
     status: answered
@@ -3320,4 +3321,6 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_reason_only_duplicate_cannot_complete_a_batch_with_a_missing_row, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_reason_only_duplicate_does_not_poison_a_complete_batch, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: rerunning_a_map_completes_its_partial_batch, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_copied_batch_id_under_another_clause_cannot_poison_the_batch, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_copied_batch_id_from_another_session_cannot_poison_the_batch, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: history_held_only_in_an_archive_is_reconstructed_from_there, kind: integration }

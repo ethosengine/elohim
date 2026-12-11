@@ -1599,6 +1599,77 @@ fn a_reason_only_duplicate_does_not_poison_a_complete_batch() {
     assert!(all.iter().all(|m| m["followed"] == true), "{all:?}");
 }
 
+/// Appends a reason-only copy of batch X's first note with `changes`, then reads every mapping:
+/// the copy forms its own (batch, clause, session) group and fails there, and X is untouched.
+fn a_foreign_copy_leaves_its_batch_followed(
+    fx: &Fixture,
+    outcomes: &[Value],
+    changes: &[(&str, &str)],
+) -> Value {
+    let base = fx.note(outcomes[0]["record_cid"].as_str().unwrap());
+    let mut changes = changes.to_vec();
+    changes.push(("reason:", "copied the batch id from another context"));
+    let foreign = fx.append(variant(&base, &changes)).to_string();
+    let all = all_mappings(fx);
+    assert_eq!(all.len(), 3, "{all:?}");
+    for m in &all {
+        if m["note"] == foreign.as_str() {
+            assert_eq!(m["followed"], false, "{m}");
+        } else {
+            assert_eq!(m["followed"], true, "{m}");
+        }
+    }
+    all.into_iter()
+        .find(|m| m["note"] == foreign.as_str())
+        .expect("the foreign note is shown")
+}
+
+#[test]
+fn a_copied_batch_id_under_another_clause_cannot_poison_the_batch() {
+    let fx = Fixture::new();
+    // Granted before the run, so the copy's admission instant is inside this clause too and the
+    // copy fails only on recomputing its batch.
+    let other = fx.grant();
+    let clause = fx.purpose(MAPPER, &[PLAN, LEDGER, "elsewhere/**"]);
+    assert_ne!(other, clause);
+    two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    let foreign =
+        a_foreign_copy_leaves_its_batch_followed(&fx, &outcomes, &[("covenant:", &other)]);
+    let reading = foreign["reading"].as_str().unwrap();
+    assert!(
+        reading.contains("incomplete batch") && reading.contains(&other),
+        "{foreign}"
+    );
+}
+
+#[test]
+fn a_copied_batch_id_from_another_session_cannot_poison_the_batch() {
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    fx.ok(&[
+        "actor",
+        "claim",
+        "--as",
+        "agent:reviewer@codex",
+        "--session",
+        REVIEWER,
+        "--json",
+    ]);
+    two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    let pin = fx.claim_pin(REVIEWER);
+    let foreign =
+        a_foreign_copy_leaves_its_batch_followed(&fx, &outcomes, &[("actor-claim:", &pin)]);
+    assert!(
+        foreign["reading"]
+            .as_str()
+            .unwrap()
+            .starts_with("shown, not followed"),
+        "{foreign}"
+    );
+}
+
 #[test]
 fn rerunning_a_map_completes_its_partial_batch() {
     // Codex counterexample 3: only I's note survived. Rerunning the same file recomputes X,
