@@ -284,10 +284,11 @@ pub fn check(root: &Path, range: &str) -> FlowResult<Report> {
             }
         }
         let judging = judged.contains(&revision.sha);
-        // A revision the check reads (a stations file or an atom it follows changed, or such a
-        // path that is not UTF-8) refuses under 1 for every path it changes that is not UTF-8,
-        // whatever the path: §5's one rule (commit 718acb53f5).
-        if judging && (!touched.is_empty() || !revision.unreadable.is_empty()) {
+        // Every judged revision refuses under 1 for every path it changes that is not UTF-8,
+        // whatever the path and whatever `touched` holds: §5's one rule (commit 718acb53f5). A
+        // revision selected only by an atom deleted where no stations file stands is scanned too
+        // (Codex's fourth confirmation).
+        if judging {
             let mut unreadable: BTreeSet<String> = revision.unreadable.iter().cloned().collect();
             unreadable.extend(changed_not_utf8(
                 root,

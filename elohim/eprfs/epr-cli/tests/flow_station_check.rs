@@ -440,6 +440,22 @@ fn refusal_1_any_path_a_read_revision_changes_that_is_not_utf8() {
     assert_eq!(report.refusals[0].path, "notes/\\xfe.txt");
 }
 
+/// Codex's fourth confirmation: a revision selected only by an atom deleted where no stations
+/// file stands, which also adds a path that is not UTF-8, is scanned and refused under 1, though
+/// it reads no habit.
+#[test]
+fn refusal_1_an_atom_deleted_beside_a_path_that_is_not_utf8_with_no_stations_file() {
+    let repo = Repo::new();
+    let base = repo.commit("before: alpha's atom, no stations file");
+    repo.remove(ALPHA_ATOM);
+    repo.write_bytes(b"notes/\xff.txt", "a note\n");
+    let tip = repo.commit("alpha's atom deleted, a note under a name that is not UTF-8");
+    let report = repo.check(&base, &tip);
+    assert_eq!(report.judged, vec![tip.clone()]);
+    assert_eq!(numbers(&report), vec![1], "{}", report.render());
+    assert_eq!(report.refusals[0].path, "notes/\\xff.txt");
+}
+
 /// A revision the check does not read is not refused for such a path elsewhere.
 #[test]
 fn a_revision_the_check_does_not_read_passes_beside_a_path_that_is_not_utf8() {
