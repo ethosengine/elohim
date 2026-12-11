@@ -1808,3 +1808,60 @@ fn history_held_only_in_an_archive_is_reconstructed_from_there() {
         assert_eq!(r["found_in"], json!(["retired one-20261201"]), "{r}");
     }
 }
+
+/// Design 2026-12-10 §7, "A mapping follows its station": a mapping made to N1 while its plan
+/// declared it is followed, after N1 moves into a stations file and is renamed N1b (`Was: N1`),
+/// under N1b, judged against the stations file's path; its JSON carries `under` only then.
+#[test]
+fn a_mapping_follows_its_station_across_a_rename() {
+    const FILE: &str = ".epr-meta/push-gate-pays-once.stations.md";
+    let fx = Fixture::new();
+    fx.affirm(MAPPER);
+    let clause = fx.purpose(MAPPER, &[PLAN, LEDGER, FILE]);
+    let old = fx.old_intent(BEFORE, &fx.ids(BEFORE)[0]).to_string();
+    fx.mapped(&old, &n1(), &clause);
+    let before = fx.station_mappings(&n1());
+    assert_eq!(before.len(), 1);
+    assert!(
+        before[0].get("under").is_none(),
+        "a mapping whose station never moved carries no `under`: {}",
+        before[0]
+    );
+    let stations = |version: u32, body: &str| {
+        format!("---\nepr-stations-version: 1\nhabit: {HABIT}\nversion: {version}\n---\n\n{body}")
+    };
+    fx.edit(
+        FILE,
+        &stations(1, "- **N1** — plain work\n\n- **N2** — other plain work\n"),
+    );
+    fx.edit(
+        FILE,
+        &stations(
+            2,
+            "- **N1b** — plain work\n\n  Was: N1\n\n- **N2** — other plain work\n",
+        ),
+    );
+    let n1b = format!("{HABIT}/N1b");
+    let context = fx.context(FILE);
+    let assertion = context["reconciliation"]["assertions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["gap_id"] == n1b.as_str())
+        .unwrap_or_else(|| panic!("N1b is read: {context}"))
+        .clone();
+    let mappings = assertion
+        .get("mappings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(mappings.len(), 1, "{assertion}");
+    let m = &mappings[0];
+    assert_eq!(m["followed"], true, "{m}");
+    assert_eq!(
+        m["station"],
+        n1().as_str(),
+        "the note records its destination"
+    );
+    assert_eq!(m["under"], json!([n1b]), "{m}");
+}

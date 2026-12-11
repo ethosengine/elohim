@@ -591,7 +591,8 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
             // A fulfil on a station applies only to its newest commitment, by address or by
             // exact CID (P2f ruling 2): history is reached by exact CID for notes and reviews,
             // never fulfilled, so nothing is appended and nothing is ticked.
-            match super::reconciliation::station_newest(root, &records, &intent) {
+            let folded = super::reconciliation::station_folded_for(root, &address, intent);
+            match super::reconciliation::station_newest(root, &records, &folded) {
                 Some((newest, provider, state)) if newest != commit_cid => {
                     return Err(FlowError::InvalidArguments(format!(
                         "fulfil on station `{address}` refused: commitment {commit_cid} is \
@@ -996,8 +997,11 @@ fn tick_station_line(
     if let Some(issue) = &declared.read_issue {
         return Err(format!("declarations incomplete: {issue}"));
     }
+    // A claim made under a name its station has since been renamed from ticks the station that
+    // continues it (design 2026-12-10 §7).
     let station = declared
-        .find(address)
+        .resolve(address)
+        .now
         .ok_or_else(|| format!("station `{address}` has no declaring line in this checkout"))?;
     // A station of a stations file is ticked on every plan line that refers to it, in this
     // checkout, and on no other kind of line (design 2026-12-10 §9); the stations file itself
@@ -1012,11 +1016,13 @@ fn tick_station_line(
             if !seen.insert(line.path.clone()) {
                 continue;
             }
+            // Every reference to the station in one plan is ticked in one write.
             match tick_file(
                 root,
                 &line.path,
                 &station.habit,
                 &station.name,
+                true,
                 ledger,
                 before_rename,
             ) {
@@ -1041,13 +1047,15 @@ fn tick_station_line(
         &station.path,
         &station.habit,
         &station.name,
+        false,
         ledger,
         before_rename,
     )
 }
 
 /// [`tick_station_line`] on one document: `rel`'s `habit`/`name` line, found on its bytes as they
-/// stand at each attempt.
+/// stand at each attempt; with `every`, each line naming the station (a plan's references to a
+/// station of a stations file), else exactly one (a plan's own declaring line).
 /// `_ledger` is the flow ledger's transaction, held by the caller across the whole read, compare
 /// and rename (P2c ruling 3): the existing exclusive lock, so no second fulfil ticks between them.
 fn tick_file(
@@ -1055,9 +1063,24 @@ fn tick_file(
     rel: &str,
     habit: &str,
     name: &str,
+    every: bool,
     _ledger: &SidecarFlowTransaction,
     before_rename: &mut dyn FnMut(),
 ) -> Result<String, String> {
+    let tick = |text: &str| -> Result<(Vec<usize>, Option<String>), String> {
+        if every {
+            tick_every_in(text, habit, name)
+        } else {
+            tick_in(text, habit, name).map(|(line, out)| (vec![line], out))
+        }
+    };
+    let at_lines = |lines: &[usize]| -> String {
+        lines
+            .iter()
+            .map(|l| format!("{rel}:{l}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let canonical_root = root
         .canonicalize()
         .map_err(|e| format!("this checkout could not be resolved: {e}"))?;
@@ -1071,8 +1094,8 @@ fn tick_file(
     if path != canonical_root.join(rel) {
         let by_hand = std::fs::read_to_string(&path)
             .ok()
-            .and_then(|text| tick_in(&text, habit, name).ok())
-            .map_or_else(|| rel.to_string(), |(line, _)| format!("{rel}:{line}"));
+            .and_then(|text| tick(&text).ok())
+            .map_or_else(|| rel.to_string(), |(lines, _)| at_lines(&lines));
         return Err(format!(
             "{rel} resolves to {}, not to itself in this checkout, so it was not written; the \
              record stands — tick {by_hand} by hand",
@@ -1082,9 +1105,8 @@ fn tick_file(
     for _ in 0..3 {
         let read = std::fs::read(&path).map_err(|e| format!("{} could not be read: {e}", rel))?;
         let text = String::from_utf8(read.clone()).map_err(|_| format!("{} is not text", rel))?;
-        let (line, ticked) =
-            tick_in(&text, habit, name).map_err(|why| format!("{}: {why}", rel))?;
-        let at = format!("{}:{line}", rel);
+        let (lines, ticked) = tick(&text).map_err(|why| format!("{}: {why}", rel))?;
+        let at = at_lines(&lines);
         let Some(ticked) = ticked else {
             return Ok(at);
         };
@@ -1115,6 +1137,45 @@ fn tick_file(
         "{} changed while its box was being ticked, three times; it was left alone",
         rel
     ))
+}
+
+/// The document with every line naming the `habit`/`name` station ticked, found by re-parsing
+/// `text` as [`tick_in`] does: `(lines, Some(new text))`, or `(lines, None)` when every box is
+/// already ticked. A plan may refer to one station of a stations file more than once.
+pub(crate) fn tick_every_in(
+    text: &str,
+    habit: &str,
+    name: &str,
+) -> Result<(Vec<usize>, Option<String>), String> {
+    let fm = super::parse_frontmatter(text);
+    let found: Vec<_> = super::gaps::stations(text, &fm)
+        .stations
+        .into_iter()
+        .filter(|line| line.habit == habit && line.name == name)
+        .collect();
+    if found.is_empty() {
+        return Err(format!("no line refers to station `{habit}/{name}` now"));
+    }
+    let lines: Vec<usize> = found.iter().map(|l| l.line).collect();
+    let open: std::collections::BTreeSet<usize> =
+        found.iter().filter(|l| !l.ticked).map(|l| l.line).collect();
+    if open.is_empty() {
+        return Ok((lines, None));
+    }
+    let mut out = String::with_capacity(text.len());
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
+        if open.contains(&(index + 1)) {
+            let at = raw
+                .find("[ ]")
+                .ok_or_else(|| format!("line {} has no open box", index + 1))?;
+            out.push_str(&raw[..at]);
+            out.push_str("[x]");
+            out.push_str(&raw[at + 3..]);
+        } else {
+            out.push_str(raw);
+        }
+    }
+    Ok((lines, Some(out)))
 }
 
 /// The document with the `habit`/`name` station's box ticked, found by re-parsing `text`:
@@ -1191,11 +1252,11 @@ fn resolve_commitment(
     let mapped = super::mapping::gap_id_station(root, records, on)?;
     let on = mapped.as_deref().unwrap_or(on);
     // A station address: its one standing claim, or a refusal naming the candidates (§6).
-    if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+    if let Some(intents) = super::reconciliation::station_intents_on(root, on, records)? {
         let cid = super::reconciliation::station_commitment(
             root,
             records,
-            &intent,
+            &intents,
             on,
             super::reconciliation::StationSet::Standing,
         )?;
@@ -1285,7 +1346,7 @@ mod tests {
         let path = dir.path().join("plan.md");
         let mut once = true;
         let held = ledger(dir.path());
-        let at = tick_file(dir.path(), "plan.md", "h", "S", &held, &mut || {
+        let at = tick_file(dir.path(), "plan.md", "h", "S", false, &held, &mut || {
             if std::mem::take(&mut once) {
                 std::fs::write(&path, format!("{DASH}\n{STAR}\n")).unwrap();
             }
@@ -1303,7 +1364,7 @@ mod tests {
         let path = dir.path().join("plan.md");
         let mut n = 0;
         let held = ledger(dir.path());
-        let err = tick_file(dir.path(), "plan.md", "h", "S", &held, &mut || {
+        let err = tick_file(dir.path(), "plan.md", "h", "S", false, &held, &mut || {
             n += 1;
             std::fs::write(&path, format!("{STAR}\n{}\n", "x".repeat(n))).unwrap();
         })
@@ -1450,7 +1511,8 @@ mod tests {
         std::os::unix::fs::symlink(outside.path().join("plan.md"), root.path().join("plan.md"))
             .unwrap();
         let held = ledger(root.path());
-        let err = tick_file(root.path(), "plan.md", "h", "S", &held, &mut || {}).unwrap_err();
+        let err =
+            tick_file(root.path(), "plan.md", "h", "S", false, &held, &mut || {}).unwrap_err();
         assert!(err.contains("not to itself"), "{err}");
         assert!(!std::fs::read_to_string(outside.path().join("plan.md"))
             .unwrap()
@@ -1468,7 +1530,16 @@ mod tests {
         std::fs::write(other.join("plan.md"), format!("{DASH}\n{STAR}\n")).unwrap();
         std::os::unix::fs::symlink(&other, root.path().join("docs")).unwrap();
         let held = ledger(root.path());
-        let err = tick_file(root.path(), "docs/plan.md", "h", "S", &held, &mut || {}).unwrap_err();
+        let err = tick_file(
+            root.path(),
+            "docs/plan.md",
+            "h",
+            "S",
+            false,
+            &held,
+            &mut || {},
+        )
+        .unwrap_err();
         assert!(err.contains("not to itself"), "{err}");
         assert!(err.contains("tick docs/plan.md:2 by hand"), "{err}");
         assert!(!std::fs::read_to_string(other.join("plan.md"))
@@ -1485,7 +1556,7 @@ mod tests {
         let held = ledger(&root);
         let (sent, taken) = std::sync::mpsc::channel();
         let mut second = None;
-        tick_file(&root, "plan.md", "h", "S", &held, &mut || {
+        tick_file(&root, "plan.md", "h", "S", false, &held, &mut || {
             let (root, sent) = (root.clone(), sent.clone());
             second = Some(std::thread::spawn(move || {
                 let _lock = ledger(&root);

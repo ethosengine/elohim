@@ -18,10 +18,14 @@
 //!   stations file at all.
 //! - H2. History is parsed by [`stations_file::parse`] alone: whether the atom sat beside a file
 //!   in an earlier revision is the check's question (refusal 1), not the reader's.
-//! - H3. A station whose birth is the oldest revision the walk holds, in a clone cut short, reads
-//!   `unresolved`; one born later reads as usual.
-//! - H4. A name removed with no successor and not retired (refused by check 4, but possible in
-//!   history made before the check) reads `refers to <old>, since removed`.
+//! - H3. In a clone cut short, a station born at the shallow boundary itself (the oldest commit
+//!   held, which shows every file it holds as added) reads `unresolved`, because the revision
+//!   before its birth is not held. One born at any later revision reads as usual, even when it is
+//!   the first revision of its own habit's file, since the parent revision is held.
+//! - H4. A name removed with no successor ever born naming it, and not retired (refused by check
+//!   4, but possible in history made before the check), reads `refers to <old>, since removed`:
+//!   §8's rows do not cover it. A name whose successors were born and are all retired now reads
+//!   §8's `refers to <old>, since retired`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -133,6 +137,9 @@ pub struct History {
     pub habits: BTreeMap<String, Vec<Step>>,
     /// Why earlier revisions are not all here, when the clone is cut short.
     pub cut_short: Option<String>,
+    /// The timeline index of the shallow boundary commit, when the clone is cut short and that
+    /// commit holds a stations file: a station born there has no held parent revision (H3).
+    pub boundary: Option<usize>,
     /// Why the history could not be read at all, when it could not; the working tree is still
     /// read as the one revision known.
     pub issue: Option<String>,
@@ -155,10 +162,11 @@ impl History {
             return history;
         }
         match committed(root) {
-            Ok((timeline, habits, cut)) => {
+            Ok((timeline, habits, cut, boundary)) => {
                 history.timeline = timeline;
                 history.habits = habits;
                 history.cut_short = cut;
+                history.boundary = boundary;
             }
             Err(issue) => history.issue = Some(issue),
         }
@@ -318,12 +326,7 @@ impl History {
         if station.was.is_empty() {
             return;
         }
-        let first = self
-            .habits
-            .get(habit)
-            .and_then(|s| s.first())
-            .map(|s| s.index);
-        if self.cut_short.is_some() && first == Some(birth) {
+        if self.boundary == Some(birth) {
             out.push(Link {
                 relation: Relation::Unresolved,
                 station: super::stations::address(habit, name),
@@ -486,7 +489,7 @@ impl History {
 
     /// Every parsed revision's file, of every habit, oldest first: what the projector stages.
     pub fn parsed_files(&self) -> impl Iterator<Item = (&str, &StationsFile)> + '_ {
-        self.habits.iter().flat_map(move |(_, steps)| {
+        self.habits.values().flat_map(move |steps| {
             steps.iter().filter_map(move |step| {
                 if self.is_uncommitted(step.index) {
                     return None;
@@ -599,7 +602,12 @@ fn two_files(habit: &str, paths: &[&String]) -> ParseError {
     }
 }
 
-type Committed = (Vec<String>, BTreeMap<String, Vec<Step>>, Option<String>);
+type Committed = (
+    Vec<String>,
+    BTreeMap<String, Vec<Step>>,
+    Option<String>,
+    Option<usize>,
+);
 
 /// HEAD's first-parent history of the stations files, by habit id.
 fn committed(root: &Path) -> Result<Committed, String> {
@@ -613,7 +621,7 @@ fn committed(root: &Path) -> Result<Committed, String> {
     .map_err(|e| format!("git could not be run: {e}"))?;
     if !head.status.success() {
         // No commit yet: the history is empty, and every file is the working tree's.
-        return Ok((Vec::new(), BTreeMap::new(), None));
+        return Ok((Vec::new(), BTreeMap::new(), None, None));
     }
     let cut = station_check::cut_short(root).map_err(|e| e.to_string())?;
     let revisions =
@@ -693,5 +701,11 @@ fn committed(root: &Path) -> Result<Committed, String> {
             habits.entry(habit).or_default().push(step);
         }
     }
-    Ok((timeline, habits, cut))
+    // The boundary of a shallow clone is the oldest commit walked, with no parent held; it is a
+    // revision of the timeline only when it holds a stations file.
+    let boundary = cut.as_ref().and_then(|_| {
+        let oldest = revisions.first().filter(|r| r.parent.is_none())?;
+        (timeline.first() == Some(&oldest.sha)).then_some(0)
+    });
+    Ok((timeline, habits, cut, boundary))
 }

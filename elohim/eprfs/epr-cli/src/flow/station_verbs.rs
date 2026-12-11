@@ -6,17 +6,24 @@
 //! after the edited text parses. `adopt` is whole or nothing per habit: a habit with any refused
 //! station has nothing written, and every reason is printed. `adopt --seal` writes no file: it
 //! reads the committed files and records one clearing ruling per standing claim the adoption
-//! left stale, in the ledger of the checkout `--root` names.
+//! left stale, in the ledger of the checkout `--root` names. Both verbs refuse to write through a
+//! symbolic link, and refuse a file whose version has no successor.
 //!
 //! Decisions where the design is silent, each fixed by a test in `tests/flow_station_switch.rs`:
 //!
-//! - V1. The words `adopt` compares also set aside where `**` sits on the declaring line: a plan
-//!   writes `**A — title**`, and the file's grammar can only write `**A** — title`, so the two
-//!   could never be "the same words" otherwise. The title is copied with the closing `**` dropped.
+//! - V1. `adopt` compares words exactly as §8 sets it: the `(serves …)` suffix, each line's
+//!   leading whitespace and the tags it added from the plan's frontmatter are set aside, and
+//!   nothing else. A plan line written `**A — title**` cannot be written in the file's grammar
+//!   (`**A** — title`) with the same words, so its habit is refused, naming the line. A declaring
+//!   paragraph's continuation lines are copied into the file's declaring paragraph.
 //! - V2. `--seal` clears a claim only when the words it was sealed against are the words the
-//!   adoption moved: its sealed digest is the digest of the plan line's span in the parent of the
-//!   commit that last changed the stations file. A claim that was already stale before adoption
-//!   is listed and left stale.
+//!   adoption moved, and those are still the committed declaration's under §8's comparison. The
+//!   moved words are the plan line's span in the parent of the commit at which the station was
+//!   born in its stations file, read from the plans that refer to it now and the named plan. A
+//!   claim that was already stale before adoption, or whose station was reworded in the file
+//!   before the commit, is listed and left stale. `--seal` covers every station of each habit the
+//!   named plan's lines reach, since `adopt` moved them all, and refuses while any of those
+//!   habits' files differs from HEAD, whether or not it would seal anything.
 //! - V3. `add` and `adopt` raise a file's `version` by one per run, and a file they create is at
 //!   version 1, whatever else the run declares.
 
@@ -50,6 +57,8 @@ pub struct NewStation {
     pub name: String,
     pub title: String,
     pub requires: Vec<String>,
+    /// The declaring paragraph's lines after the first, as written in the plan.
+    pub continuation: Vec<String>,
     pub after: Vec<String>,
     pub checks: Vec<String>,
     /// The `Verify:` paragraph's lines, as written in the plan.
@@ -63,6 +72,11 @@ impl NewStation {
             line.push_str(&format!(" @requires:{cap}"));
         }
         let mut out = vec![line];
+        out.extend(
+            self.continuation
+                .iter()
+                .map(|l| format!("  {}", l.trim_start())),
+        );
         for (keyword, entries) in [("After:", &self.after), ("Checks:", &self.checks)] {
             if !entries.is_empty() {
                 out.push(String::new());
@@ -101,7 +115,7 @@ fn extended_file(text: &str, version: u32, stations: &[NewStation]) -> FlowResul
             continue;
         }
         if fence == 1 && line.starts_with("version:") {
-            *line = format!("version: {}", version + 1);
+            *line = format!("version: {}", next_version("the stations file", version)?);
             raised = true;
         }
     }
@@ -156,9 +170,36 @@ fn checked(habit: &str, rel: &str, text: &str) -> FlowResult<()> {
         })
 }
 
+/// Write `rel` under `root`, refusing a path that is not plain and relative, or that passes
+/// through a symbolic link anywhere below `root`: a verb writes only inside its checkout.
 fn write(root: &Path, rel: &str, text: &str) -> FlowResult<()> {
-    let path = root.join(rel);
+    let mut path = root.to_path_buf();
+    for component in Path::new(rel).components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(refuse(format!(
+                "{rel} is not a plain path inside this checkout, so nothing was written"
+            )));
+        };
+        path.push(part);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(refuse(format!(
+                "{} is a symbolic link, so {rel} was not written; a verb writes only inside its \
+                 checkout",
+                path.display()
+            )));
+        }
+    }
     std::fs::write(&path, text).map_err(FlowError::Io)
+}
+
+/// The version after `version`, or a refusal when `u32` has none.
+fn next_version(rel: &str, version: u32) -> FlowResult<u32> {
+    version.checked_add(1).ok_or_else(|| {
+        refuse(format!(
+            "{rel} is at version {version}, the highest a stations file can hold, so no station \
+             can be added to it"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -222,7 +263,7 @@ pub fn add(root: &Path, address: &str, station: NewStation) -> FlowResult<AddOut
             (
                 extended_file(&text, file.version, std::slice::from_ref(&station))?,
                 false,
-                file.version + 1,
+                next_version(&rel, file.version)?,
             )
         }
     };
@@ -332,24 +373,26 @@ struct Source {
     held: bool,
 }
 
-/// Words compared under §8: the `(serves …)` suffix, each line's leading whitespace, the tags
-/// taken from the plan's frontmatter and (V1) the placement of `**` set aside; empty lines are
-/// not words.
+/// Words compared under §8, and nothing else set aside (V1): the `(serves …)` suffix, each
+/// line's leading whitespace, and the trailing `@requires:` tags `adopt` added from the plan's
+/// frontmatter (`set_aside`).
 pub fn adopt_words(span: &str, set_aside: &[String]) -> String {
     let mut out = Vec::new();
-    for (i, line) in span.lines().enumerate() {
+    for (i, line) in span.split('\n').enumerate() {
         let mut line = line.trim_start().to_string();
         if i == 0 {
             line = gaps::without_serves(&line);
-            for cap in set_aside {
-                line = line.replace(&format!(" @requires:{cap}"), "");
+            let mut added: Vec<String> = set_aside
+                .iter()
+                .map(|cap| format!(" @requires:{cap}"))
+                .collect();
+            // Only the tags at the end of the line that `adopt` wrote, last first.
+            while let Some(at) = added.iter().position(|tag| line.ends_with(tag.as_str())) {
+                let tag = added.remove(at);
+                line.truncate(line.len() - tag.len());
             }
         }
-        let line = line.replace("**", "");
-        let line = line.trim_end();
-        if !line.is_empty() {
-            out.push(line.to_string());
-        }
+        out.push(line);
     }
     out.join("\n")
 }
@@ -386,14 +429,15 @@ fn new_station(root: &Path, source: &Source) -> NewStation {
     let raw = lines.get(source.line - 1).copied().unwrap_or_default();
     let body = gaps::without_serves(gaps::after_box_of(raw));
     let body = super::env_scope::strip_requires_tags(&body);
-    let (token, rest) = body.split_once(" — ").unwrap_or(("", body.as_str()));
-    let mut title = rest.trim().to_string();
-    // V1: `**A — title**` closes its emphasis after the title; the file's grammar cannot.
-    if token.trim_start().starts_with("**") && !token.trim_end().ends_with("**") {
-        if let Some(stripped) = title.strip_suffix("**") {
-            title = stripped.trim_end().to_string();
-        }
-    }
+    let (_, rest) = body.split_once(" — ").unwrap_or(("", body.as_str()));
+    let title = rest.trim().to_string();
+    let continuation: Vec<String> = source
+        .span
+        .split('\n')
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty())
+        .map(str::to_string)
+        .collect();
     let verify = gaps::verify_paragraph(&lines, source.line - 1)
         .map(|(start, end)| lines[start..end].iter().map(|l| l.to_string()).collect())
         .unwrap_or_default();
@@ -405,6 +449,7 @@ fn new_station(root: &Path, source: &Source) -> NewStation {
         } else {
             source.own_tags.clone()
         },
+        continuation,
         verify,
         ..NewStation::default()
     }
@@ -632,6 +677,7 @@ fn adopt_habit(
     for (source, station) in sources.iter().zip(&new) {
         let block = station.block();
         let theirs = block.strip_prefix("- ").unwrap_or(&block);
+        let theirs = theirs.strip_suffix('\n').unwrap_or(theirs);
         if adopt_words(&source.span, &[]) != adopt_words(theirs, &added_tags(source)) {
             row.refused.push(format!(
                 "`{habit}/{}` at {}:{} cannot be written in the file's grammar with the same \
@@ -651,7 +697,7 @@ fn adopt_habit(
             new_file(habit, &new)
         }
         Some((text, version)) => {
-            row.version = Some(version + 1);
+            row.version = Some(next_version(&rel, *version)?);
             extended_file(text, *version, &new)?
         }
     };
@@ -739,9 +785,11 @@ impl SealOutcome {
     }
 }
 
-/// `--seal` (§8): in the checkout `checkout`, read each station the plan refers to from the
-/// committed file, and record a clearing ruling under `session` in `ledger_root`'s ledger for each
-/// standing claim the adoption alone left stale.
+/// `--seal` (§8): in the checkout `checkout`, read every station of each habit the plan's
+/// adoption reached (the habits of its named lines, now under a stations file) from the committed
+/// file, and record a clearing ruling under `session` in `ledger_root`'s ledger for each standing
+/// claim the adoption alone left stale. Refused, whatever it would seal, while any of those
+/// habits' files differs from HEAD.
 pub fn seal(
     checkout: &Path,
     ledger_root: &Path,
@@ -749,38 +797,45 @@ pub fn seal(
     session: &str,
 ) -> FlowResult<SealOutcome> {
     let declared = stations::declared(checkout);
-    stations::require_complete(&declared)?;
-    let refs: Vec<&Station> = declared
+    let habits: BTreeSet<String> = declared
         .lines
         .iter()
-        .filter(|l| l.path == plan && l.class == LineClass::Reference)
-        .filter_map(|l| declared.find(&l.address))
+        .filter(|l| l.path == plan)
+        .map(|l| l.habit.clone())
         .collect();
-    for station in &refs {
-        if let Some(d) = &station.declaration {
-            if d.revision == super::station_history::UNCOMMITTED || d.uncommitted {
-                return Err(refuse(format!(
-                    "{} differs from HEAD; commit it before --seal, which reads the committed \
-                     declaration",
-                    station.path
-                )));
-            }
+    for habit in &habits {
+        let history = &declared.history;
+        if history
+            .current(habit)
+            .is_some_and(|step| history.is_uncommitted(step.index))
+        {
+            let path = declared
+                .files
+                .iter()
+                .find(|f| &f.habit == habit)
+                .map_or_else(|| format!("{habit}'s stations file"), |f| f.path.clone());
+            return Err(refuse(format!(
+                "{path} differs from HEAD; commit it before --seal, which reads the committed \
+                 declaration"
+            )));
         }
     }
+    stations::require_complete(&declared)?;
+    let targets: Vec<&Station> = declared
+        .stations
+        .iter()
+        .filter(|s| habits.contains(&s.habit) && s.declaration.is_some())
+        .collect();
     let records = SidecarFlowStore::open(ledger_root)?.records()?;
     let mut out = SealOutcome {
         plan: plan.to_string(),
         rows: Vec::new(),
     };
-    let mut seen = BTreeSet::new();
-    for station in refs {
-        if !seen.insert(station.address.clone()) {
-            continue;
-        }
+    for station in targets {
         let Ok(intent) = station.intent.parse::<Cid>() else {
             continue;
         };
-        let moved = moved_digest(checkout, station);
+        let moved = moved_words(checkout, &declared, station, plan);
         for (cid, record) in &records {
             let FlowRecord::Commitment(c) = record else {
                 continue;
@@ -793,7 +848,7 @@ pub fn seal(
             else {
                 continue;
             };
-            if !super::reconciliation::commitment_stale(&records, station, cid, c) {
+            if !super::reconciliation::commitment_stale(ledger_root, &records, station, cid, c) {
                 continue;
             }
             let mut row = SealRow {
@@ -803,18 +858,24 @@ pub fn seal(
                 note: None,
             };
             let state = super::reconciliation::commitment_state_of(ledger_root, &records, cid, c);
+            let current = station.span.as_str();
             if state == "accepted" {
                 row.reading = "accepted; nothing written — a session other than the adopting one \
                                clears it"
                     .into();
-            } else if moved.as_deref() != Some(sealed) {
-                row.reading = format!(
-                    "left stale: sealed {sealed}, which is not the words the adoption moved{}",
-                    moved
-                        .as_deref()
-                        .map(|m| format!(" ({m})"))
-                        .unwrap_or_else(|| " (those could not be read)".into())
-                );
+            } else if let Some(why) = match &moved {
+                None => Some("left stale: the words the adoption moved could not be read".into()),
+                Some(m) if m.digest != sealed => Some(format!(
+                    "left stale: sealed {sealed}, which is not the words the adoption moved ({})",
+                    m.digest
+                )),
+                Some(m) if adopt_words(&m.span, &[]) != adopt_words(current, &m.added) => Some(
+                    "left stale: the declaration's words are not the words the adoption moved"
+                        .to_string(),
+                ),
+                Some(_) => None,
+            } {
+                row.reading = why;
             } else {
                 let outcome = super::note::note_with_options(
                     ledger_root,
@@ -841,38 +902,90 @@ pub fn seal(
     Ok(out)
 }
 
-/// The digest of the plan line's span as it stood before the adoption (V2): read in the parent
-/// of the commit that last changed the station's stations file.
-fn moved_digest(checkout: &Path, station: &Station) -> Option<String> {
-    let commit = git(checkout, &["log", "-1", "--format=%H", "--", &station.path])?;
-    let commit = commit.trim();
-    let reference = station.declaration.as_ref()?.references.first()?.clone();
-    let (path, _) = reference.rsplit_once(':')?;
-    let text = git(checkout, &["show", &format!("{commit}^:{path}")])?;
-    let fm = super::parse_frontmatter(&text);
-    gaps::stations(&text, &fm)
-        .stations
-        .into_iter()
-        .find(|l| l.habit == station.habit && l.name == station.name)
-        .map(|l| l.wording)
+/// The words a plan line declared for a station before the adoption moved it (V2): its digest,
+/// its span, and the tags `adopt` added from that plan's frontmatter.
+struct Moved {
+    digest: String,
+    span: String,
+    added: Vec<String>,
+}
+
+/// [`Moved`], read in the parent of the commit at which the station was born in its stations
+/// file, from the plans that refer to it now and `plan`.
+fn moved_words(
+    checkout: &Path,
+    declared: &Declared,
+    station: &Station,
+    plan: &str,
+) -> Option<Moved> {
+    let history = &declared.history;
+    let birth = history.born(&station.habit, &station.name)?;
+    if history.is_uncommitted(birth) {
+        return None;
+    }
+    let commit = history.timeline.get(birth)?;
+    let mut paths: Vec<String> = station
+        .declaration
+        .as_ref()?
+        .references
+        .iter()
+        .filter_map(|r| r.rsplit_once(':').map(|(p, _)| p.to_string()))
+        .collect();
+    paths.push(plan.to_string());
+    paths.dedup();
+    paths.into_iter().find_map(|path| {
+        let text = git(checkout, &["show", &format!("{commit}^:{path}")])?;
+        let fm = super::parse_frontmatter(&text);
+        let line = gaps::stations(&text, &fm)
+            .stations
+            .into_iter()
+            .find(|l| l.habit == station.habit && l.name == station.name)?;
+        let added = if line.requires_env.is_empty() {
+            super::placement::requires_env_of(&fm)
+        } else {
+            Vec::new()
+        };
+        Some(Moved {
+            digest: line.wording,
+            span: line.span,
+            added,
+        })
+    })
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
+    git_bytes(root, args).and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let output = crate::process::build_command("git", args, root, &[])
         .output()
         .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    output.status.success().then_some(output.stdout)
 }
 
 /// The checkout a verb edits: the repository holding the current directory, else `fallback`.
+/// The path is taken byte for byte, without its one closing newline; nothing else is trimmed.
 pub fn checkout_here(fallback: &Path) -> PathBuf {
     std::env::current_dir()
         .ok()
-        .and_then(|cwd| {
-            git(&cwd, &["rev-parse", "--show-toplevel"]).map(|top| PathBuf::from(top.trim()))
+        .and_then(|cwd| git_bytes(&cwd, &["rev-parse", "--show-toplevel"]))
+        .and_then(|bytes| {
+            let bytes = bytes.strip_suffix(b"\n")?.to_vec();
+            (!bytes.is_empty())
+                .then(|| path_from_bytes(bytes))
+                .flatten()
         })
         .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    String::from_utf8(bytes).ok().map(PathBuf::from)
 }

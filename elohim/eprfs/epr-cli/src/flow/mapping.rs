@@ -904,7 +904,12 @@ pub fn readings(
                     "its destination CID `{recorded}` is not station `{station}`'s intent {intent}"
                 ));
             }
-            reading.under = resolved.under.clone();
+            // Only a moved destination is shown elsewhere; a station still declared under its
+            // own address keeps `under` empty, so the reading is unchanged for every mapping
+            // whose station never moved.
+            if resolved.under != [station.clone()] {
+                reading.under = resolved.under.clone();
+            }
             let mapper = pinned(&book, event)
                 .map_err(|why| format!("its mapper is unmeasured: {why}"))?
                 .clone();

@@ -1277,6 +1277,9 @@ fn note_with_claim_guard_with_runner(
     if let Some(observation) = observation {
         classified_as.extend(observation.slots());
     }
+    if options.wording.is_some() {
+        rewording_seat(root, &records, &resource, actor.session.as_deref())?;
+    }
     classified_as.extend(options.slots(root, &records, &resource, kind.tag())?);
     attribution.append_slots(&mut classified_as);
 
@@ -1746,6 +1749,94 @@ fn claimed_for_session(root: &Path, session: &str) -> Option<(Cid, String)> {
     }
 }
 
+/// The first slice's rule (§6 there; design 2026-12-10 §7): the session that reworded a station
+/// whose commitment was accepted does not clear it. The rewording seat is read from the
+/// `Claude-Session` and `Codex-Session` trailers of the last commit that changed the station's
+/// declaring file. A file that differs from HEAD, or a commit with no such trailer, leaves the
+/// seat unmeasured, and an accepted commitment is then not cleared. A commitment not accepted,
+/// or on no station, passes.
+fn rewording_seat(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    target: &Cid,
+    session: Option<&str>,
+) -> FlowResult<()> {
+    let Some(commitment) = records.iter().find_map(|(id, record)| match record {
+        FlowRecord::Commitment(c) if id == target => Some(c),
+        _ => None,
+    }) else {
+        return Ok(());
+    };
+    if super::reconciliation::commitment_state_of(root, records, target, commitment) != "accepted" {
+        return Ok(());
+    }
+    let address = match super::stations::station_join(records, commitment) {
+        super::stations::StationJoin::Station { address, .. } => address,
+        _ => return Ok(()),
+    };
+    let unmeasured = |why: &str| {
+        FlowError::InvalidArguments(format!(
+            "not established: the seat that reworded station `{address}` is unmeasured ({why}), \
+             so its accepted commitment {target} is not cleared"
+        ))
+    };
+    let declared = super::stations::declared(root);
+    let path = declared
+        .resolve(&address)
+        .path
+        .ok_or_else(|| unmeasured("the station is not declared in this checkout"))?;
+    let seats = rewording_seats(root, &path).map_err(|why| unmeasured(&why))?;
+    let session = session.unwrap_or_default();
+    if seats
+        .iter()
+        .any(|seat| crate::session_envelope::same_session(seat, session))
+    {
+        return Err(FlowError::InvalidArguments(format!(
+            "the session that reworded station `{address}` ({path}) does not clear its accepted \
+             commitment {target}; another registered session records the ruling"
+        )));
+    }
+    Ok(())
+}
+
+/// The session trailers of the last commit that changed `path`, or why they cannot be read.
+fn rewording_seats(root: &Path, path: &str) -> Result<Vec<String>, String> {
+    let run = |args: &[&str]| -> Result<String, String> {
+        let output = crate::process::build_command("git", args, root, &[])
+            .output()
+            .map_err(|e| format!("git could not be run: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("git {} failed", args.join(" ")));
+        }
+        String::from_utf8(output.stdout).map_err(|_| "git printed bytes that are not UTF-8".into())
+    };
+    if !run(&["status", "--porcelain", "--", path])?
+        .trim()
+        .is_empty()
+    {
+        return Err(format!("{path} differs from HEAD"));
+    }
+    let trailers = run(&[
+        "log",
+        "-1",
+        "--format=%(trailers:key=Claude-Session,key=Codex-Session,valueonly,separator=%x0A)",
+        "--",
+        path,
+    ])?;
+    let seats: Vec<String> = trailers
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if seats.is_empty() {
+        return Err(format!(
+            "the last commit that changed {path} names no session"
+        ));
+    }
+    Ok(seats)
+}
+
 /// Resolve `--on` to `(resource CID, human label)`.
 ///
 /// THREE admissible shapes, the same three `claim` and `fulfill` accept, tried in order of
@@ -1780,10 +1871,11 @@ fn resolve_target(
             .then(|| super::stations::station_address_at(root, records, &cid))
             .flatten();
         if let Some(address) = station_address {
+            let folded = super::reconciliation::station_folded_for(root, &address, cid);
             let candidates = match super::reconciliation::station_commitment(
                 root,
                 records,
-                &cid,
+                &folded,
                 &address,
                 super::reconciliation::StationSet::FulfilledUnaccepted,
             ) {
@@ -1810,12 +1902,13 @@ fn resolve_target(
     // A gap id: the newest commitment carrying it — the live promise — else the intent that
     // raised it, which is all that exists before anyone claims it. "Newest" is sidecar append
     // order, the same rule `claim`'s gap-id arm holds, so a superseded claim never wins.
-    if let Some(intent) = super::reconciliation::station_intent_on(root, on, records)? {
+    if let Some(intents) = super::reconciliation::station_intents_on(root, on, records)? {
+        let intent = intents[0].0;
         if needs_commitment {
             let cid = super::reconciliation::station_commitment(
                 root,
                 records,
-                &intent,
+                &intents,
                 on,
                 super::reconciliation::StationSet::FulfilledUnaccepted,
             )?;

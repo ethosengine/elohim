@@ -551,11 +551,13 @@ fn scope_verdict_with(
         // it has checkboxes. The kit reaches its station path only when a decompose RECORD exists,
         // which is why it never had this shape; deriving stations from every document is what
         // exposes it. Ambiguity and station-derivation are separable, and this is the separation.
+        // A reference line's station requirement is scope information too (design 2026-12-10
+        // §8): a tagless plan that refers only to a held station is held, not ambiguous.
         let has_scope_info = !doc_req.is_empty()
-            || decomposition
-                .items
-                .iter()
-                .any(|item| !item.requires_env.is_empty());
+            || decomposition.items.iter().any(|item| {
+                !item.requires_env.is_empty()
+                    || references.get(&item.line).is_some_and(|r| !r.is_empty())
+            });
         if !decomposition.items.is_empty() && has_scope_info {
             let mut blocked_caps: BTreeSet<String> = BTreeSet::new();
             let mut satisfiable = false;

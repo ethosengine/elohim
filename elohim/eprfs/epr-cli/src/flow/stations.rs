@@ -354,9 +354,12 @@ impl Declared {
     }
 }
 
+/// Station intents with the label their records carry under the station that reads them.
+pub type FoldedIntents = Vec<(Cid, Option<String>)>;
+
 /// The intents whose commitments a station's state is folded from: its own, then each it
 /// continues (`formerly <P>`, design 2026-12-10 §7), each with the label its records carry.
-pub fn folded_intents(station: &Station) -> Vec<(Cid, Option<String>)> {
+pub fn folded_intents(station: &Station) -> FoldedIntents {
     let mut out = Vec::new();
     if let Ok(own) = station.intent.parse::<Cid>() {
         out.push((own, None));
@@ -404,16 +407,24 @@ pub const CLEARED_WORDING_SLOT: &str = "wording:";
 
 /// Whether a registered session cleared a commitment's stale reading against the station's
 /// current words: a `run:ruling` note on the commitment carrying `wording:<current digest>` and
-/// an `actor-claim:` (the first slice's §6; design 2026-12-10 §8, `adopt --seal`).
-pub fn wording_cleared(records: &[(Cid, FlowRecord)], commitment: &Cid, station: &Station) -> bool {
+/// an `actor-claim:` that is a registered actor claim in `root`'s register naming the note's own
+/// provider (the first slice's §6; design 2026-12-10 §8, `adopt --seal`). A claim that does not
+/// resolve, or names another actor, clears nothing.
+pub fn wording_cleared(
+    root: &(impl super::acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    commitment: &Cid,
+    station: &Station,
+) -> bool {
     records.iter().any(|(_, record)| match record {
         FlowRecord::Event(e) => {
             e.resource == *commitment
                 && e.classified_as.first().map(String::as_str) == Some("run:ruling")
                 && slot(&e.classified_as, CLEARED_WORDING_SLOT) == Some(station.wording.as_str())
-                && e.classified_as
-                    .iter()
-                    .any(|s| s.starts_with("actor-claim:"))
+                && slot(&e.classified_as, "actor-claim:")
+                    .and_then(|claim| claim.parse::<Cid>().ok())
+                    .and_then(|claim| root.actor_identity(&claim).ok())
+                    .is_some_and(|identity| identity == e.provider.0)
         }
         _ => false,
     })

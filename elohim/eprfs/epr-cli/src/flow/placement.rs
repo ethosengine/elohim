@@ -870,7 +870,7 @@ fn roll_up_gaps(
             let Ok((intent, _)) = station.intent() else {
                 continue;
             };
-            if super::reconciliation::station_stale(records, station) {
+            if super::reconciliation::station_stale(root, records, station) {
                 stale += 1;
                 continue;
             }
@@ -939,7 +939,7 @@ fn count_declared_files(
             let Ok(records) = ledger else {
                 continue;
             };
-            if super::reconciliation::station_stale(records, station) {
+            if super::reconciliation::station_stale(root, records, station) {
                 stale += 1;
                 continue;
             }

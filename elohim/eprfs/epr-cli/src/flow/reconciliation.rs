@@ -319,7 +319,7 @@ pub fn reconcile_declared(
                             super::edges::Verdict::Ok => "ok".to_string(),
                             // A registered session checked the work against the new words and
                             // recorded a ruling carrying them: fresh again (first slice §6).
-                            _ if stations::wording_cleared(records, cid, station) => {
+                            _ if stations::wording_cleared(root, records, cid, station) => {
                                 "ok".to_string()
                             }
                             // An older commitment's stale seal is its own reading, never an issue
@@ -380,7 +380,7 @@ pub fn reconcile_declared(
             }
         }
         let state = station_state_of(root, &state_evidence, records);
-        let state = if station_stale(records, station) {
+        let state = if station_stale(root, records, station) {
             format!("{state}, {STALE_READING}")
         } else {
             state.to_string()
@@ -762,14 +762,6 @@ pub(crate) fn newest_commitment_among(
     })
 }
 
-/// The newest commitment satisfying `intent`, by ledger order: the one that decides a station.
-pub(crate) fn newest_commitment(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<Cid> {
-    records.iter().rev().find_map(|(cid, record)| match record {
-        FlowRecord::Commitment(c) if c.satisfies.contains(intent) => Some(*cid),
-        _ => None,
-    })
-}
-
 /// One commitment's own state: `accepted`, `fulfilled` (by its own pinned registered actor, §6,
 /// §7.5), `claimed` (standing, with exactly `claim.rs` `standing_claims` semantics: Active, no
 /// event fulfils it), `discharged, unattributed` (fulfilled by anyone else), else `open`.
@@ -882,6 +874,18 @@ pub fn station_intent_on(
     on: &str,
     records: &[(Cid, FlowRecord)],
 ) -> super::FlowResult<Option<Cid>> {
+    Ok(station_intents_on(root, on, records)?
+        .and_then(|intents| intents.first().map(|(cid, _)| *cid)))
+}
+
+/// [`station_intent_on`], with the intents of each name the station continues after its own
+/// (design 2026-12-10 §7, "formerly"): the set a verb's station form resolves its commitment over,
+/// so a claim carried from an old name is the one a fulfil or a supersede takes.
+pub fn station_intents_on(
+    root: &Path,
+    on: &str,
+    records: &[(Cid, FlowRecord)],
+) -> super::FlowResult<Option<stations::FoldedIntents>> {
     if on.parse::<Cid>().is_ok() || !on.contains('/') {
         return Ok(None);
     }
@@ -898,7 +902,14 @@ pub fn station_intent_on(
         )));
     }
     if let Some(station) = declared.find(on) {
-        return Ok(Some(station.intent()?.0));
+        let own = station.intent()?.0;
+        let mut intents = vec![(own, None)];
+        intents.extend(
+            stations::folded_intents(station)
+                .into_iter()
+                .filter(|(cid, _)| *cid != own),
+        );
+        return Ok(Some(intents));
     }
     Ok(records.iter().find_map(|(cid, record)| match record {
         FlowRecord::Intent(intent)
@@ -910,10 +921,31 @@ pub fn station_intent_on(
                     .map(String::as_str)
                     == Some(on) =>
         {
-            Some(*cid)
+            Some(vec![(*cid, None)])
         }
         _ => None,
     }))
+}
+
+/// The intents whose commitments decide the station `address` names now: the folded set of the
+/// station that is the address or continues it (§7), else `intent` alone.
+pub(crate) fn station_folded_for(
+    root: &Path,
+    address: &str,
+    intent: Cid,
+) -> stations::FoldedIntents {
+    let declared = stations::declared(root);
+    match declared.resolve(address).now {
+        Some(station) => {
+            let folded = stations::folded_intents(station);
+            if folded.iter().any(|(cid, _)| *cid == intent) {
+                folded
+            } else {
+                vec![(intent, None)]
+            }
+        }
+        None => vec![(intent, None)],
+    }
 }
 
 /// The one commitment a verb given a station address targets (§6, step 2; P2e ruling 1): the
@@ -925,7 +957,7 @@ pub fn station_intent_on(
 pub fn station_commitment(
     root: &Path,
     records: &[(Cid, FlowRecord)],
-    intent: &Cid,
+    intents: &[(Cid, Option<String>)],
     address: &str,
     set: StationSet,
 ) -> super::FlowResult<Cid> {
@@ -933,7 +965,7 @@ pub fn station_commitment(
         StationSet::Standing => "claimed",
         StationSet::FulfilledUnaccepted => "fulfilled",
     };
-    let Some((cid, provider, state)) = station_newest(root, records, intent) else {
+    let Some((cid, provider, state)) = station_newest(root, records, intents) else {
         return Err(super::FlowError::InvalidArguments(format!(
             "station `{address}` has no commitment, so the station form is refused. Next: claim \
              it, `epr flow claim --on {address}`"
@@ -980,9 +1012,9 @@ pub(crate) fn next_step(set: StationSet, state: &str, address: &str) -> String {
 pub(crate) fn station_newest(
     root: &Path,
     records: &[(Cid, FlowRecord)],
-    intent: &Cid,
+    intents: &[(Cid, Option<String>)],
 ) -> Option<(Cid, String, &'static str)> {
-    let cid = newest_commitment(records, intent)?;
+    let cid = newest_commitment_among(records, intents)?;
     let commitment = records.iter().find_map(|(id, record)| match record {
         FlowRecord::Commitment(c) if *id == cid => Some(c),
         _ => None,
@@ -998,7 +1030,11 @@ pub const STALE_READING: &str = "stale: revalidate";
 /// Whether a station reads stale: the newest commitment on it (the one that decides its state,
 /// P2d ruling 1) sealed a wording that no longer matches the declaration. Older seals are history,
 /// so an accepted revalidation reads clean; an unsealed newest commitment reads no staleness.
-pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
+pub fn station_stale(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    station: &Station,
+) -> bool {
     let folded = stations::folded_intents(station);
     records
         .iter()
@@ -1009,13 +1045,14 @@ pub fn station_stale(records: &[(Cid, FlowRecord)], station: &Station) -> bool {
             }
             _ => None,
         })
-        .is_some_and(|(cid, c)| commitment_stale(records, station, cid, c))
+        .is_some_and(|(cid, c)| commitment_stale(root, records, station, cid, c))
 }
 
 /// Whether one commitment's sealed wording no longer matches the station's span, after any
 /// clearing ruling (the first slice's §6): a `run:ruling` note on the commitment carrying the
 /// station's current `wording:` digest reads it fresh again. An unsealed commitment is not stale.
 pub fn commitment_stale(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
     records: &[(Cid, FlowRecord)],
     station: &Station,
     cid: &Cid,
@@ -1030,7 +1067,7 @@ pub fn commitment_stale(
     if matches!(station.wording_verdict(sealed), super::edges::Verdict::Ok) {
         return false;
     }
-    !stations::wording_cleared(records, cid, station)
+    !stations::wording_cleared(root, records, cid, station)
 }
 
 /// The state one commitment reads on its own: `claimed`, `fulfilled`, `accepted` …

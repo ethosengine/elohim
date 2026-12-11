@@ -231,6 +231,11 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         )));
     }
     let mint_intent = station.is_some() && !records.iter().any(|(cid, _)| cid == &intent_cid);
+    // The intents whose commitments decide this station: its own, and each name it continues.
+    let folded = match &station {
+        Some(station) => stations::folded_intents(station),
+        None => vec![(intent_cid, None)],
+    };
 
     let brief = match request.brief {
         Some(raw) => {
@@ -290,7 +295,8 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         // it takes over, so its bytes and CID are new and it becomes the newest. Idempotence can
         // then never hand back a history CID for a supersede.
         if request.supersede {
-            if let Some(newest) = super::reconciliation::newest_commitment(&records, &intent_cid) {
+            if let Some(newest) = super::reconciliation::newest_commitment_among(&records, &folded)
+            {
                 classified_as.push(format!("{SUPERSEDES_SLOT_PREFIX}{newest}"));
             }
         }
@@ -327,7 +333,9 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     // read as the no-op it is, never as a second claimant colliding with itself.
     let mut superseded_by = Vec::new();
     if appended {
-        let incumbents = standing_claims(&records, &intent_cid);
+        // A claim carried from a name the station continues stands on it too (design 2026-12-10
+        // §7): a second claim takes it over only with --supersede.
+        let incumbents = standing_claims(&records, &folded);
         if !incumbents.is_empty() {
             if !request.supersede {
                 let named: Vec<String> = incumbents
@@ -595,7 +603,10 @@ fn resolve_intent(
 ///
 /// "Undischarged" is the crate's one derivation of it — any event whose `fulfills` names the
 /// commitment — so a claim, a fulfilment and a walk can never disagree about what is still open.
-fn standing_claims(records: &[(Cid, FlowRecord)], intent_cid: &Cid) -> Vec<(Cid, String)> {
+fn standing_claims(
+    records: &[(Cid, FlowRecord)],
+    intents: &[(Cid, Option<String>)],
+) -> Vec<(Cid, String)> {
     let discharged: std::collections::HashSet<Cid> = records
         .iter()
         .filter_map(|(_, record)| match record {
@@ -609,7 +620,7 @@ fn standing_claims(records: &[(Cid, FlowRecord)], intent_cid: &Cid) -> Vec<(Cid,
         .filter_map(|(cid, record)| match record {
             FlowRecord::Commitment(c)
                 if c.state == CommitmentState::Active
-                    && c.satisfies.contains(intent_cid)
+                    && intents.iter().any(|(i, _)| c.satisfies.contains(i))
                     && !discharged.contains(cid) =>
             {
                 Some((*cid, c.provider.0.clone()))
