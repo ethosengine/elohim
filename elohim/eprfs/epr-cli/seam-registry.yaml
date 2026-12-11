@@ -3295,8 +3295,9 @@ decisionPoints:
     status: answered
     justification: Append only. Old records are never rewritten or copied; a mapping is one new note, the
       same mapping again is a no-op, and a conflicting second mapping is refused under the append lock.
-      The store has no rollback, so every note of one run carries its batch id and row count and a reader
-      follows a batch only whole.
+      The store has no rollback, so every note carries a content-derived batch id (the CID of its pairs,
+      clause and session); a reader follows a batch only when the distinct pairs present recompute it, and
+      rerunning the same map appends only the missing rows.
   - id: C4
     status: answered
     justification: A mapping that fails any re-check (clause, revocation, validity of the admission instant,
@@ -3316,5 +3317,7 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_mapped_review_reads_independent_only_from_neither_mapper_nor_implementer, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_pinned_review_from_another_claim_and_session_reads_independent, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_conflict_holds_when_one_member_fails_its_recheck, kind: integration }
-  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_partial_batch_is_shown_incomplete_and_not_followed, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_reason_only_duplicate_cannot_complete_a_batch_with_a_missing_row, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_reason_only_duplicate_does_not_poison_a_complete_batch, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: rerunning_a_map_completes_its_partial_batch, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: history_held_only_in_an_archive_is_reconstructed_from_there, kind: integration }

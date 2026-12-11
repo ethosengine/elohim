@@ -443,6 +443,20 @@ impl Fixture {
             .unwrap()
     }
 
+    /// Remove one record's line from the ledger, as an append that never landed would leave it.
+    fn drop_note(&self, record_cid: &str) {
+        let path = self.root().join(LEDGER);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let needle = format!("\"cid\":\"{record_cid}\"");
+        assert!(text.contains(&needle), "{record_cid} is in the ledger");
+        let kept: String = text
+            .lines()
+            .filter(|line| !line.contains(&needle))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        std::fs::write(&path, kept).unwrap();
+    }
+
     /// The CID of the actor claim `session` registered.
     fn claim_pin(&self, session: &str) -> String {
         let text = std::fs::read_to_string(self.root().join(".eprfs/status/actors.jsonl")).unwrap();
@@ -1461,97 +1475,148 @@ fn a_conflict_holds_when_one_member_fails_its_recheck() {
     assert!(m["reading"].as_str().unwrap().contains("conflict"), "{m}");
 }
 
-#[test]
-fn a_partial_batch_is_shown_incomplete_and_not_followed() {
-    let fx = Fixture::new();
-    let clause = fx.grant();
+/// A two-row map file over N1's and N2's old intents.
+fn two_row_map(fx: &Fixture) -> (Cid, Cid) {
     let ids = fx.ids(BEFORE);
-    let first = fx.old_intent(BEFORE, &ids[0]);
-    let second = fx.old_intent(BEFORE, &ids[1]);
-    let made = fx.mapped(&first.to_string(), &n1(), &clause);
-    assert_eq!(fx.station_mappings(&n1())[0]["followed"], true);
-    let base = fx.note(made["record_cid"].as_str().unwrap());
-    let (n2_intent, _) = flow::stations::intent_for(HABIT, "N2").unwrap();
-    // A run of two rows whose second append never landed.
-    let mut row = variant(
-        &base,
-        &[
-            ("station:", &n2()),
-            ("station-intent:", &n2_intent.to_string()),
-            ("legacy-id:", &ids[1]),
-            ("batch:", "two-row-run"),
-            ("batch-rows:", "2"),
-        ],
+    let (first, second) = (
+        fx.old_intent(BEFORE, &ids[0]),
+        fx.old_intent(BEFORE, &ids[1]),
     );
-    row.resource = second;
-    row.classified_as[1] = second.to_string();
-    fx.append(row);
-    let m = &fx.station_mappings(&n2())[0];
-    assert_eq!(m["followed"], false, "{m}");
-    assert!(
-        m["reading"]
-            .as_str()
-            .unwrap()
-            .contains("incomplete batch two-row-run: 1 of 2"),
-        "{m}"
+    write(
+        fx.root(),
+        "map.tsv",
+        &format!(
+            "{first}\t{}\tline one\n{second}\t{}\tline two\n",
+            n1(),
+            n2()
+        ),
     );
-    // The missing row arrives: the batch is whole and both rows are followed.
-    fx.append(variant(
-        &base,
-        &[("batch:", "two-row-run"), ("batch-rows:", "2")],
-    ));
-    let m = &fx.station_mappings(&n2())[0];
-    assert_eq!(m["followed"], true, "{m}");
+    (first, second)
 }
 
-#[test]
-fn every_note_of_one_run_carries_its_batch_and_row_count() {
-    let fx = Fixture::new();
-    let clause = fx.grant();
-    let ids = fx.ids(BEFORE);
-    let map = format!(
-        "{}\t{}\tline one\n{}\t{}\tline two\n",
-        fx.old_intent(BEFORE, &ids[0]),
-        n1(),
-        fx.old_intent(BEFORE, &ids[1]),
-        n2()
-    );
-    write(fx.root(), "map.tsv", &map);
-    let outcomes = fx.ok(&[
+fn reconcile(fx: &Fixture, clause: &str) -> Vec<Value> {
+    fx.ok(&[
         "flow",
         "reconcile",
         "--map",
         "map.tsv",
         "--covenant",
-        &clause,
+        clause,
         "--session",
         MAPPER,
         "--json",
-    ]);
-    let slots = |o: &Value| {
-        let note = fx.note(o["record_cid"].as_str().unwrap());
-        let get = |p: &str| {
-            note.classified_as
-                .iter()
-                .find_map(|s| s.strip_prefix(p).map(str::to_string))
-                .unwrap()
-        };
-        (get("batch:"), get("batch-rows:"))
-    };
-    let outcomes = outcomes.as_array().unwrap();
-    let (a, b) = (slots(&outcomes[0]), slots(&outcomes[1]));
-    assert_eq!(a, b);
-    assert_eq!(a.1, "2");
-    // A single note is a batch of one.
+    ])
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+/// Every mapping shown under both stations, followed or not.
+fn all_mappings(fx: &Fixture) -> Vec<Value> {
+    let mut all = fx.station_mappings(&n1());
+    all.extend(fx.station_mappings(&n2()));
+    all
+}
+
+fn batch_of(fx: &Fixture, record_cid: &str) -> String {
+    fx.note(record_cid)
+        .classified_as
+        .iter()
+        .find_map(|s| s.strip_prefix("batch:").map(str::to_string))
+        .unwrap()
+}
+
+#[test]
+fn every_note_of_one_run_carries_one_content_derived_batch() {
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    let (first, second) = two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    let pairs =
+        std::collections::BTreeSet::from([(first.to_string(), n1()), (second.to_string(), n2())]);
+    let x = batch_of(&fx, outcomes[0]["record_cid"].as_str().unwrap());
+    assert_eq!(
+        x,
+        batch_of(&fx, outcomes[1]["record_cid"].as_str().unwrap())
+    );
+    assert_eq!(x, mapping::batch_id(&pairs, &clause, MAPPER));
+    // A single note is a batch over its one pair.
     let lone = Fixture::new();
     let clause = lone.grant();
-    let made = lone.mapped(
-        &lone.old_intent(BEFORE, &lone.ids(BEFORE)[0]).to_string(),
-        &n1(),
-        &clause,
+    let old = lone.old_intent(BEFORE, &lone.ids(BEFORE)[0]);
+    let made = lone.mapped(&old.to_string(), &n1(), &clause);
+    assert_eq!(
+        batch_of(&lone, made["record_cid"].as_str().unwrap()),
+        mapping::batch_id(
+            &std::collections::BTreeSet::from([(old.to_string(), n1())]),
+            &clause,
+            MAPPER
+        )
     );
-    let note = lone.note(made["record_cid"].as_str().unwrap());
-    assert!(note.classified_as.iter().any(|s| s == "batch-rows:1"));
+    assert_eq!(lone.station_mappings(&n1())[0]["followed"], true);
+}
+
+#[test]
+fn a_reason_only_duplicate_cannot_complete_a_batch_with_a_missing_row() {
+    // Codex counterexample 1: batch X intends I→N1 and J→N2; only I's note survives; another
+    // I→N1 note with a different reason keeps X. Two notes, one pair: X is not whole.
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    fx.drop_note(outcomes[1]["record_cid"].as_str().unwrap());
+    let base = fx.note(outcomes[0]["record_cid"].as_str().unwrap());
+    fx.append(variant(
+        &base,
+        &[("reason:", "reconstructed after the fact: again")],
+    ));
+    let shown = fx.station_mappings(&n1());
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    for m in &shown {
+        assert_eq!(m["followed"], false, "{m}");
+        assert!(
+            m["reading"].as_str().unwrap().contains("incomplete batch"),
+            "{m}"
+        );
+    }
+}
+
+#[test]
+fn a_reason_only_duplicate_does_not_poison_a_complete_batch() {
+    // Codex counterexample 2: X is complete; a reason-only duplicate of I→N1 keeps X. The
+    // duplicate is idempotent: every note of X is followed.
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    let base = fx.note(outcomes[0]["record_cid"].as_str().unwrap());
+    fx.append(variant(
+        &base,
+        &[("reason:", "reconstructed after the fact: again")],
+    ));
+    let all = all_mappings(&fx);
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert!(all.iter().all(|m| m["followed"] == true), "{all:?}");
+}
+
+#[test]
+fn rerunning_a_map_completes_its_partial_batch() {
+    // Codex counterexample 3: only I's note survived. Rerunning the same file recomputes X,
+    // leaves I as a no-op and appends J under X, so the batch reads whole and is followed.
+    let fx = Fixture::new();
+    let clause = fx.grant();
+    two_row_map(&fx);
+    let outcomes = reconcile(&fx, &clause);
+    fx.drop_note(outcomes[1]["record_cid"].as_str().unwrap());
+    let partial = fx.station_mappings(&n1());
+    assert_eq!(partial[0]["followed"], false, "{partial:?}");
+    let rerun = reconcile(&fx, &clause);
+    assert_eq!(rerun[0]["appended"], false, "{rerun:?}");
+    assert_eq!(rerun[0]["record_cid"], outcomes[0]["record_cid"]);
+    assert_eq!(rerun[1]["appended"], true, "{rerun:?}");
+    let all = all_mappings(&fx);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().all(|m| m["followed"] == true), "{all:?}");
 }
 
 #[test]

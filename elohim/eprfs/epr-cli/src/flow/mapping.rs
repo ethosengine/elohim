@@ -45,12 +45,23 @@ pub const COVENANT_SLOT: &str = "covenant:";
 pub const ADMITTED_AT_SLOT: &str = "admitted-at:";
 /// What every mapping's reason says, so no reader takes it for a record made at the time.
 pub const RECONSTRUCTED: &str = "reconstructed after the fact";
-/// The run that admitted the note: every note one run appends carries the same id. The store has
-/// no rollback, so all-or-none is the reader's: a batch is followed only when every one of its
-/// rows is present and valid. A single `flow note --station` is a batch of one.
+/// The batch a note belongs to: the CID of the batch's own content (see [`batch_id`]). The store
+/// has no rollback, so all-or-none is the reader's: a batch is followed only when the distinct
+/// pairs its notes carry recompute its id and every note holds. A single `flow note --station` is
+/// a batch over its one pair.
 pub const BATCH_SLOT: &str = "batch:";
-/// How many notes the run appended, so a reader can tell a whole batch from a partial one.
-pub const BATCH_ROWS_SLOT: &str = "batch-rows:";
+
+/// A batch's id: the CID of its canonical content, the sorted and deduplicated set of
+/// (old intent CID, station address) pairs, with the clause and the mapper's session. Content
+/// derived, so a reason-only duplicate is idempotent, a missing pair is visible, and rerunning
+/// the same map recomputes the same id and completes a partial batch.
+pub fn batch_id(pairs: &BTreeSet<(String, String)>, clause: &str, session: &str) -> String {
+    let mut text = format!("mapping batch v1\nclause {clause}\nsession {session}\n");
+    for (intent, station) in pairs {
+        text.push_str(&format!("{intent}\t{station}\n"));
+    }
+    super::body_cid(&text).to_string()
+}
 
 const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
 const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
@@ -391,8 +402,9 @@ struct Admitted {
 
 /// Record mappings, all or none (§7.2 Admission). Every row is admitted before the append lock is
 /// taken, and checked again for a conflicting mapping under it; one refused row refuses the batch.
-/// The notes of one run carry one batch id and the run's row count, and a reader follows a batch
-/// only whole, because an append that fails part-way cannot be rolled back.
+/// The notes of one run carry one content-derived batch id, and a reader follows a batch only
+/// whole, because an append that fails part-way cannot be rolled back; rerunning the same rows
+/// appends only the ones missing.
 pub fn map(
     root: &Path,
     rows: &[MapRow],
@@ -432,8 +444,8 @@ pub fn map(
             )))
         }
     }
-    let (pin, identity) = match crate::actor::current_claim(root, session) {
-        Ok(Some((cid, claim))) => (cid, claim.claimed.0),
+    let (pin, identity, claim_session) = match crate::actor::current_claim(root, session) {
+        Ok(Some((cid, claim))) => (cid, claim.claimed.0, claim.session),
         Ok(None) => {
             return Err(refuse(format!(
                 "session `{session}` registered no actor claim; the mapper must be a registered \
@@ -564,43 +576,38 @@ pub fn map(
     // ── under the append lock: no mapping of the same intent to a different station. ──
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
-    // Which rows are new: a row already recorded is a no-op, and a row repeated in the request
-    // is one note.
-    let mut fresh: Vec<&Admitted> = Vec::new();
+    // The batch is the request's content: every row's pair, the clause and the session.
+    let pairs: BTreeSet<(String, String)> = admitted
+        .iter()
+        .map(|row| (row.target.cid.to_string(), row.station.address.clone()))
+        .collect();
+    let batch = batch_id(&pairs, covenant, &claim_session);
+    // A row is a no-op only when a note with its pair already carries this batch: a rerun of
+    // the same map appends exactly the rows a failed run left out.
     let mut existing_of: Vec<Option<Cid>> = Vec::new();
     for row in &admitted {
-        let existing: Vec<(Cid, String)> = mapping_notes(&records)
+        let existing: Vec<(Cid, String, Option<String>)> = mapping_notes(&records)
             .filter(|(_, e)| e.resource == row.target.cid)
-            .filter_map(|(cid, e)| slot(e, STATION_SLOT).map(|s| (*cid, s.to_string())))
+            .filter_map(|(cid, e)| {
+                slot(e, STATION_SLOT)
+                    .map(|s| (*cid, s.to_string(), slot(e, BATCH_SLOT).map(str::to_string)))
+            })
             .collect();
-        if let Some((note, other)) = existing.iter().find(|(_, s)| *s != row.station.address) {
+        if let Some((note, other, _)) = existing.iter().find(|(_, s, _)| *s != row.station.address)
+        {
             return Err(refuse(format!(
                 "{} is already mapped to `{other}` by note {note}; a second mapping to a different \
                  station is refused",
                 row.target.cid
             )));
         }
-        let first = existing.first().map(|(note, _)| *note);
-        if first.is_none()
-            && !fresh
+        existing_of.push(
+            existing
                 .iter()
-                .any(|f| f.target.cid == row.target.cid && f.station.address == row.station.address)
-        {
-            fresh.push(row);
-        }
-        existing_of.push(first);
+                .find(|(_, _, b)| b.as_deref() == Some(batch.as_str()))
+                .map(|(note, _, _)| *note),
+        );
     }
-    // The batch: one id for every note this run appends, and their count.
-    let batch_rows = fresh.len();
-    let batch = super::body_cid(&format!(
-        "mapping batch\n{session}\n{covenant}\n{admitted_at}\n{}",
-        fresh
-            .iter()
-            .map(|f| format!("{}\t{}", f.target.cid, f.station.address))
-            .collect::<Vec<_>>()
-            .join("\n")
-    ))
-    .to_string();
     let mut outcomes = Vec::new();
     let mut appends: Vec<(Cid, FlowRecord)> = Vec::new();
     for (row, existing) in admitted.iter().zip(&existing_of) {
@@ -632,7 +639,6 @@ pub fn map(
             format!("{COVENANT_SLOT}{covenant}"),
             format!("{ADMITTED_AT_SLOT}{admitted_at}"),
             format!("{BATCH_SLOT}{batch}"),
-            format!("{BATCH_ROWS_SLOT}{batch_rows}"),
         ];
         super::note::Attribution::pinned(pin, identity.clone(), clause.party.clone())
             .append_slots(&mut classified_as);
@@ -781,9 +787,8 @@ pub struct MappingReading {
     /// not either passes its own re-check.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub conflicted: bool,
-    /// The run that admitted it, and how many notes that run appended.
+    /// The batch it belongs to: the CID of the batch's content.
     pub batch: Option<String>,
-    pub batch_rows: Option<usize>,
     /// `reconstructed` when followed; otherwise `shown, not followed: <why>`.
     pub reading: String,
     pub authority: String,
@@ -817,6 +822,8 @@ pub fn readings(
     let mut out: Vec<MappingReading> = Vec::new();
     // Each note's own failure, if any.
     let mut own: Vec<Option<String>> = Vec::new();
+    // Each note's clause, for the batch check.
+    let mut covenant_of: Vec<Option<String>> = Vec::new();
     for (note, event) in notes {
         let station = slot(event, STATION_SLOT).unwrap_or_default().to_string();
         let mut reading = MappingReading {
@@ -827,7 +834,6 @@ pub fn readings(
             followed: false,
             conflicted: false,
             batch: slot(event, BATCH_SLOT).map(str::to_string),
-            batch_rows: slot(event, BATCH_ROWS_SLOT).and_then(|n| n.parse().ok()),
             reading: String::new(),
             authority: "unmeasured".into(),
             mapper: None,
@@ -869,10 +875,9 @@ pub fn readings(
                 .clone();
             reading.mapper = Some(mapper.identity.clone());
             mappers.insert(note.to_string(), mapper.clone());
-            if reading.batch.is_none() || reading.batch_rows.is_none() {
+            if reading.batch.is_none() {
                 return Err(
-                    "it names no batch and row count, so whether its batch is whole is unmeasured"
-                        .into(),
+                    "it names no batch, so whether its batch is whole is unmeasured".into(),
                 );
             }
             let covenant = slot(event, COVENANT_SLOT)
@@ -911,6 +916,7 @@ pub fn readings(
                 own.push(Some(why));
             }
         }
+        covenant_of.push(slot(event, COVENANT_SLOT).map(str::to_string));
         out.push(reading);
     }
 
@@ -944,13 +950,34 @@ pub fn readings(
         let r = &out[i];
         let batch = r.batch.as_ref()?;
         let rows = members.get(batch).map_or(&[][..], Vec::as_slice);
-        let declared_rows: BTreeSet<Option<usize>> =
-            rows.iter().map(|&j| out[j].batch_rows).collect();
-        if declared_rows.len() != 1 || r.batch_rows != Some(rows.len()) {
+        // Every note of a batch shares one clause and one mapper session.
+        let clauses: BTreeSet<Option<&str>> =
+            rows.iter().map(|&j| covenant_of[j].as_deref()).collect();
+        let sessions: BTreeSet<Option<&str>> = rows
+            .iter()
+            .map(|&j| mappers.get(&out[j].note).map(|m| m.session.as_str()))
+            .collect();
+        let (Some(Some(clause)), Some(Some(session)), 1, 1) = (
+            clauses.first(),
+            sessions.first(),
+            clauses.len(),
+            sessions.len(),
+        ) else {
             return Some(format!(
-                "incomplete batch {batch}: {} of {} rows present",
-                rows.len(),
-                r.batch_rows.map_or_else(|| "?".into(), |n| n.to_string())
+                "incomplete batch {batch}: its notes do not share one clause and one mapper session"
+            ));
+        };
+        // The distinct pairs present must recompute the batch: a duplicate is idempotent, and a
+        // missing or foreign pair is not the batch.
+        let pairs: BTreeSet<(String, String)> = rows
+            .iter()
+            .map(|&j| (out[j].legacy_intent.clone(), out[j].station.clone()))
+            .collect();
+        if batch_id(&pairs, clause, session) != *batch {
+            return Some(format!(
+                "incomplete batch {batch}: the {} distinct mapping(s) present do not make up the \
+                 batch, so a row is missing",
+                pairs.len()
             ));
         }
         let bad: Vec<&str> = rows
@@ -960,7 +987,7 @@ pub fn readings(
             .collect();
         (!bad.is_empty()).then(|| {
             format!(
-                "incomplete batch {batch}: {} of {} rows do not hold ({})",
+                "incomplete batch {batch}: {} of its {} notes do not hold ({})",
                 bad.len(),
                 rows.len(),
                 bad.join(", ")
