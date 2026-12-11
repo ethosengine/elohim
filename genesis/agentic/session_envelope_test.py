@@ -15,6 +15,31 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 
 
+def stepped_run(args, *, timeout, input=None, capture_output=False, text=False, **kwargs):
+    """`subprocess.run` whose `timeout` counts one-second polls of the child, not wall-clock seconds.
+
+    io-guard pauses a whole test tree (SIGSTOP) for about 40 s under I/O pressure, this harness
+    included. A wall-clock budget then expires on resume for a command that ran for a few seconds
+    (backlog steward-device-arrival-open-items row 246). Here a poll that spans a pause counts once.
+    """
+    if capture_output:
+        kwargs['stdout'] = kwargs['stderr'] = subprocess.PIPE
+    if input is not None:
+        kwargs['stdin'] = subprocess.PIPE
+    with subprocess.Popen(args, text=text, **kwargs) as proc:
+        for _ in range(max(1, int(timeout))):
+            try:
+                out, err = proc.communicate(input, timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                input = None  # communicate() keeps what it has already sent
+        else:
+            proc.kill()
+            out, err = proc.communicate()
+            raise subprocess.TimeoutExpired(args, timeout, output=out, stderr=err)
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
 def resolve_caller_epr(env=os.environ):
     """Use the executable selected by the caller; selecting a device head belongs to recipes."""
     try:
@@ -103,7 +128,7 @@ class Fixture:
 
     def run(self, args, runtime='claude', expected=0, native=True, extra_env=None):
         argv = [sys.executable, str(self.base / 'exec.py'), *map(str, args)] if native else list(map(str, args))
-        result = subprocess.run(argv, cwd=self.root, env={**self.env(runtime), **(extra_env or {})}, text=True, capture_output=True, timeout=45)
+        result = stepped_run(argv, cwd=self.root, env={**self.env(runtime), **(extra_env or {})}, text=True, capture_output=True, timeout=45)
         assert result.returncode == expected, (argv, result.returncode, result.stdout, result.stderr)
         return result.stdout
 
@@ -480,7 +505,7 @@ rules:
                     (['flow', 'memory', 'affiliate', '--session', session, '--member', 'human:carol',
                       '--kind', 'person', '--role', 'observer', '--json'], 'has no actor claim'),
                 ]:
-                    result = subprocess.run([sys.executable, str(f.base/'exec.py'), str(binary()), *args],
+                    result = stepped_run([sys.executable, str(f.base/'exec.py'), str(binary()), *args],
                                             cwd=f.root, env={**f.env(), **resumed_env},
                                             text=True, capture_output=True, timeout=45)
                     with self.subTest(reader=args[:3]):
@@ -561,7 +586,7 @@ rules:
                 child.pop('EPR_UNDER_TEST', None)
                 if switch is not None:
                     child['EPR_UNDER_TEST'] = switch
-                result = subprocess.run(args, cwd=f.root, env=child,
+                result = stepped_run(args, cwd=f.root, env=child,
                                         text=True, capture_output=True, timeout=45)
                 assert result.returncode != 0 and 'envelope-owner-mismatch' in result.stderr, result
                 assert {p: p.read_bytes() for p in sessions.rglob('*') if p.is_file()} == before
@@ -597,7 +622,7 @@ rules:
                 sessions = f.base/'config-home/elohim/device/sessions'
                 before = {p: p.read_bytes() for p in sessions.rglob('*') if p.is_file()}
                 args = [binary(), 'session', 'prepare-berth', '--session', session, '--store', str(path)]
-                result = subprocess.run([sys.executable, str(f.base/'exec.py'), *map(str, args)],
+                result = stepped_run([sys.executable, str(f.base/'exec.py'), *map(str, args)],
                     cwd=f.root, env={**f.env(), **env}, capture_output=True, text=True, timeout=45)
                 assert result.returncode != 0 and 'envelope-berth-unreachable' in result.stderr, result
                 assert {p: p.read_bytes() for p in sessions.rglob('*') if p.is_file()} == before
@@ -639,7 +664,7 @@ rules:
                     env.update(ELOHIM_SESSION_ID=session, ELOHIM_SESSION_OWNER_PID='4201')
                 sessions = f.base/'config-home/elohim/device/sessions'
                 before = {p: p.read_bytes() for p in sessions.rglob('*') if p.is_file()}
-                result = subprocess.run([sys.executable, str(f.base/'exec.py'), str(binary()), 'session', 'open'],
+                result = stepped_run([sys.executable, str(f.base/'exec.py'), str(binary()), 'session', 'open'],
                     cwd=f.root, env=env, capture_output=True, text=True, timeout=45)
                 assert result.returncode != 0 and 'envelope-owner-mismatch' in result.stderr, result
                 assert {p: p.read_bytes() for p in sessions.rglob('*') if p.is_file()} == before
@@ -718,7 +743,7 @@ class EnvelopeTest(unittest.TestCase):
             assert f.epr('session', 'open', '--model', 'fixture-late-model', '--json')['model'] == 'fixture-late-model'
             argv = [sys.executable, str(f.base / 'exec.py'), str(f.base / 'launch/epr'),
                     'session', 'open', '--model', 'another-model', '--json']
-            refused = subprocess.run(argv, cwd=f.root, env=f.env('claude'), text=True, capture_output=True, timeout=45)
+            refused = stepped_run(argv, cwd=f.root, env=f.env('claude'), text=True, capture_output=True, timeout=45)
             assert refused.returncode != 0, refused
             assert 'envelope-model-conflict' in refused.stdout + refused.stderr, refused
             assert f.epr('session', 'show', '--json')['envelope']['model'] == 'fixture-late-model'
@@ -731,7 +756,7 @@ class EnvelopeTest(unittest.TestCase):
             f.epr('session', 'open', '--model', 'stale-mounted-model', '--json', runtime='codex')
             message = f.root / 'message'
             message.write_text('unchanged message\n')
-            result = subprocess.run([sys.executable, str(REPO / 'genesis/agentic/commit-attribution.py'), str(message)],
+            result = stepped_run([sys.executable, str(REPO / 'genesis/agentic/commit-attribution.py'), str(message)],
                                     cwd=f.root, env=f.env('codex'), capture_output=True, text=True, timeout=15)
             assert result.returncode == 0, result
             assert 'UNMEASURED' in result.stderr and 'model' in result.stderr, result
@@ -809,7 +834,7 @@ class EnvelopeTest(unittest.TestCase):
             def gate(model=None, **markers):
                 payload={'tool_name':'Bash','tool_input':{'command':'git reset --hard'},**markers}
                 if model is not None: payload['model']=model
-                r=subprocess.run([sys.executable,str(f.base/'exec.py'),sys.executable,
+                r=stepped_run([sys.executable,str(f.base/'exec.py'),sys.executable,
                     str(REPO/'.claude/hooks/capability-tier-gate.py')], input=json.dumps(payload),
                     cwd=f.root,env={**f.env(),'CLAUDE_MODEL':'human'},capture_output=True,text=True,timeout=15)
                 assert r.returncode==0, r.stderr
@@ -896,7 +921,7 @@ else: b.touch(session,pid=4101)
             stat=f.base/'proc/4101/stat'
             stat.write_text(stat.read_text().removesuffix('77')+'78')
             for verb in ('touch','release','unmoor','ram-guard'):
-                r=subprocess.run([sys.executable,str(f.base/'exec.py'),sys.executable,str(script),verb],
+                r=stepped_run([sys.executable,str(f.base/'exec.py'),sys.executable,str(script),verb],
                     cwd=f.root,env=env,capture_output=True,text=True,timeout=45)
                 if verb=='ram-guard':
                     assert r.returncode==0,r.stderr  # hook swallows refusal, never the guard
@@ -919,7 +944,7 @@ else: b.touch(session,pid=4101)
             view=f.epr('session','show','--json')
             assert view['live'] is False and view['envelope']['covenantSeal']
             assert view['envelope']['closedAt'] is None and view['capabilityTier']=='human'
-            r=subprocess.run([sys.executable,str(f.base/'exec.py'),sys.executable,
+            r=stepped_run([sys.executable,str(f.base/'exec.py'),sys.executable,
                 str(REPO/'.claude/hooks/capability-tier-gate.py')],
                 input=json.dumps({'tool_name':'Bash','tool_input':{'command':'git reset --hard'}}),
                 cwd=f.root,env=f.env(),capture_output=True,text=True,timeout=15)
@@ -1052,7 +1077,7 @@ else: b.touch(session,pid=4101)
             worktree=f.base/'worktree'
             f.run(['git','worktree','add','-q','--detach',worktree],native=False)
             def from_worktree(*args):
-                return subprocess.run([sys.executable,str(f.base/'exec.py'),*map(str,args)],
+                return stepped_run([sys.executable,str(f.base/'exec.py'),*map(str,args)],
                     cwd=worktree,env=f.env(),capture_output=True,text=True,timeout=45)
             r=from_worktree(REPO/'genesis/agentic/bin/berth','claim','fixture-worktree')
             assert r.returncode==0, r
