@@ -617,6 +617,19 @@ impl<'a> Parser<'a> {
                     Rule::StationMarker,
                     "a station item uses the marker `-`; this line uses another",
                 ))
+            } else if wide_dash_item(raw) {
+                // The same rule as a `- **` line that does not fit the form.
+                Some(if self.retired_at.is_some() {
+                    (
+                        Rule::RetiredItemMalformed,
+                        "a retired item's marker is `-` and exactly one space",
+                    )
+                } else {
+                    (
+                        Rule::StationLineMalformed,
+                        "a station line's marker is `-` and exactly one space",
+                    )
+                })
             } else if checkbox_item(raw) {
                 Some((
                     Rule::CheckboxInDeclaration,
@@ -1010,6 +1023,17 @@ fn other_marker_item(raw: &str) -> bool {
     };
     let text = rest.trim_start_matches([' ', '\t']);
     text.len() < rest.len() && text.starts_with("**")
+}
+
+/// A column-0 `-`, then a run of spaces or tabs other than exactly one space, then `**`. A station
+/// line's marker is `- ` exactly, so this line is neither one nor prose.
+fn wide_dash_item(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix('-') else {
+        return false;
+    };
+    let text = rest.trim_start_matches([' ', '\t']);
+    let gap = &rest[..rest.len() - text.len()];
+    !gap.is_empty() && gap != " " && text.starts_with("**")
 }
 
 /// A column-0 checkbox item, `- [ ]`, `- [x]` or `- [X]`, whose text after the box starts with

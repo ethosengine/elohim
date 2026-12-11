@@ -683,11 +683,11 @@ fn an_other_marker_item_with_wide_spacing_is_refused_not_read_as_prose() {
     );
 }
 
-/// The three spellings of §3 give the same entries.
+/// The four spellings of §3 give the same entries.
 #[test]
-fn the_three_keyword_spellings_give_the_same_entries() {
+fn the_four_keyword_spellings_give_the_same_entries() {
     let mut read = Vec::new();
-    for keyword in ["Checks:", "**Checks**:", "**Checks:**"] {
+    for keyword in ["Checks:", "**Checks**:", "**Checks:**", "Checks**:"] {
         let text = file(&format!(
             "- **A** — t.\n\n  {keyword} gate:eprfs, concern:x\n"
         ));
@@ -696,6 +696,7 @@ fn the_three_keyword_spellings_give_the_same_entries() {
     assert_eq!(read[0], ["gate:eprfs", "concern:x"]);
     assert_eq!(read[1], read[0]);
     assert_eq!(read[2], read[0]);
+    assert_eq!(read[3], read[0]);
 }
 
 /// `Checks:** x`, with no opening `**`, is not a spelling: its first entry is `** x`.
@@ -877,6 +878,34 @@ fn error_station_marker() {
             (11, Rule::StationMarker),
             (12, Rule::StationMarker),
         ]
+    );
+}
+
+#[test]
+fn error_station_line_malformed_by_a_wide_dash_marker() {
+    assert_eq!(
+        errors_of("-  **A** — t.\n"),
+        [(6, Rule::StationLineMalformed)]
+    );
+    assert_eq!(
+        errors_of("-\t**A** — t.\n"),
+        [(6, Rule::StationLineMalformed)]
+    );
+    assert_eq!(
+        errors_of("## Retired\n\n- \t**A** — r.\n"),
+        [(8, Rule::RetiredItemMalformed)]
+    );
+}
+
+/// Before the dash-spacing rule, `-` followed by two spaces or a tab was prose.
+#[test]
+fn a_wide_dash_station_line_is_refused_not_read_as_prose() {
+    assert!(parse("h", &file("-  **A** — t.\n")).is_err());
+    assert!(parse("h", &file("-\t**A** — t.\n")).is_err());
+    let file = parses(&file("- **A** — t.\n"));
+    assert_eq!(
+        file.stations[0].name, "A",
+        "exactly one space still declares a station"
     );
 }
 
