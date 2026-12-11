@@ -116,7 +116,14 @@ pub fn requires_tags(text: &str) -> Vec<String> {
         {
             out.push(cap.to_string());
         }
-        rest = &tail[end.max(1).min(tail.len())..];
+        // Step over at least one whole character, so a `@requires:` followed by a multibyte
+        // character (`…`, `é`) never slices inside it.
+        let step = if end == 0 {
+            tail.chars().next().map_or(0, char::len_utf8)
+        } else {
+            end
+        };
+        rest = &tail[step..];
     }
     out
 }
@@ -277,6 +284,18 @@ mod tests {
         );
         assert_eq!(strip_requires_tags("no tags here"), "no tags here");
         assert_eq!(requires_tags("@requires:a @requires:b-c"), vec!["a", "b-c"]);
+    }
+
+    /// A `@requires:` followed by a multibyte character reads no tag and does not panic.
+    #[test]
+    fn requires_tags_step_over_a_multibyte_character_whole() {
+        assert!(requires_tags("the `@requires:…` notation").is_empty());
+        assert!(requires_tags("@requires:é").is_empty());
+        assert_eq!(
+            requires_tags("@requires:é then @requires:shem"),
+            vec!["shem"]
+        );
+        assert_eq!(strip_requires_tags("x @requires:… y"), "x… y");
     }
 
     #[test]

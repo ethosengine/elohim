@@ -1894,6 +1894,52 @@ fn readers_take_a_stations_requirement_from_its_parsed_tags_and_never_a_mention(
     assert_eq!(pass.unclaimed.excluded, 1, "B alone is off the plate");
 }
 
+/// Review of landing 4a, finding 1: `flow context` on a stations file reads it by its own parser
+/// only. A frontmatter key §3 ignores (`requires-env`) blocks nothing, a station's requirement is
+/// its parsed tags else its parsed `requires_env:`, and a code-span mention such as
+/// `@requires:…` is never handed to the plan decomposition (finding 2: that used to panic).
+#[test]
+fn context_reads_a_stations_file_by_its_own_parser_only() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        "genesis/manifests/cluster-state.yaml",
+        "updated: 2026-12-11\nresources:\n  household-nodes:\n    role: the household mesh\n    available: true\n    provides_node_types: [household]\n  absent-cap:\n    role: down\n    available: false\n    provides_node_types: [remote]\n",
+    );
+    fx.put(
+        FILE,
+        &format!(
+            "---\nepr-stations-version: 1\nhabit: {HABIT}\nversion: 1\nrequires-env: [absent-cap]\n---\n\n## Acceptance\n\n{}{}",
+            station("A", "explain the `@requires:…` notation"),
+            station("B", "b @requires:absent-cap")
+        ),
+    );
+    fx.commit("declare A and B");
+    let json = fx.json(FILE);
+    let queue = &json["actionable"];
+    let blocked_by_cap = |item: &Value| {
+        item["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b.as_str().unwrap().contains("absent-cap"))
+    };
+    let items: Vec<&Value> = queue["ranked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(queue["blocked"].as_array().unwrap())
+        .collect();
+    let line = |n: u64| {
+        items
+            .iter()
+            .find(|i| i["authored_line"] == n)
+            .copied()
+            .unwrap_or_else(|| panic!("no item at line {n}: {queue}"))
+    };
+    assert!(!blocked_by_cap(line(10)), "A requires nothing: {queue}");
+    assert!(blocked_by_cap(line(12)), "B requires absent-cap: {queue}");
+}
+
 /// The scope reconciler's walk passes over a stations file that sits inside one of its trees: it is
 /// no document of the plate, and `hold --scope` never moves it (§8).
 #[test]

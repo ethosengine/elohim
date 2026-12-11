@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{HabitView, Seals};
 use crate::flow::{
     cluster_state, env_scope, gaps, parse_frontmatter, placement, reconciliation::Reconciliation,
-    registers::HabitEntry,
+    registers::HabitEntry, stations_file,
 };
 
 #[derive(Debug, Serialize)]
@@ -66,7 +66,13 @@ pub fn derive(
                 .into(),
         );
     }
-    let text = source.and_then(|p| std::fs::read_to_string(p).ok());
+    // A stations file is read by its own parser only (design 2026-12-10 §3): neither the generic
+    // frontmatter reader, which also reads keys §3 ignores, nor the plan decomposition, which reads
+    // a tag anywhere on a line. Its stations and requirements arrive through the reconciliation.
+    let stations_file = path.is_some_and(|p| p.ends_with(stations_file::FILE_SUFFIX));
+    let text = source
+        .filter(|_| !stations_file)
+        .and_then(|p| std::fs::read_to_string(p).ok());
     let fm = parse_frontmatter(text.as_deref().unwrap_or(""));
     let doc_env = placement::requires_env_of(&fm);
     let decomposition = path
@@ -141,13 +147,18 @@ pub fn derive(
                 .find(|g| Some(&g.id) == assertion.gap_id.as_ref())
         });
         // A station joins on its own declaration, never on a positional id, so a per-line
-        // `@requires:` blocker cannot be lost to a renumbering.
+        // `@requires:` blocker cannot be lost to a renumbering. A station declared in a stations
+        // file inherits its parsed file's `requires_env:`, never the document being read (§8).
+        let default = match station.and_then(|s| s.declaration.as_ref()) {
+            Some(declared) => declared.file_requires_env.as_slice(),
+            None => doc_env.as_slice(),
+        };
         let required = env_scope::resolved_requires_env(
             station
                 .map(|s| s.requires_env.as_slice())
                 .or_else(|| gap.map(|g| g.requires_env.as_slice()))
                 .unwrap_or(&[]),
-            &doc_env,
+            default,
         );
         let mut blockers: Vec<String> = required
             .iter()
