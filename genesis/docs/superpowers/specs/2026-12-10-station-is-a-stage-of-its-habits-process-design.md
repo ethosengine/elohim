@@ -471,10 +471,18 @@ the range itself can always be read.
 directory the two share, and a plan is told from another by its path, so the check compares
 paths byte for byte and never after a decode that can lose bytes. Two directories whose names
 differ only in bytes that are not valid UTF-8 would otherwise read as one, and a stations file
-would pass 1 beside an atom that is not its own. When a path the check has to read (a stations
-file, a habit's atom, a plan) is not valid UTF-8, the revision is refused under 1, the path is
-printed escaped, and the cure is to rename it. No path in this repository is such a path, so
-this refuses nothing that exists.
+would pass 1 beside an atom that is not its own. The rule is one rule and not a list of cases:
+
+- a revision the check reads is refused under 1 when any path it changes is not valid UTF-8,
+  counting both the old and the new path of a move;
+- when 10 reads the plans, any path under the plan roots that is not valid UTF-8 refuses the
+  revision under 1.
+
+The path is printed escaped and the cure is to rename it. A revision is chosen for reading by
+the bytes of its paths, so a stations file or an atom at such a path is still read. Case by
+case handling was tried first and each review found another way through (an atom moved into
+such a directory hid from 9; a plan pattern matched the escaped text). No path in this
+repository is such a path, so the rule refuses nothing that exists.
 
 Why each exists:
 
@@ -1166,7 +1174,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   "creates" as the first revision at which the file loads.
 - **2026-12-11, the third round of landing 2.** The code review found that a lossy decode let
   two directories collide. The session building the check ruled it and §5 records the ruling:
-  paths are compared byte for byte, and one that is not valid UTF-8 refuses under 1.
+  paths are compared byte for byte, and one that is not valid UTF-8 refuses under 1. A fourth
+  read found two more ways through, so the rule is stated once for every changed path and every
+  path under the plan roots.
 - **Closed by the author's judgment after four reads.** Each round's findings were narrower than
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
