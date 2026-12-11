@@ -1290,11 +1290,12 @@ fn adopt_refuses_a_habit_whole_and_writes_nothing_for_it() {
 }
 
 /// `adopt` refuses a name the file already declares with different words, and leaves one with the
-/// same words as it is. The comparison sets aside exactly what §8 names (V1): the `(serves …)`
-/// suffix, each line's leading whitespace and the trailing tags taken from the plan's frontmatter;
-/// emphasis, trailing whitespace and empty lines are words.
+/// same words as it is. The comparison sets aside exactly what §8 names (V1, D-adopt-label): the
+/// `(serves …)` suffix, each line's leading whitespace, the trailing tags taken from the plan's
+/// frontmatter, and the pair of `**` around the name and where it closes; any other emphasis,
+/// trailing whitespace and empty lines are words.
 #[test]
-fn adopt_compares_words_with_only_the_suffix_leading_whitespace_and_added_tags_set_aside() {
+fn adopt_compares_words_with_only_what_section_8_sets_aside() {
     let fx = Fixture::new(&plan(&[
         "- [ ] **A — the first station** (serves alpha)",
         &line("B", "b"),
@@ -1322,25 +1323,40 @@ fn adopt_compares_words_with_only_the_suffix_leading_whitespace_and_added_tags_s
         .iter()
         .map(|r| r.as_str().unwrap())
         .collect();
-    assert_eq!(refused.len(), 2, "{json}");
-    assert!(refused
-        .iter()
-        .any(|r| r.contains("`A` with different words")));
-    assert!(refused
-        .iter()
-        .any(|r| r.contains("`B` with different words")));
-    // Set aside: the suffix, leading whitespace, and the trailing tags adopt added.
-    assert_eq!(
-        gaps_words("**A** — t (serves alpha)\n\n    Verify: it holds.", &[]),
-        gaps_words("**A** — t\n\n  Verify: it holds.", &[])
-    );
-    assert_eq!(
-        gaps_words("**A** — t", &[]),
-        gaps_words("**A** — t @requires:gpu", &["gpu".to_string()])
-    );
-    // Words: emphasis anywhere, trailing whitespace, an empty line, a tag the line carried.
+    assert_eq!(refused.len(), 1, "{json}");
+    assert!(refused[0].contains("`B` with different words"), "{json}");
+    // Set aside: the suffix, leading whitespace, the trailing tags adopt added, and the name's
+    // bold pair, wherever it closes.
+    for (plan_words, file_words, set_aside) in [
+        (
+            "**A** — t (serves alpha)\n\n    Verify: it holds.",
+            "**A** — t\n\n  Verify: it holds.",
+            vec![],
+        ),
+        (
+            "**A** — t",
+            "**A** — t @requires:gpu",
+            vec!["gpu".to_string()],
+        ),
+        ("**A — title**", "**A** — title", vec![]),
+        ("**A — a **bold** word**", "**A** — a **bold** word", vec![]),
+        (
+            "**A — short** and more prose",
+            "**A** — short and more prose",
+            vec![],
+        ),
+    ] {
+        assert_eq!(
+            gaps_words(plan_words, &[]),
+            gaps_words(file_words, &set_aside),
+            "{plan_words:?} and {file_words:?} are the same words"
+        );
+    }
+    // Words: emphasis beyond the name's pair, trailing whitespace, an empty line, a tag the line
+    // carried, and a name's bold that never closes.
     for (plan_words, file_words) in [
-        ("**A — t**", "**A** — t"),
+        ("**A** — a **bold** word", "**A** — a bold word"),
+        ("**A — a **bold** word**", "**A** — a bold word"),
         (
             "**A** — t\n\nVerify: keep **this**",
             "**A** — t\n\nVerify: keep this",
@@ -1348,6 +1364,7 @@ fn adopt_compares_words_with_only_the_suffix_leading_whitespace_and_added_tags_s
         ("**A** — t  ", "**A** — t"),
         ("**A** — t\nVerify: x", "**A** — t\n\nVerify: x"),
         ("**A** — t", "**A** — t @requires:gpu"),
+        ("**A — t", "**A** — t"),
     ] {
         assert_ne!(
             gaps_words(plan_words, &[]),
@@ -1361,14 +1378,13 @@ fn gaps_words(span: &str, set_aside: &[String]) -> String {
     flow::station_verbs::adopt_words(span, set_aside)
 }
 
-/// A plan line whose emphasis closes after its title cannot be written in the file's grammar with
-/// the same words: its habit is refused, naming the line, and nothing is written (V1). A declaring
-/// paragraph's continuation lines move into the file's declaring paragraph.
+/// D-adopt-label in the written file: `**A — title**` is written `- **A** — title`, the title's
+/// own bold kept and the name's closing `**` dropped wherever it falls, and the moved claims seal.
+/// A name whose bold never closes cannot be written with the same words, and its habit is refused.
+/// A declaring paragraph's continuation lines move into the file's declaring paragraph.
 #[test]
-fn adopt_refuses_words_the_files_grammar_cannot_hold_and_copies_continuation_lines() {
-    let fx = Fixture::new(&plan(&[
-        "- [ ] **A — the first station.** More words (serves alpha)",
-    ]));
+fn adopt_writes_the_names_bold_as_the_file_does_and_copies_continuation_lines() {
+    let fx = Fixture::new(&plan(&["- [ ] **A — the first station (serves alpha)"]));
     let out = fx.epr(&["flow", "station", "adopt", PLAN, "--json"]);
     assert_eq!(out.status.code(), Some(3));
     let text = String::from_utf8_lossy(&out.stdout);
@@ -1379,15 +1395,23 @@ fn adopt_refuses_words_the_files_grammar_cannot_hold_and_copies_continuation_lin
     assert!(!fx.root.join(FILE).exists());
 
     let fx = Fixture::new(&plan(&[
-        "- [ ] **A** — the first station, whose words (serves alpha)\n  run on to a second line",
+        "- [ ] **A — a **bold** word** (serves alpha)",
+        "- [ ] **B — short** and more prose (serves alpha)",
+        "- [ ] **C** — the third station, whose words (serves alpha)\n  run on to a second line",
     ]));
-    let claim = fx.claim(&address("A"));
+    let claims: Vec<String> = ["A", "B", "C"]
+        .iter()
+        .map(|n| commitment(&fx.claim(&address(n))))
+        .collect();
     fx.ok(&["flow", "station", "adopt", PLAN, "--json"]);
     let written = std::fs::read_to_string(fx.root.join(FILE)).unwrap();
-    assert!(
-        written.contains("- **A** — the first station, whose words\n  run on to a second line\n"),
-        "{written}"
-    );
+    for expected in [
+        "- **A** — a **bold** word\n",
+        "- **B** — short and more prose\n",
+        "- **C** — the third station, whose words\n  run on to a second line\n",
+    ] {
+        assert!(written.contains(expected), "{expected:?} in {written}");
+    }
     fx.commit("adopt");
     let sealed = fx.ok(&[
         "flow",
@@ -1399,8 +1423,15 @@ fn adopt_refuses_words_the_files_grammar_cannot_hold_and_copies_continuation_lin
         SESSION,
         "--json",
     ]);
-    assert_eq!(sealed["rows"][0]["commitment"], commitment(&claim));
-    assert_eq!(sealed["rows"][0]["reading"], "cleared", "{sealed}");
+    let rows = sealed["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{sealed}");
+    for claim in &claims {
+        let row = rows
+            .iter()
+            .find(|r| r["commitment"] == claim.as_str())
+            .unwrap();
+        assert_eq!(row["reading"], "cleared", "{sealed}");
+    }
 }
 
 /// The plan's requirement travels with each station as its own tags.

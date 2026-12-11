@@ -11,11 +11,21 @@
 //!
 //! Decisions where the design is silent, each fixed by a test in `tests/flow_station_switch.rs`:
 //!
-//! - V1. `adopt` compares words exactly as §8 sets it: the `(serves …)` suffix, each line's
-//!   leading whitespace and the tags it added from the plan's frontmatter are set aside, and
-//!   nothing else. A plan line written `**A — title**` cannot be written in the file's grammar
-//!   (`**A** — title`) with the same words, so its habit is refused, naming the line. A declaring
+//! - V1. `adopt` compares words as §8 sets it: the `(serves …)` suffix, each line's leading
+//!   whitespace and the tags it added from the plan's frontmatter are set aside. A declaring
 //!   paragraph's continuation lines are copied into the file's declaring paragraph.
+//! - D-adopt-label (§8 as amended 2026-12-11, "Where the name's bold closes is not words"). A
+//!   plan bolds the name alone (`**A** — title`) or the name and title together
+//!   (`**A — title**`); `adopt` writes `- **A** — <title>`, without the one `**` that closes the
+//!   bold opened before the name, and the comparison sets that pair aside and nothing else: every
+//!   other `**`, in the title or in `Verify:`, `Checks:` or prose, is words. This rests on §3:
+//!   the grammar agrees with the plan scanners "so that a station moved from a plan keeps its
+//!   words". The closing `**` is found by pairing the title's own bold first: reading left to
+//!   right, a `**` after whitespace (or at the start) and before a non-space opens an inner pair,
+//!   any other closes the innermost open one, and the first that closes none closes the name's.
+//!   So `**A — a **bold** word**` keeps its inner pair, and `**A — short** and more prose` is the
+//!   title `short and more prose`, accepted. A line whose name's bold never closes is compared as
+//!   written.
 //! - V2. `--seal` clears a claim only when the words it was sealed against are the words the
 //!   adoption moved, and those are still the committed declaration's under §8's comparison. The
 //!   moved words are the plan line's span in the parent of the commit at which the station was
@@ -391,10 +401,59 @@ pub fn adopt_words(span: &str, set_aside: &[String]) -> String {
                 let tag = added.remove(at);
                 line.truncate(line.len() - tag.len());
             }
+            line = label_normal(&line);
         }
         out.push(line);
     }
     out.join("\n")
+}
+
+/// A declaring line with its label written `**A** — …` (D-adopt-label): the `**` that closes the
+/// bold opened before the name is dropped from after the dash. A line in any other form is
+/// returned as it is.
+fn label_normal(line: &str) -> String {
+    match label_parts(line) {
+        Some((name, rest)) => format!("**{name}** — {rest}"),
+        None => line.to_string(),
+    }
+}
+
+/// `(name, title)` of a line whose label is `**A — …**`, the label's closing `**` taken out of
+/// the title; `None` for any other form, or when the name's bold never closes.
+fn label_parts(line: &str) -> Option<(String, String)> {
+    let (token, rest) = line.split_once(" — ")?;
+    let name = token.strip_prefix("**")?;
+    if name.contains("**") || !stations_file::is_station_name(name) {
+        return None;
+    }
+    let close = name_bold_close(rest)?;
+    Some((
+        name.to_string(),
+        format!("{}{}", &rest[..close], &rest[close + 2..]),
+    ))
+}
+
+/// The byte offset in `rest` of the `**` that closes the name's bold: the first `**` that closes
+/// no inner pair of the title's own (D-adopt-label).
+fn name_bold_close(rest: &str) -> Option<usize> {
+    let mut open = 0usize;
+    let mut at = 0usize;
+    while let Some(found) = rest[at..].find("**") {
+        let here = at + found;
+        let before = rest[..here].chars().next_back();
+        let after = rest[here + 2..].chars().next();
+        let opens =
+            before.is_none_or(char::is_whitespace) && after.is_some_and(|c| !c.is_whitespace());
+        if opens {
+            open += 1;
+        } else if open > 0 {
+            open -= 1;
+        } else {
+            return Some(here);
+        }
+        at = here + 2;
+    }
+    None
 }
 
 /// The plan's text with each moved `Verify:` paragraph removed.
@@ -429,8 +488,15 @@ fn new_station(root: &Path, source: &Source) -> NewStation {
     let raw = lines.get(source.line - 1).copied().unwrap_or_default();
     let body = gaps::without_serves(gaps::after_box_of(raw));
     let body = super::env_scope::strip_requires_tags(&body);
-    let (_, rest) = body.split_once(" — ").unwrap_or(("", body.as_str()));
-    let title = rest.trim().to_string();
+    // D-adopt-label: `**A — title**` is written `**A** — title`.
+    let title = match label_parts(&body) {
+        Some((_, title)) => title.trim().to_string(),
+        None => body
+            .split_once(" — ")
+            .map_or(body.as_str(), |(_, rest)| rest)
+            .trim()
+            .to_string(),
+    };
     let continuation: Vec<String> = source
         .span
         .split('\n')
