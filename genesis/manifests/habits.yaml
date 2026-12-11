@@ -2814,15 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-09a (RED preserved, inactive; station identity landing 1 on dev on the fifth push). Shem landed station identity landing 1 as `a071d6547d` (18 commits on `314eda7ec6`). It brings the epr-cli station identity work, P1–P2g, which makes a plan's named stations keep their claims, fulfilments, reviews and acceptances through any edit. It also brings the spec, the @wip a2o story and the backlog entry. Settle: `landed dev=a071d6547d22 tool=brit held=10s released=ok` at 20:47:19Z. Steward acceptance was given in session ebb99316 after eight read-only Codex code reviews. Their P1 counts ran 8, 4, 7, 6, then 0 REAL from the sixth on, with five EDGE residuals named and accepted. Four pushes failed before the fifth:
-      - push 1, a rust-style cargo shed by ram-guard: two editor file watchers held 32 GB;
-      - push 2, `orchestrator-tree`'s read-set pin test: cargo-bridge and jenkins-bridge gained epr-cli `src/flow/{gaps,stations}.rs`, re-pinned in `a071d6547d`'s parent;
-      - push 3, stopped by hand when dev moved under it (station C, `314eda7ec6`);
-      - push 4, refused because the worktree's brit submodule was not at its new pin. That worktree's submodule `origin` is a local repository, so `brit submodule update` cannot fetch a new pin; the cure is to fetch from the GitHub URL.
-      Also: a suspended host ZFS pool held host I/O pressure at 15–36%. That stretched `just gate eprfs` to 80–140 min and failed five runs on fixture timeouts. It is cured by io-guard and cargo-disk-guard reading this container's own pressure while a pool is suspended. Rebasing across a gitlink move needed the `git rebase` fallback (brit refuses gitlink-changing rebases). Gates on push 5: `eprfs` ran 1,262 s; three reused. No status flip.
-    evidence-fingerprint: sha256:8714e279b0a74a0d
-    evidence-bytes: 85885
-    evidence-entries: 77
+      DELTA 2026-12-11 (F1 slice 1, ethosengine; status unchanged): `just dev prep peer` now follows brit before epr (dev 458e331d1, `ec4b25611`; worktree-prep tests 46/46, orchestrator and orchestrator-tree gates green, landed by brit with the hook). Until then prep followed only epr, so shem sat on brit 0.3.20 through pins 0.3.21 to 0.3.23 and both devices needed a hand follow on 2026-12-10, each a ~30 min local build because brit bins are sysroot-bound. F1 stays open: the recorded unattended recovery by a carrier whose epr predates the follow form is still owed.
+    evidence-fingerprint: sha256:204051fae55fca16
+    evidence-bytes: 86452
+    evidence-entries: 78
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

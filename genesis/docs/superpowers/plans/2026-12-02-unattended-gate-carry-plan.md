@@ -141,6 +141,7 @@ What the two trials did show, on two devices under a real grant: intent and miss
 
 F3 is appended to the checklist above, after F2, so the earlier items keep their numbers.
 
+- **F1, 2026-12-11.** Interactive arrival now keeps the same order: `just dev prep peer` follows `brit`, verifies its head, then follows `epr`, and a refused `brit` follow refuses prep before `epr` moves (`ec4b25611`, on dev at `458e331d1`). Before it, prep skipped both tools at arrival and followed only `epr`; shem sat on `brit` 0.3.20 through three pin moves. Still owed for the box: one recorded unattended recovery by a carrier whose `epr` predates the follow form.
 - **F1**, a carrier’s tool heads following the enrolled code root, was built on `carry/f1` and replayed onto dev as `carry/f1-on-dev` (`876313eef6`). The read-only reviewer reviewed it to “no open P1” after five re-checks (receipts `receipts/f1-review.md`, and `receipts/f1-recheck.md` to `receipts/f1-recheck-5.md`). It is not landed, and it has had no gate run and no real-device run. Its rulings, one line each, with S the served main checkout and R the code root:
   - A pass carries only when both tools are landed or unchanged and equal to R, so a device that does not declare `bin:brit` cannot carry.
   - S is validated by git as R’s main worktree.
