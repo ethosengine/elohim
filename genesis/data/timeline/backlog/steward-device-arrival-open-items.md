@@ -4413,7 +4413,27 @@ Not proposed: raising either number. The stops ran to 108 s, so no fixed budget 
 
 That makes four refused pushes in one night on this mechanism. The station-identity session then built cure 1 for the eprfs harness in `genesis/agentic/session_envelope_test.py` (`183f0399a5`, riding the station check's push at the time of writing): `stepped_run` polls the child once a second and counts polls, and all eleven timed calls use it. Its measurements: a child that freezes the harness for 5 s passes a 3-step budget in 6 s of wall time; a live 10 s child still fails a 2-step budget; `session_envelope` passes 17 of 17. Cure 1 is not built for `shift_process_test.py`, whose failure is the unexplained one.
 
-**A third unexplained failure under load, for the eprfs lane.** `bin_nonbuilder`'s `declared_non_builder_draws_an_absent_sibling_release_without_cargo` failed its sibling fetch with `no-route: the holder … could not be reached`, once in the push above and twice in the mapping verb's pushes earlier the same night (the station-identity session's report; not reproduced here). It is not the stopped-budget mechanism: the test reaches for a holder over the peer exchange and is told there is no route. Whether a stopped tree, the peer daemon's restart at 07:54Z or the exchange itself explains it is not known.
+**`bin_nonbuilder` is the same mechanism, not a third one (corrected 11:10Z; the station-identity session's analysis, the pause windows checked here).** Its two `declared_non_builder_…` tests failed with `no-route: the holder … could not be reached` two seconds after io-guard resumed the workspace test tree: at 09:48:31 after the pause of 09:47:53 to 09:48:29, and at 10:48:06 and 10:48:08 after the pause of 10:47:28 to 10:48:04. The stop freezes the test's stand-in sibling peer together with the fetch, so the fetch's own timeout has run out when both wake. Alone the test passes 7 of 7, twice. In the 10:48 push `session_envelope` passed, so the stepped budget held under a real gate, and the red moved to the next test that keeps time.
+
+**So cure 1 does not end this, and this row's earlier preference for it is withdrawn.** Every test with a clock in it (a timeout, a stand-in peer, a lease) is exposed, the pauses come at about the same points of each push (near 37 and 48 minutes in), and a budget fixed in one test moves the red to whichever is running then. The cure that ends it is io-guard's, cure 2. What the decision has to weigh, read on shem on 2026-12-11:
+
+| Fact | Reading |
+|---|---|
+| pauses that day by 11:06Z | 56, every one `tier1`, 36 to 108 s; pushes refused on them: five, by the pushing session's count |
+| what was paused | from 09:47Z on, always the eprfs gate's own `cargo test` tree or a hand-run eprfs test (eight pauses) |
+| this container's writes when it was paused | 28 to 84 MB/s (`write_mb_s` on the pause events), so the test run is itself the writer the guard is acting on |
+| host `full avg10` with nothing running | 3 to 4 %, against 10 (`high`, pause) and 20 (`hard`) |
+| the host's `backup` pool | `DEGRADED`, not `SUSPENDED`, so io-guard's discount for a suspended pool (its `acting_psi`, written after the same failure on 2026-12-09) does not apply and it acts on host pressure |
+| what a pause that does not relieve leads to | `kill_after_s` is 90: at `hard`, a paused tier-1 tree is killed |
+| why the guard exists | the host hard-reset twice on 2026-08-29 under write load on worn QLC drives (`pool-policy.json io._comment`) |
+
+**The open question, for the steward (device policy; `pool-policy.json io` and `genesis/agentic/bin/io-guard`; owner unassigned).** Three shapes, none built:
+
+1. *io-guard stops compilers and never a process that is running tests.* Under a `cargo test` it would stop `rustc`, linkers and C compilers and leave the test binary and its children running. Ends the false reds. Costs the guard its hold on a test run that writes 28 to 84 MB/s, on a host that has reset under write load.
+2. *io-guard slows a test tree's writes instead of stopping it* (a write limit on its cgroup). The clocks inside the tests keep running and the peer stand-ins keep answering, and the disk is still relieved. Whether this container may set such a limit was not checked.
+3. *The eprfs tests write less.* 28 to 84 MB/s from a test suite is the thing the guard is reacting to, and it is a finding of its own; nothing here measured which tests write it.
+
+The operator's ruling of 2026-09-03 (`io._dont_restrain_by_accident`) is the standing rule this falls under: do not restrain ourselves on a number the disk does not feel. Here the disk does feel it, and the restraint breaks the gate, which is why it is a ruling and not a fix.
 
 Still to do for the first finding: time the shift-process guardian's start on shem idle and under one eprfs gate, and say what it reads.
 
