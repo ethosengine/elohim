@@ -8,6 +8,7 @@ pub mod admission;
 pub mod berth;
 pub mod candidate;
 pub mod declaration;
+pub mod enforce;
 pub mod exit;
 pub mod intent;
 pub mod lifecycle;
@@ -62,6 +63,7 @@ mod boundary {
         ("berth.rs", include_str!("berth.rs")),
         ("candidate.rs", include_str!("candidate.rs")),
         ("declaration.rs", include_str!("declaration.rs")),
+        ("enforce.rs", include_str!("enforce.rs")),
         ("exit.rs", include_str!("exit.rs")),
         ("intent.rs", include_str!("intent.rs")),
         ("lib.rs", include_str!("lib.rs")),

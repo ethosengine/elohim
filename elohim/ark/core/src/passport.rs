@@ -12,7 +12,7 @@ pub const PASSPORT_KIND: &str = "runtime-passport";
 /// KEPT rather than projected onto [`elohim_epr_rea::model::LimitSource`]: that says where a
 /// limit's NUMBER came from (declared at this scope, or folded from the parts), while this says
 /// who is actually ENFORCING it — orthogonal questions that would silently merge if shared.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectiveTier {
     /// Limits enforced directly by the host.
@@ -48,6 +48,11 @@ pub struct ProcessPassport {
     pub effective_tier: EffectiveTier,
     /// Deaths currently retained in the policy window.
     pub deaths_in_window: u32,
+    /// What the bounding driver achieved for this child: per resource how it holds, and why no
+    /// leaf when there is none. Kinds, enforcers and tiers only, never a path. Absent when no
+    /// bound was declared or no bounding driver ran, so every historical passport keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enforcement: Option<crate::enforce::Enforcement>,
 }
 
 /// Observed follow mode and the release this runtime actually applied.
