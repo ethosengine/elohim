@@ -1713,6 +1713,7 @@ LIVE_SHA="${LIVE_DEV_SHA:-$LIVE_SHA}"
 # Only the tuple returned by ordinary intent preparation can be settled by the landing agent.
 # An explicitly supplied intent or a sibling hand-over is a carrier hint only.
 prepare_landing_intent() {
+  [ -z "${PREGATE_FAILED:-}" ] || return 0
   [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ] || return 0
   read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(GATE_RUN_KIND=pre-push node genesis/orchestrator/landing-intent.mjs \
     --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
@@ -1833,11 +1834,11 @@ stop_point() {
 }
 # Every early pass below goes through here: a red an earlier check recorded still refuses.
 pass_or_refuse() {
-  prepare_landing_intent
   if [ -n "$PREGATE_FAILED" ]; then
     echo "[pre-push] REFUSED: red before the gates:$PREGATE_FAILED (above)." >&2
     exit 1
   fi
+  prepare_landing_intent
   hook_pass
 }
 # ── Red recorder end

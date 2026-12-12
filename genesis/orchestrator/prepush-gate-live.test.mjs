@@ -305,10 +305,12 @@ test("a pre-gate red is live at once, the push continues, and an early pass stil
   const dir = fixture(t);
   writeFileSync(join(dir, "genesis/orchestrator/gate-preflight.mjs"), "process.stdout.write('continue\\n');\n");
   const r = spawnSync("bash", ["-c", script(`HOOK_WORK_TREE='${dir}'`, PRELUDE, OPEN_BLOCK, RED_BLOCK,
+    'prepare_landing_intent() { echo PREPARED-INTENT; }',
     'leg_red habit-register "habits.yaml stale"', "echo AFTER-RED", "pass_or_refuse")],
     { cwd: dir, env: env(), encoding: "utf8", timeout: 15000 });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.ok(r.stdout.includes("AFTER-RED"), "continue: the next check still runs");
+  assert.doesNotMatch(r.stdout, /PREPARED-INTENT/, "a refused early pass must not prepare a landing intent");
   assert.ok(r.stderr.includes("red before the gates: habit-register"), r.stderr);
   const events = eventsOf(runsOf(dir)[0]);
   const red = events.find((e) => e.kind === "failure");
