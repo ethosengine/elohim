@@ -440,8 +440,10 @@ first cause. Shadow first: print the fingerprint each would carry and leave the 
 Turning reuse on for any of them changes which work is skipped and is integrity-class.
 
 Classified, 2026-12-12, by `genesis/orchestrator/gate-input-fingerprint.mjs` on the registry at dev
-`1db0d1868` (read on shem; not yet repeated on a second device). The registry holds 62 gate projects:
-40 name manifest steps and 22 declare inputs with no steps. No gate has neither, and no policy reason
+`1db0d1868` (read on shem; not yet repeated on a second device). The registry holds 65 gate projects
+in a checkout with its submodules: 40 name manifest steps, 22 declare inputs with no steps, and 3 are
+attested pins that run no recipe (62 without the submodules, which is where the three are declared).
+No other gate has neither inputs nor steps, and no policy reason
 of "no step fingerprint" sits on a gate that has steps, so all 17 gates withheld for that reason share
 rust-style's cause. Of the 17, 13 name nothing else; `domain-types`, `epr-storage`, `memory-ceremony`
 and `rust-style` each name a second reason and stay withheld for it. The table in 3.4 counted 14
