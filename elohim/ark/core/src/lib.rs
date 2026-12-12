@@ -4,6 +4,7 @@
 //! No I/O and no async runtime live here; `ark-supervisor` implements the traits in `sink` and
 //! is the only ARK construction site for sidecar stores.
 
+pub mod admission;
 pub mod berth;
 pub mod candidate;
 pub mod declaration;
@@ -57,6 +58,7 @@ mod boundary {
     ///
     /// `boundary_scan_covers_every_module` keeps this list honest as modules are added.
     const SOURCES: &[(&str, &str)] = &[
+        ("admission.rs", include_str!("admission.rs")),
         ("berth.rs", include_str!("berth.rs")),
         ("candidate.rs", include_str!("candidate.rs")),
         ("declaration.rs", include_str!("declaration.rs")),
