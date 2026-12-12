@@ -442,7 +442,9 @@ decisionPoints:
     use is unknown; carried work is measured against the offer and must also fit the device's headroom under the
     governing limit, and any unknown the decision needs refuses it. Memory and pids are checked against what is
     free; cpu only against the limit or offer, never against load. Every refusal names its resource, kind, owner,
-    limit, use and request.
+    limit, use and request. The owner maps to the compute vocabulary only where this code can say whose
+    line it is: the declared share is the steward's own, a cluster agent's or container runtime's limit is an
+    operator's, and the machine's own size, a service manager's limit or an unknown one is nobody's veto.
   concernIds:
   - id: C0
     status: answered
@@ -480,6 +482,9 @@ decisionPoints:
     testName: use_is_read_from_meminfo_and_current_files_or_is_unknown
   - path: elohim/ark/core/src/admission.rs
     testName: cgroup_memory_in_use_is_current_less_inactive_file_or_unknown
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: physics_is_nobodys_veto_and_only_a_cluster_or_container_is_an_operator
     kind: unit
 - name: enforce::decide_tier
   kind: pure-decision-predicate
