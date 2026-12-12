@@ -217,8 +217,7 @@ fn observe_bounded_for(
     let toolchain = toolchain.clone();
     let fallback_layout = layout.clone();
     let fallback_toolchain = toolchain.clone();
-    // A filesystem root the limit chain is sensed under, for fixture tests; unset is `/`.
-    let host_root = std::env::var("EPR_HOST_ROOT").ok();
+    let host_root = host_root(&|name| std::env::var(name).ok());
     let path = std::env::var("PATH").ok();
     let stage = Arc::new(Mutex::new("capacity inputs"));
     let worker_stage = Arc::clone(&stage);
@@ -278,6 +277,17 @@ fn observe_bounded_for(
     }
 }
 
+/// A filesystem root the limit chain is sensed under, for fixture tests; otherwise `/`.
+/// Admission sizes by these numbers, so a stray `EPR_HOST_ROOT` outside a test run is ignored
+/// (the `EPR_UNDER_TEST=1` convention `device-runtime`'s `admission_proc_root` follows).
+fn host_root(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if env("EPR_UNDER_TEST").as_deref() == Some("1") {
+        env("EPR_HOST_ROOT")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 fn observe(
     layout: Option<&DeviceLayout>,
@@ -287,7 +297,7 @@ fn observe(
     observe_values(
         layout,
         toolchain,
-        env("EPR_HOST_ROOT").as_deref(),
+        host_root(env).as_deref(),
         env("PATH").as_deref(),
         &|_| {},
     )
@@ -329,6 +339,7 @@ fn observe_values(
         .cores()
         .and_then(|cores| usize::try_from(cores).ok());
     let memory_bytes = chain.governing.memory.map(|memory| memory.value);
+    // The detailed form; `epr device status` reduces it to the summary unless `--limits`.
     let limits = Some(super::limits_view::LimitsView::from(&chain));
 
     stage("PATH checks");
@@ -740,6 +751,36 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// Admission sizes by these numbers, so a stray `EPR_HOST_ROOT` outside a test run must not
+    /// point the limit chain at another tree.
+    #[test]
+    fn a_host_root_outside_a_test_run_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("proc")).unwrap();
+        fs::write(dir.path().join("proc/meminfo"), "MemTotal: 2048 kB\n").unwrap();
+        let root = dir.path().display().to_string();
+        let toolchain = ToolchainFact {
+            pin: None,
+            installed: None,
+            location: None,
+            why_unknown: None,
+        };
+        let stray = observe(None, &toolchain, &|name| {
+            (name == "EPR_HOST_ROOT").then(|| root.clone())
+        });
+        assert_ne!(
+            stray.memory_bytes,
+            Some(2 * 1024 * 1024),
+            "without EPR_UNDER_TEST=1 the real host is sensed"
+        );
+        let fixture = observe(None, &toolchain, &|name| match name {
+            "EPR_HOST_ROOT" => Some(root.clone()),
+            "EPR_UNDER_TEST" => Some("1".into()),
+            _ => None,
+        });
+        assert_eq!(fixture.memory_bytes, Some(2 * 1024 * 1024));
+    }
+
     #[test]
     fn local_capacity_reads_the_limit_chain_path_and_statvfs_without_a_probe() {
         let dir = tempfile::tempdir().unwrap();
@@ -780,6 +821,7 @@ mod tests {
         layout.cargo_pool.path = Some(pool.clone());
         let env = |name: &str| match name {
             "EPR_HOST_ROOT" => Some(dir.path().display().to_string()),
+            "EPR_UNDER_TEST" => Some("1".into()),
             "PATH" => Some(bin.display().to_string()),
             _ => None,
         };
@@ -805,8 +847,9 @@ mod tests {
         let limits = capacity.limits.as_ref().unwrap();
         assert_eq!(limits.hard.memory_bytes, Some(2 * 1024 * 1024));
         assert_eq!(limits.hard.cores, Some(2));
-        assert_eq!(limits.boundaries.len(), 1);
-        assert_eq!(limits.boundaries[0].kind, "service-manager-slice");
+        let boundaries = limits.boundaries.as_ref().unwrap();
+        assert_eq!(boundaries.len(), 1);
+        assert_eq!(boundaries[0].kind, "service-manager-slice");
         let json = serde_json::to_value(&capacity).unwrap();
         assert_eq!(json["memoryBytes"], 1024 * 1024);
         assert_eq!(json["limits"]["hard"]["memoryBytes"], 2 * 1024 * 1024);
@@ -821,6 +864,63 @@ mod tests {
         // Display-only: a capacity read back from JSON carries no chain.
         let back: Capacity = serde_json::from_value(json).unwrap();
         assert_eq!(back.limits, None);
+
+        // The summary: one line naming where each limit sits by kind, and no path.
+        let summary = limits.clone().into_summary();
+        assert_eq!(summary.boundaries, None);
+        assert_eq!(summary.boundary_count, 1);
+        let lines = summary.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("memory 1048576 bytes at a service-manager slice (service-manager)"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains("1 boundaries"), "{}", lines[0]);
+        let dir_text = dir.path().display().to_string();
+        assert!(!lines[0].contains(&dir_text), "{}", lines[0]);
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(
+            !json.contains(&dir_text) && !json.contains("source"),
+            "{json}"
+        );
+    }
+
+    /// An incomplete answer says a tighter limit may exist unseen, and why the fold knows it.
+    #[test]
+    fn an_incomplete_limit_names_why_a_tighter_one_may_be_unseen() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("proc")).unwrap();
+        fs::write(dir.path().join("proc/meminfo"), "MemTotal: 2048 kB\n").unwrap();
+        let root = dir.path().display().to_string();
+        let capacity = observe(
+            None,
+            &ToolchainFact {
+                pin: None,
+                installed: None,
+                location: None,
+                why_unknown: None,
+            },
+            &|name| match name {
+                "EPR_HOST_ROOT" => Some(root.clone()),
+                "EPR_UNDER_TEST" => Some("1".into()),
+                _ => None,
+            },
+        );
+        let limits = capacity.limits.unwrap();
+        let memory = limits.governing.memory.as_ref().unwrap();
+        assert!(memory.incomplete);
+        assert!(
+            memory.unseen.contains(&"no cgroup level was seen"),
+            "{memory:?}"
+        );
+        let line = limits.into_summary().lines().remove(0);
+        assert!(
+            line.contains("a tighter limit may exist unseen: ")
+                && line.contains("no cgroup level was seen"),
+            "{line}"
+        );
+        assert!(!line.contains("unreadable"), "{line}");
     }
 
     #[test]
