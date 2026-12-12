@@ -191,7 +191,7 @@ fn render(
     lines.push(
         "  nothing is reserved: runs admitted together can jointly exceed the limit".to_owned(),
     );
-    lines.push(format!("plain: {}", plain(answer)));
+    lines.push(format!("plain: {}", plain(answer, offer_note.is_some())));
     lines
 }
 
@@ -337,7 +337,9 @@ fn refusal_line(chain: &LimitChain, refusal: &Refusal) -> String {
 }
 
 /// One sentence for a person.
-fn plain(answer: &Answer) -> String {
+/// The answer in one plain sentence. `offer_unread` says the offer could not be read (an
+/// unresolved layout or an unreadable file), which is not the same as no share declared.
+fn plain(answer: &Answer, offer_unread: bool) -> String {
     let refusal = match answer {
         Answer::Admitted(_) => {
             return "This run fits now. Nothing is held for it, so another run started at the \
@@ -362,6 +364,11 @@ fn plain(answer: &Answer) -> String {
         ),
         (RefusalKind::DoesNotFitNow, _) => {
             format!("Not enough {name} is free right now; it may fit later.")
+        }
+        (RefusalKind::NothingOffered, Owner::Share { share: None, .. }) if offer_unread => {
+            "This device offers nothing to work carried for others: its offer could not be read, \
+             and was taken as nothing offered (see epr device status)."
+                .to_owned()
         }
         (RefusalKind::NothingOffered, Owner::Share { share: None, .. }) => {
             "This device offers nothing to work carried for others: no share is declared \
@@ -456,6 +463,40 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("limit allows"), "{text}");
+    }
+
+    #[test]
+    fn an_unread_offer_is_not_said_to_be_an_undeclared_share() {
+        let chain = machine_chain();
+        let request = Request {
+            memory_bytes: Some(1 << 20),
+            ..Request::default()
+        };
+        let in_use = InUse {
+            device: Usage {
+                memory_bytes: Some(0),
+                pids: None,
+            },
+            carried: Usage::default(),
+        };
+        let offer = ark_core::share::offer(&chain.governing, None);
+        let answer = admit(
+            &chain.governing,
+            &offer,
+            &in_use,
+            Origin::CarriedForOthers,
+            &request,
+        );
+        let (_, note) = declared_share(None);
+        let unread = render(&chain, Origin::CarriedForOthers, &answer, note).join("\n");
+        assert!(
+            unread.contains("plain: This device offers nothing"),
+            "{unread}"
+        );
+        assert!(unread.contains("its offer could not be read"), "{unread}");
+        assert!(!unread.contains("no share is declared"), "{unread}");
+        let undeclared = render(&chain, Origin::CarriedForOthers, &answer, None).join("\n");
+        assert!(undeclared.contains("no share is declared"), "{undeclared}");
     }
 
     #[test]
