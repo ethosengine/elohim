@@ -42,8 +42,8 @@ Feature: My device answers to one limit and offers only the share I declare
     Given I am a developer using a device that I steward
     And the device runs on Linux
 
-  Scenario: A laptop on bare metal answers to the machine's limit
-    Given my device is a laptop with no cluster and no container around it
+  Scenario: A workspace on bare metal answers to the machine's limit
+    Given my device is a workspace on a personal machine with no cluster and no container around it
     And my login session may delegate memory, cores and process counts
     When I run "epr device capacity"
     Then the memory and core figures are shown as what the kernel reports

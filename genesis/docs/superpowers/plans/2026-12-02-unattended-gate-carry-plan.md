@@ -1320,8 +1320,8 @@ Opened by the steward on 2026-12-12. Slices S1 to S4 below deliver three unstart
 
 **The steward's two rulings of 2026-12-12.**
 
-1. The laptop builds the whole sprint if it starts from a clean checkout and enough free space; building by strength, with stable devices building and the laptop drawing artifacts, is the fallback.
-2. A sometimes-on device is held to advisory acknowledgement: only always-on devices must acknowledge a lane claim, and a sometimes-on device still exchanges and is told, but its silence or stall never blocks a sibling. This is ruled and not built here. Building it must come from a designed peer-to-peer presence API, and that design is outside this sprint. S2 only declares availability locally, so the presence design has a declared fact to read; the lease view and the roster are not touched, and until the presence API exists a stalled laptop daemon is cured as today, by restarting the supervised `steward-peer`.
+1. The Thinkpad workspace builds the whole sprint if it starts from a clean checkout and enough free space; building by strength, with stable devices building and the Thinkpad drawing artifacts, is the fallback.
+2. A sometimes-on device is held to advisory acknowledgement: only always-on devices must acknowledge a lane claim, and a sometimes-on device still exchanges and is told, but its silence or stall never blocks a sibling. This is ruled and not built here. Building it must come from a designed peer-to-peer presence API, and that design is outside this sprint. S2 only declares availability locally, so the presence design has a declared fact to read; the lease view and the roster are not touched, and until the presence API exists a stalled Thinkpad daemon is cured as today, by restarting the supervised `steward-peer`.
 
 The story is `genesis/a2o/features/devflow/device-answers-to-one-limit.feature`; the habit is `device-answers-to-one-limit` in `elohim/eprfs/.epr-meta/`, declared `unwired`. S4 amends the invariant of `device-supervises-its-manifest`, which says supervision "enforces no resource bounds".
 
