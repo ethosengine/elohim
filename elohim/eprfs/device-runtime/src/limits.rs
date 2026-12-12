@@ -751,7 +751,7 @@ mod tests {
                 &chain.governing,
                 &offer,
                 &in_use,
-                ark_core::admission::Origin::Own,
+                ark_core::admission::Origin::StewardsOwn,
                 &request
             ),
             ark_core::admission::Answer::Admitted(_)
