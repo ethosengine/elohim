@@ -276,7 +276,8 @@ pub struct Governing {
     pub memory: Option<Governed<u64>>,
     /// Processor time, in thousandths of a core.
     pub cpu_millis: Option<Governed<u32>>,
-    /// Process count.
+    /// Kernel tasks (processes and their threads, as `pids.max` counts them), as the request
+    /// counts them.
     pub pids: Option<Governed<u32>>,
 }
 
