@@ -22,7 +22,7 @@ use ark_core::{
 };
 use nix::{
     sys::signal::{kill, Signal},
-    unistd::{access, AccessFlags, Pid},
+    unistd::Pid,
 };
 use sha2::{Digest, Sha256};
 
@@ -44,9 +44,6 @@ const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 /// are passed through from the parent when the parent has them, and are documented here
 /// because they are the entire exception.
 const SCRUB_SURVIVORS: [&str; 2] = ["PATH", "HOME"];
-
-/// The cgroup-v2 delegation file, probed read-only for writability.
-const CGROUP_SUBTREE_CONTROL: &str = "/sys/fs/cgroup/cgroup.subtree_control";
 
 /// Starts children as native operating-system processes on this host.
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,13 +75,16 @@ impl Driver for NativeDriver {
     }
 
     fn fingerprint(&self) -> Fingerprint {
+        // One sensed chain, from this process's own cgroup leaf up to the root (the reader
+        // `epr device` capacity shares). Delegation is asked of that leaf, never of the
+        // filesystem root, which a process inside a slice or a container cannot write anyway.
+        let limits = elohim_device_runtime::limits::sense();
         Fingerprint {
             hostname: proc_line("/proc/sys/kernel/hostname"),
             kernel: proc_line("/proc/sys/kernel/osrelease"),
-            // `access` asks the kernel a question and writes nothing; false on every host
-            // that has not delegated a cgroup subtree to this process, which is all of S0.
-            cgroup_v2_delegated: access(CGROUP_SUBTREE_CONTROL, AccessFlags::W_OK).is_ok(),
+            cgroup_v2_delegated: limits.leaf_writable(),
             effective_tier: EffectiveTier::None,
+            limits,
         }
     }
 
@@ -494,5 +494,10 @@ mod tests {
         assert!(!fingerprint.hostname.is_empty());
         assert!(!fingerprint.kernel.is_empty());
         assert_eq!(fingerprint.effective_tier, EffectiveTier::None);
+        assert_eq!(
+            fingerprint.cgroup_v2_delegated,
+            fingerprint.limits.leaf_writable(),
+            "delegation is read from this process's own cgroup leaf"
+        );
     }
 }
