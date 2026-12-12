@@ -13,6 +13,7 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    limits::LimitChain,
     manifest::{ChildSpec, ProcessKind},
     passport::EffectiveTier,
     sample::ProcessSample,
@@ -28,16 +29,22 @@ pub struct Fingerprint {
     pub hostname: String,
     /// The running kernel release.
     pub kernel: String,
-    /// Whether this process could write the cgroup-v2 delegation file.
+    /// Whether this process may write its OWN cgroup-v2 level (the leaf `/proc/self/cgroup`
+    /// names) and that level's `cgroup.subtree_control`.
     ///
-    /// Probed read-only with `access(W_OK)`; false wherever the envelope has not been
-    /// delegated a cgroup subtree, which is every S0 host.
+    /// Probed read-only with `access(W_OK)`: a capability observed, not a limit applied.
     pub cgroup_v2_delegated: bool,
     /// The enforcement tier the host offers.
     ///
     /// [`EffectiveTier::None`] in S0: the envelope declares limits and witnesses deaths, and
     /// enforces nothing yet.
     pub effective_tier: EffectiveTier,
+    /// The limit chain this process answers to: hard, boundaries leaf to root, governing.
+    ///
+    /// Device-private and ephemeral: sensed on every fingerprint, never persisted, and never
+    /// carried into the passport (a cgroup path carries a uid and session names). It is
+    /// observation, not enforcement: `effective_tier` stays `None`.
+    pub limits: LimitChain,
 }
 
 /// A child that is running, together with what was verified before it started.
