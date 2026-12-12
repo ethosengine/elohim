@@ -3113,3 +3113,92 @@ fn order_a_plan_declared_station_reads_as_not_waiting() {
     assert_eq!(next.address, format!("{OTHER}/P"));
     assert!(next.waiting_on.is_empty());
 }
+
+/// Review of aaa9f8cd25: a plan that refers only to B shows B's predecessor as the habit's atom
+/// shows it, `stale: revalidate` included, though the plan's reading has no row of its own for
+/// the predecessor; text and `--json` alike.
+fn assert_plan_reads_the_predecessor_as_the_atom(fx: &Fixture, predecessor: &str) {
+    let on_atom = state(&fx.reading(ATOM), &address(predecessor));
+    assert!(
+        on_atom.starts_with("claimed") && on_atom.contains("stale: revalidate"),
+        "{on_atom}"
+    );
+    let on_plan = fx.reading(PLAN);
+    assert!(
+        !on_plan
+            .assertions
+            .iter()
+            .any(|a| a.gap_id.as_deref() == Some(address(predecessor).as_str())),
+        "the plan shows no row for {predecessor}, so its reading is the fallback's"
+    );
+    let b = waiting(&on_plan, &address("B")).unwrap();
+    assert_eq!(b.after[0].address, address(predecessor));
+    assert_eq!(b.after[0].state, on_atom);
+    assert!(b.waiting);
+    let line = format!(
+        "after {} ({on_atom}) — waiting on {}",
+        address(predecessor),
+        address(predecessor)
+    );
+    assert!(fx.text(PLAN).contains(&line), "{}", fx.text(PLAN));
+    let json = fx.json(PLAN);
+    let row = json["reconciliation"]["assertions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["gap_id"] == "alpha/B")
+        .unwrap();
+    assert_eq!(
+        row["station"]["waiting"]["after"][0]["state"],
+        on_atom.as_str()
+    );
+}
+
+#[test]
+fn order_a_plan_naming_only_b_reads_a_reworded_predecessor_as_stale() {
+    let fx = Fixture::new(&plan(&[&line("B", "b comes after a")]));
+    let body = |a_title: &str| {
+        format!(
+            "{}{}",
+            station("A", a_title),
+            station_after("B", "b comes after a", "A")
+        )
+    };
+    fx.put(FILE, &file(1, &body("a comes first")));
+    fx.commit("v1");
+    fx.claim(&address("A"));
+    fx.put(FILE, &file(2, &body("a comes first, in other words")));
+    fx.commit("v2: A reworded");
+    assert_plan_reads_the_predecessor_as_the_atom(&fx, "A");
+}
+
+#[test]
+fn order_a_plan_naming_only_b_reads_a_renamed_predecessor_as_stale() {
+    let fx = Fixture::new(&plan(&[&line("B", "b comes after a")]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station("A", "a comes first"),
+                station_after("B", "b comes after a", "A")
+            ),
+        ),
+    );
+    fx.commit("v1");
+    fx.claim(&address("A"));
+    fx.put(
+        FILE,
+        &file(
+            2,
+            &format!(
+                "{}{}",
+                station_was("A1", "a comes first", "A"),
+                station_after("B", "b comes after a", "A1")
+            ),
+        ),
+    );
+    fx.commit("v2: A renamed A1");
+    assert_plan_reads_the_predecessor_as_the_atom(&fx, "A1");
+}

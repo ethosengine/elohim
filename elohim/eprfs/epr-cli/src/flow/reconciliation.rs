@@ -383,12 +383,7 @@ pub fn reconcile_declared(
                 }
             }
         }
-        let state = station_state_of(root, &state_evidence, records);
-        let state = if station_stale(root, records, station) {
-            format!("{state}, {STALE_READING}")
-        } else {
-            state.to_string()
-        };
+        let state = station_reading_of(root, records, station, &state_evidence);
         let mut row = assertion(
             Some(id.to_string()),
             &[state, station.address.clone()],
@@ -422,10 +417,11 @@ pub fn reconcile_declared(
             .unwrap_or_default();
         assertions.push(row);
     }
-    // What each station waits on, read from the states just computed (§15 item 6).
+    // What each station waits on, read from the states just computed (§15 item 6); a predecessor
+    // this reading shows no row for is read as its row here would read.
     if let (Some(declared), false) = (declared, incomplete) {
         super::station_order::attach(&mut assertions, declared, |p| {
-            station_state_folded(root, records, p).to_string()
+            station_reading(root, records, p, &issues)
         });
     }
     // On a habit's atom or its stations file: its retired stations and the names it dropped with
@@ -1110,6 +1106,47 @@ pub fn station_state_folded(
         })
         .collect();
     station_state_of(root, &evidence, records)
+}
+
+/// A station's state as its row reads it, from the evidence its state is computed from: the
+/// newest commitment's state, then `stale: revalidate` when that claim's sealed wording no longer
+/// matches the station (P2b ruling 7).
+fn station_reading_of(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    station: &Station,
+    evidence: &[CommitmentEvidence],
+) -> String {
+    let state = station_state_of(root, evidence, records);
+    if station_stale(root, records, station) {
+        format!("{state}, {STALE_READING}")
+    } else {
+        state.to_string()
+    }
+}
+
+/// A station's state as its row would read it in a reading whose source issues are `issues`:
+/// every commitment its lineage folds in, each read with those issues, as [`reconcile_declared`]
+/// reads them. What a station named in an `After:` reads when the reading shows no row for it
+/// (design 2026-12-10 §15 item 6), so a plan that refers to one station reads its predecessor as
+/// the habit's atom does.
+pub fn station_reading(
+    root: &(impl acceptance::EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    station: &Station,
+    issues: &[String],
+) -> String {
+    let folded = stations::folded_intents(station);
+    let evidence: Vec<CommitmentEvidence> = records
+        .iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Commitment(c) if folded.iter().any(|(i, _)| c.satisfies.contains(i)) => {
+                Some(commitment_evidence(root, cid, c, records, issues.to_vec()))
+            }
+            _ => None,
+        })
+        .collect();
+    station_reading_of(root, records, station, &evidence)
 }
 
 /// The state of one station intent, for readers that do not run a whole reconciliation.
