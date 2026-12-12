@@ -2717,6 +2717,122 @@ mod tests {
         assert_eq!(driver.settle(started.pid, class).breach, None);
     }
 
+    /// A start held in its launch (here, the child's pre-exec join write blocks on a full FIFO,
+    /// so the spawn waits) does not hold the enclosure lock: a signal on another thread, which
+    /// takes that lock, answers while the start is still held.
+    #[test]
+    fn a_start_held_in_its_launch_stalls_no_signal() {
+        use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+        struct JoinBlocks(DirFs, PathBuf);
+        impl CgroupFs for JoinBlocks {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, _rel: &Path) -> io::Result<OwnedFd> {
+                // The FIFO opened read-write (so the open never waits) and filled: the child's
+                // one-byte join write blocks until the test drains it.
+                let path = std::ffi::CString::new(self.1.as_os_str().as_bytes()).unwrap();
+                // SAFETY: a valid NUL-terminated path; the returned descriptor is owned below.
+                let raw = unsafe {
+                    libc::open(
+                        path.as_ptr(),
+                        libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                    )
+                };
+                if raw < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: `raw` is a fresh descriptor this function alone holds.
+                let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+                for size in [4096usize, 1] {
+                    let chunk = vec![0u8; size];
+                    // SAFETY: writes from a live buffer of `size` bytes to an owned descriptor.
+                    while unsafe { libc::write(fd.as_raw_fd(), chunk.as_ptr().cast(), size) } > 0 {}
+                }
+                // SAFETY: plain flag calls on the owned descriptor; the child's write must block.
+                unsafe {
+                    let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+                    libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK);
+                }
+                Ok(fd)
+            }
+        }
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let fifo = data.path().join("join.fifo");
+        let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid NUL-terminated path in this test's own temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let enclosure = Enclosure::establish(
+            Box::new(JoinBlocks(
+                DirFs::fixture(dir.path().to_path_buf()),
+                fifo.clone(),
+            )),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        let driver = Arc::new(BoundingDriver::with(enclosure, None, quiet_chain()));
+        let starter = {
+            let driver = Arc::clone(&driver);
+            let berth = berth(data.path());
+            thread::spawn(move || {
+                driver.start(
+                    &spec(Some(ProcessQuota {
+                        pids_max: Some(16),
+                        ..ProcessQuota::default()
+                    })),
+                    &berth,
+                )
+            })
+        };
+        // The start has made its leaf: it is at, or about to reach, its launch.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while leaves(&dir, data.path()).is_empty() {
+            assert!(Instant::now() < deadline, "the start never made its leaf");
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(200));
+        let (answered_tx, answered) = std::sync::mpsc::channel();
+        {
+            let driver = Arc::clone(&driver);
+            // Signal 0 to an unknown pid: it takes the enclosure lock, then sends nothing.
+            thread::spawn(move || {
+                let _ = driver.signal(u32::MAX >> 1, 0);
+                let _ = answered_tx.send(());
+            });
+        }
+        let in_time = answered.recv_timeout(Duration::from_secs(10)).is_ok();
+        // Drain the FIFO so the held start finishes, whatever the answer was.
+        let mut reader = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        let mut sink = vec![0u8; 1 << 17];
+        let _ = io::Read::read(&mut reader, &mut sink);
+        let started = starter.join().unwrap().unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        driver.settle(started.pid, class);
+        assert!(in_time, "a signal waited on a start held in its launch");
+    }
+
     #[test]
     fn a_stop_reaches_a_child_that_left_its_own_process_group() {
         let dir = own(&format!("{}\n", std::process::id()));
