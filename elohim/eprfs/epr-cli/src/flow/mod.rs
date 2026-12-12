@@ -9,6 +9,7 @@
 pub mod acceptance;
 pub mod arrival;
 pub mod carry;
+mod changelog;
 pub mod cites;
 pub mod claim;
 pub mod cluster_state;
@@ -238,6 +239,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "changelog" => changelog::run(&args[1..]),
         "walk" => {
             let Some(target) = args.get(1).filter(|a| !a.starts_with("--")) else {
                 return Err(FlowError::InvalidArguments(
@@ -3270,6 +3272,7 @@ fn usage() -> String {
      reads the native home FIRST and the kit path second, so an adopted record is read from its \
      new home while the old copy is still on disk. Idempotent; orphans whose doc is gone are \
      reported and NOT adopted)\n  \
+     | changelog <intent-cid> <base>..<tip> [--json] [--root DIR]\n  \
      | walk <path> [--json] [--root DIR]\n  \
      | status [--root DIR] [--json]\n  \
      | seal <file> --on <upstream> \

@@ -83,7 +83,6 @@ fn count_git_spawn() {
     GIT_SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
 }
 
-#[cfg(test)]
 pub(crate) fn git_landing_status(root: &Path, commit: &str, remote_ref: &str) -> Landing {
     count_git_spawn();
     let output = crate::process::build_command(
@@ -580,7 +579,7 @@ fn event_env(event: &FlowEvent) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
+pub(super) fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
     one_value(event.classified_as.iter().map(String::as_str), prefix)
 }
 
