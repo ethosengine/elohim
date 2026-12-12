@@ -370,3 +370,49 @@ decisionPoints:
   - path: elohim/ark/core/src/limits.rs
     testName: a_cpu_list_whose_span_overflows_is_unknown_never_zero
     kind: unit
+# Slice S2 of the envelope sprint: the offer. A pure share of the governing limit; the declaration it
+# reads stays device-private and only its effect may cross, through the placement posture.
+- name: share::offer
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/share.rs
+    modulePath: ark_core::share
+  summary: Scales each governing limit by the steward's declared share (parts per thousand, one number for every
+    resource), rounding down; an undeclared share offers nothing and stays undeclared, an unknown governing limit
+    is offered as unknown, and an incomplete one is offered and marked incomplete.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: The share is device-private B state in the device's own record, written only by its own epr
+      device verb; the offer is not Serialize and nothing here crosses to a peer, is persisted or notarized.
+  - id: C1
+    status: n-a
+    justification: The offer selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: An unknown governing limit yields an unknown offer, never zero and never the machine's number;
+      an incomplete one carries incomplete so a reader can refuse carried work on it; undeclared is kept apart
+      from a declared zero although both offer nothing.
+  - id: C7
+    status: answered
+    justification: An offer is a declaration, not enforcement or admission; no run is admitted or refused by it
+      in this slice and EffectiveTier stays None.
+  contractTests:
+  - path: elohim/ark/core/src/share.rs
+    testName: an_undeclared_share_offers_nothing_and_stays_undeclared
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: a_share_of_zero_offers_nothing_and_says_it_was_declared
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: half_of_odd_numbers_rounds_down
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: an_unknown_governing_limit_is_offered_as_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: an_incomplete_governing_limit_gives_a_computed_offer_marked_incomplete
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: large_byte_counts_do_not_overflow
+    kind: unit
