@@ -2845,14 +2845,17 @@ mod tests {
             pids_max: Some(16),
             ..ProcessQuota::default()
         }));
-        // A grandchild keeps the child's own group alive; the child then joins this test's group.
+        // A grandchild keeps the child's own group alive; the child then becomes this test
+        // binary (the helper below), which joins this test's group.
+        let me = std::env::current_exe().unwrap();
         child.argv = vec![
             "{artifact}".into(),
             "-c".into(),
             format!(
-                "sleep 30 & exec python3 -c 'import os,time; os.setpgid(0, {ours}); \
-                 open(\"{m}\", \"w\").write(str(os.getpid())); time.sleep(30)'",
-                m = marker.display()
+                "sleep 30 & export {PGID_VAR}={ours} {MARKER_VAR}='{m}'; \
+                 exec '{me}' --exact enforce::tests::{HELPER} --nocapture --test-threads=1",
+                m = marker.display(),
+                me = me.display(),
             ),
         ];
         let started = driver.start(&child, &berth(data.path())).unwrap();
@@ -2875,6 +2878,28 @@ mod tests {
         );
         fs::write(leaf_of(&dir, data.path(), 0).join("cgroup.procs"), "").unwrap();
         driver.settle(started.pid, class);
+    }
+
+    const PGID_VAR: &str = "ARK_TEST_JOIN_PGID";
+    const MARKER_VAR: &str = "ARK_TEST_MARKER";
+    const HELPER: &str = "helper_joins_a_process_group_and_waits";
+
+    /// Not a check of its own: the process `a_stop_reaches_a_child_that_left_its_own_process_group`
+    /// re-executes this test binary into. With [`PGID_VAR`] set it joins that process group,
+    /// writes its pid to [`MARKER_VAR`] and sleeps; in any other run it returns at once.
+    #[test]
+    fn helper_joins_a_process_group_and_waits() {
+        let (Ok(pgid), Ok(marker)) = (std::env::var(PGID_VAR), std::env::var(MARKER_VAR)) else {
+            return;
+        };
+        let pgid: libc::pid_t = pgid.parse().unwrap();
+        // SAFETY: plain integers; moves this helper process into the named group.
+        assert_eq!(unsafe { libc::setpgid(0, pgid) }, 0);
+        // Written whole, then renamed: the reader never sees part of the pid.
+        let partial = format!("{marker}.partial");
+        fs::write(&partial, std::process::id().to_string()).unwrap();
+        fs::rename(&partial, &marker).unwrap();
+        thread::sleep(Duration::from_secs(30));
     }
 
     fn wait_for_pid(marker: &Path) -> i32 {
