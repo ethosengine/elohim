@@ -180,8 +180,9 @@
 //! printed, never left in silence, and stays for the next start. Under the berth's lock ark kills,
 //! removes and counts the leaves a dead ark of the same berth left (see "The berth's lock").
 //! The [`Enclosure`]'s drop releases it: while any leaf of this berth holds a process it disables
-//! nothing and says so; otherwise it removes the empty leaves, disables the controllers it
-//! enabled, moves ark back into `<own>` and removes its supervisor leaf.
+//! nothing and says so; otherwise it removes the empty leaves, disables only the controllers it
+//! turned on itself (never one that was on when it arrived), moves ark back into `<own>` and
+//! removes its supervisor leaf. A self-move that fails removes the supervisor leaf it made.
 //!
 //! # Privacy
 //!
@@ -402,6 +403,8 @@ pub struct Enclosure {
     nonce: String,
     supervisor: Option<String>,
     enabled: BTreeSet<String>,
+    // The controllers this ark turned on itself: the only ones release turns off.
+    ours: BTreeSet<String>,
     not_delegated: Option<NoLeaf>,
     pid: u32,
     stale_left: u32,
@@ -521,6 +524,7 @@ impl Enclosure {
             nonce: run_nonce(),
             supervisor: None,
             enabled: BTreeSet::new(),
+            ours: BTreeSet::new(),
             not_delegated: Some(why),
             pid: std::process::id(),
             stale_left: 0,
@@ -543,6 +547,7 @@ impl Enclosure {
             nonce: run_nonce(),
             supervisor: None,
             enabled: BTreeSet::new(),
+            ours: BTreeSet::new(),
             not_delegated: None,
             pid,
             stale_left: 0,
@@ -613,22 +618,30 @@ impl Enclosure {
         }
         // Move ark into its own leaf first: the no-internal-process rule.
         let leaf = Path::new(&supervisor);
-        if !children.contains(&supervisor) {
+        let made = !children.contains(&supervisor);
+        if made {
             self.fs.mkdir(leaf).map_err(|_| NoLeaf::SelfMoveFailed)?;
         }
-        self.fs
-            .write(&leaf.join("cgroup.procs"), &self.pid.to_string())
-            .map_err(|_| NoLeaf::SelfMoveFailed)?;
         let moved = self
             .fs
-            .read(&leaf.join("cgroup.procs"))
-            .map(|text| text.split_whitespace().any(|p| p == self.pid.to_string()))
-            .unwrap_or(false);
+            .write(&leaf.join("cgroup.procs"), &self.pid.to_string())
+            .is_ok()
+            && self
+                .fs
+                .read(&leaf.join("cgroup.procs"))
+                .map(|text| text.split_whitespace().any(|p| p == self.pid.to_string()))
+                .unwrap_or(false);
         if !moved {
+            // A leaf this attempt made and could not move into is removed, not left behind.
+            if made {
+                let _ = self.fs.rmdir(leaf);
+            }
             return Err(NoLeaf::SelfMoveFailed);
         }
         self.supervisor = Some(supervisor.clone());
-        // Enable what the parent offers us.
+        // Enable what the parent offers us, remembering what was on already: release turns off
+        // only the difference, never a controller that was on when ark arrived.
+        let before = self.listed_controllers();
         let offered: BTreeSet<String> = self
             .fs
             .read(Path::new("cgroup.controllers"))
@@ -650,8 +663,9 @@ impl Enclosure {
                 .write(Path::new("cgroup.subtree_control"), &line)
                 .is_err()
             {
-                // A partial enable may have taken: release disables exactly what is listed.
+                // A partial enable may have taken: release disables exactly what it added.
                 self.enabled = self.listed_controllers();
+                self.ours = self.enabled.difference(&before).cloned().collect();
                 return Err(NoLeaf::EnableFailed);
             }
         }
@@ -664,6 +678,7 @@ impl Enclosure {
                     .collect()
             })
             .map_err(|_| NoLeaf::EnableFailed)?;
+        self.ours = self.enabled.difference(&before).cloned().collect();
         // Leaves a dead ark of this berth left (the lock proves it is dead): kill what still runs
         // in them, remove them, and count both.
         for name in children {
@@ -731,9 +746,9 @@ impl Enclosure {
         self.stale_removed
     }
 
-    /// Undo [`Enclosure::establish`]: disable the controllers, move ark back into `<own>` and
-    /// remove its supervisor leaf. While any leaf of this berth still holds a process nothing is
-    /// disabled or moved, and the error says how many leaves are populated.
+    /// Undo [`Enclosure::establish`]: disable the controllers it turned on, move ark back into
+    /// `<own>` and remove its supervisor leaf. While any leaf of this berth still holds a process
+    /// nothing is disabled or moved, and the error says how many leaves are populated.
     pub fn release(&mut self) -> Result<(), String> {
         let Some(supervisor) = self.supervisor.clone() else {
             return Ok(());
@@ -758,9 +773,9 @@ impl Enclosure {
             let _ = self.fs.rmdir(Path::new(name.as_str()));
         }
         self.supervisor = None;
-        if !self.enabled.is_empty() {
+        if !self.ours.is_empty() {
             let line = self
-                .enabled
+                .ours
                 .iter()
                 .map(|controller| format!("-{controller}"))
                 .collect::<Vec<_>>()
@@ -768,6 +783,7 @@ impl Enclosure {
             self.fs
                 .write(Path::new("cgroup.subtree_control"), &line)
                 .map_err(|error| format!("disabling controllers: {error}"))?;
+            self.ours.clear();
             self.enabled.clear();
         }
         self.fs
@@ -1367,6 +1383,10 @@ impl Driver for BoundingDriver {
             .as_deref()
             .map(|name| Self::events(&*enclosure.fs, name))
             .unwrap_or_default();
+        // The guard is not held across the fork and exec, nor the leaf removal after it, as in
+        // settle: a slow start must not stall a signal or a settle of another child.
+        let fs = Arc::clone(&enclosure.fs);
+        drop(enclosure);
 
         let started = launch(prepared);
         drop(join);
@@ -1374,7 +1394,7 @@ impl Driver for BoundingDriver {
             Ok(started) => started,
             Err(error) => {
                 if let Some(name) = &leaf {
-                    remove_leaf(&*enclosure.fs, name);
+                    remove_leaf(&*fs, name);
                 }
                 return Err(error);
             }
@@ -1853,6 +1873,76 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
             "-memory"
+        );
+    }
+
+    #[test]
+    fn release_disables_only_the_controllers_this_ark_enabled() {
+        // `memory` was on when ark arrived: it is the parent's, and stays on.
+        let dir = own(&format!("{}\n", std::process::id()));
+        fs::write(dir.path().join("cgroup.subtree_control"), "memory\n").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let mut enclosure = established(&dir, data.path());
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(
+            enclosure.enabled().contains("memory"),
+            "a controller already on is still available to ark's leaves"
+        );
+        enclosure.release().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
+            "-cpu -pids",
+            "only what ark itself turned on is turned off"
+        );
+    }
+
+    #[test]
+    fn a_failed_self_move_removes_the_supervisor_leaf_it_made() {
+        struct MoveFails(DirFs);
+        impl CgroupFs for MoveFails {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                if rel.ends_with("cgroup.procs") && rel != Path::new("cgroup.procs") {
+                    return Err(io::Error::from_raw_os_error(libc::EACCES));
+                }
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+        }
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let enclosure = Enclosure::establish(
+            Box::new(MoveFails(DirFs::fixture(dir.path().to_path_buf()))),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::SelfMoveFailed));
+        let left: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            left.is_empty(),
+            "the supervisor leaf it made is gone: {left:?}"
         );
     }
 
