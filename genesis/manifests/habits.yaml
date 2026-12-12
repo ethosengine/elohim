@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F1r producer, UNWIRED): With Brit 0.3.23 and a temporary repository, the restored native suite captured result.json, returned a verified Computed record for the repository signer and returned no record for a mismatched signer. Focused orchestrator tests passed 54/54. A sibling Use remains unmeasured.
-    evidence-fingerprint: sha256:a2eb995206eff48a
-    evidence-bytes: 4510
-    evidence-entries: 8
+      DELTA 2026-12-12 (F1r producer, ethosengine): At `c4f656c47`, the named orchestrator suite ran in 237.2 s and its tree suite in 129.1 s. The native Task returned a signed Computed result for the named suite, with witness `brit-derivation:bafyreic4lngvcvocbab72wivikziwnoxl75qtu3vrs4byh34vqimlksxx4`. The recovery report is `genesis/a2o/reports/recovery/f1r-c4f656c47/`. A sibling Use is still open.
+    evidence-fingerprint: sha256:3995099cd0a5d92f
+    evidence-bytes: 4910
+    evidence-entries: 9
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
