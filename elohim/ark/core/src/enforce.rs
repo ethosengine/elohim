@@ -1425,6 +1425,17 @@ mod tests {
     }
 
     #[test]
+    fn an_enforcement_record_without_confinement_reads_as_cooperative() {
+        let record: Enforcement = serde_json::from_str(
+            r#"{"tier":"bounded","resources":[{"resource":"memory","declared":1048576,
+                "applied":{"by":"rlimit"}}],"leaf":false}"#,
+        )
+        .unwrap();
+        assert_eq!(record.confinement, Confinement::Cooperative);
+        assert_eq!(record.tier, EffectiveTier::Bounded);
+    }
+
+    #[test]
     fn the_basis_of_an_out_of_memory_attribution_is_recorded() {
         let sigkill = ExitClass::Signaled {
             signal: 9,
