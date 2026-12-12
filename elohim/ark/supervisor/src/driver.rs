@@ -13,7 +13,7 @@ use std::{
 
 use ark_core::{
     berth::Berth,
-    enforce::{Breach, Enforcement},
+    enforce::{meets, Breach, Enforcement},
     exit::ExitClass,
     limits::LimitChain,
     manifest::{ChildSpec, ProcessKind},
@@ -171,4 +171,24 @@ pub enum DriverError {
     /// Never weaker in silence: the achieved tier and why are carried for the record.
     #[error("not started: {}", .0.summary())]
     TierRefused(Box<Enforcement>),
+}
+
+/// The one requirement check every driver makes before it launches anything: `Ok` with the
+/// enforcement when the achieved tier meets `required` (or nothing is required), otherwise
+/// [`DriverError::TierRefused`] carrying the enforcement with the requirement it missed.
+///
+/// # Errors
+///
+/// [`DriverError::TierRefused`] when the achieved tier is below the requirement.
+pub fn require_tier(
+    required: Option<&EffectiveTier>,
+    mut enforcement: Enforcement,
+) -> Result<Enforcement, DriverError> {
+    match required {
+        Some(required) if !meets(&enforcement.tier, required) => {
+            enforcement.refused_below = Some(required.clone());
+            Err(DriverError::TierRefused(Box::new(enforcement)))
+        }
+        _ => Ok(enforcement),
+    }
 }

@@ -4,8 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// Current runtime-manifest schema version.
+/// Current runtime-manifest schema version: the one every manifest is emitted at unless its
+/// content needs a later one ([`RuntimeManifest::required_schema`]).
 pub const MANIFEST_SCHEMA: u32 = 1;
+
+/// The schema a manifest needs once any child carries `require_tier`. An ark that predates the
+/// field refuses any schema but 1, so it refuses such a manifest rather than ignoring the
+/// requirement and starting the child below it. A manifest without the field stays schema 1,
+/// with its bytes and CID unchanged.
+pub const MANIFEST_SCHEMA_REQUIRE_TIER: u32 = 2;
 
 /// Schema key used when a runtime manifest becomes an EPR Manifest payload.
 pub const MANIFEST_KIND: &str = "runtime-manifest";
@@ -522,10 +529,39 @@ impl RuntimeManifest {
         })
     }
 
+    /// The lowest schema this manifest's content may be read at: 2 when any child carries
+    /// `require_tier`, 1 otherwise.
+    pub fn required_schema(&self) -> u32 {
+        let requires = self.processes.iter().any(|process| {
+            process
+                .quota
+                .as_ref()
+                .is_some_and(|quota| quota.require_tier.is_some())
+        });
+        if requires {
+            MANIFEST_SCHEMA_REQUIRE_TIER
+        } else {
+            MANIFEST_SCHEMA
+        }
+    }
+
+    /// The manifest as it is emitted: its schema raised to what its content requires, never
+    /// lowered. A manifest with no `require_tier` is returned unchanged.
+    pub fn with_required_schema(mut self) -> Self {
+        self.schema = self.schema.max(self.required_schema());
+        self
+    }
+
     pub fn validate(&self) -> Result<(), ManifestError> {
-        if self.schema != MANIFEST_SCHEMA {
+        if self.schema != MANIFEST_SCHEMA && self.schema != MANIFEST_SCHEMA_REQUIRE_TIER {
             return Err(ManifestError::Schema(format!(
-                "expected {MANIFEST_SCHEMA}, got {}",
+                "expected {MANIFEST_SCHEMA} or {MANIFEST_SCHEMA_REQUIRE_TIER}, got {}",
+                self.schema
+            )));
+        }
+        if self.schema < self.required_schema() {
+            return Err(ManifestError::Schema(format!(
+                "a child carries require_tier, which needs schema {MANIFEST_SCHEMA_REQUIRE_TIER}; got {}",
                 self.schema
             )));
         }
@@ -560,6 +596,20 @@ impl RuntimeManifest {
                     "process {} has an empty argv",
                     process.name
                 )));
+            }
+            if let Some(required) = process
+                .quota
+                .as_ref()
+                .and_then(|quota| quota.require_tier.as_ref())
+            {
+                let bound =
+                    crate::enforce::child_bound(self.envelope.as_ref(), process.quota.as_ref());
+                if crate::enforce::tier_rank(required) > 0 && !bound.declares_anything() {
+                    return Err(ManifestError::Invalid(format!(
+                        "process {} requires tier {required:?} but declares no figure to hold it at",
+                        process.name
+                    )));
+                }
             }
             if let ArtifactRef::Pinned { sha256, .. } = &process.artifact {
                 let valid = sha256.len() == 64
@@ -983,6 +1033,81 @@ mod tests {
             "conductor",
             "the wire key is `processes`; only the Rust type was renamed"
         );
+    }
+
+    fn with_quota(quota: &str) -> String {
+        minimal_manifest_json().replacen(
+            "\"argv\": [\"{artifact}\"]",
+            &format!("\"argv\": [\"{{artifact}}\"], \"quota\": {quota}"),
+            1,
+        )
+    }
+
+    #[test]
+    fn a_manifest_without_require_tier_stays_schema_1_with_its_bytes() {
+        let manifest =
+            RuntimeManifest::from_json(&with_quota(r#"{"memory_max_bytes": 33554432}"#)).unwrap();
+        assert_eq!(manifest.required_schema(), MANIFEST_SCHEMA);
+        let stamped = manifest.clone().with_required_schema();
+        assert_eq!(stamped.schema, 1);
+        assert_eq!(
+            stamped.canonical_bytes().unwrap(),
+            manifest.canonical_bytes().unwrap()
+        );
+        assert_eq!(stamped.cid().unwrap(), QUOTA_MANIFEST_CID);
+        // The fixture with no quota keeps its historical CID through the stamp.
+        let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        assert_eq!(
+            minimal.with_required_schema().cid().unwrap(),
+            S0_MANIFEST_CID
+        );
+    }
+
+    /// The CID of `with_quota(r#"{"memory_max_bytes": 33554432}"#)` at schema 1.
+    const QUOTA_MANIFEST_CID: &str = "bafyreicfdjx3eb6rvoqmfcx65gd43bktrcch6ea36pctffcdprmiujbti4";
+
+    #[test]
+    fn a_manifest_carrying_require_tier_is_emitted_and_required_at_schema_2() {
+        let json = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": "enforced"}"#);
+        // Read at schema 1 (the default), it is refused: an older ark would ignore the field.
+        assert!(matches!(
+            RuntimeManifest::from_json(&json),
+            Err(ManifestError::Schema(_))
+        ));
+        let at_two = json.replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let manifest = RuntimeManifest::from_json(&at_two).unwrap();
+        assert_eq!(manifest.required_schema(), MANIFEST_SCHEMA_REQUIRE_TIER);
+        // Emitting stamps the schema the content needs.
+        let mut emitted = manifest.clone();
+        emitted.schema = MANIFEST_SCHEMA;
+        assert_eq!(emitted.with_required_schema().schema, 2);
+        // A schema this ark does not know is refused.
+        let at_three = json.replacen("{\n", "{\n \"schema\": 3,\n", 1);
+        assert!(matches!(
+            RuntimeManifest::from_json(&at_three),
+            Err(ManifestError::Schema(_))
+        ));
+    }
+
+    #[test]
+    fn a_required_tier_with_no_figure_to_hold_is_invalid_and_names_the_child() {
+        let json =
+            with_quota(r#"{"require_tier": "bounded"}"#).replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let Err(ManifestError::Invalid(why)) = RuntimeManifest::from_json(&json) else {
+            panic!("a requirement with nothing to hold was accepted");
+        };
+        assert!(why.contains("conductor"), "{why}");
+        // Requiring None asks for nothing and is accepted.
+        let none =
+            with_quota(r#"{"require_tier": "none"}"#).replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        RuntimeManifest::from_json(&none).unwrap();
+        // An envelope figure is a figure the child runs under.
+        let enveloped = with_quota(r#"{"require_tier": "bounded"}"#).replacen(
+            "{\n",
+            "{\n \"schema\": 2, \"envelope\": {\"bound\": {\"pids\": 64}},\n",
+            1,
+        );
+        RuntimeManifest::from_json(&enveloped).unwrap();
     }
 
     #[test]
