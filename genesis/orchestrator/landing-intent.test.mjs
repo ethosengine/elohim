@@ -144,13 +144,20 @@ const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
 
-function prepare({ intents = [], priorRef = null, raisedState = 'live', base = BASE } = {}) {
+function prepare({ intents = [], priorRef = null, raisedState = 'live', base = BASE, baseTrees = {} } = {}) {
   const fx = fixture({ intents });
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push(args);
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (command === 'git') {
+      if (args[0] === 'cat-file') {
+        return ok(options.input.trimEnd().split('\n').map(query => {
+          const id = query.slice(0, -7);
+          const tree = Object.hasOwn(baseTrees, id) ? baseTrees[id] : id;
+          return tree ? tree + ' tree' : query + ' missing';
+        }).join('\n'));
+      }
       if (args[0] === 'merge-base') return ok(BASE);
       if (args[0] === 'diff') return ok('app/change.txt\n');
       if (args[0] === 'rev-parse' && args[1] === HEAD + '^{tree}') return ok(TREE);
@@ -195,6 +202,8 @@ test('an intent on an older base does not precede an ordinary push on current de
 
 test('a possible predecessor, another resume point, and a moved classification base each preserve the existing state', () => {
   for (const options of [
+    { intents: [{ ...intent(TWO, 'I' + 'e'.repeat(40)), base: BASE }], baseTrees: { [BASE]: BASE_TREE } },
+    { intents: [{ ...intent(TWO, 'I' + 'e'.repeat(40)), base: BASE }], baseTrees: { [BASE]: null } },
     { intents: [{ ...intent(TWO, 'I' + 'e'.repeat(40)), base: BASE_TREE }] },
     { intents: [intent(TWO, 'I' + 'e'.repeat(40))] },
     { priorRef: 'f'.repeat(40) },

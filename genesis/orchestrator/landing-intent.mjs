@@ -8,6 +8,7 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
+import { landingBaseTrees } from './gate-landing-base.mjs';
 import { deviceRoot, resolveBin } from './gate-evidence.mjs';
 
 const DEFAULT_TIMEOUT_S = 5;
@@ -87,8 +88,11 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   }
   // The first predecessor must start on the advertised dev tree. An unreadable base
   // leaves that question open, so keep the existing conservative response for it.
-  if (!existing && liveRows.some(row => !OID.test(row.base) || row.base === baseTree)) {
-    return { intent: null, reason: 'live queue requires a predecessor decision' };
+  if (!existing && liveRows.length) {
+    const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
+    if (liveRows.some(row => !bases.has(row.base) || bases.get(row.base) === baseTree)) {
+      return { intent: null, reason: 'live queue requires a predecessor decision' };
+    }
   }
 
   // A resume point belongs to a single immutable candidate, including on retries.

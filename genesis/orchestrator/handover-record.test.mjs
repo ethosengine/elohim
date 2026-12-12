@@ -12,6 +12,7 @@ const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 const TREE = 'c'.repeat(40);
 const BASE = 'd'.repeat(40);
+const BASE_TREE = 'e'.repeat(40);
 const CHANGE = `I${'e'.repeat(40)}`;
 const INTENT = `b${'f'.repeat(24)}`;
 
@@ -130,7 +131,7 @@ function postingRun({
     if (bin === 'git' && args[0] === 'rev-parse' && args.includes('--git-common-dir')) {
       return { status: 0, stdout: `${commonDir ?? TREE}\n`, stderr: '' };
     }
-    if (bin === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: `${TREE}\n`, stderr: '' };
+    if (bin === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: args[1] === BASE + '^{tree}' ? BASE_TREE : TREE, stderr: '' };
     if (bin === '/stub/epr' && eprStatus !== 0) return { status: eprStatus, stdout: '', stderr: 'native write failed\n' };
     if (bin === '/stub/epr' && args[0] === 'peer') {
       if (peerStatus instanceof Error) throw peerStatus;
@@ -176,6 +177,7 @@ test('a green and two selected misses raise one intent and post exactly the miss
   assert.equal(epr.length, 2);
   assert.deepEqual(epr[0].slice(0, 3), ['flow', 'intend', '--change']);
   assert.equal(epr[0].includes('--raise'), false);
+  assert.equal(epr[0][epr[0].indexOf('--base') + 1], BASE_TREE);
   assert.deepEqual(epr[0].filter((arg, i) => epr[0][i - 1] === '--closure'), [
     `green=${greenClosure}`, `miss-a=${missA}`, `miss-b=${missB}`,
   ]);

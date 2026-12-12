@@ -15,6 +15,27 @@ export const SKIPPED_WHY_CODES = Object.freeze([
 
 const OID_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
+// Earlier hand-overs recorded a commit as their base. Resolve both encodings in
+// one object-database read, retaining unknown bases as unknown.
+export function landingBaseTrees(bases, { root, spawn = spawnSync, env = process.env, timeout = 5000 }) {
+  const ids = [...new Set(bases)].filter(id => typeof id === 'string' && OID_RE.test(id));
+  const trees = new Map();
+  if (ids.length === 0) return trees;
+  const read = spawn('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+    cwd: root, env, encoding: 'utf8', timeout,
+    input: ids.map(id => id + '^{tree}\n').join(''),
+    maxBuffer: ids.length * 100 + 1024,
+  });
+  if (read.status !== 0 || read.error) return trees;
+  const lines = read.stdout.trimEnd().split('\n');
+  if (lines.length !== ids.length) return trees;
+  for (const [i, line] of lines.entries()) {
+    const [oid, type] = line.split(' ');
+    if (type === 'tree' && OID_RE.test(oid)) trees.set(ids[i], oid);
+  }
+  return trees;
+}
+
 export function validRow(row, me = {}) {
   return Boolean(
     row &&
@@ -93,8 +114,8 @@ export function pickLandingBase({
   const rows = [];
   const malformedRows = [];
   for (const row of queue.intents || []) {
-    if (seen.has(row.intent)) continue;
-    seen.add(row.intent);
+    if (row && seen.has(row.intent)) continue;
+    if (row) seen.add(row.intent);
     if (!validRow(row, me)) {
       line(`malformed intent row ${String(row?.intent || '<unknown>')}`);
       malformedRows.push(row);
@@ -138,15 +159,16 @@ export function pickLandingBase({
     rows.push(row);
   }
 
+  const baseTrees = git.baseTrees([...rows, ...malformedRows].map(row => row?.base));
   let predicted = dev.tree;
   let prevCommit = dev.commit;
   const chain = [];
   let last = { ...dev };
   let stopped = { at: null, why: 'end of queue' };
   while (chain.length < cap) {
-    const candidates = rows.filter(row => row.base === predicted && !chain.includes(row.intent));
+    const candidates = rows.filter(row => baseTrees.get(row.base) === predicted && !chain.includes(row.intent));
     if (candidates.length === 0) {
-      const malformed = malformedRows.find(row => row?.base === predicted);
+      const malformed = malformedRows.find(row => row && baseTrees.get(row.base) === predicted);
       if (malformed) stopped = { at: malformed.intent || null, why: 'malformed intent row' };
       break;
     }
@@ -203,9 +225,9 @@ export function pickLandingBase({
   }
   if (
     chain.length === cap &&
-    rows.some(row => row.base === predicted && !chain.includes(row.intent))
+    rows.some(row => baseTrees.get(row.base) === predicted && !chain.includes(row.intent))
   ) {
-    const next = rows.find(row => row.base === predicted && !chain.includes(row.intent));
+    const next = rows.find(row => baseTrees.get(row.base) === predicted && !chain.includes(row.intent));
     skipped.push({ intent: next.intent, why: 'cap' });
     stopped = { at: next.intent, why: `cap ${cap} reached` };
     line(stopped.why);
@@ -257,6 +279,7 @@ export function dismissTargets({
 export function gitOracle(root, spawn = spawnSync) {
   const run = args => spawn('git', args, { cwd: root, encoding: 'utf8' });
   return {
+    baseTrees: bases => landingBaseTrees(bases, { root, spawn }),
     hasObject(oid) {
       return run(['cat-file', '-e', oid]).status === 0;
     },
