@@ -1,7 +1,8 @@
 //! Admission: whether one run's request fits this device now, and if not, whose limit refuses it.
 //!
 //! A request is the envelope's quota shape for one run: memory bytes, processor time in
-//! thousandths of a core, and a process count, each optional. [`admit`] answers it against the
+//! thousandths of a core, and a count of kernel tasks (processes and their threads, as `pids.max`
+//! counts them), each optional. [`admit`] answers it against the
 //! limit chain's [`Governing`] answer, the device's [`Offer`] to carried work, and what is in use
 //! now. It is pure: every input is read elsewhere and handed in.
 //!
@@ -74,7 +75,7 @@ pub struct Request {
     pub memory_bytes: Option<u64>,
     /// Processor time, in thousandths of a core.
     pub cpu_millis: Option<u32>,
-    /// Process count.
+    /// Kernel tasks: processes and their threads, as `pids.max` counts them.
     pub pids: Option<u32>,
 }
 
@@ -108,7 +109,7 @@ impl Request {
 pub struct Usage {
     /// Memory in use, in bytes.
     pub memory_bytes: Option<u64>,
-    /// Processes in use.
+    /// Kernel tasks (processes and their threads) in use.
     pub pids: Option<u32>,
 }
 

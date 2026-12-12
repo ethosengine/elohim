@@ -1027,8 +1027,8 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
          service-manager-scope); in use (working set) 262144 bytes\n\
          \x20 cpu: fits — limit 1000 millis (cpu.max by service-manager at service-manager-scope); \
          load not compared\n\
-         \x20 pids: fits — limit 500 pids (pids.max by service-manager at service-manager-slice); \
-         in use 100 pids\n\
+         \x20 tasks: fits — limit 500 tasks (pids.max by service-manager at service-manager-slice); \
+         in use 100 tasks\n\
          \x20 nothing is reserved: runs admitted together can jointly exceed the limit\n\
          plain: This run fits now. Nothing is held for it, so another run started at the same \
          moment could take the same room.\n"

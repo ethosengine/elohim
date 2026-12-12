@@ -65,14 +65,13 @@ fn parse(args: &[String]) -> Result<Asking, String> {
             }
             "--pids" => {
                 asking.request.pids = Some(
-                    u32::try_from(value("processes")?)
-                        .map_err(|_| "--pids is too large".to_owned())?,
+                    u32::try_from(value("tasks")?).map_err(|_| "--pids is too large".to_owned())?,
                 )
             }
             other => {
                 return Err(format!(
                     "unexpected admit argument {other}; admit takes [--carried] [--memory <bytes>] \
-                     [--cpu <millis>] [--pids <n>]"
+                     [--cpu <millis>] [--pids <tasks>]"
                 ))
             }
         }
@@ -183,7 +182,8 @@ fn resource_name(resource: Resource) -> &'static str {
     match resource {
         Resource::Memory => "memory",
         Resource::Cpu => "cpu",
-        Resource::Pids => "pids",
+        // Kernel tasks: processes and their threads, which is what `pids.max` counts.
+        Resource::Pids => "tasks",
     }
 }
 
@@ -191,7 +191,7 @@ fn amount(resource: Resource, value: u64) -> String {
     match resource {
         Resource::Memory => format!("{value} bytes"),
         Resource::Cpu => format!("{value} millis"),
-        Resource::Pids => format!("{value} pids"),
+        Resource::Pids => format!("{value} tasks"),
     }
 }
 
@@ -473,5 +473,13 @@ mod tests {
         assert!(parse(&args(&["--memory", "1G"])).is_err());
         assert!(parse(&args(&["--cpu", "99999999999"])).is_err());
         assert!(parse(&args(&["--root", "/"])).is_err());
+        // Kernel tasks, threads included: the flag keeps its name, the words say tasks.
+        assert_eq!(
+            parse(&args(&["--pids", "x"])),
+            Err("--pids x is not a whole number of tasks".to_owned())
+        );
+        assert!(parse(&args(&["--bogus"]))
+            .unwrap_err()
+            .contains("[--pids <tasks>]"));
     }
 }

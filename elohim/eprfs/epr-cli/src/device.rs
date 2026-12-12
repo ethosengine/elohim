@@ -99,9 +99,10 @@ pub fn usage() -> &'static str {
      epr device build-role builder --until <RFC3339> | carrier | neither\n    \
      (builder is a standing commitment; carrier eligibility is activated separately by the \
      expiring carry switch; neither declares that this device does not build)\n  \
-     epr device admit [--carried] [--memory <bytes>] [--cpu <millis>] [--pids <n>]\n    \
-     (read-only: whether one run's request fits now, and whose limit refuses it; it writes and \
-     holds nothing, exit 1 when refused)\n  \
+     epr device admit [--carried] [--memory <bytes>] [--cpu <millis>] [--pids <tasks>]\n    \
+     (read-only: whether one hypothetical run's request fits now, and whose limit refuses it; \
+     --pids counts kernel tasks, threads included; it writes and holds nothing, exit 1 when \
+     refused)\n  \
      epr device offer [--share <0-1000|undeclared>] [--availability always-on|sometimes-on|undeclared]\n    \
      (what this device offers to carried work, in its own device-private file; a call keeps \
      what it does not name, no argument prints the declaration, and it never changes whether \
