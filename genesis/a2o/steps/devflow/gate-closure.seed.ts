@@ -9,15 +9,23 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
-import { repository } from './devices-share-one-berth.fixture.js';
+import ts from 'typescript';
+
+import { git, must, repository } from './devices-share-one-berth.fixture.js';
 
 export const ENTRIES = [
+  'genesis/orchestrator/gate-bootstrap-inventory.json',
+  'genesis/orchestrator/gate-preflight.mjs',
+  'genesis/orchestrator/gate-carry.mjs',
+  'genesis/orchestrator/landing-intent.mjs',
+  'genesis/orchestrator/push-changed-files.sh',
   'genesis/orchestrator/gate-runner.mjs',
   'genesis/orchestrator/gate-evidence.mjs',
   'genesis/orchestrator/gate-landing-base.mjs',
   'genesis/orchestrator/gate-change-class.mjs',
   'genesis/orchestrator/gate-change-id.mjs',
   'genesis/orchestrator/gate-landing-markers.mjs',
+  'genesis/orchestrator/scripts/build-note-epochs.json',
   'genesis/orchestrator/ci-ignore.mjs',
   'genesis/orchestrator/gate-live.mjs',
   'genesis/orchestrator/gate-tap.mjs',
@@ -36,28 +44,11 @@ function repoPath(from: string, specifier: string): string {
 }
 
 function relativeImports(path: string, source: string): string[] {
-  const imports = new Set<string>();
-  let offset = 0;
-  for (const line of source.split('\n')) {
-    const trimmed = line.trimStart();
-    const keyword = trimmed.startsWith('import ') ? 'import' : 'export';
-    if (!trimmed.startsWith(`${keyword} `)) {
-      offset += line.length + 1;
-      continue;
-    }
-    const start = offset + line.indexOf(keyword) + keyword.length;
-    const end = source.indexOf(';', start);
-    const statement = source.slice(start, end < 0 ? source.indexOf('\n', start) : end);
-    const specifier = /(?:from\s+)?['"](\.{1,2}\/[^'"]+)['"]/.exec(statement);
-    if (specifier) imports.add(repoPath(path, specifier[1]));
-    offset += line.length + 1;
-  }
-  for (const match of source.matchAll(/\bimport\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
-    const line = source.slice(source.lastIndexOf('\n', match.index) + 1, match.index);
-    if (/^\s*\*/.test(line) || line.includes('/**')) continue;
-    imports.add(repoPath(path, match[1]));
-  }
-  return [...imports];
+  if (!/\.[cm]?js$/.test(path)) return [];
+  return ts
+    .preProcessFile(source, true, true)
+    .importedFiles.filter(({ fileName }) => fileName.startsWith('./') || fileName.startsWith('../'))
+    .map(({ fileName }) => repoPath(path, fileName));
 }
 
 function shellTargets(path: string, source: string): string[] {
@@ -118,6 +109,18 @@ export function seedGateClosure(
   for (const path of ['.husky/pre-push', '.husky/pre-push.bash', '.husky/commit-msg']) {
     if (existsSync(join(repository, path))) copy(seed, path);
   }
+
+  // The hook reads the attested list at both push tips and checks the actual gitlink.
+  const pinPath = 'tools/fixture-pin';
+  const pin = join(seed, pinPath);
+  mkdirSync(pin, { recursive: true });
+  must(git(pin, ['init', '-q']), 'init local fixture pin');
+  must(git(pin, ['commit', '-q', '--allow-empty', '-m', 'fixture pin']), 'commit local pin');
+  writeFileSync(
+    join(seed, '.gitmodules'),
+    `[submodule "fixture-pin"]\n\tpath = ${pinPath}\n\turl = ../seed/${pinPath}\n`
+  );
+  writeFileSync(join(seed, 'genesis/orchestrator/attested-submodules.txt'), `${pinPath}\n`);
 
   const real = JSON.parse(
     readFileSync(join(repository, 'genesis/agentic/pool-policy.json'), 'utf8')

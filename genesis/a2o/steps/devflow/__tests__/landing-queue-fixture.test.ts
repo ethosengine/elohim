@@ -22,12 +22,7 @@ import {
   seedRepository,
 } from '../devices-share-one-berth.fixture.js';
 import { ENTRIES, orchestratorClosure, seedGateClosure, stubTools } from '../gate-closure.seed.js';
-import {
-  installLandingHooks,
-  landingHousehold,
-  pathWithout,
-  seedLanding,
-} from '../landing-queue.fixture.js';
+import { installLandingHooks, pathWithout, seedLanding } from '../landing-queue.fixture.js';
 
 const bases: string[] = [];
 
@@ -82,7 +77,7 @@ void test('seedRepository with no options seeds exactly the berth files', () => 
 
 void test("orchestratorClosure covers gate-runner's runtime imports", () => {
   const closure = orchestratorClosure(['genesis/orchestrator/gate-runner.mjs']);
-  assert.equal(closure.length, 16);
+  assert.ok(!closure.includes(''), 'a relative path used as a value is not a module import');
   for (const path of [
     'genesis/orchestrator/gate-runner.mjs',
     'genesis/orchestrator/manifest-utils.mjs',
@@ -100,11 +95,7 @@ void test('every ENTRIES file exists on this tree', () => {
   }
 });
 
-void test('the Change-Id shim is installed when present, and its absence names S4', async () => {
-  await assert.rejects(
-    landingHousehold(),
-    /no \.husky\/commit-msg on this tree — the Change-Id shim lands in S4 \(R-G\)/
-  );
+void test('the Change-Id shim is installed when present, and its absence names S4', () => {
   const f = seeded({
     seed(seed) {
       seedGateClosure(seed, { reuse: [] });
@@ -115,6 +106,11 @@ void test('the Change-Id shim is installed when present, and its absence names S
   assert.equal(
     must(git(f.seed, ['config', '--get', 'core.hooksPath']), 'read hooks path').stdout.trim(),
     join(f.seed, '.husky')
+  );
+  rmSync(join(f.seed, '.husky/commit-msg'));
+  assert.throws(
+    () => installLandingHooks(fakeDevice(f.seed)),
+    /no \.husky\/commit-msg on this tree — the Change-Id shim lands in S4 \(R-G\)/
   );
 });
 

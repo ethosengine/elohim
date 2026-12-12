@@ -2166,6 +2166,13 @@ impl Run {
                 }
             }))
         });
+        if request.document.is_some() && !request.inputs_only {
+            self.write_done(
+                &done,
+                &refused("document requires a document-only request".into()),
+            );
+            return;
+        }
         if request.inputs_only {
             let Some(key) = request.authority.key().cloned() else {
                 self.write_done(
@@ -2178,24 +2185,24 @@ impl Run {
             let log = self.config.log.clone();
             let answer_for = for_request.clone();
             let task = tokio::spawn(async move {
-                let outcome = crate::fetch::fetch_input_document(
+                let document = request.document.as_ref().unwrap_or_else(|| key.input.cid());
+                let outcome = crate::fetch::fetch_key_document(
                     &endpoint,
                     &key,
+                    document,
                     &request.output,
                     &holders,
                     &request.budget(),
                 )
                 .await;
                 let result = match outcome {
-                    Ok(bytes) => crate::fetch::put_input_document(
-                        mount.store().as_ref(),
-                        key.input.cid(),
-                        bytes,
-                    )
-                    .await
-                    .map_err(|e| FetchGap::LocalStore {
-                        reason: e.to_string(),
-                    }),
+                    Ok(bytes) => {
+                        crate::fetch::put_key_document(mount.store().as_ref(), document, bytes)
+                            .await
+                            .map_err(|e| FetchGap::LocalStore {
+                                reason: e.to_string(),
+                            })
+                    }
                     Err(gap) => Err(gap),
                 };
                 let answer = match result {

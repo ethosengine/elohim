@@ -3,6 +3,29 @@ use eprfs_core::{DerivationKey, KeyInput};
 use eprfs_peer::{FetchDone, FetchFor, FetchRequest};
 use std::time::{Duration, Instant};
 
+fn wait_for_document_request(queue: &Path) -> (PathBuf, FetchRequest) {
+    let started = Instant::now();
+    loop {
+        let found = std::fs::read_dir(queue)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find_map(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    return None;
+                }
+                let request =
+                    serde_json::from_slice::<FetchRequest>(&std::fs::read(&path).ok()?).ok()?;
+                Some((path, request))
+            });
+        if let Some(found) = found {
+            return found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn record_manifest(owner: &str, at: &str, commit: &str) -> BlobCid {
     BlobCid::compute(format!("{owner}:{at}:{commit}").as_bytes())
 }
@@ -310,7 +333,7 @@ fn inputs_diff_two_keys_classifies_each_method_field_and_ordered_input_line() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("no read path draws a method document"),
+        stderr.contains("rerun with --fetch to draw the method"),
         "{stderr}"
     );
     assert!(stderr.contains("--documents DIR"), "{stderr}");
@@ -602,27 +625,7 @@ fn inputs_diff_selects_newest_same_commit_in_cid_fold_order_and_prints_provenanc
             remote.clone(),
         );
         let worker = std::thread::spawn(move || {
-            let started = Instant::now();
-            let (path, request) = loop {
-                let found = std::fs::read_dir(&queue)
-                    .unwrap()
-                    .filter_map(Result::ok)
-                    .find_map(|entry| {
-                        let path = entry.path();
-                        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                            return None;
-                        }
-                        let request =
-                            serde_json::from_slice::<FetchRequest>(&std::fs::read(&path).ok()?)
-                                .ok()?;
-                        Some((path, request))
-                    });
-                if let Some(found) = found {
-                    break found;
-                }
-                assert!(started.elapsed() < Duration::from_secs(30));
-                std::thread::sleep(Duration::from_millis(20));
-            };
+            let (path, request) = wait_for_document_request(&queue);
             assert!(request.inputs_only);
             assert_eq!(request.authority.key(), Some(&remote_key));
             assert_eq!(request.holders.len(), 1);
@@ -835,4 +838,66 @@ fn inputs_diff_equal_produce_times_with_different_inputs_refuses_both_candidates
             "{stderr}"
         );
     }
+}
+
+#[test]
+fn two_key_diff_draws_the_missing_method_without_installing_the_artifact() {
+    let (_keys, producer, receiver) = household();
+    let (local, local_lines, remote, remote_lines) = two_recordings();
+    let local_key = key_of(&local, &local_lines);
+    let remote_key = key_of(&remote, &remote_lines);
+    store_method(&receiver.payload(), &local);
+    store_lines(&receiver.payload(), local_key.input.cid(), &local_lines);
+    store_lines(&receiver.payload(), remote_key.input.cid(), &remote_lines);
+    append_local(&receiver, &local_key);
+    let device = producer.key.did_key();
+    fold_inputs(
+        &receiver,
+        &device,
+        vec![input_record(
+            &remote_key,
+            &device,
+            "2026-11-08T12:00:00Z",
+            "source",
+        )],
+    );
+    let peer_dir = receiver.config.path().join("epr/peer");
+    let _lock = elohim_epr_cli::peer::ServeLock::acquire(&peer_dir).unwrap();
+    let queue = eprfs_peer::fetch_queue_dir(&peer_dir);
+    eprfs_peer::ensure_queue_dir(&queue).unwrap();
+    let payload = receiver.payload();
+    let remote_cid = eprfs_peer::key_cid(&remote_key).unwrap().to_string();
+    let worker = std::thread::spawn(move || {
+        let (path, req) = wait_for_document_request(&queue);
+        assert!(req.inputs_only && req.dest.as_os_str().is_empty());
+        assert_eq!(req.document.as_ref(), Some(&remote_key.method));
+        assert_eq!(req.authority.key(), Some(&remote_key));
+        assert_eq!(req.holders[0].device, device);
+        std::fs::remove_file(path).unwrap();
+        store_method(&payload, &remote);
+        eprfs_peer::write_queue_file(
+            &eprfs_peer::fetch_done_path(&queue, &req.stem()),
+            &FetchDone::InputDocument {
+                for_request: FetchFor::of(&req),
+                cid: remote_key.method,
+            },
+        )
+        .unwrap();
+    });
+    let result = receiver.epr(&[
+        "artifact",
+        "inputs",
+        "diff",
+        &eprfs_peer::key_cid(&local_key).unwrap().to_string(),
+        &remote_cid,
+        "--fetch",
+        "--json",
+        "--repo",
+        receiver.root().to_str().unwrap(),
+    ]);
+    worker.join().unwrap();
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["missing"], serde_json::json!([]));
+    assert!(!report["method"].as_array().unwrap().is_empty());
 }

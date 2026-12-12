@@ -180,7 +180,7 @@ test('the stage reports collection and archive outcomes with at most one warning
   execFileSync('java', ['-cp', classpath, 'groovy.ui.GroovyMain', 'exercise.groovy'], { cwd });
 });
 
-test('the reader deadline reaps a descendant holding a pipe after its parent exits', async t => {
+test('the reader deadline terminates a descendant holding a pipe after its parent exits', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-process-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const script = join(cwd, 'reader.mjs');
@@ -194,10 +194,14 @@ test('the reader deadline reaps a descendant holding a pipe after its parent exi
   const result = await runKeyReader(script, pidFile, 'unused', performance.now() + 2000);
   assert.equal(result.reason, 'READER_TIMEOUT (Error)');
   const pid = Number(readFileSync(pidFile, 'utf8'));
-  // PID 1 in a container may take time to reap a dead orphan.
-  try {
-    assert.equal(readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ')[1][0], 'Z');
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
+  // SIGKILL can still be pending when the timeout returns. A zombie has exited even if PID 1
+  // has yet to reap it. A surviving descendant keeps the assertion failing.
+  await t.waitFor(() => {
+    try {
+      const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
+      assert.equal(stat[stat.lastIndexOf(')') + 2], 'Z');
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error;
+    }
+  }, { interval: 10, timeout: 2000 });
 });

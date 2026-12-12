@@ -18,6 +18,16 @@ Feature: A ceremony reader can distinguish completed checks from accepted work
     Then the experience has reconciliation state "acceptance-unestablished"
     And the delivery and technical approval remain visible as evidence
 
+  @concern:runtime-upgrade-propagation
+  Scenario: A release reader can reproduce what a landed change delivered for a promise
+    Given an isolated reconciliation repository with one promised experience and simulated acceptance evidence
+    And the implementer recorded a delivery against a commit on the fetched integration branch
+    When the release reader asks twice for the promise's changelog across that commit
+    Then both readings identify the same delivery for the promise, landed commit, delivery report and recorded quantity
+    And a range starting at the delivery commit omits the delivery
+    When the ceremony reader asks native context what remains
+    Then the experience has reconciliation state "acceptance-unestablished"
+
   Scenario: An appointed independent agent records acceptance after exercising the experience
     Given an isolated reconciliation repository with one promised experience and simulated acceptance evidence
     And the implementer delivered the experience and technical review approved it

@@ -919,7 +919,7 @@ fn is_atom(path: &str) -> bool {
     keep_named(Path::new(path), HABIT_SUFFIX)
 }
 
-fn parse_range(range: &str) -> FlowResult<(&str, &str)> {
+pub(super) fn parse_range(range: &str) -> FlowResult<(&str, &str)> {
     match range.split_once("..") {
         Some((base, tip)) if !base.is_empty() && !tip.is_empty() && !tip.starts_with('.') => {
             Ok((base, tip))
@@ -948,11 +948,20 @@ fn git(root: &Path, args: &[&str]) -> FlowResult<String> {
     git_bytes(root, args).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-fn resolve(root: &Path, rev: &str) -> FlowResult<String> {
+pub(super) fn resolve(root: &Path, rev: &str) -> FlowResult<String> {
     let spec = format!("{rev}^{{commit}}");
-    git(root, &["rev-parse", "--verify", "--quiet", &spec])
-        .map(|s| s.trim().to_string())
-        .map_err(|_| FlowError::InvalidArguments(format!("`{rev}` names no commit here")))
+    git(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ],
+    )
+    .map(|s| s.trim().to_string())
+    .map_err(|_| FlowError::InvalidArguments(format!("`{rev}` names no commit here")))
 }
 
 /// Why the history is cut short, when it is.

@@ -2313,6 +2313,7 @@ fn a_completion_for_another_request_is_never_accepted() {
     let queue = TempDir::new().unwrap();
     let ours = FetchFor {
         inputs_only: false,
+        document: None,
         nonce: "0123456789abcdef0123456789abcdef".into(),
         authority: eprfs_peer::FetchAuthority::Output {
             cid: BlobCid::compute(b"\xa1\x61k\x61v"),
@@ -2335,6 +2336,10 @@ fn a_completion_for_another_request_is_never_accepted() {
     let wait = std::time::Duration::from_millis(600);
     // Another request's answer, at our very path, differing in each field: never taken for ours.
     let others = [
+        FetchFor {
+            document: Some(BlobCid::compute(b"another document")),
+            ..ours.clone()
+        },
         FetchFor {
             inputs_only: true,
             ..ours.clone()

@@ -33,10 +33,37 @@ pub(super) fn run(verb: Option<&str>, options: &Options) -> ArtifactResult<ExitC
             Ok(ExitCode::SUCCESS)
         }
         Some("put") => put(options),
+        Some("materialize") => materialize(options),
         _ => Err(ArtifactError::InvalidArguments(
-            "sysroot requires pack or put".into(),
+            "sysroot requires pack, put or materialize".into(),
         )),
     }
+}
+
+fn materialize(options: &Options) -> ArtifactResult<ExitCode> {
+    let archive = options.archive.as_ref().ok_or_else(|| {
+        ArtifactError::InvalidArguments("sysroot materialize requires --archive FILE".into())
+    })?;
+    let expected = options.output.as_ref().ok_or_else(|| {
+        ArtifactError::InvalidArguments("sysroot materialize requires --output CID".into())
+    })?;
+    let cache = options.dest.as_ref().ok_or_else(|| {
+        ArtifactError::InvalidArguments("sysroot materialize requires --dest CACHE_DIR".into())
+    })?;
+    let bytes = sysroot::limits::read_archive(archive)?;
+    let output = BlobCid::compute_bytes(&bytes);
+    if &output != expected {
+        return Err(ArtifactError::Gap(format!(
+            "sysroot: expected output {expected}, archive has {output}"
+        )));
+    }
+    let root = sysroot::materialize(&bytes, cache)?;
+    if options.json {
+        println!("{}", serde_json::json!({ "output": output, "root": root }));
+    } else {
+        println!("{}", root.display());
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn put(options: &Options) -> ArtifactResult<ExitCode> {
