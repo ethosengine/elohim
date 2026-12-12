@@ -30,7 +30,8 @@
 //! earlier run are a dead ark's: each is killed (`cgroup.kill`), removed, and counted
 //! ([`Enclosure::stale_killed`], [`Enclosure::stale_removed`], [`Enclosure::stale_left`]). A
 //! process in this berth's supervisor leaf other than this one makes the cgroup
-//! [`NoLeaf::Shared`].
+//! [`NoLeaf::Shared`]. The lock is private to this user: its directory is 0700 and its file 0600,
+//! neither is followed through a symlink, and either owned by another user is refused.
 //!
 //! # Stopping and death take the whole leaf
 //!
@@ -204,9 +205,9 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{
-            fs::{MetadataExt, OpenOptionsExt},
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             process::CommandExt,
         },
     },
@@ -456,26 +457,101 @@ impl BerthLock {
         berth.data_root.join("ark").join("enclosure.lock")
     }
 
-    /// Take this berth's exclusive lock without waiting; `None` when another holder has it.
+    /// Take this berth's exclusive lock without waiting; `None` when another holder has it (its
+    /// pid is printed where `/proc/locks` gives it, never recorded).
+    ///
+    /// The lock is private to this user: `<data_root>/ark/` is made with mode 0700 and the lock
+    /// file with 0600 (and narrowed to those when this user's and wider), neither is followed
+    /// through a symlink, and either one owned by another user is refused.
     ///
     /// # Errors
     ///
-    /// The lock file could not be created or the lock call failed for a reason other than
-    /// contention.
+    /// The lock directory or file could not be opened or made, is a symlink or not of its kind,
+    /// is not owned by this user, or the lock call failed for a reason other than contention.
     pub fn take(berth: &Berth) -> io::Result<Option<Self>> {
+        // SAFETY: geteuid has no preconditions.
+        let me = unsafe { libc::geteuid() };
         let path = Self::path(berth);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(&berth.data_root)?;
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)?;
-        Ok(Flock::try_exclusive(file)?.ok().map(|flock| Self {
-            flock,
-            data_root: berth.data_root.clone(),
-        }))
+        // The directory through a descriptor, never through a symlink: what is checked is what
+        // the lock file is opened in.
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(dir)?;
+        let meta = dir.metadata()?;
+        refuse_unless_owned(&meta, me)?;
+        if meta.mode() & 0o7777 != 0o700 {
+            dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+        // SAFETY: a valid directory descriptor and a NUL-terminated name; the descriptor
+        // returned is owned by the `File` made from it below and by nothing else.
+        let fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                c"enclosure.lock".as_ptr(),
+                libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a fresh, valid descriptor this function alone owns.
+        let file = unsafe { fs::File::from_raw_fd(fd) };
+        let meta = file.metadata()?;
+        if !meta.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the berth's lock file is not a regular file",
+            ));
+        }
+        refuse_unless_owned(&meta, me)?;
+        if meta.mode() & 0o7777 != 0o600 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        match Flock::try_exclusive(file)? {
+            Ok(flock) => Ok(Some(Self {
+                flock,
+                data_root: berth.data_root.clone(),
+            })),
+            Err(_) => {
+                match Self::holder(berth) {
+                    Some(pid) => eprintln!("ark: this berth's enclosure lock is held by pid {pid}"),
+                    None => eprintln!(
+                        "ark: this berth's enclosure lock is held by another process (/proc/locks does not name it)"
+                    ),
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// The pid holding `berth`'s lock, where `/proc/locks` gives it; for what ark prints only.
+    pub fn holder(berth: &Berth) -> Option<u32> {
+        let meta = fs::symlink_metadata(Self::path(berth)).ok()?;
+        // /proc/locks names a file as `<major>:<minor>:<inode>`, the device numbers in hex.
+        let wanted = format!(
+            "{:02x}:{:02x}:{}",
+            libc::major(meta.dev()),
+            libc::minor(meta.dev()),
+            meta.ino()
+        );
+        let text = fs::read_to_string("/proc/locks").ok()?;
+        text.lines()
+            .filter(|line| !line.contains("->"))
+            .find_map(|line| {
+                // `<n>: FLOCK ADVISORY WRITE <pid> <major>:<minor>:<inode> <start> <end>`
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.get(1) == Some(&"FLOCK") && fields.get(5) == Some(&wanted.as_str()))
+                    .then(|| fields.get(4)?.parse().ok())
+                    .flatten()
+            })
     }
 
     /// Whether this lock is the one on `berth`'s lock file (same berth, same file on disk).
@@ -830,6 +906,18 @@ impl Drop for Enclosure {
         if let Err(why) = self.release() {
             eprintln!("ark: could not release ark's own cgroup: {why}");
         }
+    }
+}
+
+/// Refuse a file or directory not owned by `uid`.
+fn refuse_unless_owned(meta: &fs::Metadata, uid: u32) -> io::Result<()> {
+    if meta.uid() == uid {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the berth's lock is not owned by this user",
+        ))
     }
 }
 
@@ -1825,6 +1913,67 @@ mod tests {
         assert_eq!(enclosure.stale_killed(), 1);
         assert_eq!(enclosure.stale_removed(), 2);
         assert_eq!(enclosure.stale_left(), 0);
+    }
+
+    #[test]
+    fn the_berth_lock_is_private_to_the_user() {
+        let data = tempfile::tempdir().unwrap();
+        let held = berth_lock(data.path());
+        let dir = data.path().join("ark");
+        let mode = |path: &Path| fs::symlink_metadata(path).unwrap().mode() & 0o7777;
+        assert_eq!(mode(&dir), 0o700, "the lock directory");
+        assert_eq!(mode(&dir.join("enclosure.lock")), 0o600, "the lock file");
+        // Contended: no second holder, and the holder's pid is what /proc/locks gives.
+        assert!(BerthLock::take(&berth(data.path())).unwrap().is_none());
+        assert_eq!(
+            BerthLock::holder(&berth(data.path())),
+            Some(std::process::id())
+        );
+        drop(held);
+        assert_eq!(BerthLock::holder(&berth(data.path())), None);
+
+        // A lock directory made wider by someone is narrowed when it is this user's.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            dir.join("enclosure.lock"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        drop(berth_lock(data.path()));
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("enclosure.lock")), 0o600);
+    }
+
+    #[test]
+    fn a_berth_lock_through_a_symlink_is_refused() {
+        // The lock file is a symlink: it is never followed.
+        let data = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("target");
+        fs::write(&target, "untouched").unwrap();
+        fs::create_dir(data.path().join("ark")).unwrap();
+        std::os::unix::fs::symlink(&target, data.path().join("ark/enclosure.lock")).unwrap();
+        assert!(BerthLock::take(&berth(data.path())).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+
+        // The lock directory is a symlink: refused too, and nothing is made through it.
+        let data = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), data.path().join("ark")).unwrap();
+        assert!(BerthLock::take(&berth(data.path())).is_err());
+        assert!(!elsewhere.path().join("enclosure.lock").exists());
+    }
+
+    #[test]
+    fn a_berth_lock_not_owned_by_this_user_is_refused() {
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("file");
+        fs::write(&file, "").unwrap();
+        let meta = fs::metadata(&file).unwrap();
+        // SAFETY: geteuid has no preconditions.
+        let me = unsafe { libc::geteuid() };
+        assert!(refuse_unless_owned(&meta, me).is_ok());
+        let refused = refuse_unless_owned(&meta, me.wrapping_add(1)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]
