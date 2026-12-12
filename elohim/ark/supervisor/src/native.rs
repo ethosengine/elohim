@@ -93,6 +93,13 @@ impl Driver for NativeDriver {
     }
 
     fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        // This driver bounds nothing, so it reaches tier None: a child requiring more is refused
+        // here, before its artifact is even read.
+        let bound = ark_core::enforce::child_bound(None, spec.quota.as_ref());
+        crate::driver::require_tier(
+            bound.require.as_ref(),
+            ark_core::enforce::unbounded(&bound, ark_core::enforce::NotApplied::NoBoundingDriver),
+        )?;
         let prepared = self.prepare(spec, berth)?;
         launch(prepared)
     }

@@ -80,7 +80,12 @@
 //!
 //! When the child requires a tier (`ProcessQuota::require_tier`) and the achieved tier is lower,
 //! the child is not started: its leaf is removed and [`DriverError::TierRefused`] carries the
-//! achieved [`Enforcement`], which the supervisor writes to the passport and prints.
+//! achieved [`Enforcement`], which the supervisor writes to the passport and prints. The check is
+//! [`crate::driver::require_tier`], the one every driver calls before it launches: the native
+//! driver (tier None) refuses any requirement above None, and this driver checks a child that
+//! declares no figure before handing it to the native path. A manifest that requires a tier above
+//! None and declares no figure is refused at validation, and a manifest carrying `require_tier`
+//! must be schema 2, which an ark that predates the field refuses.
 //!
 //! # Breach
 //!
@@ -132,9 +137,9 @@ use std::{
 use ark_core::{
     berth::Berth,
     enforce::{
-        child_bound, classify_exit, decide_tier, event_count, fallback, meets, outer_for,
-        plan_writes, planned_memory_max, read_back_matches, Applied, BoundResource, ChildBound,
-        Enforcement, LeafEvents, NoLeaf, ResourceEnforcement,
+        child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, plan_writes,
+        planned_memory_max, read_back_matches, unbounded, Applied, BoundResource, ChildBound,
+        Enforcement, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -145,7 +150,7 @@ use ark_core::{
 use sha2::{Digest, Sha256};
 
 use crate::{
-    driver::{Driver, DriverError, Fingerprint, Settled, Started},
+    driver::{require_tier, Driver, DriverError, Fingerprint, Settled, Started},
     native::{launch, NativeDriver},
 };
 
@@ -815,6 +820,11 @@ impl Driver for BoundingDriver {
     fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
         let bound = child_bound(self.envelope.as_ref(), spec.quota.as_ref());
         if !bound.declares_anything() {
+            // Nothing to hold, so tier None: a requirement above it refuses before anything runs.
+            require_tier(
+                bound.require.as_ref(),
+                unbounded(&bound, NotApplied::NoBoundingDriver),
+            )?;
             return self.native.start(spec, berth);
         }
         let mut prepared = self.native.prepare(spec, berth)?;
@@ -858,23 +868,22 @@ impl Driver for BoundingDriver {
             (None, Some(why)) => Some(why),
             (None, None) => refused.values().next().copied(),
         };
-        let mut enforcement = Enforcement {
+        let enforcement = Enforcement {
             tier: tier.clone(),
             resources,
             leaf: leaf.is_some(),
             no_leaf,
             refused_below: None,
         };
-
-        if let Some(required) = &bound.require {
-            if !meets(&tier, required) {
+        let enforcement = match require_tier(bound.require.as_ref(), enforcement) {
+            Ok(enforcement) => enforcement,
+            Err(refused) => {
                 if let Some(name) = &leaf {
                     let _ = enclosure.fs.rmdir(Path::new(name));
                 }
-                enforcement.refused_below = Some(required.clone());
-                return Err(DriverError::TierRefused(Box::new(enforcement)));
+                return Err(refused);
             }
-        }
+        };
 
         let join = match &leaf {
             Some(name) => match enclosure
@@ -1003,7 +1012,7 @@ pub fn cgroup_of(pid: u32) -> Option<String> {
 mod tests {
     use super::*;
     use ark_core::{
-        enforce::{CgroupKnob, NotApplied, OuterEnforcer},
+        enforce::{CgroupKnob, OuterEnforcer},
         limits::{Boundary, Enforcer, Governed, Governing, Hard, Knob, Level, Reading, Unseen},
         manifest::{ArtifactRef, ProcessQuota, StdinSource},
     };
@@ -1301,6 +1310,49 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn a_required_tier_refuses_on_every_driver_before_anything_runs() {
+        let data = tempfile::tempdir().unwrap();
+        let marker = data.path().join("ran");
+        let mut child = spec(Some(ProcessQuota {
+            require_tier: Some(EffectiveTier::Bounded),
+            ..ProcessQuota::default()
+        }));
+        child.argv = vec![
+            "{artifact}".into(),
+            "-c".into(),
+            format!("touch {}", marker.display()),
+        ];
+        let bounded = ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            require_tier: Some(EffectiveTier::Bounded),
+            ..ProcessQuota::default()
+        };
+        let mut with_figure = child.clone();
+        with_figure.quota = Some(bounded);
+        let dir = own(&format!("{}\n", std::process::id()));
+        let bounding = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let unbounded_driver = crate::unbounded::UnboundedDriver::default();
+        let cases: [(&dyn Driver, &ChildSpec); 4] = [
+            (&NativeDriver, &with_figure),
+            (&unbounded_driver, &with_figure),
+            // No figure: invalid in a manifest, and refused here before the early return.
+            (&bounding, &child),
+            (&NativeDriver, &child),
+        ];
+        for (driver, spec) in cases {
+            let Err(DriverError::TierRefused(enforcement)) =
+                driver.start(spec, &berth(data.path()))
+            else {
+                panic!("a child requiring Bounded started on a driver that cannot reach it");
+            };
+            assert_eq!(enforcement.tier, EffectiveTier::None);
+            assert_eq!(enforcement.refused_below, Some(EffectiveTier::Bounded));
+        }
+        thread::sleep(Duration::from_millis(200));
+        assert!(!marker.exists(), "a refused child ran");
     }
 
     #[test]
